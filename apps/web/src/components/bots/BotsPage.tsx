@@ -256,7 +256,7 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
             avatar={bot.avatar}
             avatarKey={bot.id}
             size="xl"
-            className={bot.avatar?.style === "kingsbot" ? "size-24" : ""}
+            className="size-24"
             activity={activity}
             mood={effectiveMood}
             reaction={reaction}
