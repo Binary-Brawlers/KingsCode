@@ -2,3 +2,5 @@ packages:
   - "."
 minimumReleaseAgeExclude:
   - lucide-react@1.86.0
+patchedDependencies:
+  "@rive-app/webgl2@2.59.0": ../../patches/@rive-app__webgl2@2.59.0.patch

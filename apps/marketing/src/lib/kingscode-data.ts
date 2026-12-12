@@ -4,18 +4,12 @@
  */
 
 export const GITHUB_REPO_URL = "https://github.com/Derrickkoko1234/KingsCode";
-export const RELEASES_LATEST_URL = `${GITHUB_REPO_URL}/releases/latest`;
 export const RELEASES_ALL_URL = `${GITHUB_REPO_URL}/releases`;
 export const ACP_SPEC_URL = "https://agentclientprotocol.com";
 
 export interface AgentProviderSpec {
   readonly id: string;
   readonly name: string;
-  readonly transport: string;
-  readonly command: string;
-  readonly modelExample: string;
-  readonly accent: string;
-  readonly badgeBg: string;
   readonly installSnippet: string;
   readonly summary: string;
   readonly handoffNote: string;
@@ -25,72 +19,46 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
   {
     id: "claude",
     name: "Claude Code",
-    transport: "Native stream-json",
-    command: "claude",
-    modelExample: "claude-opus-4-6 · effort: high",
-    accent: "#E89B6C",
-    badgeBg: "rgba(232, 155, 108, 0.12)",
-    installSnippet: "npm install -g @anthropic-ai/claude-code && claude login",
+    installSnippet: "npm install -g @anthropic-ai/claude-code && claude auth login",
     summary:
-      "Runs directly over Claude CLI's stream-json protocol with zero adapter layer, full subagent cards, and native effort controls.",
-    handoffNote:
-      "Audited crates/git/src/worktree.rs, pinned the lock race, and generated a minimal patch with 4 regression tests.",
+      "Use your Claude Code login, choose the effort level, and follow subagents as they work.",
+    handoffNote: "I found the race in worktree.rs and added four tests that reproduce the failure.",
   },
   {
     id: "codex",
     name: "Codex",
-    transport: "ACP via codex-acp",
-    command: "codex-acp",
-    modelExample: "gpt-5.3-codex · reasoning: high",
-    accent: "#60D394",
-    badgeBg: "rgba(96, 211, 148, 0.12)",
-    installSnippet: "npm install -g @openai/codex @agentclientprotocol/codex-acp",
+    installSnippet: "npm install -g @openai/codex",
     summary:
-      "Drives your local Codex subscription over ACP with real model discovery, slash commands, and inline tool verification.",
+      "KingsCode runs the Codex CLI directly. Use your existing account and choose a model from the CLI.",
     handoffNote:
-      "Picked up the worktree cleanly, ran cargo clippy --workspace -D warnings, and drafted PR #142 with check summary.",
+      "I ran the tests against the patch Claude wrote. All four passed, so I opened a draft pull request.",
   },
   {
     id: "antigravity",
     name: "Antigravity",
-    transport: "ACP via agy acp",
-    command: "agy acp",
-    modelExample: "gemini-4-neon · mode: build",
-    accent: "#7C8CFF",
-    badgeBg: "rgba(124, 140, 255, 0.14)",
     installSnippet: "agy auth login && agy acp --version",
     summary:
-      "Connects directly to the Antigravity CLI over ACP with live tool streaming, browser screenshots, and usage tracking.",
+      "Sign in with the Antigravity CLI to see tool calls, screenshots, and usage in your thread.",
     handoffNote:
-      "Verified UI changes inside the auto-discovered Tauri child webview at localhost:5173 and attached an inline capture.",
+      "I opened the preview at localhost:5173 and attached a screenshot of the updated sidebar.",
   },
   {
     id: "opencode",
     name: "OpenCode",
-    transport: "ACP via opencode acp",
-    command: "opencode acp",
-    modelExample: "opencode/default · local provider",
-    accent: "#38BDF8",
-    badgeBg: "rgba(56, 189, 248, 0.12)",
     installSnippet: "curl -fsSL https://opencode.ai/install | bash",
     summary:
-      "Brings your OpenCode setup and multi-provider models into KingsCode's unified approval timeline and SQLite thread store.",
+      "Keep your OpenCode providers and models. Review each tool call alongside the conversation.",
     handoffNote:
-      "Continued the same thread context with zero copy-paste, inspecting diffs and running scoped unit tests in the PTY.",
+      "I checked the diff against the original bug report and ran the affected tests in the terminal.",
   },
   {
     id: "custom-acp",
-    name: "Any Local ACP",
-    transport: "Custom ACP Command",
-    command: "my-agent --acp",
-    modelExample: "custom-binary · stdio JSON-RPC",
-    accent: "#C084FC",
-    badgeBg: "rgba(192, 132, 252, 0.12)",
-    installSnippet: "Settings -> Providers -> Add custom ACP command",
+    name: "Custom ACP",
+    installSnippet: "Settings → Providers → Add custom ACP command",
     summary:
-      "Point KingsCode at any Agent Client Protocol binary on your machine. Models, modes, and slash commands populate automatically.",
+      "Add a local Agent Client Protocol command to use its models, modes, and slash commands.",
     handoffNote:
-      "Streams structured tool calls, image outputs, and MCP requests through the exact same local Rust daemon.",
+      "I picked up the plan from the earlier thread and added a test for the remaining edge case.",
   },
 ];
 
@@ -98,8 +66,6 @@ export interface CrateSpec {
   readonly id: string;
   readonly path: string;
   readonly title: string;
-  readonly role: string;
-  readonly metrics: readonly string[];
   readonly detail: string;
 }
 
@@ -107,56 +73,44 @@ export const ARCHITECTURE_CRATES: readonly CrateSpec[] = [
   {
     id: "desktop",
     path: "apps/desktop",
-    title: "Tauri v2 Shell",
-    role: "Native windowing, menus, child webviews & daemon bootstrap",
-    metrics: ["Zero Electron RAM", "Native child webviews", "Auto-update feeds"],
+    title: "Desktop shell",
     detail:
-      "Boots the local Rust daemon with per-session auth tokens, hosts native per-thread browser preview webviews with isolated IPC, and ships compact native installers.",
+      "The Tauri v2 app starts the local daemon and opens a separate browser view for each thread.",
   },
   {
     id: "daemon",
     path: "crates/daemon",
-    title: "Local Daemon",
-    role: "WebSocket/HTTP RPC server & binary PTY framing",
-    metrics: ["Token-authenticated", "Binary WS frames", "Built-in MCP server"],
+    title: "Local daemon",
     detail:
-      "Binds locally on 127.0.0.1 with zero cloud proxy. Streams live events, replays reconnect state, and exposes the KingsCode MCP server to every active agent session.",
+      "The Rust daemon connects your desktop to agent sessions over a local socket. It streams updates and replays missed events after a reconnect.",
   },
   {
     id: "agents",
     path: "crates/agents",
-    title: "ACP & Native Runtime",
-    role: "Agent sessions, login probing & model discovery",
-    metrics: ["Claude stream-json", "ACP JSON-RPC", "Auto usage-limit resume"],
+    title: "Agent connections",
     detail:
-      "Probes your login-shell PATH, reads live model/effort/mode options from each CLI, handles mid-thread agent handoffs, and persists scheduled resumes across restarts.",
+      "Native drivers and the Agent Client Protocol connect to your installed tools. KingsCode reads model choices and sign-in status from each agent.",
   },
   {
     id: "core",
     path: "crates/core",
-    title: "SQLite & Blob Store",
-    role: "Local thread persistence, atomic blobs & event bus",
-    metrics: [">64 KiB blob spilling", "Crash reconciliation", "Inline media store"],
+    title: "Local storage",
     detail:
-      "Stores every project, thread, checkpoint, and inline tool screenshot locally in SQLite with atomic >64 KiB payload spilling so huge diffs never stall the UI.",
+      "SQLite keeps projects, conversations, and checkpoints on your machine. Larger files and screenshots live in a separate local store.",
   },
   {
     id: "git",
     path: "crates/git",
-    title: "Hardened Git Engine",
-    role: "Managed worktrees, confined FS & debounced watchers",
-    metrics: ["~/.kingscode/worktrees", ".git edit guard", "gh PR & Issue flows"],
+    title: "Git worktrees",
     detail:
-      "Creates locked parallel worktrees per thread, enforces confined workspace reads/edits, watches live diffs without thrashing CPU, and integrates full GitHub PR review.",
+      "KingsCode creates isolated worktrees, watches for file changes, and uses the GitHub CLI for issues and pull requests.",
   },
   {
     id: "pty",
     path: "crates/pty",
-    title: "OS-Thread PTY",
-    role: "Portable-PTY sessions with flow control & teardown",
-    metrics: ["512 KiB scrollback", "Credit flow control", "Clean PGID teardown"],
+    title: "Terminal sessions",
     detail:
-      "Runs real login-shell terminals on dedicated OS threads with binary WebSocket credit flow control, scrollback replay on reconnect, and local dev-server port discovery.",
+      "Each terminal runs a real shell. KingsCode keeps recent output for reconnects and detects local servers for browser previews.",
   },
 ];
 
@@ -165,7 +119,6 @@ export type PlatformId = "macos-arm64" | "macos-x64" | "windows-x64" | "linux-x6
 export interface PlatformDownloadSpec {
   readonly id: PlatformId;
   readonly label: string;
-  readonly shortLabel: string;
   readonly requirement: string;
   readonly filenameTemplate: string;
   readonly extraFormats?: string;
@@ -178,29 +131,26 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
   {
     id: "macos-arm64",
     label: "macOS (Apple Silicon)",
-    shortLabel: "macOS arm64",
-    requirement: "macOS 13.3+ · M1 / M2 / M3 / M4",
+    requirement: "macOS 13.3+ · Apple Silicon",
     filenameTemplate: "KingsCode-{version}-macos-arm64.dmg",
     postInstallTitle: "Unsigned alpha build (Gatekeeper)",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
     postInstallNote:
-      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute with the command above.",
+      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute with the command below.",
   },
   {
     id: "macos-x64",
     label: "macOS (Intel)",
-    shortLabel: "macOS x64",
     requirement: "macOS 13.3+ · Intel x86_64",
     filenameTemplate: "KingsCode-{version}-macos-x64.dmg",
     postInstallTitle: "Unsigned alpha build (Gatekeeper)",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
     postInstallNote:
-      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute above.",
+      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute with the command below.",
   },
   {
     id: "windows-x64",
     label: "Windows (x64)",
-    shortLabel: "Windows x64",
     requirement: "Windows 10 / 11 · x86_64",
     filenameTemplate: "KingsCode-{version}-windows-x64-setup.exe",
     postInstallTitle: "Unsigned alpha build (SmartScreen)",
@@ -210,7 +160,6 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
   {
     id: "linux-x64",
     label: "Linux (x64)",
-    shortLabel: "Linux x64",
     requirement: "Ubuntu / Fedora / Arch · AppImage, .deb, .rpm",
     filenameTemplate: "KingsCode-{version}-linux-x64.AppImage",
     extraFormats: "Also available as .deb and .rpm on GitHub Releases",
@@ -222,7 +171,6 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
   {
     id: "source",
     label: "Build from Source",
-    shortLabel: "From Source",
     requirement: "Rust 1.85+ (Edition 2024) · Node 22+ · pnpm 12",
     filenameTemplate: "git clone https://github.com/Derrickkoko1234/KingsCode.git",
     postInstallTitle: "Clone and launch with Tauri dev",
