@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { useState, type RefObject } from "react";
-import { KingsCodeCrown } from "./KingsCodeMark";
 
 const views = [
   {
@@ -71,34 +70,40 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
       alt={view.alt}
       width={2880}
       height={1800}
-      loading="eager"
+      loading="lazy"
     />
   );
 
   return (
-    <figure id="interface" className="workspace">
-      <button
-        className="window"
-        type="button"
-        aria-label="Expand workspace preview"
-        onClick={() => tour.current?.showModal()}
-      >
-        <span className="window-bar">
-          <span className="traffic-lights" />
-          <KingsCodeCrown aria-hidden="true" className="w-4" />
-          KingsCode
-          <Expand size={15} className="absolute right-4" />
-        </span>
-        {screenshot}
-      </button>
-      <figcaption className="workspace-switcher" aria-label="Workspace screenshots">
-        {views.map(({ id, label, icon: Icon }, i) => (
-          <button type="button" key={id} aria-pressed={index === i} onClick={() => setIndex(i)}>
-            <Icon size={16} />
-            {label}
+    <section id="interface" className="workspace block-section">
+      <div className="wrap">
+        <div className="intro">
+          <span className="eyebrow">Workspace</span>
+          <h2>Review changes in context.</h2>
+        </div>
+        <div className="gallery">
+          <div className="workspace-switcher" role="group" aria-label="Workspace screenshots">
+            {views.map(({ id, label, icon: Icon, caption }, i) => (
+              <button type="button" key={id} aria-pressed={index === i} onClick={() => setIndex(i)}>
+                <Icon size={18} />
+                <span>{label}</span>
+                {index === i && <small>{caption}</small>}
+              </button>
+            ))}
+          </div>
+          <button
+            className="window"
+            type="button"
+            aria-label="Expand workspace preview"
+            onClick={() => tour.current?.showModal()}
+          >
+            {screenshot}
+            <span>
+              <Expand size={16} />
+            </span>
           </button>
-        ))}
-      </figcaption>
+        </div>
+      </div>
       <dialog
         className="tour"
         ref={tour}
@@ -168,6 +173,6 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
           </div>
         </div>
       </dialog>
-    </figure>
+    </section>
   );
 }

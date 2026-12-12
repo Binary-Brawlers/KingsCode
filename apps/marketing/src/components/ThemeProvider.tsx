@@ -1,8 +1,7 @@
 "use client";
 
 /**
- * Light/Dark theme context defaulting to KingsCode's warm editorial light canvas
- * with localStorage persistence and zero-flash hydration script in layout.tsx.
+ * Keep the theme in sync with the pre-hydration script in layout.tsx.
  */
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
@@ -16,7 +15,7 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: "light",
+  theme: "dark",
   toggleTheme: () => {},
   setTheme: () => {},
 });
@@ -24,7 +23,7 @@ const ThemeContext = createContext<ThemeContextValue>({
 const STORAGE_KEY = "kingscode-marketing-theme";
 
 export function ThemeProvider({ children }: { readonly children: ReactNode }) {
-  const [theme, setThemeState] = useState<SiteTheme>("light");
+  const [theme, setThemeState] = useState<SiteTheme>("dark");
 
   useEffect(() => {
     const isDark = document.documentElement.classList.contains("dark");

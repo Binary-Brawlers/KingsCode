@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 import "./hero.css";
+import "./editor.css";
 import "./features.css";
 import "./sections.css";
 
@@ -44,17 +45,17 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#c7eaff" },
-    { media: "(prefers-color-scheme: dark)", color: "#040d32" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0b0d" },
   ],
 };
 
-// Prevents flash of wrong theme on reload when user previously toggled Dark mode.
+// Prevents flash of wrong theme on reload when user has chosen a theme.
 const THEME_BOOT_SCRIPT = `
 (function(){
   try {
     var saved = localStorage.getItem('kingscode-marketing-theme');
-    if (saved === 'dark') {
+    if (saved !== 'light') {
       document.documentElement.classList.add('dark');
       document.documentElement.style.colorScheme = 'dark';
     } else {
@@ -71,7 +72,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable} dark`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>

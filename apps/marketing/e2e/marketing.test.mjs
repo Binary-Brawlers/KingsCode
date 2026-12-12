@@ -36,14 +36,21 @@ for (const width of [390, 1440]) {
       });
     });
     await page.goto("http://localhost/");
-    await page.getByText("v1.3.0-beta.1 is live").waitFor();
+    await page.getByText("v1.3.0-beta.1", { exact: true }).waitFor();
     const button = (name) => page.getByRole("button", { name, exact: true });
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
-    await button("Switch to dark mode").click();
-    await page.reload();
     await button("Switch to light mode").click();
+    await page.reload();
+    await button("Switch to dark mode").click();
+
+    const sessions = page.getByRole("group", { name: "Example agent sessions" });
+    await sessions.getByRole("button", { name: "Codex" }).click();
+    await sessions.getByText("fix/empty-search").waitFor();
+    await sessions.getByText("pnpm test search").waitFor();
+    await sessions.getByRole("button", { name: "OpenCode" }).click();
+    await sessions.getByText("src/projects.ts").waitFor();
 
     await button("Take a tour").click();
     await page.keyboard.press("ArrowRight");
@@ -58,7 +65,7 @@ for (const width of [390, 1440]) {
     await page.waitForURL("**/#workflows");
     await button("Approve").click();
     await page.getByText("4 tests passed").waitFor();
-    await button("Codex").click();
+    await page.locator("#agents").getByRole("button", { name: "Codex" }).click();
     await page.getByText("npm install -g @openai/codex").waitFor();
 
     await page.getByRole("link", { name: "Download KingsCode" }).click();

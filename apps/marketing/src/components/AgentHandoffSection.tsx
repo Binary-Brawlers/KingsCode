@@ -16,6 +16,22 @@ const marks: Record<string, string> = {
   "custom-acp": "/acp.svg",
 };
 
+export function ProviderStrip() {
+  return (
+    <div className="provider-strip">
+      <div className="wrap">
+        <span>Works with</span>
+        {AGENT_PROVIDERS.map(({ id, name }) => (
+          <div key={id}>
+            <Image src={marks[id]} width={26} height={26} alt="" />
+            {name}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function AgentHandoffSection() {
   const [agent, setAgent] = useState(AGENT_PROVIDERS[0]);
 

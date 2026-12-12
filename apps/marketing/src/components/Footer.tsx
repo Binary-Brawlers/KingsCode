@@ -8,7 +8,7 @@ export function Footer() {
       <div className="wrap">
         <div>
           <a className="wordmark" href="#">
-            <KingsCodeCrown tone="brand" aria-hidden="true" /> KingsCode
+            <KingsCodeCrown aria-hidden="true" /> KingsCode
           </a>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">
             Open source · MIT License · Early alpha
