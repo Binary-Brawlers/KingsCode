@@ -55,7 +55,7 @@ export function Navbar() {
         }}
       >
         <a href="#" className="wordmark">
-          <KingsCodeCrown aria-hidden="true" /> KingsCode
+          <KingsCodeCrown tone="brand" aria-hidden="true" /> KingsCode
         </a>
         <div className="nav-actions">
           <button
@@ -77,7 +77,7 @@ export function Navbar() {
             <StarsBadge starClassName="opacity-65" />
           </a>
           <a href="#download" className="button nav-download">
-            <ArrowDownToLine size={15} /> Download
+            Download <ArrowDownToLine size={15} />
           </a>
           <button
             type="button"

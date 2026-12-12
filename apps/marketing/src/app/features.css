@@ -2,11 +2,11 @@
 .features {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
+  gap: 20px;
 }
 .feature,
 .installer {
-  border-radius: 12px;
+  border-radius: 24px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow:
@@ -26,25 +26,36 @@
   margin-bottom: 24px;
   text-wrap: pretty;
 }
-.feature-icon {
-  color: var(--accent);
-  margin-bottom: 24px;
-  width: 24px;
-  height: 24px;
-  stroke-width: 1.6;
+.item {
+  width: 52px;
+  height: 52px;
+  margin: 0 0 18px -4px;
+  background: url("/items.webp") no-repeat 3% center / 600% auto;
+}
+.item.shield {
+  background-position-x: 27.5%;
+}
+.item.scope {
+  background-position-x: 50.5%;
+}
+.item.key {
+  background-position-x: 73.5%;
+}
+.item.time {
+  background-position-x: 97.5%;
 }
 .demo {
   margin-top: auto;
   padding: 19px;
-  border-radius: 7px;
+  border-radius: 15px;
   border: 1px solid #ffffff14;
-  background: #16171b;
+  background: linear-gradient(140deg, #172640, #0b1427);
   font-size: 13px;
   color: #e5edff;
   overflow-wrap: anywhere;
 }
 .dark .demo {
-  background: #0a0b0e;
+  background: #070e1d;
 }
 .demo p {
   color: #cbd5e1;
@@ -79,7 +90,7 @@
   border-color: #ffffff40;
 }
 .demo button.accept {
-  background: #335ec9;
+  background: #1c59ee;
   color: white;
 }
 .demo button.accept:hover {
@@ -115,7 +126,7 @@
 }
 .diff {
   overflow: auto;
-  background: #141518;
+  background: #060e20;
   font-size: 11px;
   border-radius: 8px;
   padding-block: 8px;
@@ -138,7 +149,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  background: #ffffff0a;
+  background: #03091c85;
   color: #d5e7ff;
   padding: 14px;
   border-radius: 9px;
@@ -158,6 +169,12 @@
   justify-items: start;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .feature:hover .item {
+    transform: translateY(-4px);
+  }
+  .item {
+    transition: transform 0.25s ease;
+  }
   .diff,
   .handoff p {
     animation: arrive 0.25s ease-out;

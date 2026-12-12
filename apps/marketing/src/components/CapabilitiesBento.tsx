@@ -1,17 +1,6 @@
 "use client";
 
-import {
-  Check,
-  Clock3,
-  GitBranch,
-  KeyRound,
-  ShieldCheck,
-  GitPullRequest,
-  Globe,
-  Lock,
-  RotateCcw,
-  Terminal,
-} from "lucide-react";
+import { Check, GitBranch, GitPullRequest, Globe, Lock, RotateCcw, Terminal } from "lucide-react";
 import { useState } from "react";
 
 type ApprovalDecision = "pending" | "approved" | "always" | "declined";
@@ -88,7 +77,7 @@ function Worktrees() {
   const [tree, setTree] = useState(WORKTREE_SCENES[0]);
   return (
     <article className="feature wide">
-      <GitBranch className="feature-icon" aria-hidden="true" />
+      <span className="item tree" aria-hidden="true" />
       <h3>Give each task its own branch</h3>
       <p>
         Run agents in separate Git worktrees. Switch threads to review the diff and check the pull
@@ -139,7 +128,7 @@ function Approvals() {
   const [mode, setMode] = useState<RuntimeMode>("Supervised");
   return (
     <article className="feature wide">
-      <ShieldCheck className="feature-icon" aria-hidden="true" />
+      <span className="item shield" aria-hidden="true" />
       <h3>Set permissions per thread</h3>
       <p>
         Decide when an agent needs your approval. Try a test run below to see how the permissions
@@ -218,18 +207,18 @@ export function CapabilitiesBento() {
     <section id="workflows" className="block-section">
       <div className="wrap">
         <div className="intro">
-          <span className="eyebrow">Features</span>
+          <span className="eyebrow">Interactive demos</span>
           <h2>From prompt to pull request.</h2>
           <p>
-            Try the interactive examples below to see how KingsCode handles branches, permissions,
-            and previews.
+            See how KingsCode keeps parallel tasks separate and puts you in charge of what runs on
+            your machine.
           </p>
         </div>
         <div className="features">
           <Worktrees />
           <Approvals />
           <article className="feature">
-            <Globe className="feature-icon" aria-hidden="true" />
+            <span className="item scope" aria-hidden="true" />
             <h3>Preview your app</h3>
             <p>
               Start a server in the terminal. KingsCode finds the port and opens a browser beside
@@ -254,7 +243,7 @@ export function CapabilitiesBento() {
             </div>
           </article>
           <article className="feature">
-            <KeyRound className="feature-icon" aria-hidden="true" />
+            <span className="item key" aria-hidden="true" />
             <h3>Keep secrets out of chat</h3>
             <p>
               Respond to an agent’s request for a key in a private card. The value goes into an
@@ -277,7 +266,7 @@ export function CapabilitiesBento() {
             </div>
           </article>
           <article className="feature">
-            <Clock3 className="feature-icon" aria-hidden="true" />
+            <span className="item time" aria-hidden="true" />
             <h3>Resume after limits</h3>
             <p>
               Ask KingsCode to pick up a thread when your usage limit resets, even if you restart
