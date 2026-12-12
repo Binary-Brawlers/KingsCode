@@ -1,0 +1,314 @@
+/* Providers and source explorer */
+.agents {
+  background: var(--surface);
+  border-block: 1px solid var(--border);
+}
+.agent-list {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.agent-list button,
+.platforms button,
+.tracks button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  padding: 13px 20px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+.agent-list button:hover,
+.platforms button:hover,
+.tracks button:enabled:hover {
+  background: var(--surface-subtle);
+}
+.agent-list button[aria-pressed="true"],
+.platforms button[aria-pressed="true"],
+.tracks button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+.agent-list img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.agent-detail {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  align-items: center;
+  gap: 6%;
+  background: var(--page-bg);
+  padding: clamp(24px, 4vw, 52px);
+  margin: 34px auto 0;
+  border-radius: 24px;
+  max-width: 980px;
+}
+.agent-detail > div {
+  min-width: 0;
+}
+.agent-detail .text-link,
+.agent-detail p + p {
+  margin-top: 12px;
+}
+.handoff {
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.handoff span {
+  color: var(--accent);
+}
+.split .intro .text-link {
+  margin-top: 26px;
+  gap: 9px;
+  font-size: 16px;
+}
+.crates {
+  border-top: 1px solid var(--border);
+}
+.crates details {
+  border-bottom: 1px solid var(--border);
+}
+.crates summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 0;
+  font-weight: 580;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.crates summary::-webkit-details-marker {
+  display: none;
+}
+.crates summary:hover,
+.crates details[open] summary {
+  color: var(--accent);
+}
+.crates code {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.crates details[open] summary svg {
+  transform: rotate(180deg);
+}
+.crates details div {
+  font-size: 15px;
+  padding-bottom: 20px;
+}
+.crates a {
+  margin-top: 12px;
+}
+
+/* Downloads and footer */
+#download {
+  background: linear-gradient(var(--surface-subtle), var(--accent-soft));
+  border-top: 1px solid var(--border);
+}
+#download .split {
+  align-items: center;
+}
+.platforms {
+  display: grid;
+  gap: 4px;
+  margin-top: 28px;
+}
+.platforms button {
+  justify-content: flex-start;
+  padding: 12px 16px;
+  font-size: 15px;
+}
+.platforms button:hover {
+  background: var(--surface);
+}
+.platforms button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 6px 16px -8px #133f871f;
+}
+.installer {
+  min-width: 0;
+  padding: clamp(24px, 3vw, 40px);
+}
+.tracks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 16px;
+}
+.tracks button {
+  padding: 7px 14px;
+  font-size: 14px;
+  border-radius: 9px;
+}
+.tracks button:disabled {
+  opacity: 0.45;
+}
+.tracks .text-link {
+  margin-left: auto;
+}
+.installer p,
+.quick-start {
+  font-size: 14px;
+  margin-top: 8px;
+}
+.installer .command + a {
+  margin-top: 16px;
+}
+.post-install {
+  margin-top: 28px;
+  border-top: 1px solid var(--border);
+  padding-top: 22px;
+}
+.post-install h4 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.quick-start {
+  text-align: center;
+  text-wrap: balance;
+  margin-top: 42px;
+}
+.quick-start strong {
+  font-weight: 600;
+}
+.quick-start strong:first-child {
+  color: var(--text-primary);
+  margin-right: 8px;
+}
+footer {
+  background: var(--surface);
+}
+footer .wrap,
+footer nav,
+footer nav a {
+  display: flex;
+  align-items: center;
+}
+footer .wrap {
+  justify-content: space-between;
+  padding-block: 52px;
+  gap: 26px;
+}
+footer nav {
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  font-size: 14px;
+}
+footer nav a {
+  gap: 3px;
+}
+footer nav a:hover {
+  color: var(--accent);
+}
+footer .icon-button {
+  border: 1px solid var(--border);
+}
+
+@media (width < 64rem) {
+  .wrap {
+    width: 92%;
+  }
+  .split {
+    gap: 4%;
+  }
+  .agent-list button {
+    padding: 11px;
+  }
+  .agent-detail {
+    gap: 24px;
+  }
+  footer .wrap {
+    flex-wrap: wrap;
+  }
+}
+@media (width < 54rem) {
+  .intro {
+    margin-bottom: 28px;
+  }
+  .intro p {
+    font-size: 16px;
+  }
+  .split,
+  .agent-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 30px;
+  }
+  .platforms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .platforms button {
+    padding: 9px;
+    font-size: 14px;
+  }
+  footer nav {
+    order: 3;
+  }
+}
+@media (width < 40rem) {
+  .wrap {
+    width: 90%;
+  }
+  .block-section {
+    padding-block: 64px;
+  }
+  .block-section h3 {
+    font-size: 21px;
+  }
+  .agent-list {
+    gap: 4px;
+  }
+  .agent-list button {
+    font-size: 14px;
+    padding: 10px;
+    gap: 7px;
+  }
+  .agent-list img {
+    width: 20px;
+    height: 20px;
+  }
+  .agent-detail,
+  .installer {
+    padding: 19px;
+  }
+  .handoff {
+    padding: 16px;
+  }
+  .crates summary {
+    font-size: 16px;
+    gap: 10px;
+  }
+  .crates code {
+    font-size: 10px;
+  }
+  .platforms button {
+    font-size: 13px;
+  }
+  .platforms svg {
+    display: none;
+  }
+  .tracks button {
+    padding: 6px 10px;
+  }
+  .quick-start {
+    margin-top: 24px;
+  }
+  footer .wrap {
+    gap: 20px;
+  }
+}

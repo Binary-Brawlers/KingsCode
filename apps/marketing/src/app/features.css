@@ -1,0 +1,246 @@
+/* Feature demos */
+.features {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+}
+.feature,
+.installer {
+  border-radius: 24px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow:
+    0 10px 30px -18px #14357620,
+    0 2px 4px #14357605;
+  padding: clamp(22px, 2vw, 32px);
+}
+.feature {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+}
+.feature.wide {
+  grid-column: span 3;
+}
+.feature > p {
+  margin-bottom: 24px;
+  text-wrap: pretty;
+}
+.item {
+  width: 52px;
+  height: 52px;
+  margin: 0 0 18px -4px;
+  background: url("/items.webp") no-repeat 3% center / 600% auto;
+}
+.item.shield {
+  background-position-x: 27.5%;
+}
+.item.scope {
+  background-position-x: 50.5%;
+}
+.item.key {
+  background-position-x: 73.5%;
+}
+.item.time {
+  background-position-x: 97.5%;
+}
+.demo {
+  margin-top: auto;
+  padding: 19px;
+  border-radius: 15px;
+  border: 1px solid #ffffff14;
+  background: linear-gradient(140deg, #172640, #0b1427);
+  font-size: 13px;
+  color: #e5edff;
+  overflow-wrap: anywhere;
+}
+.dark .demo {
+  background: #070e1d;
+}
+.demo p {
+  color: #cbd5e1;
+}
+.wide .demo {
+  min-height: 270px;
+  flex: 1;
+}
+.demo-row,
+.branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.demo button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #ffffff21;
+  background: #ffffff06;
+}
+.demo button:hover {
+  background: #ffffff18;
+}
+.demo button[aria-pressed="true"] {
+  background: #ffffff20;
+  color: white;
+  border-color: #ffffff40;
+}
+.demo button.accept {
+  background: #1c59ee;
+  color: white;
+}
+.demo button.accept:hover {
+  background: #366eff;
+}
+.tree-demo,
+.command-line {
+  font:
+    12px/1.6 var(--font-code),
+    monospace;
+}
+.tree-demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.branches {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.branches button {
+  text-align: left;
+  font-size: 11px;
+  padding: 8px;
+}
+.branches svg {
+  display: none;
+}
+.branches small {
+  font-size: 10px;
+  display: block;
+  color: #b3c5e1;
+}
+.diff {
+  overflow: auto;
+  background: #060e20;
+  font-size: 11px;
+  border-radius: 8px;
+  padding-block: 8px;
+}
+.diff span {
+  display: block;
+  padding-inline: 8px;
+  min-width: 100%;
+  width: fit-content;
+}
+.diff .add {
+  color: #87eec8;
+  background: #2a957223;
+}
+.diff .del {
+  color: #ffadb7;
+  background: #d7475b24;
+}
+.command-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #03091c85;
+  color: #d5e7ff;
+  padding: 14px;
+  border-radius: 9px;
+}
+.command-line svg {
+  flex-shrink: 0;
+}
+.approval-demo {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.feature:not(.wide) .demo {
+  min-height: 145px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feature:hover .item {
+    transform: translateY(-4px);
+  }
+  .item {
+    transition: transform 0.25s ease;
+  }
+  .diff,
+  .handoff p {
+    animation: arrive 0.25s ease-out;
+  }
+  @keyframes arrive {
+    from {
+      transform: translateY(4px);
+      opacity: 0.4;
+    }
+  }
+}
+
+@media (width < 64rem) {
+  .features {
+    gap: 14px;
+  }
+  .feature {
+    padding: 18px;
+  }
+  .demo {
+    padding: 14px;
+  }
+  .branches {
+    display: flex;
+  }
+}
+
+@media (width < 54rem) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .feature {
+    grid-column: span 1;
+  }
+  .feature.wide,
+  .feature:last-child {
+    grid-column: 1/-1;
+  }
+  .wide .demo {
+    min-height: auto;
+    flex: auto;
+  }
+}
+
+@media (width < 40rem) {
+  .feature {
+    grid-column: 1/-1;
+  }
+  .demo button {
+    padding: 8px 9px;
+  }
+  .branches {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .branches button {
+    font-size: 12px;
+  }
+  .branches svg {
+    display: block;
+  }
+  .branches span {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+  }
+}

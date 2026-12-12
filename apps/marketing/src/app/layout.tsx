@@ -1,19 +1,20 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
+import "./hero.css";
+import "./features.css";
+import "./sections.css";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const geist = Geist({
   subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-geist",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const mono = Geist_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["400", "500", "600"],
+  variable: "--font-code",
   display: "swap",
 });
 
@@ -43,8 +44,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F6F5F1" },
-    { media: "(prefers-color-scheme: dark)", color: "#0C0C0E" },
+    { media: "(prefers-color-scheme: light)", color: "#c7eaff" },
+    { media: "(prefers-color-scheme: dark)", color: "#040d32" },
   ],
 };
 
@@ -70,15 +71,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} scroll-smooth`}
-    >
+    <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
-      <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased transition-colors duration-300 selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
+      <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>
