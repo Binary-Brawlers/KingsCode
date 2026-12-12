@@ -106,29 +106,44 @@ for (const width of [390, 1440]) {
     await button("Build from Source").click();
     await page.getByRole("link", { name: "Open repository" }).waitFor();
     await checkWidth();
-    // Exercise the scroll path without requiring hardware WebGL in CI.
-    // The same link and controls must work if the artboard fails to load.
+    // Keep these checks independent of WebGL. The companion should still
+    // travel and its shortcut should work when only the poster is available.
     await page.route("**/kingsbot/kingscode-bot.riv", (route) => route.abort());
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    assert.equal(await companion.evaluate((el) => el.getAnimations().length), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const pose = (state) =>
       page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor();
     await pose("Greeting");
     await companion.locator(".bot-poster").waitFor();
-    assert.ok((await companion.boundingBox()).x > width / 2);
+
+    const expectTravel = async () => {
+      const start = await companion.boundingBox();
+      await page.waitForFunction(({ x, y }) => {
+        const rect = document.querySelector(".bot-companion").getBoundingClientRect();
+        return Math.hypot(rect.x - x, rect.y - y) > 20;
+      }, start);
+    };
+    await expectTravel();
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
     const visitSection = async (id) =>
       page.locator("#" + id).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     await visitSection("workflows");
     await pose("Building");
-    assert.ok((await companion.boundingBox()).x < width / 2);
     await visitSection("agents");
     await pose("Handoff");
-    assert.ok((await companion.boundingBox()).x > width / 2);
     await visitSection("download");
     await pose("Shipping");
-    await shortcut.click();
+    await expectTravel();
+    await shortcut.focus();
+    await pose("Wink");
+    await page.waitForFunction(
+      () => document.querySelector(".bot-companion").getAnimations()[0]?.playState === "paused",
+    );
+    await page.keyboard.press("Enter");
     await page.waitForURL("**/#bots");
-    await button("Hide floating bot").click();
+    await button("Hide floating bot").focus();
+    await page.keyboard.press("Enter");
     await companion.waitFor({ state: "detached" });
     await checkWidth();
     assert.deepEqual(errors, []);
