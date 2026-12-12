@@ -1304,12 +1304,10 @@ async fn run_turn(h: &Harness, thread_id: &str, text: &str) -> String {
     }
 }
 
-#[tokio::test]
-async fn a_claude_session_calls_kingscode_tools_over_its_mcp_config_end_to_end() {
-    let h = Harness::start().await;
+async fn add_claude_thread(h: &Harness) -> Thread {
     h.use_fake_claude();
     let project = h.add_project("p").await;
-    let thread = ok_or_panic(
+    ok_or_panic(
         h.state()
             .store
             .create_thread(
@@ -1334,7 +1332,13 @@ async fn a_claude_session_calls_kingscode_tools_over_its_mcp_config_end_to_end()
             )
             .await,
         "create_thread",
-    );
+    )
+}
+
+#[tokio::test]
+async fn a_claude_session_calls_kingscode_tools_over_its_mcp_config_end_to_end() {
+    let h = Harness::start().await;
+    let thread = add_claude_thread(&h).await;
 
     // The real session token (issued when the CLI started) works against the real endpoint.
     let reply = run_turn(
@@ -1661,6 +1665,60 @@ async fn a_native_provider_session_delegates_through_kingscode_tools() {
     drop(tools);
     assert_eq!(h.state().mcp.sessions.len() + 1, grant_count_before);
 
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn async_delegation_delivers_feedback_inside_the_running_parent_turn() {
+    let h = Harness::start().await;
+    let parent = add_claude_thread(&h).await;
+    let token = h.token_for(&parent.id).await;
+    let turn = ok_or_panic(
+        h.state()
+            .agent_manager
+            .send_turn(
+                &parent.id,
+                "trigger_mid_turn".to_string(),
+                Vec::new(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .await,
+        "start parent",
+    );
+    let (is_error, result) = h
+        .call_tool(
+            &token,
+            "delegate_task",
+            json!({ "task": "Say hello", "target": { "agentId": "opencode" } }),
+        )
+        .await;
+    assert!(!is_error, "{result}");
+    let task_id = some_or_panic(result["taskId"].as_str(), "task id");
+    let expected = format!("mid_turn_ok:[Subagent completion] taskId={task_id} ");
+    wait_until("feedback in the running turn", || async {
+        ok_or_panic(
+            h.state()
+                .store
+                .latest_assistant_message_text(&parent.id)
+                .await,
+            "parent reply",
+        )
+        .is_some_and(|reply| reply.starts_with(&expected))
+    })
+    .await;
+    let thread = ok_or_panic(h.state().store.get_thread(&parent.id).await, "parent");
+    assert_eq!(thread.latest_turn_id.as_deref(), Some(turn.id.as_str()));
+    assert!(
+        ok_or_panic(
+            h.state().store.list_queued_messages(&parent.id).await,
+            "parent queue",
+        )
+        .is_empty()
+    );
     h.handle.shutdown().await;
 }
 

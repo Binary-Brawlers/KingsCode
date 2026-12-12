@@ -2,8 +2,8 @@
 //!
 //! Watches global thread status updates on the event bus. When an app-owned subagent child thread
 //! settles into a terminal turn status (`completed`, `failed`, or `interrupted`), this watcher
-//! atomically claims one-time completion delivery in SQLite and queues (or starts) a concise
-//! completion wake message on the parent thread.
+//! atomically claims one-time completion delivery in SQLite and immediately steers the parent
+//! with the result, even when the parent is still working.
 
 use std::sync::Arc;
 
@@ -120,7 +120,7 @@ pub(crate) async fn maybe_deliver_subagent_completion(
     let message = build_completion_message(&claimed, terminal_status, summary.as_deref());
     if let Err(err) = state
         .agent_manager
-        .queue_message(&meta.parent_thread_id, message)
+        .steer(&meta.parent_thread_id, message)
         .await
     {
         warn!(
