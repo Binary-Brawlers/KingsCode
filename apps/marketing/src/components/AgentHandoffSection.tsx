@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowUpRight, GitFork } from "lucide-react";
+import { ArrowUpRight, MessagesSquare } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { ACP_SPEC_URL, AGENT_PROVIDERS } from "@/lib/kingscode-data";
+import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
 
 // Reuse the app's provider marks from apps/web/src/components/Icons.tsx
@@ -21,57 +22,84 @@ export function AgentHandoffSection() {
 
   return (
     <section id="agents" className="block-section agents">
-      <div className="wrap">
+      <div className="wrap agent-layout">
         <div className="intro">
           <span className="eyebrow">Supported agents</span>
-          <h2>Switch agents. Keep the thread.</h2>
+          <h2>
+            Switch agents.
+            <br />
+            <em>Keep the thread.</em>
+          </h2>
           <p>
-            Start with one agent and hand the conversation to another. KingsCode uses your existing
-            subscriptions.
+            Ask Claude Code to write a patch, then let Codex run the tests. Each agent picks up the
+            conversation where the last one left off.
           </p>
         </div>
-        <div className="agent-list">
-          {AGENT_PROVIDERS.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              onClick={() => setAgent(item)}
-              aria-pressed={item === agent}
-            >
-              <Image
-                src={marks[item.id]}
-                alt=""
-                width={25}
-                height={25}
-                className={
-                  ["codex", "opencode", "custom-acp"].includes(item.id) ? "dark:invert" : ""
-                }
-              />
-              {item.name}
-            </button>
-          ))}
-        </div>
-        <div className="agent-detail" aria-live="polite">
-          <div>
-            <h3>Connect {agent.id === "custom-acp" ? "an ACP agent" : agent.name}</h3>
-            <p>{agent.summary}</p>
-            {agent.id === "custom-acp" ? (
-              <>
-                <p>{agent.installSnippet}</p>
-                <a className="text-link" href={ACP_SPEC_URL}>
-                  Read the ACP spec <ArrowUpRight size={15} />
-                </a>
-              </>
-            ) : (
-              <CopyCommand key={agent.id} command={agent.installSnippet} />
-            )}
+        <div className="handoff-visual">
+          <div className="provider-map" role="group" aria-label="Select an agent">
+            {AGENT_PROVIDERS.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                onClick={() => setAgent(item)}
+                aria-pressed={item === agent}
+              >
+                <span>
+                  <Image src={marks[item.id]} alt="" width={33} height={33} />
+                </span>
+                {item.name}
+              </button>
+            ))}
           </div>
-          <div className="handoff">
-            <span className="flex items-center gap-2 font-mono text-xs">
-              <GitFork size={15} /> Example handoff to {agent.name}
+          <svg
+            className="connections"
+            viewBox="0 0 600 134"
+            fill="none"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {AGENT_PROVIDERS.map((item, index) => {
+              const x = 60 + index * 120;
+              const path = `M${x} 1 C ${x} 88 300 34 300 130`;
+              return (
+                <g key={item.id} className={item === agent ? "connected" : ""}>
+                  <path d={path} vectorEffect="non-scaling-stroke" />
+                  <circle cx={x} cy={3} r="3.5" />
+                  {item === agent && (
+                    <path
+                      className="packet"
+                      d={path}
+                      pathLength="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+          <div className="hub">
+            <KingsCodeCrown aria-hidden="true" />
+          </div>
+          <div className="handoff" aria-live="polite">
+            <span>
+              <MessagesSquare size={16} /> Example reply from {agent.name}
             </span>
             <p key={agent.id}>{agent.handoffNote}</p>
           </div>
+        </div>
+        <div className="agent-setup">
+          <h3>Connect {agent.id === "custom-acp" ? "an ACP agent" : agent.name}</h3>
+          <p>{agent.summary}</p>
+          {agent.id === "custom-acp" ? (
+            <>
+              <p className="my-3 text-sm">{agent.installSnippet}</p>
+              <a className="text-link" href={ACP_SPEC_URL}>
+                Read the ACP spec <ArrowUpRight size={15} />
+              </a>
+            </>
+          ) : (
+            <CopyCommand key={agent.id} command={agent.installSnippet} />
+          )}
         </div>
       </div>
     </section>

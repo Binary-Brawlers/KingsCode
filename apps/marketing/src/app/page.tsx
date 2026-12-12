@@ -1,6 +1,7 @@
+import { BotShowcase } from "@/components/BotShowcase";
 import { AgentHandoffSection } from "@/components/AgentHandoffSection";
 import { ArchitectureSection } from "@/components/ArchitectureSection";
-import { CapabilitiesBento } from "@/components/CapabilitiesBento";
+import { WorkflowSection } from "@/components/WorkflowSection";
 import { DownloadHub } from "@/components/DownloadHub";
 import { Footer } from "@/components/Footer";
 import { HeroSection } from "@/components/HeroSection";
@@ -24,7 +25,8 @@ export default async function HomePage() {
 
         <main>
           <HeroSection />
-          <CapabilitiesBento />
+          <BotShowcase />
+          <WorkflowSection />
           <AgentHandoffSection />
           <ArchitectureSection />
           <DownloadHub />

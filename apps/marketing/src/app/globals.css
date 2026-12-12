@@ -160,10 +160,19 @@
 }
 .eyebrow::before {
   content: "";
-  width: 8px;
-  height: 8px;
+  width: 22px;
+  height: 2px;
   background: currentColor;
-  box-shadow: 3px 3px var(--accent-soft);
+}
+.intro h2 em {
+  color: var(--accent);
+  font-style: normal;
+}
+@keyframes arrive {
+  from {
+    opacity: 0.45;
+    transform: translateY(7px);
+  }
 }
 .intro h2 {
   font-size: clamp(36px, 4vw, 56px);
@@ -188,25 +197,9 @@
   line-height: 1.2;
   letter-spacing: -0.035em;
 }
-.block-section h3 + p,
-.handoff p {
+.block-section h3 + p {
   font-size: 15px;
   margin-top: 10px;
-}
-.split {
-  display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
-  gap: 7%;
-}
-.split .intro {
-  text-align: left;
-  margin: 0;
-}
-.split h2 {
-  font-size: clamp(35px, 3.4vw, 50px);
-}
-.split .intro p {
-  text-wrap: pretty;
 }
 .text-link {
   display: inline-flex;
@@ -253,4 +246,26 @@
   padding: 5px 9px;
   color: white;
   background: #1b5cf1;
+}
+
+@media (width < 64rem) {
+  .wrap {
+    width: 92%;
+  }
+}
+@media (width < 54rem) {
+  .intro {
+    margin-bottom: 28px;
+  }
+  .intro p {
+    font-size: 16px;
+  }
+}
+@media (width < 40rem) {
+  .wrap {
+    width: 90%;
+  }
+  .block-section {
+    padding-block: 64px;
+  }
 }

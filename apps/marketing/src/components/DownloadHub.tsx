@@ -3,7 +3,7 @@
 import {
   ArrowDownToLine,
   ArrowUpRight,
-  Check,
+  Info,
   Code2,
   Laptop,
   Monitor,
@@ -16,6 +16,7 @@ import {
   RELEASES_ALL_URL,
   type PlatformId,
 } from "@/lib/kingscode-data";
+import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
 import { useReleases } from "./ReleaseProvider";
 
@@ -48,12 +49,14 @@ export function DownloadHub() {
 
   return (
     <section id="download" className="block-section">
-      <div className="wrap split">
+      <div className="wrap">
         <div className="intro">
-          <span className="eyebrow">Get started</span>
+          <KingsCodeCrown tone="brand" className="mx-auto w-16" aria-hidden="true" />
           <h2>Download KingsCode.</h2>
           <p>Free and open source. Pick your platform or build from source.</p>
-          <div className="platforms">
+        </div>
+        <div className="download-panel">
+          <div className="platforms" role="group" aria-label="Choose your platform">
             {PLATFORM_DOWNLOADS.map((item) => {
               const Icon = platformIcons[item.id];
               return (
@@ -63,70 +66,75 @@ export function DownloadHub() {
                   aria-pressed={item === platform}
                   onClick={() => setPlatformId(item.id)}
                 >
-                  <Icon size={18} /> {item.label}{" "}
-                  {item === platform && <Check className="ml-auto" size={17} />}
+                  <Icon size={18} />
+                  {item.label}
                 </button>
               );
             })}
           </div>
-        </div>
-
-        <div className="installer">
-          {!source && (
-            <div className="tracks">
-              {(["stable", "beta"] as const).map((channel) => (
-                <button
-                  key={channel}
-                  type="button"
-                  disabled={!releases[channel]}
-                  aria-pressed={release.version === releases[channel]?.version}
-                  onClick={() => setTrack(channel)}
-                >
-                  {channel === "stable" ? "Stable" : "Beta"}
-                </button>
-              ))}
-              <a href={RELEASES_ALL_URL} className="text-link">
-                All releases <ArrowUpRight size={14} />
-              </a>
-            </div>
-          )}
-          <h3>{platform.label}</h3>
-          <p>{platform.requirement}</p>
-          {source ? (
-            <>
-              <CopyCommand command={filename} />
-              <a className="text-link" href={GITHUB_REPO_URL}>
-                Open repository <ArrowUpRight size={16} />
-              </a>
-            </>
-          ) : (
-            <>
-              {installer && <code className="block mt-3 text-xs break-all">{filename}</code>}
-              {platform.extraFormats && <p>{platform.extraFormats}</p>}
-              <div className="mt-6 flex flex-wrap items-center gap-5">
-                <a className="button primary" href={installer ?? release.htmlUrl}>
-                  <ArrowDownToLine size={17} />
-                  {installer ? `Download v${release.version}` : "Find installer on GitHub"}
-                </a>
-                <a className="text-link" href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>
-                  SHA256SUMS.txt <ArrowUpRight size={14} />
+          <div className="installer">
+            {!source && (
+              <div className="tracks">
+                {(["stable", "beta"] as const).map((channel) => (
+                  <button
+                    key={channel}
+                    type="button"
+                    disabled={!releases[channel]}
+                    aria-pressed={release.version === releases[channel]?.version}
+                    onClick={() => setTrack(channel)}
+                  >
+                    {channel === "stable" ? "Stable" : "Beta"}
+                  </button>
+                ))}
+                <a href={RELEASES_ALL_URL} className="text-link">
+                  All releases <ArrowUpRight size={14} />
                 </a>
               </div>
-            </>
-          )}
-          <div className="post-install">
-            <h4>{platform.postInstallTitle}</h4>
-            <p>{platform.postInstallNote}</p>
-            {platform.postInstallCommand && (
-              <CopyCommand key={platform.id} command={platform.postInstallCommand} />
             )}
+            <h3>{platform.label}</h3>
+            <p>{platform.requirement}</p>
+            {source ? (
+              <>
+                <CopyCommand command={filename} />
+                <a className="text-link" href={GITHUB_REPO_URL}>
+                  Open repository <ArrowUpRight size={16} />
+                </a>
+              </>
+            ) : (
+              <>
+                {installer && <code className="block mt-3 text-xs break-all">{filename}</code>}
+                {platform.extraFormats && <p>{platform.extraFormats}</p>}
+                <div className="mt-6 flex flex-wrap items-center gap-5">
+                  <a className="button primary" href={installer ?? release.htmlUrl}>
+                    <ArrowDownToLine size={17} />
+                    {installer ? `Download v${release.version}` : "Find installer on GitHub"}
+                  </a>
+                  <a
+                    className="text-link"
+                    href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}
+                  >
+                    SHA256SUMS.txt <ArrowUpRight size={14} />
+                  </a>
+                </div>
+              </>
+            )}
+            <div className="post-install">
+              <h4>
+                <Info size={16} />
+                {platform.postInstallTitle}
+              </h4>
+              <p>{platform.postInstallNote}</p>
+              {platform.postInstallCommand && (
+                <CopyCommand key={platform.id} command={platform.postInstallCommand} />
+              )}
+            </div>
           </div>
+          <p id="how-it-works" className="quick-start">
+            <strong>First launch</strong> Open a repository, sign in under{" "}
+            <strong>Settings → Providers</strong>, then start a thread with your preferred agent.
+          </p>
         </div>
       </div>
-      <p id="how-it-works" className="wrap quick-start">
-        <strong>First launch</strong> Open a repository, sign in under{" "}
-        <strong>Settings → Providers</strong>, then start a thread with your preferred agent.
-      </p>
     </section>
   );
 }

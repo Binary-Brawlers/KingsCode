@@ -54,13 +54,43 @@ for (const width of [390, 1440]) {
     assert.equal(await page.getByRole("dialog").count(), 0);
 
     if (width < 1024) await button("Open menu").click();
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Bots" })
+      .click();
+    await page.waitForURL("**/#bots");
+    await button("Play bot animation").waitFor();
+    await button("Preview Review sweep").click();
+    await button("Needs you").click();
+    await page.getByText("Two branches need a review. Start with auth?").waitFor();
+    await page.getByRole("button", { name: /Deploy watch On a deploy webhook/ }).click();
+    await button("Sleeping").click();
+    await page.getByText("I’ll wake up on the next deploy.").waitFor();
+    assert.equal(await page.locator(".main-bot canvas").count(), 0);
+    await checkWidth();
+    if (width < 1024) await button("Open menu").click();
     await page.getByRole("link", { name: "Features", exact: true }).click();
     await page.waitForURL("**/#workflows");
+    await page.locator("#workflows").getByRole("button", { name: "Approvals" }).click();
     await button("Approve").click();
     await page.getByText("4 tests passed").waitFor();
+    await button("Next feature").click();
+    await button("Next.js").click();
+    await page.getByText("localhost:3000").waitFor();
+    await button("Secrets").click();
+    await button("Save to private file").click();
+    await button("Saved · Reset").waitFor();
+    await button("Auto-resume").click();
+    await button("Skip to 14:20").click();
+    await page.getByText("Working again").waitFor();
+    await checkWidth();
     await button("Codex").click();
     await page.getByText("npm install -g @openai/codex").waitFor();
 
+    await button("Local storage").click();
+    const sourceLink = page.getByRole("link", { name: "Explore crates/core" });
+    assert.match(await sourceLink.getAttribute("href"), /tree\/main\/crates\/core$/);
+    await checkWidth();
     await page.getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
     await button("Windows (x64)").click();

@@ -10,11 +10,17 @@ export function Footer() {
           <a className="wordmark" href="#">
             <KingsCodeCrown tone="brand" aria-hidden="true" /> KingsCode
           </a>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            Open source · MIT License · Early alpha
-          </p>
+          <p className="mt-3 text-sm">Open source · MIT License · Early alpha</p>
         </div>
+        <nav aria-label="Product">
+          <strong>Product</strong>
+          <a href="#interface">Workspace</a>
+          <a href="#bots">Bots</a>
+          <a href="#workflows">Feature demos</a>
+          <a href="#download">Download</a>
+        </nav>
         <nav aria-label="Resources">
+          <strong>Resources</strong>
           {[
             ["GitHub", GITHUB_REPO_URL],
             ["Releases", RELEASES_ALL_URL],

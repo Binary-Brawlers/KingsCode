@@ -10,6 +10,7 @@ import { useSiteTheme } from "./ThemeProvider";
 
 const links = [
   ["interface", "Workspace"],
+  ["bots", "Bots"],
   ["workflows", "Features"],
   ["agents", "Agents"],
   ["architecture", "Architecture"],
