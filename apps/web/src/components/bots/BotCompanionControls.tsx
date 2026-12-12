@@ -65,9 +65,8 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
       setOpen(false);
     } catch (reason) {
       setError(String(reason));
-    } finally {
-      setOpening(false);
     }
+    setOpening(false);
   }
 
   return (

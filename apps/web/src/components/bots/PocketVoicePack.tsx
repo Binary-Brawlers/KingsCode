@@ -71,9 +71,8 @@ export function PocketVoicePack({
             ? gt("The voice files failed verification. Please retry.")
             : gt("Download failed. Check your connection and retry."),
       );
-    } finally {
-      refresh((value) => value + 1);
     }
+    refresh((value) => value + 1);
   }
 
   async function remove() {
@@ -85,11 +84,10 @@ export function PocketVoicePack({
       voice.disablePocket();
     } catch {
       setError(gt("Couldn't remove the voice files. Try again."));
-    } finally {
-      setConfirmRemoval(false);
-      setRemoving(false);
-      refresh((value) => value + 1);
     }
+    setConfirmRemoval(false);
+    setRemoving(false);
+    refresh((value) => value + 1);
   }
 
   if (!pack) {

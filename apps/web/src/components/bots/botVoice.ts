@@ -145,17 +145,25 @@ export function useBotVoice() {
             return;
           }
 
-          const context = (audio.current ??= new AudioContext());
+          // React Compiler can't lower `??=` or `throw` inside try, so failures call finish directly.
+          if (!audio.current) audio.current = new AudioContext();
+          const context = audio.current;
           setPreparing(part.botId);
           const bytes = await (part.samples ?? preparePocket(part));
           if (!isCurrent()) return;
-          if (!bytes) throw new Error("Pocket TTS failed");
+          if (!bytes) {
+            finish(true);
+            return;
+          }
           if (context.state === "suspended") await context.resume();
           if (!isCurrent()) return;
           setPreparing(null);
 
           const samples = new DataView(bytes);
-          if (!bytes.byteLength || bytes.byteLength % 4) throw new Error("Invalid Pocket audio");
+          if (!bytes.byteLength || bytes.byteLength % 4) {
+            finish(true);
+            return;
+          }
           const buffer = context.createBuffer(1, bytes.byteLength / 4, 24000);
           const channel = buffer.getChannelData(0);
           for (let i = 0; i < channel.length; i++) {
@@ -196,7 +204,8 @@ export function useBotVoice() {
       if (value.voice === "pocket") {
         // Use the enabling gesture before asynchronous native synthesis loses activation.
         try {
-          const context = (audio.current ??= new AudioContext());
+          if (!audio.current) audio.current = new AudioContext();
+          const context = audio.current;
           if (context.state === "suspended") void context.resume().catch(() => {});
         } catch {
           toastManager.add({ type: "error", title: gt("Couldn't start audio for Pocket TTS.") });
