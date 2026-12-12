@@ -1,8 +1,9 @@
 "use client";
 
-import { useInView, useMotionValueEvent, useScroll } from "framer-motion";
-import { CalendarDays, GitPullRequest, Pause, Play, RadioTower, ArrowRight, X } from "lucide-react";
+import { useInView } from "framer-motion";
+import { CalendarDays, GitPullRequest, Pause, Play, RadioTower, ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { BotCompanion } from "./BotCompanion";
 import { KingsBot, BotPoster, bots, type BotState } from "./KingsBot";
 
 const states: BotState[] = ["Working", "Needs you", "Done", "Sleeping"];
@@ -48,12 +49,6 @@ export function BotShowcase() {
   const [reduced, setReduced] = useState(true);
   const [tabActive, setTabActive] = useState(true);
   const [loaded, setLoaded] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const [pastBots, setPastBots] = useState(false);
-  const { scrollY } = useScroll();
-  useMotionValueEvent(scrollY, "change", () => {
-    setPastBots((stage.current?.getBoundingClientRect().bottom ?? Infinity) < 0);
-  });
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReduced(media.matches);
@@ -90,112 +85,109 @@ export function BotShowcase() {
   }
 
   return (
-    <section className="block-section bots" id="bots">
-      <div className="wrap bot-layout">
-        <div className="bot-copy">
-          <div className="intro">
-            <span className="eyebrow">Bots</span>
-            <h2>
-              Put the routine
-              <br /> <em>on autopilot.</em>
-            </h2>
-            <p>
-              Give a bot a job and a trigger. It works in the background and checks in with results
-              or questions.
-            </p>
-          </div>
-          <div className="job-list" role="group" aria-label="Bot examples">
-            {jobs.map(({ name, trigger, icon: Icon }, i) => (
-              <button
-                type="button"
-                key={name}
-                aria-pressed={job === i}
-                onClick={() => selectJob(i)}
-              >
-                <Icon size={21} />
-                <span>
-                  {name}
-                  <small>{trigger}</small>
-                </span>
-                <ArrowRight size={17} />
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="bot-demo" data-playing={running} ref={stage}>
-          <div className="bot-scene">
-            <div className="orbit" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
+    <>
+      <section className="block-section bots" id="bots">
+        <div className="wrap bot-layout">
+          <div className="bot-copy">
+            <div className="intro">
+              <span className="eyebrow">Bots</span>
+              <h2>
+                Put the routine
+                <br /> <em>on autopilot.</em>
+              </h2>
+              <p>
+                Give a bot a job and a trigger. It works in the background and checks in with
+                results or questions.
+              </p>
             </div>
-            <div
-              className="bot-speech"
-              aria-live={playing ? "off" : "polite"}
-              key={current.name + step}
-            >
-              {current.updates[step]}
-            </div>
-            <div className="main-bot" data-state={states[step]}>
-              {loaded ? (
-                <KingsBot
-                  state={states[step]}
-                  index={job}
-                  playing={running}
-                  visible={visible && tabActive}
-                />
-              ) : (
-                <BotPoster index={job} />
-              )}
-            </div>
-            {[1, 2].map((offset) => {
-              const index = (job + offset) % bots.length;
-              return (
+            <div className="job-list" role="group" aria-label="Bot examples">
+              {jobs.map(({ name, trigger, icon: Icon }, i) => (
                 <button
                   type="button"
-                  key={offset}
-                  className={`satellite bot-${offset}`}
-                  aria-label={`Preview ${jobs[index].name}`}
-                  onClick={() => selectJob(index)}
+                  key={name}
+                  aria-pressed={job === i}
+                  onClick={() => selectJob(i)}
                 >
-                  <BotPoster index={index} />
+                  <Icon size={21} />
+                  <span>
+                    {name}
+                    <small>{trigger}</small>
+                  </span>
+                  <ArrowRight size={17} />
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-          <div className="bot-controls" role="group" aria-label="Bot expressions">
-            <button
-              className="play-toggle"
-              type="button"
-              onClick={() => setPaused(playing)}
-              aria-label={playing ? "Pause bot animation" : "Play bot animation"}
-            >
-              {playing ? (
-                <Pause size={14} fill="currentColor" />
-              ) : (
-                <Play size={14} fill="currentColor" />
-              )}
-            </button>
-            {states.map((name, i) => (
-              <button key={name} type="button" onClick={() => setStep(i)} aria-pressed={step === i}>
-                {name}
+          <div className="bot-demo" data-playing={running} ref={stage}>
+            <div className="bot-scene">
+              <div className="orbit" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              <div
+                className="bot-speech"
+                aria-live={playing ? "off" : "polite"}
+                key={current.name + step}
+              >
+                {current.updates[step]}
+              </div>
+              <div className="main-bot" data-state={states[step]}>
+                {loaded ? (
+                  <KingsBot
+                    state={states[step]}
+                    index={job}
+                    playing={running}
+                    visible={visible && tabActive}
+                  />
+                ) : (
+                  <BotPoster index={job} />
+                )}
+              </div>
+              {[1, 2].map((offset) => {
+                const index = (job + offset) % bots.length;
+                return (
+                  <button
+                    type="button"
+                    key={offset}
+                    className={`satellite bot-${offset}`}
+                    aria-label={`Preview ${jobs[index].name}`}
+                    onClick={() => selectJob(index)}
+                  >
+                    <BotPoster index={index} />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bot-controls" role="group" aria-label="Bot expressions">
+              <button
+                className="play-toggle"
+                type="button"
+                onClick={() => setPaused(playing)}
+                aria-label={playing ? "Pause bot animation" : "Play bot animation"}
+              >
+                {playing ? (
+                  <Pause size={14} fill="currentColor" />
+                ) : (
+                  <Play size={14} fill="currentColor" />
+                )}
               </button>
-            ))}
+              {states.map((name, i) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setStep(i)}
+                  aria-pressed={step === i}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
-      {playing && pastBots && !dismissed && (
-        <div className="bot-companion">
-          <a href="#bots" aria-label="Back to the bot demo">
-            <BotPoster index={job} />
-            <span>Meet the bots</span>
-          </a>
-          <button type="button" onClick={() => setDismissed(true)} aria-label="Hide floating bot">
-            <X size={14} />
-          </button>
-        </div>
-      )}
-    </section>
+      </section>
+      <BotCompanion playing={playing} active={tabActive} />
+    </>
   );
 }

@@ -11,6 +11,15 @@ export const bots = [
 ];
 
 const poses = {
+  Greeting: ["Idle", "Happy", "Wave"],
+  Reviewing: ["Coding", "CodeEyes", "DiffReview"],
+  Curious: ["Listening", "Starry", "CrownTip"],
+  Building: ["Coding", "TerminalPrompt", "ToolCallDispatch"],
+  Handoff: ["Listening", "RadarPulse", "SubagentHandoff"],
+  Thinking: ["Thinking", "IdeaBulb", "Ponder"],
+  Shipping: ["Success", "Delighted", "ShipIt"],
+  Wink: ["Idle", "SparkleWink", "Salute"],
+  Daydream: ["Idle", "SideEye", "JuggleCrown"],
   Working: ["Coding", "Determined", "Nod"],
   "Needs you": ["Listening", "Curious", "PermissionCheck"],
   Done: ["Success", "Delighted", "Celebrate"],
@@ -27,6 +36,22 @@ export function BotPoster({ index }: { index: number }) {
       style={{ backgroundPosition: bots[index].position }}
     />
   );
+}
+
+// The companion and the demo need independent GPU canvases but use the same file.
+let artboard: Promise<ArrayBuffer> | undefined;
+
+function loadArtboard() {
+  artboard ??= fetch("/kingsbot/kingscode-bot.riv")
+    .then((response) => {
+      if (!response.ok) throw new Error("Could not load KingsBot");
+      return response.arrayBuffer();
+    })
+    .catch((error: unknown) => {
+      artboard = undefined;
+      throw error;
+    });
+  return artboard;
 }
 
 export function KingsBot({
@@ -69,14 +94,17 @@ export function KingsBot({
     }
     const observer = new ResizeObserver(resize);
     async function load(element: HTMLCanvasElement) {
-      const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
+      const [{ Rive, RuntimeLoader }, buffer] = await Promise.all([
+        import("@rive-app/webgl2"),
+        loadArtboard(),
+      ]);
       if (disposed) return;
       RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
       RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
       timeout = window.setTimeout(fail, 30000);
       player.current = new Rive({
         canvas: element,
-        src: "/kingsbot/kingscode-bot.riv",
+        buffer,
         artboard: "AB_KingsBot_Master",
         stateMachine: "SM_KingsBot",
         autoBind: true,

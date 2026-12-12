@@ -41,6 +41,10 @@ for (const width of [390, 1440]) {
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
+    const companion = page.locator(".bot-companion");
+    const shortcut = page.getByRole("link", { name: "Meet the bots" });
+    await shortcut.waitFor();
+    assert.equal(await companion.locator("canvas").count(), 0);
     await button("Switch to dark mode").click();
     await page.reload();
     await button("Switch to light mode").click();
@@ -101,6 +105,31 @@ for (const width of [390, 1440]) {
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
     await button("Build from Source").click();
     await page.getByRole("link", { name: "Open repository" }).waitFor();
+    await checkWidth();
+    // Exercise the scroll path without requiring hardware WebGL in CI.
+    // The same link and controls must work if the artboard fails to load.
+    await page.route("**/kingsbot/kingscode-bot.riv", (route) => route.abort());
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const pose = (state) =>
+      page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor();
+    await pose("Greeting");
+    await companion.locator(".bot-poster").waitFor();
+    assert.ok((await companion.boundingBox()).x > width / 2);
+    const visitSection = async (id) =>
+      page.locator("#" + id).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+    await visitSection("workflows");
+    await pose("Building");
+    assert.ok((await companion.boundingBox()).x < width / 2);
+    await visitSection("agents");
+    await pose("Handoff");
+    assert.ok((await companion.boundingBox()).x > width / 2);
+    await visitSection("download");
+    await pose("Shipping");
+    await shortcut.click();
+    await page.waitForURL("**/#bots");
+    await button("Hide floating bot").click();
+    await companion.waitFor({ state: "detached" });
     await checkWidth();
     assert.deepEqual(errors, []);
   });
