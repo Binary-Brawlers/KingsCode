@@ -105,6 +105,8 @@ const browserTestProject = {
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",
+      "@tauri-apps/api/webview",
+      "@tauri-apps/plugin-dialog",
       "effect/testing",
       "saxes",
       "@betteroffice/docx/editor",

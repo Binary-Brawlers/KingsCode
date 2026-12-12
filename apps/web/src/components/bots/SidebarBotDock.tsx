@@ -141,3 +141,56 @@ export function SidebarBotList() {
     </section>
   );
 }
+
+/** Three shortcuts below search, with busy bots and the latest result taking priority. */
+export function SidebarBotRow() {
+  const { bots, summaries, nowMs, offline } = useBotDirectory();
+  const { lead, busy } = botDock(bots, summaries, nowMs);
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const gt = useGT();
+  const messages = useMessages();
+  if (!lead) return null;
+  const priority = busy.length ? busy.map((entry) => entry.bot) : [lead.bot];
+  const row = [...new Set([...priority, ...bots])].slice(0, 3);
+  return (
+    <ul aria-label={gt("Bots")} className="grid grid-flow-col auto-cols-fr gap-1">
+      {row.map((bot) => {
+        const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+        const mood = botMood(bot, summary, nowMs);
+        const status = offline ? gt("Offline") : botStatusLine(bot, summary, nowMs, messages);
+        const label = gt("{bot} — {status}", { bot: bot.name, status });
+        return (
+          <li key={bot.id} className="min-w-0">
+            <SharedTooltipTrigger
+              label={label}
+              render={
+                <button
+                  type="button"
+                  aria-label={label}
+                  className="flex w-full flex-col items-center gap-1 rounded-md p-1 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    if (isMobile) setOpenMobile(false);
+                    void navigate({ to: "/bots", search: { bot: bot.id } });
+                  }}
+                />
+              }
+            >
+              <span className="relative aspect-square w-full max-w-[72px]">
+                <BotAvatar
+                  avatar={bot.avatar}
+                  avatarKey={bot.id}
+                  mood={mood}
+                  dock
+                  className="absolute inset-0 size-full"
+                  activity={offline ? "Offline" : undefined}
+                />
+              </span>
+              <span className="w-full truncate text-center text-xs">{bot.name}</span>
+            </SharedTooltipTrigger>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
