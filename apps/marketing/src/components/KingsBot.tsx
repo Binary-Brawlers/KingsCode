@@ -1,6 +1,7 @@
 "use client";
 
 import type { Rive, ViewModelInstance } from "@rive-app/webgl2";
+import { createRotation } from "@/lib/companion";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 // Names and poster coordinates follow apps/web/src/components/bots/kingsBotSettings.ts.
@@ -19,7 +20,6 @@ const poses = {
   Thinking: ["Thinking", "IdeaBulb", "Ponder"],
   Shipping: ["Success", "Delighted", "ShipIt"],
   Wink: ["Idle", "SparkleWink", "Salute"],
-  Daydream: ["Idle", "SideEye", "JuggleCrown"],
   Working: ["Coding", "Determined", "Nod"],
   "Needs you": ["Listening", "Curious", "PermissionCheck"],
   Done: ["Success", "Delighted", "Celebrate"],
@@ -54,12 +54,21 @@ function loadArtboard() {
   return artboard;
 }
 
+function companionCatalog(model: ViewModelInstance) {
+  return {
+    face: createRotation(model.enum("expressionOverride")!.values),
+    gesture: createRotation(model.enum("gesture")!.values),
+  };
+}
+
 export function KingsBot({
+  companion = false,
   index,
   state,
   playing,
   visible,
 }: {
+  companion?: boolean;
   index: number;
   state: BotState;
   playing: boolean;
@@ -69,6 +78,7 @@ export function KingsBot({
   const [model, setModel] = useState<ViewModelInstance | null>(null);
 
   const player = useRef<Rive | null>(null);
+  const catalog = useRef<ReturnType<typeof companionCatalog> | null>(null);
   const lastPose = useRef<string | null>(null);
 
   useEffect(() => {
@@ -154,6 +164,11 @@ export function KingsBot({
   }, []);
 
   useEffect(() => {
+    catalog.current = model && companion ? companionCatalog(model) : null;
+    lastPose.current = null;
+  }, [model, companion]);
+
+  useEffect(() => {
     if (!model) return;
     const instance = player.current;
     model.boolean("visible")!.value = visible;
@@ -162,32 +177,82 @@ export function KingsBot({
       return;
     }
 
+    const rotation = catalog.current;
+    const face = model.enum("expressionOverride")!;
+    const activity = model.enum("activity")!;
+    const gesture = model.enum("gesture")!;
+    const request = model.number("requestId")!;
+    const trigger = model.trigger("gestureRequest")!;
+    const element = canvas.current!;
+
+    function showFace(name: string) {
+      face.value = name;
+      element.dataset.expression = name;
+    }
+    function playGesture(name: string | undefined) {
+      if (!name || !gesture.values.includes(name)) return;
+      gesture.value = name;
+      request.value += 1;
+      trigger.trigger();
+      element.dataset.gesture = name;
+    }
+
     const pose = index + state;
     const changed = pose !== lastPose.current;
     if (changed) {
       lastPose.current = pose;
-      const [activity, expression, gesture] = poses[state];
+      const [mode, expression, action] = poses[state];
       model.enum("botShape")!.value = bots[index].shape;
       model.enum("finish")!.value = bots[index].finish;
-      model.enum("activity")!.value = activity;
-      model.enum("expressionOverride")!.value = expression;
-      // One-shot gestures hold the face until they finish. Leave them out
-      // when a visitor is stepping through individual poses while paused.
-      if (playing && gesture && model.enum("gesture")?.values.includes(gesture)) {
-        model.enum("gesture")!.value = gesture;
-        model.number("requestId")!.value += 1;
-        model.trigger("gestureRequest")!.trigger();
-      }
+      activity.value = mode;
+      showFace(rotation?.face(expression) ?? expression);
+      if (playing && action) playGesture(rotation?.gesture(action) ?? action);
     }
 
-    if (playing) instance?.startRendering();
-    else if (changed) {
-      // Let the rig transition into the requested pose and then hold it.
+    if (!playing) {
+      if (!changed) {
+        instance?.stopRendering();
+        return;
+      }
+      // Let the paused task demo settle on its newly selected pose.
       instance?.startRendering();
       const timer = setTimeout(() => instance?.stopRendering(), 1200);
       return () => clearTimeout(timer);
-    } else instance?.stopRendering();
-  }, [model, playing, visible, index, state]);
+    }
+
+    instance?.startRendering();
+    if (!rotation) return;
+
+    // A gesture can temporarily take over the face. Leave two uninterrupted
+    // expression slots between gestures and wait for longer gestures to finish.
+    const completed = model.number("completedId")!;
+    const cancelled = model.number("cancelledId")!;
+    let timer: number;
+    let facesShown = 0;
+    let deadline = performance.now() + 4500;
+    const rotate = () => {
+      if (
+        request.value !== completed.value &&
+        request.value !== cancelled.value &&
+        performance.now() < deadline
+      ) {
+        timer = window.setTimeout(rotate, 200);
+        return;
+      }
+      activity.value = "Idle";
+      if (facesShown === 2) {
+        playGesture(rotation.gesture());
+        facesShown = 0;
+        deadline = performance.now() + 4500;
+      } else {
+        showFace(rotation.face() ?? "Auto");
+        facesShown++;
+      }
+      timer = window.setTimeout(rotate, 2200);
+    };
+    timer = window.setTimeout(rotate, 2200);
+    return () => window.clearTimeout(timer);
+  }, [model, playing, visible, index, state, companion]);
 
   function follow(event: PointerEvent<HTMLCanvasElement>) {
     if (!model || !playing) return;

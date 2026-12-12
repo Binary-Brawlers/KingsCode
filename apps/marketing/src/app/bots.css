@@ -321,10 +321,10 @@
   transition: opacity 0.16s ease-out;
 }
 .bot-companion[data-over="copy"]:not([data-state="Wink"]) {
-  opacity: 0.32;
+  opacity: 0.56;
 }
 .bot-companion[data-over="control"]:not(:focus-within) {
-  opacity: 0.16;
+  opacity: 0.36;
 }
 .bot-companion[data-over="control"]:not(:focus-within) :is(a, button) {
   pointer-events: none;
@@ -344,9 +344,6 @@
 }
 .bot-companion[data-playing="true"] .companion-avatar {
   animation: companion-float 4.2s ease-in-out infinite;
-}
-.bot-companion[data-state="Sleeping"] .companion-avatar {
-  animation-duration: 7s;
 }
 .bot-companion:is(:hover, :focus-within) .companion-avatar {
   animation-play-state: paused;
