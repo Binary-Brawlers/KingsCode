@@ -3,7 +3,7 @@ import type { Bot } from "@kingscode/protocol";
 import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { MonitorIcon, Volume2Icon } from "lucide-react";
+import { MonitorIcon, Volume2Icon, SquareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isTauriRuntime } from "../../bridge/tauriNative";
@@ -11,6 +11,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { PocketVoicePack } from "./PocketVoicePack";
 import { useBotDirectory } from "./BotDirectory";
 
 function localVoices() {
@@ -30,6 +31,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
   const bot = bots.find((candidate) => candidate.id === botId) ?? bots[0];
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
 
+  const monitorError = gt("Couldn't list displays. You can still open a window.");
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -42,14 +44,14 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
           if (active) setMonitors(list);
         })
         .catch(() => {
-          if (active) setError(gt("Couldn't list displays. You can still open a window."));
+          if (active) setError(monitorError);
         });
     }
     return () => {
       active = false;
       window.speechSynthesis?.removeEventListener("voiceschanged", refresh);
     };
-  }, [open, desktop, gt]);
+  }, [open, desktop, monitorError]);
 
   if (!bot || !voice || !showCompanion) return null;
   const config = voice.settings.get(bot.id);
@@ -81,7 +83,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
         {desktop ? <MonitorIcon /> : <Volume2Icon />}
         <span className="hidden sm:inline">{label}</span>
       </PopoverTrigger>
-      <PopoverPopup width="md" align="end">
+      <PopoverPopup width="lg" align="end">
         <div className="grid gap-3">
           {desktop && (
             <>
@@ -124,8 +126,9 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
           )}
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">{gt("Spoken replies")}</h3>
-            {voice.settings.size > 0 && (
+            {voice.busy && (
               <Button size="xs" variant="ghost" onClick={voice.stop}>
+                <SquareIcon />
                 {gt("Stop playback")}
               </Button>
             )}
@@ -149,37 +152,43 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
               </SelectPopup>
             </Select>
           )}
-          <Select
-            value={config?.voice.voiceURI ?? ""}
-            onValueChange={(value) => {
-              const choice = voices.find((candidate) => candidate.voiceURI === value);
-              voice.configure(
-                bot.id,
-                choice ? { voice: choice, brief: config?.brief ?? true } : null,
-              );
-            }}
-          >
-            <SelectTrigger aria-label={gt("Local voice")} disabled={!voices.length && !config}>
-              <SelectValue>{config?.voice.name ?? gt("Off")}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup alignItemWithTrigger={false}>
-              <SelectItem value="">{gt("Off")}</SelectItem>
-              {voices.map((choice) => (
-                <SelectItem key={choice.voiceURI} value={choice.voiceURI}>
-                  {choice.name} · {choice.lang}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <p className="text-xs text-muted-foreground">
-            {voices.length
-              ? gt("A local voice reads new replies from {name} aloud for this session.", {
-                  name: bot.name,
-                })
-              : gt("No local voices available. Check your system speech settings.")}
-          </p>
+          {desktop && <PocketVoicePack voice={voice} botId={bot.id} />}
+          {config?.voice !== "pocket" && (voices.length > 0 || config) && (
+            <Select
+              value={config?.voice.voiceURI ?? ""}
+              onValueChange={(value) => {
+                const choice = voices.find((candidate) => candidate.voiceURI === value);
+                voice.configure(
+                  bot.id,
+                  choice
+                    ? { voice: choice, brief: config?.brief ?? true, volume: config?.volume ?? 1 }
+                    : null,
+                );
+              }}
+            >
+              <SelectTrigger aria-label={gt("System voice")}>
+                <SelectValue>{config?.voice.name ?? gt("System voice · Off")}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup alignItemWithTrigger={false}>
+                <SelectItem value="">{gt("Off")}</SelectItem>
+                {voices.map((choice) => (
+                  <SelectItem key={choice.voiceURI} value={choice.voiceURI}>
+                    {choice.name} · {choice.lang}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          )}
+          {!desktop && !voices.length && (
+            <p className="text-xs text-muted-foreground">
+              {gt("No local voices available. Check your system speech settings.")}
+            </p>
+          )}
           {config && (
             <>
+              <p className="text-xs text-muted-foreground">
+                {gt("Reading new replies from {name} for this session.", { name: bot.name })}
+              </p>
               <label className="flex items-center justify-between text-sm">
                 {gt("First sentence only")}
                 <Switch
@@ -187,18 +196,46 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   onCheckedChange={(brief) => voice.configure(bot.id, { ...config, brief })}
                 />
               </label>
+              <label className="flex items-center gap-3 text-sm">
+                {gt("Volume")}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  aria-label={gt("Volume")}
+                  className="min-w-0 flex-1 accent-primary"
+                  value={Math.round(config.volume * 100)}
+                  onChange={(event) =>
+                    voice.configure(bot.id, {
+                      ...config,
+                      volume: event.currentTarget.valueAsNumber / 100,
+                    })
+                  }
+                />
+                <span className="w-10 text-right text-xs tabular-nums">
+                  {Math.round(config.volume * 100)}%
+                </span>
+              </label>
               <Button
                 size="sm"
                 variant="outline"
+                aria-label={gt("Preview voice")}
+                disabled={voice.busy}
                 onClick={() =>
-                  voice.speak(
+                  voice.preview(
                     bot.id,
                     gt("Hi, I'm {name} and I'm ready to help.", { name: bot.name }),
                   )
                 }
               >
                 <Volume2Icon />
-                {gt("Preview voice")}
+                <span role="status">
+                  {voice.preparing === bot.id
+                    ? gt("Preparing voice…")
+                    : voice.speaking === bot.id
+                      ? gt("Speaking…")
+                      : gt("Preview voice")}
+                </span>
               </Button>
             </>
           )}

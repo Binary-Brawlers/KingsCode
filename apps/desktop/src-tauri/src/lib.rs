@@ -6,6 +6,8 @@ mod local_fs;
 mod native_io;
 mod navigation;
 mod notifications;
+mod pocket_pack;
+mod pocket_voice;
 mod preview;
 mod preview_tunnel;
 mod runtime_watchdog;
@@ -1468,6 +1470,12 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         get_app_info,
         quit_app,
         open_bot_companion,
+        pocket_voice::pocket_status,
+        pocket_voice::pocket_install,
+        pocket_voice::pocket_cancel_install,
+        pocket_voice::pocket_remove,
+        pocket_voice::pocket_synthesize,
+        pocket_voice::pocket_stop,
         open_external_url,
         set_web_links_ready,
         ssh::discover_ssh_hosts,
@@ -1636,6 +1644,9 @@ pub fn run() {
                 Ok(dir) => dir,
                 Err(err) => return Err(err),
             };
+            app.manage(pocket_voice::PocketVoice::new(
+                data_dir.join("voices/pocket-en"),
+            ));
             file_log::init(&data_dir.join("logs"));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "KingsCode starting");
             if let Some(release_identifier) = dev_seed_from.as_deref() {
