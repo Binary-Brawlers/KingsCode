@@ -1,42 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFlightPath, createRotation } from "./companion.ts";
+import { dockPath, createRotation, flightAxis } from "./companion.ts";
 
-test("the companion moves into the middle and keeps turning away from the margins", (t) => {
-  // Keep the sampled route reproducible without making the page follow a fixed path.
-  let seed = 217;
-  t.mock.method(Math, "random", () => {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-    return seed / 2 ** 32;
-  });
-
-  for (const [width, height, radius] of [
-    [1440, 900, 60],
-    [390, 844, 34],
-  ]) {
-    const next = createFlightPath(width, height, radius, {
-      x: width - radius - 10,
-      y: height - radius - 40,
-    });
-    let last;
-    const quadrants = new Set();
-    let middle = 0;
-    for (let leg = 0; leg < 40; leg++) {
-      const { frames } = next();
-      if (last) {
-        assert.equal(frames[0].x, last.x);
-        assert.equal(frames[0].y, last.y);
-        assert.ok(Math.abs(frames[0].tilt - last.tilt) < 1e-8);
-      }
-      for (const { x, y } of frames) {
-        assert.ok(x >= radius && x <= width - radius && y >= radius + 80 && y <= height - radius);
-      }
-      last = frames.at(-1);
-      quadrants.add([last.x > width / 2, last.y > height / 2].join());
-      if (last.x > width * 0.2 && last.x < width * 0.8) middle++;
+test("the guide locks to the demo and releases smoothly in both directions", () => {
+  for (const height of [430, 844, 900]) {
+    const sample = (fraction) => dockPath(fraction * height, height);
+    assert.equal(sample(1.2).lock, 0);
+    assert.equal(sample(-0.2).lock, 0);
+    assert.equal(sample(0.5).lock, 1);
+    for (const edge of [0.38, 0.62]) {
+      const before = sample(edge - 0.001);
+      const after = sample(edge + 0.001);
+      const slope = (after.y - before.y) / (height * 0.002);
+      assert.ok(Math.abs(slope - 1) < 0.01);
     }
-    assert.equal(quadrants.size, 4);
-    assert.ok(middle >= 16);
+    let previous = 1;
+    for (let i = 120; i >= -30; i--) {
+      const { approach, departure } = sample(i / 100);
+      const x = (1 - 0.35 * approach) * (1 - departure);
+      assert.ok(x <= previous);
+      previous = x;
+    }
   }
 });
 
@@ -57,4 +41,19 @@ test("a section can suggest a reaction but never repeat one before the catalog i
     }
   }
   assert.equal(createRotation(["None"])(), undefined);
+});
+
+test("wheel jumps and reversals respect the speed limit at different refresh rates", () => {
+  for (const dt of [8, 16, 32]) {
+    const advance = flightAxis();
+    let previous = advance(0, dt, 1200, true);
+    for (const target of [1500, 0, 850]) {
+      for (let time = 0; time < 2000; time += dt) {
+        const current = advance(target, dt, 1200, false);
+        assert.ok(Math.abs(current - previous) <= 1.2 * dt + 0.001);
+        previous = current;
+      }
+      assert.equal(previous, target);
+    }
+  }
 });

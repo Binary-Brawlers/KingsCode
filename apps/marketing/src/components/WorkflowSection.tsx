@@ -14,7 +14,7 @@ import {
   Terminal,
   KeyRound,
   CheckCircle2,
-} from "lucide-react";
+} from "./LineIcons";
 import { useState } from "react";
 import { KingsCodeCrown } from "./KingsCodeMark";
 
@@ -69,20 +69,20 @@ const WORKTREE_SCENES: readonly WorktreeScene[] = [
     ],
   },
   {
-    id: "stripe-webhooks",
-    branch: "feat/stripe-webhooks",
+    id: "oauth-pkce",
+    branch: "feat/oauth-pkce",
     agent: "Codex · high",
     diffStat: { add: 63, del: 9 },
-    prTitle: "PR #88 · Verify Stripe webhook HMAC signatures",
-    file: "src/webhooks/stripe.ts",
+    prTitle: "PR #88 · Verify OAuth PKCE state before token exchange",
+    file: "crates/daemon/src/auth.rs",
     diffLines: [
-      { kind: "ctx", text: "export function verifyStripePayload(raw: Buffer, sig: string) {" },
-      { kind: "del", text: "  return JSON.parse(raw.toString('utf8'));" },
+      { kind: "ctx", text: "pub fn finish_oauth(state: &str, code: &str) -> Result<Session> {" },
+      { kind: "del", text: "  exchange_code(code)" },
       {
         kind: "add",
-        text: "  const secret = readOwnerSecretFile(process.env.STRIPE_SECRET_FILE);",
+        text: "  let pending = take_pending_pkce(state).ok_or(AuthError::InvalidState)?;",
       },
-      { kind: "add", text: "  return stripe.webhooks.constructEvent(raw, sig, secret);" },
+      { kind: "add", text: "  exchange_code_with_verifier(code, &pending.verifier)" },
       { kind: "ctx", text: "}" },
     ],
   },
@@ -97,7 +97,7 @@ function Worktrees() {
           <button
             type="button"
             key={item.id}
-            onClick={() => setTree(item)}
+            data-reaction="Branch" onClick={() => setTree(item)}
             aria-pressed={tree === item}
           >
             <GitBranch size={15} />
@@ -140,6 +140,7 @@ function Approvals() {
           <button
             type="button"
             key={item}
+            data-reaction={item === "Full access" ? "Approve" : "Permission"}
             aria-pressed={mode === item}
             onClick={() => {
               setMode(item);
@@ -162,13 +163,13 @@ function Approvals() {
       </div>
       {approval === "pending" ? (
         <div className="demo-row mt-5">
-          <button type="button" onClick={() => setApproval("declined")}>
+          <button type="button" data-reaction="Decline" onClick={() => setApproval("declined")}>
             Decline
           </button>
-          <button type="button" onClick={() => setApproval("always")}>
+          <button type="button" data-reaction="Approve" onClick={() => setApproval("always")}>
             Always allow
           </button>
-          <button type="button" onClick={() => setApproval("approved")} className="accept">
+          <button type="button" data-reaction="Approve" onClick={() => setApproval("approved")} className="accept">
             Approve
           </button>
         </div>
@@ -185,6 +186,7 @@ function Approvals() {
           </span>
           <button
             type="button"
+            data-reaction="Reset"
             onClick={() => {
               setMode("Supervised");
               setApproval("pending");
@@ -208,7 +210,7 @@ function BrowserPreview() {
             type="button"
             key={value}
             aria-pressed={port === value}
-            onClick={() => setPort(value)}
+            data-reaction="Preview" onClick={() => setPort(value)}
           >
             {value === 5173 ? "Vite" : "Next.js"}
           </button>
@@ -218,12 +220,21 @@ function BrowserPreview() {
         <Globe size={15} />
         localhost:{port}
       </div>
-      <div className="preview-chart" key={port}>
-        <b>{port === 5173 ? "Builds this week" : "Deployments this week"}</b>
-        <div>
-          {(port === 5173 ? [9, 6, 8, 4, 5, 10, 8] : [4, 7, 5, 9, 6, 4, 10]).map((n, i) => (
-            <i key={i} style={{ height: n * 10 + "%", animationDelay: i * 50 + "ms" }} />
-          ))}
+      <div className="preview-frame" key={port}>
+        <div className="preview-bar">
+          <span className="preview-status">200 OK</span>
+          <span>{port === 5173 ? "apps/web · Vite HMR" : "apps/marketing · Next.js"}</span>
+        </div>
+        <div className="preview-meta">
+          <span>
+            <b>Route</b> /
+          </span>
+          <span>
+            <b>Reload</b> {port === 5173 ? "14 ms" : "38 ms"}
+          </span>
+          <span>
+            <b>Thread</b> feat/live-preview
+          </span>
         </div>
       </div>
     </div>
@@ -238,13 +249,13 @@ function Secret() {
         <Lock size={19} />
         Private request
       </div>
-      <p>Claude Code needs a Stripe webhook secret to run the integration tests.</p>
+      <p>Claude Code needs a GitHub token to run the release integration tests.</p>
       <div className="command-line">
         <KeyRound size={16} />
-        {saved ? "••••••••••••••••••" : "whsec_demo_•••••3c1e"}
+        {saved ? "••••••••••••••••••" : "ghp_demo_•••••3c1e"}
       </div>
       <div className="demo-row mt-5">
-        <button className="accept" type="button" onClick={() => setSaved(!saved)}>
+        <button className="accept" type="button" data-reaction={saved ? "Reset" : "Secure"} onClick={() => setSaved(!saved)}>
           {saved ? (
             <>
               <Check size={14} /> Saved · Reset
@@ -266,7 +277,7 @@ function Resume() {
         {running ? <CheckCircle2 size={18} /> : <Clock3 size={18} />}
         {running ? "Working again" : "Waiting for the limit to reset"}
       </div>
-      <p>Codex · Add retry logic to the webhook handler</p>
+      <p>Codex · Retry dropped stream chunks in the daemon</p>
       <div className="limit-track">
         <span style={{ width: running ? "100%" : "64%" }} />
       </div>
@@ -275,7 +286,7 @@ function Resume() {
         <span>14:20</span>
       </div>
       <div className="demo-row mt-7">
-        <button type="button" onClick={() => setRunning(!running)}>
+        <button type="button" data-reaction={running ? "Reset" : "Resume"} onClick={() => setRunning(!running)}>
           {running ? "Reset demo" : "Skip to 14:20"}
         </button>
       </div>
@@ -286,40 +297,45 @@ function Resume() {
 const chapters = [
   {
     name: "Worktrees",
+    reaction: "Branch",
     icon: GitBranch,
-    title: "One branch for each task.",
+    title: "One branch per task",
     detail:
       "Give each agent a separate Git worktree. Pick a branch here to inspect its changes without stashing your own work.",
     scene: Worktrees,
   },
   {
     name: "Approvals",
+    reaction: "Permission",
     icon: ShieldCheck,
-    title: "Decide what can run.",
+    title: "Decide what runs",
     detail:
       "Set permissions per thread. Try approving a test run once, blocking it, or saving a rule for next time.",
     scene: Approvals,
   },
   {
     name: "Previews",
+    reaction: "Preview",
     icon: Globe,
-    title: "Open the app beside the code.",
+    title: "Preview beside the code",
     detail:
       "KingsCode finds dev servers in your terminal. Switch ports to see how a preview stays with its thread.",
     scene: BrowserPreview,
   },
   {
     name: "Secrets",
+    reaction: "Private",
     icon: KeyRound,
-    title: "Keep keys out of chat.",
+    title: "Keep keys out of chat",
     detail:
       "Pass a secret through a private request. The value goes into a local file, outside the conversation. Try it with the sample key.",
     scene: Secret,
   },
   {
     name: "Auto-resume",
+    reaction: "Wait",
     icon: Clock3,
-    title: "Pick up after a limit.",
+    title: "Resume after a limit",
     detail:
       "Let KingsCode restart a thread when your provider resets its usage limit. Skip ahead to see the thread resume.",
     scene: Resume,
@@ -333,65 +349,60 @@ export function WorkflowSection() {
     <section className="block-section workflows" id="workflows">
       <div className="wrap">
         <div className="intro">
-          <span className="eyebrow">Interactive workspace</span>
-          <h2>Inside a coding session.</h2>
-        </div>
-        <div className="chapters" role="group" aria-label="Feature demos">
-          {chapters.map(({ name, icon: Icon }, i) => (
-            <button type="button" key={name} aria-pressed={index === i} onClick={() => setIndex(i)}>
-              <Icon size={18} />
-              {name}
-            </button>
-          ))}
+          <h2>How a session works</h2>
         </div>
         <div className="feature-stage" data-scene={index}>
-          <svg
-            className="contours"
-            viewBox="0 0 1200 500"
-            fill="none"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {Array.from({ length: 24 }, (_, i) => (
-              <path
-                key={i}
-                d={`M -10 ${450 + i * 7} C 250 ${370 + i * 16} 490 ${685 - i * 18} 690 ${165 + i * 10} S 1060 ${220 + i * 14} 1220 ${60 + i * 8}`}
-              />
+          <div className="chapters" role="group" aria-label="Feature demos">
+            {chapters.map(({ name, icon: Icon }, i) => (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={index === i}
+                data-reaction={chapters[i].reaction}
+                onClick={() => setIndex(i)}
+              >
+                <Icon size={16} />
+                {name}
+              </button>
             ))}
-          </svg>
-          <div className="feature-description">
-            <div key={title} className="scene-copy">
-              <h3>{title}</h3>
-              <p>{detail}</p>
-            </div>
-            <div className="step-controls">
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Previous feature"
-                onClick={() => setIndex((index + chapters.length - 1) % chapters.length)}
-              >
-                <ArrowLeft size={18} />
-              </button>
-              <span>
-                0{index + 1} / 0{chapters.length}
-              </span>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Next feature"
-                onClick={() => setIndex((index + 1) % chapters.length)}
-              >
-                <ArrowRight size={18} />
-              </button>
-            </div>
           </div>
-          <div className="workbench">
-            <div className="bench-title">
-              <KingsCodeCrown className="w-5" tone="brand" aria-hidden="true" />
-              KingsCode <span>/</span> {name}
+          <div className="feature-split">
+            <div className="feature-description">
+              <div key={title} className="scene-copy">
+                <h3>{title}</h3>
+                <p>{detail}</p>
+              </div>
+              <div className="step-controls">
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-reaction="Previous"
+                  aria-label="Previous feature"
+                  onClick={() => setIndex((index + chapters.length - 1) % chapters.length)}
+                >
+                  <ArrowLeft size={16} />
+                </button>
+                <span>
+                  {index + 1} / {chapters.length}
+                </span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-reaction="Next"
+                  aria-label="Next feature"
+                  onClick={() => setIndex((index + 1) % chapters.length)}
+                >
+                  <ArrowRight size={16} />
+                </button>
+              </div>
             </div>
-            <Scene />
+            <div className="workbench">
+              <div className="bench-title">
+                <KingsCodeCrown className="w-4" tone="brand" aria-hidden="true" />
+                KingsCode <span>/</span> {name}
+              </div>
+              <Scene />
+            </div>
           </div>
         </div>
       </div>

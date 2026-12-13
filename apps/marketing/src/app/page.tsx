@@ -7,6 +7,7 @@ import { Footer } from "@/components/Footer";
 import { HeroSection } from "@/components/HeroSection";
 import { Navbar } from "@/components/Navbar";
 import { ReleaseProvider } from "@/components/ReleaseProvider";
+import { ScrollMotion } from "@/components/ScrollMotion";
 import { StarsProvider } from "@/components/StarsProvider";
 import { FALLBACK_RELEASE_CATALOG, fetchLiveReleaseCatalogFromGitHub } from "@/lib/releases";
 import { fetchLiveGitHubStars } from "@/lib/stars";
@@ -21,6 +22,7 @@ export default async function HomePage() {
   return (
     <ReleaseProvider initialReleases={initialReleases}>
       <StarsProvider initialStars={liveStars?.stars ?? null}>
+        <ScrollMotion />
         <Navbar />
 
         <main>

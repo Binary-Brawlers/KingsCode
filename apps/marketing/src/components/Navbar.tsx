@@ -1,8 +1,7 @@
 "use client";
 
-import { useMotionValueEvent, useScroll } from "framer-motion";
-import { ArrowDownToLine, Menu, Moon, Sun, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowDownToLine, Menu, Moon, Sun, X } from "./LineIcons";
+import { useEffect, useRef, useState } from "react";
 import { GITHUB_REPO_URL } from "@/lib/kingscode-data";
 import { GitHubMark, KingsCodeCrown } from "./KingsCodeMark";
 import { StarsBadge } from "./StarsProvider";
@@ -18,22 +17,47 @@ const links = [
 
 export function Navbar() {
   const { theme, toggleTheme } = useSiteTheme();
-  const { scrollY } = useScroll();
   const [scrolled, setScrolled] = useState(false);
   const [active, setActive] = useState("");
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
 
-  useMotionValueEvent(scrollY, "change", (y) => {
-    setScrolled(y > 32);
-    const sections = [...links, ["download"]];
-    const current = sections.findLast(
-      ([id]) =>
-        (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <=
-        innerHeight * 0.35,
+  useEffect(() => {
+    const onScroll = () => {
+      const next = window.scrollY > 32;
+      setScrolled((prev) => (prev === next ? prev : next));
+      if (!next) setActive((prev) => (prev === "" ? prev : ""));
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+
+    const sectionIds = [...links.map(([id]) => id), "download"];
+    const elements = sectionIds
+      .map((id) => document.getElementById(id))
+      .filter((element): element is HTMLElement => element !== null);
+    const visible = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target.id);
+          else visible.delete(entry.target.id);
+        }
+        if (window.scrollY <= 32) {
+          setActive("");
+          return;
+        }
+        const current = sectionIds.findLast((id) => visible.has(id));
+        if (current) setActive((prev) => (prev === current ? prev : current));
+      },
+      { rootMargin: "-35% 0px -60% 0px" },
     );
-    setActive(current?.[0] ?? "");
-  });
+    for (const element of elements) observer.observe(element);
+
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, []);
 
   return (
     <header
@@ -62,6 +86,7 @@ export function Navbar() {
           <button
             type="button"
             className="icon-button"
+            data-reaction={theme === "light" ? "Night" : "Day"}
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
           >

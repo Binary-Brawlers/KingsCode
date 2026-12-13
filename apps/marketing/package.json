@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@rive-app/webgl2": "2.59.0",
+    "@rive-app/webgpu": "2.59.0",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.86.0",
     "next": "^16.4.6",

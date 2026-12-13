@@ -1,10 +1,10 @@
 "use client";
 
 import { useInView } from "framer-motion";
-import { CalendarDays, GitPullRequest, Pause, Play, RadioTower, ArrowRight } from "lucide-react";
+import { CalendarDays, GitPullRequest, Pause, Play, RadioTower, ArrowRight } from "./LineIcons";
 import { useEffect, useRef, useState } from "react";
 import { BotCompanion } from "./BotCompanion";
-import { KingsBot, BotPoster, bots, type BotState } from "./KingsBot";
+import { BotThumbnail, KingsBot, bots, type BotState } from "./KingsBot";
 
 const states: BotState[] = ["Working", "Needs you", "Done", "Sleeping"];
 const jobs = [
@@ -45,19 +45,26 @@ const jobs = [
 
 export function BotShowcase() {
   const stage = useRef<HTMLDivElement>(null);
-  const visible = useInView(stage);
+  const visible = useInView(stage, { amount: 0.5 });
+  const visited = useInView(stage, { once: true });
+  const [desktop, setDesktop] = useState(false);
   const [reduced, setReduced] = useState(true);
   const [tabActive, setTabActive] = useState(true);
-  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(media.matches);
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const update = () => {
+      setReduced(media.matches);
+      setDesktop(wide.matches);
+    };
     const visibility = () => setTabActive(!document.hidden);
     visibility();
     update();
+    wide.addEventListener("change", update);
     media.addEventListener("change", update);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      wide.removeEventListener("change", update);
       media.removeEventListener("change", update);
       document.removeEventListener("visibilitychange", visibility);
     };
@@ -71,7 +78,7 @@ export function BotShowcase() {
 
   useEffect(() => {
     if (!running) return;
-    setLoaded(true);
+
     const timer = setTimeout(() => {
       if (step === states.length - 1) setJob((value) => (value + 1) % jobs.length);
       setStep((step + 1) % states.length);
@@ -90,11 +97,7 @@ export function BotShowcase() {
         <div className="wrap bot-layout">
           <div className="bot-copy">
             <div className="intro">
-              <span className="eyebrow">Bots</span>
-              <h2>
-                Put the routine
-                <br /> <em>on autopilot.</em>
-              </h2>
+              <h2>Bots that work in the background</h2>
               <p>
                 Give a bot a job and a trigger. It works in the background and checks in with
                 results or questions.
@@ -106,6 +109,7 @@ export function BotShowcase() {
                   type="button"
                   key={name}
                   aria-pressed={job === i}
+                  data-reaction={["Wait", "Inspect", "Search"][i]}
                   onClick={() => selectJob(i)}
                 >
                   <Icon size={21} />
@@ -118,14 +122,8 @@ export function BotShowcase() {
               ))}
             </div>
           </div>
-          <div className="bot-demo" data-playing={running} ref={stage}>
+          <div className="bot-demo" data-playing={running}>
             <div className="bot-scene">
-              <div className="orbit" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-              </div>
               <div
                 className="bot-speech"
                 aria-live={playing ? "off" : "polite"}
@@ -133,16 +131,9 @@ export function BotShowcase() {
               >
                 {current.updates[step]}
               </div>
-              <div className="main-bot" data-state={states[step]}>
-                {loaded ? (
-                  <KingsBot
-                    state={states[step]}
-                    index={job}
-                    playing={running}
-                    visible={visible && tabActive}
-                  />
-                ) : (
-                  <BotPoster index={job} />
+              <div className="main-bot" ref={stage} data-state={states[step]}>
+                {!desktop && visited && (
+                  <KingsBot index={job} state={states[step]} playing={running} visible={visible && tabActive} />
                 )}
               </div>
               {[1, 2].map((offset) => {
@@ -153,9 +144,10 @@ export function BotShowcase() {
                     key={offset}
                     className={`satellite bot-${offset}`}
                     aria-label={`Preview ${jobs[index].name}`}
+                    data-reaction="Reveal"
                     onClick={() => selectJob(index)}
                   >
-                    <BotPoster index={index} />
+                    <BotThumbnail index={index} />
                   </button>
                 );
               })}
@@ -168,9 +160,9 @@ export function BotShowcase() {
                 aria-label={playing ? "Pause bot animation" : "Play bot animation"}
               >
                 {playing ? (
-                  <Pause size={14} fill="currentColor" />
+                  <Pause size={14} />
                 ) : (
-                  <Play size={14} fill="currentColor" />
+                  <Play size={14} />
                 )}
               </button>
               {states.map((name, i) => (
@@ -187,7 +179,14 @@ export function BotShowcase() {
           </div>
         </div>
       </section>
-      <BotCompanion playing={playing} active={tabActive} />
+      {desktop && (playing || visited) && (
+        <BotCompanion
+          playing={playing}
+          active={tabActive && (playing || visible)}
+          job={job}
+          expression={states[step]}
+        />
+      )}
     </>
   );
 }

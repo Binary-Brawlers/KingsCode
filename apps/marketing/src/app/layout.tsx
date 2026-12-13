@@ -6,6 +6,7 @@ import "./hero.css";
 import "./bots.css";
 import "./features.css";
 import "./sections.css";
+import "./motion.css";
 
 const geist = Geist({
   subsets: ["latin"],
@@ -74,6 +75,10 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
+        <link rel="preload" href="/kingsbot/kingscode-bot.riv" as="fetch" crossOrigin="anonymous"
+          media="(min-width: 64rem) and (prefers-reduced-motion: no-preference)" />
+        <link rel="preload" href="/kingsbot/rive-webgpu.wasm" as="fetch" type="application/wasm" crossOrigin="anonymous"
+          media="(min-width: 64rem) and (prefers-reduced-motion: no-preference)" />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">

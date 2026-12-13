@@ -6,8 +6,8 @@
   transition: background 0.2s;
 }
 .site-header.solid {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(20px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(10px);
   box-shadow: 0 1px var(--border);
 }
 .site-nav {
@@ -67,7 +67,7 @@
   background: var(--text-primary);
 }
 
-/* The horizon follows the start of the app window, including when text wraps. */
+/* The workspace overlaps the opening landscape. */
 .hero {
   isolation: isolate;
   overflow: clip;
@@ -88,12 +88,13 @@
   z-index: -2;
 }
 .kingdom {
+  --kingdom-rest-y: 23%;
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   height: clamp(530px, 50vw, 930px);
-  transform: translateY(23%);
+  transform: translateY(var(--kingdom-y, var(--kingdom-rest-y)));
   z-index: -1;
   background: var(--landscape) center / 100% 100% no-repeat;
   mask-image: linear-gradient(transparent, #000 16%);
@@ -110,35 +111,27 @@
   background: none;
 }
 .release-link {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 13px;
+  gap: 6px;
+  padding: 5px 12px;
   font-size: 13px;
   font-weight: 550;
-  border: 1px solid #fff9;
-  border-radius: 99px;
-  background: #ffffff80;
-  box-shadow:
-    0 2px 5px #2350900a,
-    0 0 0 1px #396b991a;
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
 }
 .release-link:hover {
-  background: #fffd;
+  background: var(--surface);
+  border-color: var(--border-strong);
 }
 .dark .release-link {
-  background: #ffffff0f;
-  border-color: #ffffff30;
+  background: #ffffff0c;
+  border-color: #ffffff24;
 }
 .dark .release-link:hover {
-  background: #ffffff1f;
-}
-.status-dot {
-  background: #14b87a;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 4px #12b17722;
+  background: #ffffff18;
 }
 .hero h1 {
   margin: 24px 0 0;
@@ -175,12 +168,47 @@
   padding: 0 24px;
 }
 
+@media (width >= 64rem) {
+  .hero-intro {
+    min-height: 76svh;
+    padding-block: clamp(88px, 16svh, 160px) clamp(28px, 7svh, 76px);
+  }
+
+  .hero-intro::before,
+  .hero-intro::after,
+  .kingdom {
+    inset: 0 0 auto;
+    height: 100svh;
+  }
+
+  .kingdom {
+    transform: none;
+    background-size: cover;
+    mask-image: none;
+  }
+
+  .hero h1 {
+    font-size: clamp(48px, min(5.6vw, 11svh), 92px);
+  }
+}
+
+@media (width < 64rem) and (prefers-reduced-motion: reduce) {
+  .kingdom {
+    transform: translateY(var(--kingdom-rest-y));
+  }
+}
+
 /* Workspace gallery */
 .workspace {
   width: min(78%, 1120px);
   margin: auto;
   padding-bottom: 10px;
   text-align: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-preview {
+    transform: scale(var(--workspace-scale, 1));
+  }
 }
 .window {
   display: block;
@@ -202,34 +230,30 @@
     0 0 0 1px #ffffff47 inset,
     0 24px 64px -18px #000a;
 }
-.window-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  position: relative;
-  color: #d5d8e2;
-  font-size: 12px;
-  font-weight: 500;
-  background: #111216;
-  height: 36px;
-  border-radius: 14px 14px 0 0;
-  border-bottom: 1px solid #ffffff17;
-}
-.traffic-lights {
+.window-expand {
   position: absolute;
-  left: 16px;
-  width: 10px;
-  height: 10px;
-  background: #ff6059;
-  border-radius: 50%;
-  box-shadow:
-    17px 0 #ffbd43,
-    34px 0 #29ca49;
+  top: 18px;
+  right: 18px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #e6ecff;
+  background: #0d1424c4;
+  border: 1px solid #ffffff26;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.2s ease;
+}
+.window:hover .window-expand,
+.window:focus-visible .window-expand {
+  opacity: 1;
 }
 .window img {
-  border-radius: 0 0 14px 14px;
+  border-radius: 14px;
   width: 100%;
+  display: block;
 }
 .workspace-switcher {
   display: flex;
@@ -265,14 +289,13 @@
   text-align: left;
 }
 .tour::backdrop {
-  background: #03091cd9;
+  background: #111827e8;
   backdrop-filter: blur(10px);
 }
 .tour-body {
   padding: 10px 20px 24px;
 }
 .tour-image {
-  margin: 8px auto 0;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -289,7 +312,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 18px;
+  margin-block: 8px 18px;
 }
 .tour-info h2 {
   font-size: 21px;
@@ -301,6 +324,10 @@
   font-size: 14px;
   max-width: 72ch;
   color: var(--text-secondary);
+}
+.tour .icon-button {
+  width: 44px;
+  min-height: 44px;
 }
 .tour-info button {
   background: var(--surface-subtle);
@@ -371,8 +398,8 @@
     padding: 0 14px;
   }
   .kingdom {
+    --kingdom-rest-y: 20%;
     height: 56vw;
-    transform: translateY(20%);
     mask-image: linear-gradient(transparent, #000 35%);
   }
   .hero-intro::before {

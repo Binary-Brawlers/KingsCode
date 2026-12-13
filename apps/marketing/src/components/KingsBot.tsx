@@ -1,8 +1,12 @@
 "use client";
 
-import type { Rive, ViewModelInstance } from "@rive-app/webgl2";
+import type { Rive as GLPlayer } from "@rive-app/webgl2";
+import type { Rive as GPUPlayer } from "@rive-app/webgpu";
 import { createRotation } from "@/lib/companion";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+
+type Player = GLPlayer | GPUPlayer;
+type ViewModelInstance = NonNullable<Player["viewModelInstance"]>;
 
 // Names and poster coordinates follow apps/web/src/components/bots/kingsBotSettings.ts.
 export const bots = [
@@ -11,15 +15,60 @@ export const bots = [
   { shape: "OrbiHalo", finish: "MidnightCobalt", position: "100% 50%" },
 ];
 
+// Each interaction has an activity, face and gesture.
+export const reactions = {
+  Approve: ["Success", "CheckStamp", "StampApproved"],
+  Decline: ["Listening", "Concerned", "Headshake"],
+  Reset: ["Idle", "Countdown", "UndoRewind"],
+  Permission: ["Listening", "ShieldAsk", "PermissionCheck"],
+  Secure: ["Idle", "SecurityLock", "CrownShield"],
+  Private: ["Listening", "PrivacyVault", "ConspiratorialShhh"],
+  Inspect: ["Thinking", "Magnify", "Detective"],
+  Branch: ["Coding", "SplitMind", "DiffReview"],
+  Preview: ["Listening", "WebGlobe", "TadaReveal"],
+  Shell: ["Coding", "TerminalPrompt", "ToolCallDispatch"],
+  Resume: ["Success", "Hyped", "Wake"],
+  Wait: ["Thinking", "Hourglass", "WaitHoldOn"],
+  Relay: ["Listening", "RadarPulse", "SubagentHandoff"],
+  Send: ["Speaking", "WaveformEyes", "PaperPlaneSend"],
+  Copied: ["Success", "CheckStamp", "ClipboardToss"],
+  Platform: ["Thinking", "GearTurn", "LevitateCube"],
+  Search: ["Thinking", "SignalSearch", "TelescopeSearch"],
+  Storage: ["Thinking", "MemoryGauge", "ContextCompact"],
+  Idea: ["Thinking", "IdeaBulb", "LightbulbEureka"],
+  Night: ["Idle", "Starry", "DreamBubble"],
+  Day: ["Idle", "SunglassesDrop", "MorningStretch"],
+  Next: ["Listening", "Curious", "PointRight"],
+  Previous: ["Listening", "Curious", "PointLeft"],
+  Download: ["Success", "ConfettiPop", "ShipIt"],
+  HighFive: ["Success", "HeartEyes", "InteractiveHighFive"],
+  TakeABow: ["Idle", "Happy", "Bow"],
+  Surprise: ["Listening", "Curious", "DoubleTake"],
+  Encore: ["Success", "Hyped", "Drumroll"],
+  TaDa: ["Success", "Starry", "TadaReveal"],
+  MindBlown: ["Thinking", "IdeaBulb", "MindBlown"],
+  MicDrop: ["Success", "SunglassesDrop", "MicDrop"],
+  Spar: ["Idle", "Determined", "BoxingShadow"],
+  Salute: ["Listening", "SparkleWink", "Salute"],
+  Party: ["Success", "ConfettiPop", "Celebrate"],
+  Goof: ["Idle", "CodeEyes", "CaughtGoofingOff"],
+  Shrug: ["Idle", "Curious", "Shrug"],
+  Sneeze: ["Idle", "Countdown", "Sneeze"],
+  Applause: ["Success", "GoldStarEyes", "Applaud"],
+  Reveal: ["Idle", "Starry", "MagicTrickCrown"],
+} as const;
+
+export type Reaction = keyof typeof reactions;
+
 const poses = {
   Greeting: ["Idle", "Happy", "Wave"],
+  Goodbye: ["Idle", "Delighted", "Wave"],
   Reviewing: ["Coding", "CodeEyes", "DiffReview"],
   Curious: ["Listening", "Starry", "CrownTip"],
   Building: ["Coding", "TerminalPrompt", "ToolCallDispatch"],
   Handoff: ["Listening", "RadarPulse", "SubagentHandoff"],
   Thinking: ["Thinking", "IdeaBulb", "Ponder"],
   Shipping: ["Success", "Delighted", "ShipIt"],
-  Wink: ["Idle", "SparkleWink", "Salute"],
   Working: ["Coding", "Determined", "Nod"],
   "Needs you": ["Listening", "Curious", "PermissionCheck"],
   Done: ["Success", "Delighted", "Celebrate"],
@@ -28,14 +77,32 @@ const poses = {
 
 export type BotState = keyof typeof poses;
 
-export function BotPoster({ index }: { index: number }) {
+// Static thumbnails for the two job selectors only.
+export function BotThumbnail({ index }: { index: number }) {
   return (
     <span
       aria-hidden="true"
       className="bot-poster"
+      data-shape={bots[index].shape}
       style={{ backgroundPosition: bots[index].position }}
     />
   );
+}
+
+async function loadRenderer(webglOnly: boolean) {
+  // Both backends animate the same Rive artboard. WebGPU avoids the long
+  // WebGL shader compilation on some integrated graphics drivers.
+  const { gpu } = navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
+  if (!webglOnly && await gpu?.requestAdapter().catch(() => null)) {
+    const { Rive, RuntimeLoader } = await import("@rive-app/webgpu");
+    RuntimeLoader.setWasmThreadsUrl(null);
+    RuntimeLoader.setWasmUrl("/kingsbot/rive-webgpu.wasm");
+    return { Rive, backend: "webgpu" };
+  }
+  const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
+  RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
+  RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
+  return { Rive, backend: "webgl2" };
 }
 
 // The companion and the demo need independent GPU canvases but use the same file.
@@ -54,64 +121,183 @@ function loadArtboard() {
   return artboard;
 }
 
+// Reserve navigation, task feedback and entrances for explicit events.
+// These idle gestures read clearly even at the smaller travelling size.
+const idleGestures = [
+  "CrownTip", "JuggleCrown", "CoffeeBreak", "MorningStretch", "CrownYoYo",
+  "ReadingScroll", "TinyConductor", "LevitateCube", "CrownSlipCatch",
+  "SighAndPolishCrown", "TelescopeSearch", "PowerSip", "Vibe", "Ponder",
+  "MagicTrickCrown", "FogAndWipe", "DJJam", "DreamBubble",
+  "LightbulbEureka", "GlassKnock", "Laugh", "Detective", "CrownAsUmbrella",
+];
+
 function companionCatalog(model: ViewModelInstance) {
+  const available = model.enum("gesture")!.values;
+  const gestures = idleGestures.filter((name) => available.includes(name));
   return {
     face: createRotation(model.enum("expressionOverride")!.values),
-    gesture: createRotation(model.enum("gesture")!.values),
+    gesture: createRotation(gestures),
   };
 }
 
+export type Gaze = (x: number, y: number, inside: boolean) => void;
+
 export function KingsBot({
+  gaze,
+  reaction,
   companion = false,
+  hovered = false,
   index,
   state,
   playing,
   visible,
 }: {
+  gaze?: Ref<Gaze>;
+  reaction?: { name: Reaction; id: number } | null;
   companion?: boolean;
+  hovered?: boolean;
   index: number;
   state: BotState;
   playing: boolean;
   visible: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [painted, setPainted] = useState(false);
+  const greeting = state === "Greeting" && playing && visible;
   const [model, setModel] = useState<ViewModelInstance | null>(null);
+  const [instanceKey, setInstanceKey] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  const player = useRef<Rive | null>(null);
+  const player = useRef<Player | null>(null);
+  const retries = useRef(0);
+  const gpuFailures = useRef(0);
+  const introduced = useRef(false);
+  const entrance = useRef<{ guide: HTMLElement; elapsed: number } | null>(null);
   const catalog = useRef<ReturnType<typeof companionCatalog> | null>(null);
   const lastPose = useRef<string | null>(null);
+  const wasVisible = useRef(visible);
+  const playingRef = useRef(playing);
+  const visibleRef = useRef(visible);
+  const settleTimer = useRef<number | undefined>(undefined);
+  playingRef.current = playing;
+  visibleRef.current = visible;
+
+  function schedulePausedRedraw(delayMs: number) {
+    window.clearTimeout(settleTimer.current);
+    player.current?.startRendering();
+    settleTimer.current = window.setTimeout(() => {
+      if (!playingRef.current || !visibleRef.current) {
+        player.current?.stopRendering();
+      }
+    }, delayMs);
+  }
 
   useEffect(() => {
     const target = canvas.current;
     if (!target) return;
     let disposed = false;
+    setPainted(false);
+    let checked = false;
+    let nextProbe = 0;
+    // Some GPU drivers initialize the state machine but leave the canvas
+    // transparent. Sample after drawing, before the compositor clears it.
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 12;
+    function checkFrame() {
+      if (checked || disposed || failed || !ready || !target || document.hidden) return;
+      if (performance.now() < nextProbe) return;
+      // A pending shader may belong to a later pose. Trust the actual frame.
+      nextProbe = performance.now() + (player.current?.pendingShaderBuilds ? 750 : 100);
+      const context = probe.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+      context.clearRect(0, 0, 12, 12);
+      context.drawImage(target, 0, 0, 12, 12);
+      const pixels = context.getImageData(0, 0, 12, 12).data;
+      if (pixels.some((value, i) => i % 4 === 3 && value > 128)) {
+        checked = true;
+        retries.current = 0;
+        gpuFailures.current = 0;
+        window.clearTimeout(timeout);
+        setPainted(true);
+      }
+    }
     let frame = 0;
     let timeout: number | undefined;
+    let ready = false;
+    let failed = false;
+    const armTimeout = () => {
+      window.clearTimeout(timeout);
+      if (!disposed && !failed && !checked && !document.hidden) {
+        timeout = window.setTimeout(() => {
+          // Some WebGL drivers take minutes on a cold shader cache. Restarting
+          // the player while compilation is pending discards that work.
+          if (!visibleRef.current || player.current?.pendingShaderBuilds) armTimeout();
+          else fail();
+        }, 60000);
+      }
+    };
     const fail = () => {
-      if (!disposed) {
+      if (!disposed && !failed) {
+        failed = true;
+        // A failed artboard fetch says nothing about the graphics backend.
+        if (target.dataset.renderer === "webgpu") gpuFailures.current++;
         window.clearTimeout(timeout);
+        window.clearTimeout(settleTimer.current);
         cancelAnimationFrame(frame);
+        entrance.current?.guide.style.removeProperty("--peek-time");
+        delete target.dataset.intro;
+        entrance.current = null;
+        setPainted(false);
         setModel(null);
+        setLoadFailed(true);
         player.current?.stopRendering();
       }
     };
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      fail();
+    };
+    const onContextRestored = () => {
+      if (disposed) return;
+      setLoadFailed(false);
+      setInstanceKey((key) => key + 1);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) window.clearTimeout(timeout);
+      else if (!failed) {
+        // Recheck the drawing surface after backgrounding without hiding
+        // the already visible frame or restarting the entrance.
+        checked = false;
+        nextProbe = 0;
+        armTimeout();
+      }
+    };
     function resize() {
-      if (!target?.clientWidth) return;
-      const size = Math.min(512, Math.ceil(devicePixelRatio * target.clientWidth));
+      if (failed || !target?.clientWidth) return;
+      // The guide scales up to the size of the demo without changing its
+      // CSS layout width. Keep a stable retina buffer throughout the flight.
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const size = companion
+        ? Math.ceil(384 * dpr)
+        : Math.min(512, Math.max(64, Math.ceil(dpr * target.clientWidth)));
       if (target.width === size && target.height === size) return;
       target.width = target.height = size;
       player.current?.resizeToCanvas();
+      // Resizing clears the WebGL framebuffer; redraw once if rendering is paused.
+      if (ready && visibleRef.current && !playingRef.current) {
+        schedulePausedRedraw(300);
+      }
     }
     const observer = new ResizeObserver(resize);
     async function load(element: HTMLCanvasElement) {
-      const [{ Rive, RuntimeLoader }, buffer] = await Promise.all([
-        import("@rive-app/webgl2"),
+      armTimeout();
+      const [{ Rive, backend }, buffer] = await Promise.all([
+        loadRenderer(gpuFailures.current >= 2),
         loadArtboard(),
       ]);
-      if (disposed) return;
-      RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
-      RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
-      timeout = window.setTimeout(fail, 30000);
+      if (disposed || failed) return;
+      element.dataset.renderer = backend;
+      resize();
       player.current = new Rive({
         canvas: element,
         buffer,
@@ -126,9 +312,26 @@ export function KingsBot({
         shouldDisableGamepad: true,
         shouldDisableRiveListeners: true,
         onLoadError: fail,
+        onAdvance({ data }) {
+          if (disposed || failed) return;
+          // PeekFromBottom ducks for its first half second and jumps at 1.7s.
+          // Follow the rig's 50ms step limit so a slow frame cannot lift the
+          // clipped artboard off the viewport edge before the body clears it.
+          const intro = entrance.current;
+          if (intro && typeof data === "number") {
+            intro.elapsed += Math.min(data, 0.05);
+            intro.guide.style.setProperty("--peek-time", -intro.elapsed + "s");
+            if (intro.elapsed >= 2.7) {
+              delete element.dataset.intro;
+              intro.guide.style.removeProperty("--peek-time");
+              entrance.current = null;
+            }
+          }
+          if (ready && !checked && !failed) queueMicrotask(checkFrame);
+        },
         onLoad() {
           const instance = player.current;
-          if (disposed || !instance) return;
+          if (disposed || failed || !instance) return;
           instance.volume = 0;
           resize();
           observer.observe(element);
@@ -140,9 +343,9 @@ export function KingsBot({
           // Wait for the artboard to signal readiness. A GPU readback here
           // can stall WebKit or read a surface after the browser has cleared it.
           const bind = () => {
-            if (disposed || !runtimeReady.value) return;
+            if (disposed || failed || !runtimeReady.value) return;
+            ready = true;
             runtimeReady.off(bind);
-            window.clearTimeout(timeout);
             setModel(vm);
           };
           runtimeReady.on(bind);
@@ -151,33 +354,88 @@ export function KingsBot({
       });
     }
     frame = requestAnimationFrame(() => void load(target).catch(fail));
-    target.addEventListener("webglcontextlost", fail);
+    target.addEventListener("webglcontextlost", onContextLost);
+    target.addEventListener("webglcontextrestored", onContextRestored);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       disposed = true;
+      entrance.current?.guide.style.removeProperty("--peek-time");
+      entrance.current = null;
       window.clearTimeout(timeout);
+      window.clearTimeout(settleTimer.current);
       cancelAnimationFrame(frame);
       observer.disconnect();
-      target.removeEventListener("webglcontextlost", fail);
+      target.removeEventListener("webglcontextlost", onContextLost);
+      target.removeEventListener("webglcontextrestored", onContextRestored);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       player.current?.cleanup();
       player.current = null;
     };
-  }, []);
+  }, [companion, instanceKey]);
 
   useEffect(() => {
+    if (!loadFailed) return;
+    if (!visible) {
+      retries.current = 0;
+      gpuFailures.current = 0;
+      return;
+    }
+    const delays = [500, 1500, 4000];
+    const retry = () => {
+      retries.current++;
+      setLoadFailed(false);
+      setInstanceKey((key) => key + 1);
+    };
+    const recover = () => {
+      retries.current = 0;
+      gpuFailures.current = 0;
+      retry();
+    };
+    const delay = delays[retries.current];
+    const timer = delay !== undefined && navigator.onLine
+      ? window.setTimeout(retry, delay)
+      : undefined;
+    window.addEventListener("online", recover);
+    window.addEventListener("pageshow", recover);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", recover);
+      window.removeEventListener("pageshow", recover);
+    };
+  }, [loadFailed, visible]);
+
+  const showCanvas = !!model && painted;
+
+  useLayoutEffect(() => {
     catalog.current = model && companion ? companionCatalog(model) : null;
     lastPose.current = null;
   }, [model, companion]);
 
-  useEffect(() => {
-    if (!model) return;
+  useLayoutEffect(() => {
+    // Only the very first reveal can start at the screen edge. A restored
+    // scroll position, a later hello or a GPU recovery keeps the current route.
+    const first = companion && !introduced.current && visible && showCanvas;
+    const enter = first && greeting && !reaction && window.scrollY <= 1 &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (first) introduced.current = true;
+    if (enter) {
+      const element = canvas.current!;
+      const guide = element.closest<HTMLElement>(".bot-companion")!;
+      element.dataset.intro = "rive";
+      entrance.current = { guide, elapsed: 0 };
+    }
+    if (!model || !painted) return;
     const instance = player.current;
+    const becameVisible = visible && !wasVisible.current;
+    wasVisible.current = visible;
     model.boolean("visible")!.value = visible;
     if (!visible) {
+      window.clearTimeout(settleTimer.current);
       instance?.stopRendering();
       return;
     }
 
-    const rotation = catalog.current;
+    const rotation = ["Working", "Needs you", "Done", "Sleeping"].includes(state) ? null : catalog.current;
     const face = model.enum("expressionOverride")!;
     const activity = model.enum("activity")!;
     const gesture = model.enum("gesture")!;
@@ -197,38 +455,42 @@ export function KingsBot({
       element.dataset.gesture = name;
     }
 
-    const pose = index + state;
+    const pose = reaction ? "click:" + reaction.id : index + state;
+    const restoring = !reaction && lastPose.current?.startsWith("click:");
     const changed = pose !== lastPose.current;
     if (changed) {
       lastPose.current = pose;
-      const [mode, expression, action] = poses[state];
+      const [mode, expression, action] = reaction ? reactions[reaction.name] : poses[state];
       model.enum("botShape")!.value = bots[index].shape;
       model.enum("finish")!.value = bots[index].finish;
       activity.value = mode;
-      showFace(rotation?.face(expression) ?? expression);
-      if (playing && action) playGesture(rotation?.gesture(action) ?? action);
+      showFace(expression);
+      if (playing && action && (!restoring || state === "Goodbye")) {
+        const peek = enter && gesture.values.includes("PeekFromBottom");
+        playGesture(peek ? "PeekFromBottom" : action);
+      }
     }
 
     if (!playing) {
-      if (!changed) {
+      if (!changed && !becameVisible) {
         instance?.stopRendering();
         return;
       }
-      // Let the paused task demo settle on its newly selected pose.
-      instance?.startRendering();
-      const timer = setTimeout(() => instance?.stopRendering(), 1200);
-      return () => clearTimeout(timer);
+      // Let a paused bot render its newly selected pose or freshly restored frame.
+      schedulePausedRedraw(changed ? 1200 : 300);
+      return () => window.clearTimeout(settleTimer.current);
     }
 
+    window.clearTimeout(settleTimer.current);
     instance?.startRendering();
-    if (!rotation) return;
+    if (!rotation || reaction) return;
 
-    // A gesture can temporarily take over the face. Leave two uninterrupted
-    // expression slots between gestures and wait for longer gestures to finish.
+    // Alternate a short expression with a full gesture. Let each clip
+    // finish before handing the face back to the idle sequence.
     const completed = model.number("completedId")!;
     const cancelled = model.number("cancelledId")!;
     let timer: number;
-    let facesShown = 0;
+    let gestureNext = false;
     let deadline = performance.now() + 4500;
     const rotate = () => {
       if (
@@ -240,40 +502,62 @@ export function KingsBot({
         return;
       }
       activity.value = "Idle";
-      if (facesShown === 2) {
+      if (element.dataset.gesture === "PeekFromBottom" && state === "Greeting") {
+        if (entrance.current && performance.now() < deadline) {
+          timer = window.setTimeout(rotate, 100);
+          return;
+        }
+        playGesture("Wave");
+        deadline = performance.now() + 4500;
+      } else if (gestureNext) {
         playGesture(rotation.gesture());
-        facesShown = 0;
+        gestureNext = false;
         deadline = performance.now() + 4500;
       } else {
         showFace(rotation.face() ?? "Auto");
-        facesShown++;
+        gestureNext = true;
       }
-      timer = window.setTimeout(rotate, 2200);
+      timer = window.setTimeout(rotate, gestureNext ? 1400 : 2200);
     };
     timer = window.setTimeout(rotate, 2200);
     return () => window.clearTimeout(timer);
-  }, [model, playing, visible, index, state, companion]);
+  }, [model, playing, visible, index, state, companion, greeting, painted, reaction, showCanvas]);
 
-  function follow(event: PointerEvent<HTMLCanvasElement>) {
-    if (!model || !playing) return;
-    const box = event.currentTarget.getBoundingClientRect();
-    model.number("pointerX")!.value = ((event.clientX - box.left) * 2) / box.width - 1;
-    model.number("pointerY")!.value = ((event.clientY - box.top) * 2) / box.height - 1;
-    model.boolean("pointerInside")!.value = true;
-  }
+  // Hover is a brief facial overlay. It must not restart the current pose,
+  // replay a greeting on pointer exit, or reset the idle gesture timer.
+  useLayoutEffect(() => {
+    if (!hovered || !model || !painted || !playing || !visible || reaction) return;
+    const face = model.enum("expressionOverride")!;
+    const element = canvas.current!;
+    face.value = "SparkleWink";
+    const restore = () => {
+      if (face.value === "SparkleWink") face.value = element.dataset.expression ?? "Auto";
+    };
+    const timer = window.setTimeout(restore, 750);
+    return () => {
+      window.clearTimeout(timer);
+      restore();
+    };
+  }, [hovered, model, painted, playing, visible, reaction]);
+
+  useImperativeHandle(gaze, () => {
+    const horizontal = model?.number("pointerX");
+    const vertical = model?.number("pointerY");
+    const tracking = model?.boolean("pointerInside");
+    return (x, y, inside) => {
+      if (!horizontal || !vertical || !tracking) return;
+      horizontal.value = x;
+      vertical.value = y;
+      tracking.value = inside;
+    };
+  }, [model]);
 
   return (
-    <>
-      {!model && <BotPoster index={index} />}
-      <canvas
-        ref={canvas}
-        data-ready={!!model}
-        aria-hidden="true"
-        onPointerMove={follow}
-        onPointerLeave={() => {
-          if (model) model.boolean("pointerInside")!.value = false;
-        }}
-      />
-    </>
+    <canvas
+      key={instanceKey}
+      ref={canvas}
+      data-ready={showCanvas}
+      aria-hidden="true"
+    />
   );
 }

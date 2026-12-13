@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { Check, Copy } from "./LineIcons";
 import { useState } from "react";
 
 export function CopyCommand({ command }: { command: string }) {
@@ -9,6 +9,7 @@ export function CopyCommand({ command }: { command: string }) {
     try {
       await navigator.clipboard.writeText(command);
       setFeedback("Copied");
+      document.dispatchEvent(new Event("command-copied"));
     } catch {
       setFeedback("Select the text to copy");
     }
