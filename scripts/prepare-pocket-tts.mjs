@@ -59,9 +59,10 @@ try {
     writeFileSync(join(temporary, archive), bytes);
     renameSync(join(temporary, archive), cache);
   }
-  // Windows ships bsdtar, which also handles the upstream ZIP.
+  // Git Bash can shadow Windows' ZIP-capable bsdtar with GNU tar.
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
   const member = `${name}/pocket-tts${suffix}`;
-  execFileSync("tar", ["-xf", cache, "-C", temporary, member]);
+  execFileSync(tar, ["-xf", cache, "-C", temporary, member]);
   const binary = join(temporary, member);
   if (!windows) chmodSync(binary, 0o755);
   renameSync(binary, output);
