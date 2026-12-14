@@ -1697,7 +1697,7 @@ async fn async_delegation_delivers_feedback_inside_the_running_parent_turn() {
         )
         .await;
     assert!(!is_error, "{result}");
-    let task_id = some_or_panic(result["taskId"].as_str(), "task id");
+    let task_id = some_or_panic(result.get("taskId").and_then(Value::as_str), "task id");
     let expected = format!("mid_turn_ok:[Subagent completion] taskId={task_id} ");
     wait_until("feedback in the running turn", || async {
         ok_or_panic(
