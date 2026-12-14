@@ -1,5 +1,6 @@
 "use client";
 
+import { motion, type MotionStyle, type MotionValue } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,16 +12,16 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from "lucide-react";
+} from "./LineIcons";
 import Image from "next/image";
 import { useState, type RefObject } from "react";
-import { KingsCodeCrown } from "./KingsCodeMark";
 
 const views = [
   {
     id: "workspace-dark",
     icon: LayoutPanelLeft,
     label: "Workspace",
+    reaction: "Inspect",
     title: "Review changes as they happen",
     caption:
       "Pick a thread on the left to see the conversation and its live Git diff together. Each task can have its own worktree.",
@@ -30,6 +31,7 @@ const views = [
     id: "approval-dark",
     icon: ShieldCheck,
     label: "Approvals",
+    reaction: "Permission",
     title: "Choose what your agent can run",
     caption:
       "In Supervised mode, read the command before it runs. Approve it once, decline it, or save a rule for this project.",
@@ -39,6 +41,7 @@ const views = [
     id: "terminal-dark",
     icon: Terminal,
     label: "Terminal",
+    reaction: "Shell",
     title: "Test the patch in place",
     caption:
       "Open a shell in the thread’s working directory to run tests or start a dev server. Preview the result before opening a pull request.",
@@ -48,6 +51,7 @@ const views = [
     id: "workspace-light",
     icon: Sun,
     label: "Light mode",
+    reaction: "Day",
     title: "Make it feel like your editor",
     caption:
       "Switch between light and dark or import a theme from VS Code or Open VSX. Your thread and diff stay right where you left them.",
@@ -55,7 +59,19 @@ const views = [
   },
 ];
 
-export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement | null> }) {
+export function HeroWorkspaceDemo({
+  tour,
+  tourOpen,
+  onOpenTour,
+  onCloseTour,
+  windowScale,
+}: {
+  tour: RefObject<HTMLDialogElement | null>;
+  tourOpen: boolean;
+  onOpenTour: () => void;
+  onCloseTour: () => void;
+  windowScale: MotionValue<number>;
+}) {
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState(false);
   const view = views[index];
@@ -67,33 +83,34 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
 
   const screenshot = (
     <Image
+      key={view.id}
       src={`/screenshots/${view.id}.png`}
       alt={view.alt}
       width={2880}
       height={1800}
       loading="eager"
+      decoding="async"
     />
   );
 
   return (
     <figure id="interface" className="workspace">
-      <button
-        className="window"
-        type="button"
-        aria-label="Expand workspace preview"
-        onClick={() => tour.current?.showModal()}
-      >
-        <span className="window-bar">
-          <span className="traffic-lights" />
-          <KingsCodeCrown aria-hidden="true" className="w-4" />
-          KingsCode
-          <Expand size={15} className="absolute right-4" />
-        </span>
-        {screenshot}
-      </button>
+      <motion.div className="workspace-preview" style={{ "--workspace-scale": windowScale } as MotionStyle}>
+        <button
+          className="window"
+          type="button"
+          aria-label="Expand workspace preview"
+          onClick={onOpenTour}
+        >
+          <span className="window-expand" aria-hidden="true">
+            <Expand size={14} />
+          </span>
+          {screenshot}
+        </button>
+      </motion.div>
       <figcaption className="workspace-switcher" aria-label="Workspace screenshots">
-        {views.map(({ id, label, icon: Icon }, i) => (
-          <button type="button" key={id} aria-pressed={index === i} onClick={() => setIndex(i)}>
+        {views.map(({ id, label, reaction, icon: Icon }, i) => (
+          <button type="button" key={id} data-reaction={reaction} aria-pressed={index === i} onClick={() => setIndex(i)}>
             <Icon size={16} />
             {label}
           </button>
@@ -103,7 +120,10 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
         className="tour"
         ref={tour}
         aria-labelledby="tour-title"
-        onClose={() => setZoom(false)}
+        onClose={() => {
+          setZoom(false);
+          onCloseTour();
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget) tour.current?.close();
         }}
@@ -116,7 +136,7 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
         <div className="tour-body">
           <div className="flex items-center gap-2">
             <span className="mr-auto font-mono text-xs">
-              KingsCode / 0{index + 1} of 0{views.length}
+              {index + 1} of {views.length}
             </span>
             <button
               type="button"
@@ -134,13 +154,6 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
             >
               <X size={20} />
             </button>
-          </div>
-          <div
-            key={view.id}
-            className={`tour-image ${zoom ? "zoom" : ""}`}
-            tabIndex={zoom ? 0 : undefined}
-          >
-            {screenshot}
           </div>
           <div className="tour-info">
             <div aria-live="polite">
@@ -165,6 +178,13 @@ export function HeroWorkspaceDemo({ tour }: { tour: RefObject<HTMLDialogElement 
                 <ArrowRight size={20} />
               </button>
             </div>
+          </div>
+          <div
+            key={view.id}
+            className={`tour-image ${zoom ? "zoom" : ""}`}
+            tabIndex={zoom ? 0 : undefined}
+          >
+            {tourOpen ? screenshot : null}
           </div>
         </div>
       </dialog>

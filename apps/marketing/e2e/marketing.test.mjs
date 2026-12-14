@@ -17,7 +17,8 @@ const catalog = resolveReleaseCatalogFromGitHubApi([
 
 for (const width of [390, 1440]) {
   test(`marketing export at ${width}px`, async (t) => {
-    const browser = await browserType.launch();
+    const liveBot = process.env.TEST_RIVE === "1" && width >= 1024;
+    const browser = await browserType.launch(liveBot ? { channel: "chrome", args: ["--enable-gpu"] } : {});
     t.after(() => browser.close());
     const page = await browser.newPage({
       viewport: { width, height: 900 },
@@ -35,6 +36,9 @@ for (const width of [390, 1440]) {
         path: join(import.meta.dirname, "../out", pathname === "/" ? "index.html" : pathname),
       });
     });
+    // Keep layout checks independent of renderer startup on slower machines.
+    const rig = "**/kingsbot/kingscode-bot.riv";
+    await page.route(rig, (route) => route.abort());
     await page.goto("http://localhost/");
     await page.getByText("v1.3.0-beta.1 is live").waitFor();
     const button = (name) => page.getByRole("button", { name, exact: true });
@@ -43,7 +47,7 @@ for (const width of [390, 1440]) {
     await checkWidth();
     const companion = page.locator(".bot-companion");
     const shortcut = page.getByRole("link", { name: "Meet the bots" });
-    await shortcut.waitFor();
+    assert.equal(await shortcut.count(), 0);
     assert.equal(await companion.locator("canvas").count(), 0);
     await button("Switch to dark mode").click();
     await page.reload();
@@ -70,7 +74,7 @@ for (const width of [390, 1440]) {
     await page.getByRole("button", { name: /Deploy watch On a deploy webhook/ }).click();
     await button("Sleeping").click();
     await page.getByText("I’ll wake up on the next deploy.").waitFor();
-    assert.equal(await page.locator(".main-bot canvas").count(), 0);
+    assert.equal(await page.locator(".main-bot .bot-poster").count(), 0);
     await checkWidth();
     if (width < 1024) await button("Open menu").click();
     await page.getByRole("link", { name: "Features", exact: true }).click();
@@ -98,34 +102,71 @@ for (const width of [390, 1440]) {
     await page.getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
     await button("Windows (x64)").click();
-    const installer = page.locator("#download a.primary");
+    const installer = page.locator("#download a.primary:visible");
+    const downloadSizes = () => page.locator("#download, .download-panel, .quick-start")
+      .evaluateAll((nodes) => nodes.map((node) => [node.offsetWidth, node.offsetHeight, node.offsetTop]));
+    const initialSizes = await downloadSizes();
     assert.match(await installer.getAttribute("href"), /1\.3\.0-beta\.1-windows-x64-setup\.exe$/);
     await button("Stable").click();
-    await button("Linux (x64)").click();
+    for (const label of ["macOS (Apple Silicon)", "macOS (Intel)", "Linux (x64)"]) {
+      await button(label).click();
+      assert.deepEqual(await downloadSizes(), initialSizes, label);
+    }
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
     await button("Build from Source").click();
     await page.getByRole("link", { name: "Open repository" }).waitFor();
+    assert.deepEqual(await downloadSizes(), initialSizes, "Build from Source");
     await checkWidth();
-    // Keep these checks independent of WebGL. The companion should still
-    // travel and its shortcut should work when only the poster is available.
-    await page.route("**/kingsbot/kingscode-bot.riv", (route) => route.abort());
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    assert.equal(await companion.evaluate((el) => el.getAnimations().length), 0);
+    if (width < 1024) {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.locator(".main-bot canvas").waitFor({ state: "attached" });
+      assert.equal(await companion.count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    assert.equal(await shortcut.count(), 0);
+    await page.evaluate(() => history.replaceState(null, "", "/"));
+    if (liveBot) {
+      // A transient model download failure must not disable the live renderer.
+      await page.unroute(rig);
+      await page.route(rig, (route) => route.abort(), { times: 1 });
+    }
+    await page.reload({ waitUntil: "domcontentloaded" });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const pose = (state) =>
-      page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor();
+      page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor({ state: "attached" });
     await pose("Greeting");
-    await companion.locator(".bot-poster").waitFor();
+    assert.equal(await companion.locator(".bot-poster").count(), 0);
+    if (liveBot) {
+      const peek = companion.locator('canvas[data-ready="true"][data-gesture="PeekFromBottom"]');
+      await peek.waitFor({ timeout: 60000 });
+      const entry = await companion.boundingBox();
+      assert.ok(entry.x > width * 0.75 && entry.y > 600);
+      await companion.locator('canvas[data-gesture="Wave"]').waitFor({ timeout: 10000 });
+      assert.ok((await companion.boundingBox()).y < entry.y);
+      await companion.locator("canvas").hover({ force: true });
+      await page.locator('.bot-companion[data-hovered="true"]').waitFor();
+      const idle = companion.locator('canvas[data-gesture]:not([data-gesture="Wave"])');
+      await idle.waitFor({ timeout: 10000 });
+      const gesture = await idle.getAttribute("data-gesture");
+      assert.notEqual(gesture, "Salute");
+      await page.mouse.move(10, 100);
+      await page.locator('.bot-companion[data-hovered="false"]').waitFor();
+      assert.equal(await companion.locator("canvas").getAttribute("data-gesture"), gesture);
+    } else {
+      assert.equal(await companion.isVisible(), false);
+      assert.equal(await shortcut.count(), 0);
+    }
 
-    const expectTravel = async () => {
-      const start = await companion.boundingBox();
-      await page.waitForFunction(({ x, y }) => {
-        const rect = document.querySelector(".bot-companion").getBoundingClientRect();
-        return Math.hypot(rect.x - x, rect.y - y) > 20;
-      }, start);
-    };
-    await expectTravel();
-    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    const start = await companion.evaluate((el) => el.getBoundingClientRect().toJSON());
+    await page.evaluate(() => window.scrollTo({ top: 300, behavior: "instant" }));
+    await page.waitForFunction(({ x, y }) => {
+      const rect = document.querySelector(".bot-companion").getBoundingClientRect();
+      return Math.hypot(rect.x - x, rect.y - y) > 20;
+    }, start);
+    await page.locator(".main-bot").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.locator('.bot-companion[data-docked="true"]').waitFor({ state: "attached" });
     const visitSection = async (id) =>
       page.locator("#" + id).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     await visitSection("workflows");
@@ -134,17 +175,27 @@ for (const width of [390, 1440]) {
     await pose("Handoff");
     await visitSection("download");
     await pose("Shipping");
-    await expectTravel();
-    await shortcut.focus();
-    await pose("Wink");
-    await page.waitForFunction(
-      () => document.querySelector(".bot-companion").getAnimations()[0]?.playState === "paused",
-    );
-    await page.keyboard.press("Enter");
-    await page.waitForURL("**/#bots");
-    await button("Hide floating bot").focus();
-    await page.keyboard.press("Enter");
-    await companion.waitFor({ state: "detached" });
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await pose("Goodbye");
+    await visitSection("download");
+    await pose("Shipping");
+    if (liveBot) {
+      await shortcut.focus();
+      await page.locator('.bot-companion[data-hovered="true"]').waitFor();
+      assert.equal(await companion.locator(".companion-avatar").evaluate((el) => getComputedStyle(el).rotate), "none");
+      await page.keyboard.press("Enter");
+      await page.waitForURL("**/#bots");
+      await page.locator('.bot-companion[data-docked="true"]').waitFor();
+      const canvas = companion.locator("canvas");
+      const clicks = [await canvas.getAttribute("data-gesture")];
+      for (let i = 0; i < 14; i++) {
+        await shortcut.click();
+        clicks.push(await canvas.getAttribute("data-gesture"));
+      }
+      assert.equal(new Set(clicks.slice(0, 14)).size, 14);
+      assert.notEqual(clicks[13], clicks[14]);
+    }
+    assert.equal(await companion.locator("button").count(), 0);
     await checkWidth();
     assert.deepEqual(errors, []);
   });

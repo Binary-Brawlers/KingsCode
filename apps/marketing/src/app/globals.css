@@ -147,23 +147,6 @@
   margin: 0 auto 46px;
   text-wrap: balance;
 }
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--font-code), monospace;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  font-weight: 550;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-.eyebrow::before {
-  content: "";
-  width: 22px;
-  height: 2px;
-  background: currentColor;
-}
 .intro h2 em {
   color: var(--accent);
   font-style: normal;
@@ -179,6 +162,8 @@
   font-weight: 625;
   line-height: 1.08;
   letter-spacing: -0.05em;
+}
+.intro svg + h2 {
   margin-top: 16px;
 }
 .block-section p {

@@ -14,6 +14,9 @@ importers:
       '@rive-app/webgl2':
         specifier: 2.59.0
         version: 2.59.0(patch_hash=ab86102fa87e1a95137a19ea7e209a8ba78c2bf69685278c0219010a18b963f9)
+      '@rive-app/webgpu':
+        specifier: 2.59.0
+        version: 2.59.0
       framer-motion:
         specifier: ^14.14.0
         version: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -293,6 +296,9 @@ packages:
 
   '@rive-app/webgl2@2.59.0':
     resolution: {integrity: sha512-R39+AGXdgo3Ygp5TPVA7DXd8BANL2zwdmPVZuOWvcS2DsvTrjky4RkTJPrcqY7pmwl1yVHjvMUFTOV5W3J5LTA==}
+
+  '@rive-app/webgpu@2.59.0':
+    resolution: {integrity: sha512-BLH8MqXj6cOvZbWpzV0TbsJvABWMDoWdKL/MT84aCCWCR8Ua/Cqpgt4mdyZYstcg6Keo71E8/4VSPZLRci3Xrg==}
 
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
@@ -794,6 +800,8 @@ snapshots:
     optional: true
 
   '@rive-app/webgl2@2.59.0(patch_hash=ab86102fa87e1a95137a19ea7e209a8ba78c2bf69685278c0219010a18b963f9)': {}
+
+  '@rive-app/webgpu@2.59.0': {}
 
   '@swc/helpers@0.5.23':
     dependencies:

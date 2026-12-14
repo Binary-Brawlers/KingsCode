@@ -1,4 +1,4 @@
-// Stage the same rig and fallback artwork the desktop app ships. The standalone
+// Stage the same rig and preview artwork the desktop app ships. The standalone
 // Next export needs local URLs for the artboard and both Rive runtime variants.
 import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,3 +15,7 @@ for (const name of ["rive.wasm", "rive_fallback.wasm"]) {
     new URL(name, output),
   );
 }
+copyFileSync(
+  fileURLToPath(import.meta.resolve("@rive-app/webgpu/rive.wasm")),
+  new URL("rive-webgpu.wasm", output),
+);

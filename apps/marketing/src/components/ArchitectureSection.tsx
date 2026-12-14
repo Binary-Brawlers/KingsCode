@@ -1,12 +1,14 @@
 "use client";
 
-import { ArrowUpRight, Box, Cable, Database, GitBranch, Monitor, Terminal } from "lucide-react";
+import { ArrowUpRight, Box, Cable, Database, GitBranch, Monitor, Terminal } from "./LineIcons";
 import { useState } from "react";
 import { ARCHITECTURE_CRATES, GITHUB_REPO_URL } from "@/lib/kingscode-data";
 import { GitHubMark, KingsCodeCrown } from "./KingsCodeMark";
 
 const icons = [Monitor, Box, Cable, Database, GitBranch, Terminal];
+const layerReactions = ["Platform", "Idea", "Relay", "Storage", "Branch", "Shell"];
 const top = (index: number) => 92 + index * 60;
+const entranceDelay = (index: number) => (ARCHITECTURE_CRATES.length - 1 - index) * 185;
 const plate =
   "M-143 -9 L-17 -72 Q0 -80 17 -72 L143 -9 Q161 0 143 9 L17 72 Q0 80 -17 72 L-143 9 Q-161 0 -143 -9Z";
 
@@ -41,9 +43,10 @@ function LayerStack({ active, onSelect }: { active: number; onSelect: (index: nu
             <g
               key={id}
               transform={`translate(174 ${top(i)})`}
+              style={{ animationDelay: entranceDelay(i) + "ms" }}
               className={selected ? "layer selected" : "layer"}
             >
-              <g className="slab" onClick={() => onSelect(i)}>
+              <g data-reaction={layerReactions[i]} className="slab" onClick={() => onSelect(i)}>
                 <path
                   d={plate}
                   transform="translate(0 11)"
@@ -64,7 +67,24 @@ function LayerStack({ active, onSelect }: { active: number; onSelect: (index: nu
                   strokeWidth="2.5"
                   strokeLinecap="round"
                 />
-                {i === 0 && <KingsCodeCrown x="-49" y="-25" width="98" height="50" />}
+                {i === 0 && (
+                  <g aria-hidden="true">
+                    <g
+                      transform="translate(0 3) scale(1 0.5) rotate(-45)"
+                      color={selected ? "#0b31b5" : "#ffffff"}
+                      opacity={selected ? 0.55 : 0.75}
+                    >
+                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
+                    </g>
+                    <g
+                      transform="scale(1 0.5) rotate(-45)"
+                      color={selected ? "#ffffff" : "#5a90ec"}
+                      opacity={selected ? 0.96 : 0.65}
+                    >
+                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
+                    </g>
+                  </g>
+                )}
               </g>
               <path
                 d={`M152 ${selected ? -5 : 5} H167 L182 5 H195`}
@@ -82,7 +102,8 @@ function LayerStack({ active, onSelect }: { active: number; onSelect: (index: nu
           <button
             key={id}
             type="button"
-            style={{ top: (top(i) + 5) / 5 + "%" }}
+            style={{ top: (top(i) + 5) / 5 + "%", animationDelay: entranceDelay(i) + 85 + "ms" }}
+            data-reaction={layerReactions[i]}
             aria-pressed={active === i}
             onClick={() => onSelect(i)}
           >
@@ -101,8 +122,7 @@ export function ArchitectureSection() {
   return (
     <section id="architecture" className="block-section wrap architecture">
       <div className="intro">
-        <span className="eyebrow">Architecture</span>
-        <h2>Under the hood.</h2>
+        <h2>Built as a local Rust stack</h2>
         <p>
           KingsCode runs on your machine. Explore the layers behind a thread, from the desktop
           window to the shell running your commands.
