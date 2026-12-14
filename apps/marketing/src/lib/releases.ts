@@ -297,15 +297,21 @@ async function fetchJsonWithTimeout(
 /**
  * Fetches the live release catalog from GitHub (server / edge runtime).
  * Tries the Releases REST API first for exact asset lists, then falls back to
- * the un-rate-limited `latest.json` release feeds.
+ * the un-rate-limited `latest.json` release feeds. Pass `token` where one is
+ * configured: unauthenticated calls share a 60-per-hour limit per IP, which
+ * Cloudflare's shared egress IPs often exhaust.
  */
 export async function fetchLiveReleaseCatalogFromGitHub(
   fetchImpl: typeof fetch = fetch,
+  token?: string,
 ): Promise<ReleaseCatalog | null> {
-  const serverHeaders = {
+  const serverHeaders: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": "kingscode-marketing",
   };
+  if (token) {
+    serverHeaders.Authorization = `Bearer ${token}`;
+  }
 
   const apiPayload = await fetchJsonWithTimeout(GITHUB_RELEASES_API_URL, {
     headers: serverHeaders,

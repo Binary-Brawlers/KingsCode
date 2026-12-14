@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { preload } from "react-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 import "./hero.css";
@@ -72,13 +73,16 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Preload the artboard only where the guide renders; the multi-megabyte Rive
+  // WASM runtime is left to load when a renderer is actually chosen.
+  preload("/kingsbot/kingscode-bot.riv", {
+    as: "fetch",
+    crossOrigin: "anonymous",
+    media: "(min-width: 64rem) and (prefers-reduced-motion: no-preference)",
+  });
   return (
     <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
-        <link rel="preload" href="/kingsbot/kingscode-bot.riv" as="fetch" crossOrigin="anonymous"
-          media="(min-width: 64rem) and (prefers-reduced-motion: no-preference)" />
-        <link rel="preload" href="/kingsbot/rive-webgpu.wasm" as="fetch" type="application/wasm" crossOrigin="anonymous"
-          media="(min-width: 64rem) and (prefers-reduced-motion: no-preference)" />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">

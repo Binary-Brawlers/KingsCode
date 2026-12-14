@@ -8,6 +8,8 @@ import { fetchLiveReleaseCatalogFromGitHub } from "../../src/lib/releases";
 
 interface PagesFunctionContext {
   request: Request;
+  /** Optional `GITHUB_TOKEN` secret: lifts the shared unauthenticated GitHub rate limit. */
+  env?: { GITHUB_TOKEN?: string };
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -35,7 +37,7 @@ export async function onRequestGet(context: PagesFunctionContext): Promise<Respo
     }
   }
 
-  const catalog = await fetchLiveReleaseCatalogFromGitHub();
+  const catalog = await fetchLiveReleaseCatalogFromGitHub(fetch, context.env?.GITHUB_TOKEN);
   if (!catalog) {
     return new Response(JSON.stringify({ error: "Unable to load releases from GitHub" }), {
       status: 502,

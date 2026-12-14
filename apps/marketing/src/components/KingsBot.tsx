@@ -455,7 +455,9 @@ export function KingsBot({
       element.dataset.gesture = name;
     }
 
-    const pose = reaction ? "click:" + reaction.id : index + state;
+    // Include the selected expression and job so a control pressed during a
+    // reaction updates the canvas immediately instead of after it expires.
+    const pose = reaction ? `click:${reaction.id}:${index}${state}` : index + state;
     const restoring = !reaction && lastPose.current?.startsWith("click:");
     const changed = pose !== lastPose.current;
     if (changed) {

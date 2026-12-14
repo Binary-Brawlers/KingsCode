@@ -45,7 +45,9 @@ const jobs = [
 
 export function BotShowcase() {
   const stage = useRef<HTMLDivElement>(null);
-  const visible = useInView(stage, { amount: 0.5 });
+  // The stage holds the speech bubble and satellites; only the canvas itself
+  // decides whether the bot can draw, so expression buttons below it still work.
+  const visible = useInView(stage, { amount: 0.05 });
   const visited = useInView(stage, { once: true });
   const [desktop, setDesktop] = useState(false);
   const [reduced, setReduced] = useState(true);
@@ -71,6 +73,8 @@ export function BotShowcase() {
   }, []);
   const [paused, setPaused] = useState<boolean | null>(null);
   const [job, setJob] = useState(0);
+  // Bumped to abandon any in-flight click reaction when an expression is picked.
+  const [override, setOverride] = useState(0);
   const [step, setStep] = useState(0);
   const playing = !(paused ?? reduced);
   const current = jobs[job];
@@ -89,6 +93,12 @@ export function BotShowcase() {
   function selectJob(index: number) {
     setJob(index);
     setStep(0);
+    setOverride((value) => value + 1);
+  }
+
+  function selectStep(index: number) {
+    setStep(index);
+    setOverride((value) => value + 1);
   }
 
   return (
@@ -169,7 +179,7 @@ export function BotShowcase() {
                 <button
                   key={name}
                   type="button"
-                  onClick={() => setStep(i)}
+                  onClick={() => selectStep(i)}
                   aria-pressed={step === i}
                 >
                   {name}
@@ -185,6 +195,7 @@ export function BotShowcase() {
           active={tabActive && (playing || visible)}
           job={job}
           expression={states[step]}
+          override={override}
         />
       )}
     </>

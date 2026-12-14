@@ -1,10 +1,12 @@
 "use client";
 
 import { Check, Copy } from "./LineIcons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function CopyCommand({ command }: { command: string }) {
   const [feedback, setFeedback] = useState("");
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(reset.current), []);
   async function copy() {
     try {
       await navigator.clipboard.writeText(command);
@@ -13,7 +15,9 @@ export function CopyCommand({ command }: { command: string }) {
     } catch {
       setFeedback("Select the text to copy");
     }
-    setTimeout(() => setFeedback(""), 2200);
+    // Restart the reset window so a rapid second click is not cleared by the first.
+    window.clearTimeout(reset.current);
+    reset.current = window.setTimeout(() => setFeedback(""), 2200);
   }
   return (
     <div className="command">

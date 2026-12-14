@@ -107,6 +107,20 @@ test("resolveReleaseCatalogFromGitHubApi promotes stable over earlier beta and t
   assert.equal(nextSeries.latest.version, "0.1.1-beta.1");
   assert.equal(nextSeries.stable?.version, "0.1.0");
   assert.equal(nextSeries.beta?.version, "0.1.1-beta.1");
+
+  // A beta older than the default release must not be offered as a channel.
+  assert.ok(
+    compareReleaseVersions(
+      parseReleaseVersion(promoted.beta.version),
+      parseReleaseVersion(promoted.latest.version),
+    ) < 0,
+  );
+  assert.ok(
+    compareReleaseVersions(
+      parseReleaseVersion(nextSeries.beta.version),
+      parseReleaseVersion(nextSeries.latest.version),
+    ) >= 0,
+  );
 });
 
 test("resolveReleaseCatalogFromFeeds classifies beta vs stable accurately from latest.json", () => {
