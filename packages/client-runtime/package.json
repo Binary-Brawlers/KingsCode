@@ -443,6 +443,10 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/agent-graph": {
+      "types": "./src/state/agentGraph.ts",
+      "default": "./src/state/agentGraph.ts"
+    },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",
       "default": "./src/state/threadRelationships.ts"
