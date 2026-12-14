@@ -35,6 +35,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotAvatar } from "./BotAvatar";
+import { BotCompanionControls } from "./BotCompanionControls";
 import { BotChatTab } from "./BotChatTab";
 import { BotOverviewTab } from "./BotOverviewTab";
 import { BotSetupTab } from "./BotSetupTab";
@@ -114,6 +115,9 @@ export function BotsPage() {
             )}
           </WorkspaceBreadcrumb>
           <div className="min-w-0 flex-1" />
+          {daemonActive && bots.length > 0 && (
+            <BotCompanionControls key={selected?.id} selected={selected} />
+          )}
           {selected === null && daemonActive && bots.length > 0 ? (
             <Button size="sm" onClick={() => setNewBot({})}>
               <PlusIcon className="size-3.5" />
@@ -252,7 +256,7 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
             avatar={bot.avatar}
             avatarKey={bot.id}
             size="xl"
-            className={bot.avatar?.style === "kingsbot" ? "size-24" : ""}
+            className="size-24"
             activity={activity}
             mood={effectiveMood}
             reaction={reaction}

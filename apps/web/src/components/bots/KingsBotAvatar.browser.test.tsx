@@ -89,3 +89,19 @@ it("applies the signed catalog, clears pointer inputs and falls back on context 
   expect(screen.container.querySelector("canvas")).toBeNull();
   expect(screen.container.querySelector("img")?.clientWidth).toBeGreaterThan(0);
 }, 22000);
+
+it("shows KingsBot for the old security card, recap chip and bots without an avatar", async () => {
+  await using screen = await render(
+    <>
+      <BotAvatar avatar={{ style: "radar", color: "#ff0000", seed: 3 }} size="lg" />
+      <BotAvatar avatar={{ style: "orb", color: "#0000ff", seed: 7 }} size="xs" still />
+      <BotAvatar avatar={null} still />
+    </>,
+  );
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("canvas")?.dataset.ready).toBe("true"),
+    { timeout: 12000 },
+  );
+  expect(screen.container.querySelectorAll(".bot-avatar[data-animate=false] img")).toHaveLength(2);
+  expect(screen.container.querySelector(".bot-avatar-art")).toBeNull();
+});

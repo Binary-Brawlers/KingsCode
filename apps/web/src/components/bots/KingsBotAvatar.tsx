@@ -162,7 +162,10 @@ function LiveKingsBot({
     let confirmed = false;
     let deadline = document.hidden ? undefined : window.setTimeout(fail, 15_000);
     const resize = () => {
-      const pixels = Math.min(384, Math.max(96, Math.ceil(element.clientWidth * devicePixelRatio)));
+      const pixels = Math.min(
+        1536,
+        Math.max(96, Math.ceil(element.clientWidth * devicePixelRatio)),
+      );
       if (element.width === pixels && element.height === pixels) return;
       element.width = element.height = pixels;
       player?.resizeToCanvas();

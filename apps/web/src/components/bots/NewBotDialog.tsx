@@ -37,7 +37,7 @@ import { Textarea } from "../ui/textarea";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BotModelPicker, taskModelSelection, useBotModelChoices } from "./BotModelPicker";
-import { BOT_AVATAR_COLORS, hashString } from "./botAvatar.logic";
+import { BOT_AVATAR_COLORS, hashString, resolveBotAvatar } from "./botAvatar.logic";
 import { draftBotFromPrompt, type DraftedSchedule } from "./botQuickDraft.logic";
 import {
   groupBotTemplates,
@@ -134,7 +134,7 @@ export function NewBotDialog({
     setTemplate(picked);
     setName(picked?.name ?? "");
     setPurpose(picked?.summary ?? "");
-    setAvatar(picked?.avatar ?? blankAvatar());
+    setAvatar(picked?.avatar ? resolveBotAvatar(picked.avatar, picked.name) : blankAvatar());
     setSoul(null);
     setDraftedSchedule(null);
     setQuickSchedule("none");

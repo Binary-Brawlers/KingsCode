@@ -611,6 +611,11 @@ function resolveTestBootstrapUrl(): string | undefined {
   return testBootstrapUrl;
 }
 
+/** True in the desktop bot-companion window, which boots `companionMain` instead of the full app. */
+export function isBotCompanionWindow(): boolean {
+  return isTauriRuntime() && getCurrentWindow().label === "bot-companion";
+}
+
 /**
  * Installs a Tauri v2 `window.desktopBridge` shim before `main.tsx` loads so the
  * web UI activates desktop layout, dialogs, external links, and theming,

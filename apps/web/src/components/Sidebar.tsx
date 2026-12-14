@@ -277,6 +277,8 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarBotRow } from "./bots/SidebarBotDock";
+import { KINGSCODE_SUPPORTS } from "../kingsCodeFeatures";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -3720,6 +3722,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               needsYouOnly={needsYouOnly}
               needsYouCount={needsYouCount}
               onToggleNeedsYou={toggleNeedsYouOnly}
+              bots={KINGSCODE_SUPPORTS.bots ? <SidebarBotRow /> : null}
             />
           </SidebarGroup>
         }

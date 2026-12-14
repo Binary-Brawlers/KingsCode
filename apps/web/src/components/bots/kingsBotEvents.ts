@@ -101,7 +101,7 @@ export function deriveKingsBotEvent(
 
 /** The atom store shares the thread subscription between the dock, cards and open chat. */
 export function useKingsBotEvents(botId: string | undefined): KingsBotEvent | undefined {
-  const { summaries, offline, environmentId } = useBotDirectory();
+  const { summaries, offline, environmentId, voice } = useBotDirectory();
   const summary = botId ? summaries.get(botId) : undefined;
   const run = summary && (activeBotRun(summary) ?? summary.runs[0]);
   const ref =
@@ -119,6 +119,8 @@ export function useKingsBotEvents(botId: string | undefined): KingsBotEvent | un
     return () => window.clearTimeout(timer);
   }, [run?.id, end]);
   if (offline && botId) return { activity: "Offline", gesture: null, cueId: "offline" };
+  if (botId && voice?.speaking === botId)
+    return { activity: "Speaking", gesture: null, cueId: "playback" };
   if (!event || !run) return undefined;
   if (end && (end <= Date.now() || settled === run.id)) {
     if (run.status === "failed") return undefined;

@@ -9,44 +9,44 @@ describe("draftBotFromPrompt", () => {
     expect(draftBotFromPrompt("   \n ")).toBeNull();
   });
 
-  it("drafts a radar watcher for security and deploy jobs", () => {
+  it("drafts a watcher for security and deploy jobs", () => {
     const security = draftBotFromPrompt("Watch main for risky auth changes");
     expect(security?.name).toBe("Security sentinel");
-    expect(security?.avatar.style).toBe("radar");
+    expect(security?.avatar.style).toBe("kingsbot");
     expect(draftBotFromPrompt("Tell me when the staging deploy fails")?.name).toBe(
       "Deploy watcher",
     );
-    expect(draftBotFromPrompt("Monitor uptime for the API")?.avatar.style).toBe("radar");
+    expect(draftBotFromPrompt("Monitor uptime for the API")?.avatar.style).toBe("kingsbot");
   });
 
-  it("drafts a terminal bot for git and code chores, even when it also summarizes", () => {
+  it("drafts a bot for git and code chores, even when it also summarizes", () => {
     const branches = draftBotFromPrompt("Clean stale git branches on Fridays");
     expect(branches?.name).toBe("Branch janitor");
-    expect(branches?.avatar.style).toBe("terminal");
+    expect(branches?.avatar.style).toBe("kingsbot");
     const prs = draftBotFromPrompt("Summarize yesterday's PRs every morning");
     expect(prs?.name).toBe("PR helper");
-    expect(prs?.avatar.style).toBe("terminal");
+    expect(prs?.avatar.style).toBe("kingsbot");
   });
 
-  it("drafts a prism writer for specs, plans and docs", () => {
-    expect(draftBotFromPrompt("Draft a spec for each new issue")?.avatar.style).toBe("prism");
+  it("drafts a writer for specs, plans and docs", () => {
+    expect(draftBotFromPrompt("Draft a spec for each new issue")?.avatar.style).toBe("kingsbot");
     expect(draftBotFromPrompt("Keep the architecture notes current")?.name).toBe("Architect");
     expect(draftBotFromPrompt("Write a weekly brief for the team")?.name).toBe("Briefer");
   });
 
   it("drafts approachable helpers for everyday prompts", () => {
     expect(draftBotFromPrompt("Help me prep meeting agendas every Monday")?.avatar.style).toBe(
-      "orb",
+      "kingsbot",
     );
-    expect(draftBotFromPrompt("Research AI news trends each week")?.avatar.style).toBe("blob");
+    expect(draftBotFromPrompt("Research AI news trends each week")?.avatar.style).toBe("kingsbot");
     expect(
       draftBotFromPrompt("Remind me to follow up on open tasks on Fridays")?.avatar.style,
-    ).toBe("dots");
+    ).toBe("kingsbot");
   });
 
-  it("falls back to a face named after the sentence's first words", () => {
+  it("names a general bot after the sentence's first words", () => {
     const draft = draftBotFromPrompt("Remind me to stretch every hour");
-    expect(draft?.avatar.style).toBe("face");
+    expect(draft?.avatar.style).toBe("kingsbot");
     expect(draft?.name).toBe("Remind me");
   });
 
