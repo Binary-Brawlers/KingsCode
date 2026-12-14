@@ -3,7 +3,7 @@
 //!
 //! Delegated subagents are persisted child threads (`relationship_to_parent = 'subagent'`) in the
 //! caller's project. They never receive more runtime permission than their parent thread, and
-//! their completion automatically wakes (or queues onto) the parent thread via
+//! their completion immediately steers or wakes the parent thread via
 //! `crate::subagent_completion`.
 
 use std::sync::Arc;
