@@ -55,6 +55,7 @@
 .agent-options {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  column-gap: clamp(2px, 1vw, 10px);
 }
 
 .agent-options button {

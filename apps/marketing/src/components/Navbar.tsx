@@ -21,6 +21,19 @@ export function Navbar() {
   const [active, setActive] = useState("");
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
+
+  // Dismiss the mobile menu on an outside press. Pointer events (unlike blur)
+  // fire before the click lands, so taps inside the menu are never swallowed,
+  // and they fire reliably in Safari and Firefox where taps do not move focus.
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !header.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -61,15 +74,13 @@ export function Navbar() {
 
   return (
     <header
+      ref={header}
       className={`site-header ${scrolled || open ? "solid" : ""}`}
       onKeyDown={(e) => {
         if (open && e.key === "Escape") {
           setOpen(false);
           menuButton.current?.focus();
         }
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
       <nav
@@ -123,7 +134,7 @@ export function Navbar() {
               {label}
             </a>
           ))}
-          <a href={GITHUB_REPO_URL} className="flex items-center gap-2 sm:hidden">
+          <a href={GITHUB_REPO_URL} className="flex items-center gap-2 sm:hidden" target="_blank" rel="noreferrer">
             <GitHubMark /> GitHub <StarsBadge />
           </a>
         </div>

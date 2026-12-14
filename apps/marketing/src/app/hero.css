@@ -17,6 +17,7 @@
   display: grid;
   align-items: center;
   grid-template-columns: 1fr auto 1fr;
+  column-gap: clamp(16px, 2.4vw, 36px);
   font-size: 14px;
   font-weight: 550;
   letter-spacing: -0.015em;
@@ -412,17 +413,8 @@
     border-radius: 12px;
     padding: 4px;
   }
-  .window-bar {
-    height: 25px;
-    font-size: 9px;
-    border-radius: 9px 9px 0 0;
-  }
   .window img {
-    border-radius: 0 0 9px 9px;
-  }
-  .traffic-lights {
-    left: 10px;
-    scale: 0.65;
+    border-radius: 9px;
   }
   .workspace-switcher {
     margin-top: 20px;

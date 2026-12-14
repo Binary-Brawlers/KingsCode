@@ -366,6 +366,7 @@ export function attach(svg, fx) {
     hover(on) {
       hovered = Boolean(on);
       if (hovered) this.play();
+      else if (running && loops) stop();
     },
     /** Paint the pose at t ms (for checks and video frames). */
     at(t) { if (t >= span && !loops) paint(0, true); else paint(t, false); },

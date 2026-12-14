@@ -22,6 +22,18 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 const STORAGE_KEY = "kingscode-marketing-theme";
+const THEME_COLORS: Record<SiteTheme, string> = { light: "#c7eaff", dark: "#040d32" };
+
+// Keep the browser chrome in step with the site theme. The initial hints come
+// from the viewport metadata (OS preference); once the visitor picks a theme,
+// replace them with a single authoritative tag.
+function syncThemeColor(next: SiteTheme) {
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.remove();
+  const meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = THEME_COLORS[next];
+  document.head.append(meta);
+}
 
 export function ThemeProvider({ children }: { readonly children: ReactNode }) {
   const [theme, setThemeState] = useState<SiteTheme>("light");
@@ -33,6 +45,7 @@ export function ThemeProvider({ children }: { readonly children: ReactNode }) {
 
   function applyTheme(next: SiteTheme) {
     setThemeState(next);
+    syncThemeColor(next);
     const root = document.documentElement;
     if (next === "dark") {
       root.classList.add("dark");

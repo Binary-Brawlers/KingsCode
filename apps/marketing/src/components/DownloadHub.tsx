@@ -17,7 +17,11 @@ import {
   type PlatformId,
   type PlatformDownloadSpec,
 } from "@/lib/kingscode-data";
-import type { ReleaseSummary } from "@/lib/releases";
+import {
+  compareReleaseVersions,
+  parseReleaseVersion,
+  type ReleaseSummary,
+} from "@/lib/releases";
 import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
 import { useReleases } from "./ReleaseProvider";
@@ -44,9 +48,20 @@ export function DownloadHub() {
   const platform =
     PLATFORM_DOWNLOADS.find((item) => item.id === platformId) ?? PLATFORM_DOWNLOADS[0];
   // Follow live catalog updates until the visitor chooses a release track.
-  const release = track ? (releases[track] ?? releases.latest) : releases.latest;
+  // Only offer the Beta channel when it is actually newer than the default
+  // release; a stale beta tag would otherwise downgrade the download.
+  const beta =
+    releases.beta &&
+    compareReleaseVersions(
+      parseReleaseVersion(releases.beta.version)!,
+      parseReleaseVersion(releases.latest.version)!,
+    ) > 0
+      ? releases.beta
+      : null;
+  const channels = { stable: releases.stable, beta };
+  const release = track ? (channels[track] ?? releases.latest) : releases.latest;
   const versions = [releases.latest];
-  for (const candidate of [releases.stable, releases.beta]) {
+  for (const candidate of [releases.stable, beta]) {
     if (candidate && candidate.version !== releases.latest.version) versions.push(candidate);
   }
 
@@ -81,8 +96,8 @@ export function DownloadHub() {
                 <button
                   key={channel}
                   type="button"
-                  disabled={!releases[channel]}
-                  aria-pressed={release.version === releases[channel]?.version}
+                  disabled={!channels[channel]}
+                  aria-pressed={release.version === channels[channel]?.version}
                   onClick={() => setTrack(channel)}
                 >
                   {channel === "stable" ? "Stable" : "Beta"}

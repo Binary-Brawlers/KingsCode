@@ -11,11 +11,12 @@ const stops = [
   ["download", "Shipping"],
 ] as const;
 
-export function BotCompanion({ playing, active, job, expression }: {
+export function BotCompanion({ playing, active, job, expression, override }: {
   playing: boolean;
   active: boolean;
   job: number;
   expression: BotState;
+  override: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const gaze = useRef<Gaze>(null);
@@ -30,6 +31,14 @@ export function BotCompanion({ playing, active, job, expression }: {
     "Spar", "Salute", "Party", "Goof", "Shrug", "Sneeze", "Applause",
   ]));
   const [reaction, setReaction] = useState<{ name: Reaction; id: number } | null>(null);
+
+  // An explicit expression choice wins over a reaction still playing out.
+  const lastOverride = useRef(override);
+  useEffect(() => {
+    if (lastOverride.current === override) return;
+    lastOverride.current = override;
+    setReaction(null);
+  }, [override]);
 
   useEffect(() => {
     if (!active || !playing) return;
@@ -244,8 +253,22 @@ export function BotCompanion({ playing, active, job, expression }: {
         bot.dataset.over = "control";
       } else if (checkControls) {
         checkControls = false;
-        const under = document.elementsFromPoint(x, y).find(el => !bot.contains(el));
-        bot.dataset.over = under?.closest("button,a,input") ? "control" : "";
+        // The bot's center can sit just past a control it still covers, so
+        // sample across its box instead of trusting the single center point.
+        const radius = diameter * 0.42;
+        const samples = [
+          [x, y],
+          [x - radius, y],
+          [x + radius, y],
+          [x, y - radius],
+          [x, y + radius],
+        ];
+        const over = samples.some(([sx, sy]) =>
+          document.elementsFromPoint(sx, sy).some(
+            (el) => !bot.contains(el) && el.closest("button,a,input"),
+          ),
+        );
+        bot.dataset.over = over ? "control" : "";
       }
       bot.dataset.side = x < width / 2 ? "left" : "right";
       bot.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,-50%) scale(${scale})`;
