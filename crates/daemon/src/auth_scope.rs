@@ -36,11 +36,35 @@ pub enum AuthScope {
     AccessRead,
     #[serde(rename = "access:write")]
     AccessWrite,
+    /// Approve what agents may do with the apps on this computer. Never part of a pairing
+    /// unless asked for by name: see [`AuthScope::PAIRING_DEFAULT`].
+    #[serde(rename = "computer:operate")]
+    ComputerOperate,
 }
 
 impl AuthScope {
-    /// Every scope, in the order above. The local desktop launch token and "owner" pairings get all of these.
-    pub const ALL: [AuthScope; 14] = [
+    /// Every scope, in the order above. The local desktop launch token gets all of these.
+    pub const ALL: [AuthScope; 15] = [
+        AuthScope::OrchestrationRead,
+        AuthScope::OrchestrationOperate,
+        AuthScope::SettingsWrite,
+        AuthScope::ProvidersManage,
+        AuthScope::EnvironmentMaintain,
+        AuthScope::PreviewOperate,
+        AuthScope::DiagnosticsRead,
+        AuthScope::TerminalRead,
+        AuthScope::TerminalOperate,
+        AuthScope::SourceControlWrite,
+        AuthScope::FilesystemRead,
+        AuthScope::FilesystemWrite,
+        AuthScope::AccessRead,
+        AuthScope::AccessWrite,
+        AuthScope::ComputerOperate,
+    ];
+
+    /// What an "owner" pairing gets: every scope except computer use, which someone has to
+    /// turn on for a device.
+    pub const PAIRING_DEFAULT: [AuthScope; 14] = [
         AuthScope::OrchestrationRead,
         AuthScope::OrchestrationOperate,
         AuthScope::SettingsWrite,
@@ -74,6 +98,7 @@ impl AuthScope {
             AuthScope::FilesystemWrite => "filesystem:write",
             AuthScope::AccessRead => "access:read",
             AuthScope::AccessWrite => "access:write",
+            AuthScope::ComputerOperate => "computer:operate",
         }
     }
 
@@ -316,6 +341,9 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "computer.status" => AuthScope::DiagnosticsRead,
         // Shows a macOS permission prompt or opens System Settings on this computer.
         "computer.request_permission" => AuthScope::SettingsWrite,
+        // Both only take access away, so whoever can interrupt a turn can use them.
+        "computer.stop" => AuthScope::OrchestrationOperate,
+        "computer.revoke" => AuthScope::OrchestrationOperate,
 
         "thread.merge_back" => AuthScope::SourceControlWrite,
 
@@ -412,6 +440,15 @@ mod tests {
     }
 
     #[test]
+    fn pairings_get_every_scope_except_computer_use() {
+        let missing: Vec<AuthScope> = AuthScope::ALL
+            .into_iter()
+            .filter(|scope| !AuthScope::PAIRING_DEFAULT.contains(scope))
+            .collect();
+        assert_eq!(missing, vec![AuthScope::ComputerOperate]);
+    }
+
+    #[test]
     fn scope_parsing_rejects_unknown_values() {
         assert_eq!(AuthScope::parse("relay:read"), None);
         assert_eq!(AuthScope::parse("review:write"), None);
@@ -479,6 +516,7 @@ mod tests {
             ("pty.write", AuthScope::TerminalOperate),
             ("computer.status", AuthScope::DiagnosticsRead),
             ("computer.request_permission", AuthScope::SettingsWrite),
+            ("computer.stop", AuthScope::OrchestrationOperate),
         ];
 
         for (method, expected_scope) in cases {

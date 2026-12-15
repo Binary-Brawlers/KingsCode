@@ -30,10 +30,8 @@ impl Pixels {
             return None;
         };
         let mut rgba = Vec::with_capacity(length);
-        for pixel in bytes.chunks_exact(4) {
-            if let [blue, green, red, _] = pixel {
-                rgba.extend_from_slice(&[*red, *green, *blue, 255]);
-            }
+        for [blue, green, red, _] in bytes.as_chunks::<4>().0 {
+            rgba.extend_from_slice(&[*red, *green, *blue, 255]);
         }
         Some(Pixels {
             width,
@@ -75,7 +73,7 @@ impl Pixels {
             return self.clone();
         }
         let mut shrunk = Pixels::new(width, height);
-        for (index, target) in shrunk.rgba.chunks_exact_mut(4).enumerate() {
+        for (index, target) in shrunk.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let column = index as u64 % u64::from(width);
             let row = index as u64 / u64::from(width);
             let left = column * u64::from(self.width) / u64::from(width);
@@ -90,14 +88,14 @@ impl Pixels {
                 let Some(pixels) = self.rgba.get(start..end) else {
                     continue;
                 };
-                for pixel in pixels.chunks_exact(4) {
+                for pixel in pixels.as_chunks::<4>().0 {
                     for (sum, channel) in sums.iter_mut().zip(pixel) {
                         *sum += u64::from(*channel);
                     }
                     count += 1;
                 }
             }
-            if count > 0 {
+            if let Some(count) = std::num::NonZeroU64::new(count) {
                 for (channel, sum) in target.iter_mut().zip(sums) {
                     *channel = (sum / count) as u8;
                 }

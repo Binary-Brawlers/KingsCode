@@ -411,6 +411,7 @@ impl AutomationEngine {
         // Mark the thread first: the turn's id is only known once `send_turn` returns, and a
         // turn that ends before then must still not trigger automations.
         state.automation_hub.begin_starting(thread_id);
+        state.computer_use.note_untrusted_message(thread_id);
         let sent = state
             .agent_manager
             .send_turn(

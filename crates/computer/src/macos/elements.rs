@@ -43,11 +43,8 @@ pub(super) fn attribute(element: &AXUIElement, name: &str) -> Option<CFRetained<
     if error != AXError::Success {
         return None;
     }
-    match NonNull::new(value.cast_mut()) {
-        // SAFETY: a "copy" function hands over a reference, which the wrapper releases.
-        Some(value) => Some(unsafe { CFRetained::from_raw(value) }),
-        None => None,
-    }
+    // SAFETY: a "copy" function hands over a reference, which the wrapper releases.
+    NonNull::new(value.cast_mut()).map(|value| unsafe { CFRetained::from_raw(value) })
 }
 
 fn text_attribute(element: &AXUIElement, name: &str) -> Option<String> {

@@ -196,6 +196,8 @@ pub struct DaemonState {
     pub background: background::BackgroundState,
     /// KingsCode's own MCP server: per-session tokens and open secret requests.
     pub mcp: mcp::McpHub,
+    /// Computer use approvals and the agent using the computer.
+    pub computer_use: computer_use::ComputerUse,
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
@@ -687,6 +689,7 @@ impl DaemonHandle {
             sleep_inhibitor,
             background: background::BackgroundState::default(),
             mcp,
+            computer_use: computer_use::ComputerUse::default(),
             peer_links: peer_links::PeerLinks::new(),
             peer_identity,
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),

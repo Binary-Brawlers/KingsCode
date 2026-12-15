@@ -484,7 +484,7 @@ pub fn parse_scopes_arg(raw: &str) -> Result<Vec<AuthScope>, String> {
         return Err("--scopes cannot be empty.".to_string());
     }
     match trimmed {
-        "owner" => Ok(AuthScope::ALL.to_vec()),
+        "owner" => Ok(AuthScope::PAIRING_DEFAULT.to_vec()),
         "operator" => Ok(OPERATOR_SCOPES.to_vec()),
         "readonly" => Ok(READONLY_SCOPES.to_vec()),
         _ => {
@@ -777,7 +777,7 @@ fn parse_pair(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
     let mut parsed = PairArgs {
         label: None,
         ttl_ms: None,
-        scopes: AuthScope::ALL.to_vec(),
+        scopes: AuthScope::PAIRING_DEFAULT.to_vec(),
         peer: false,
         peer_access: None,
         projects: Vec::new(),
@@ -1651,7 +1651,7 @@ mod tests {
             Ok(scopes) => scopes,
             Err(err) => panic!("owner preset failed: {err}"),
         };
-        assert_eq!(owner, AuthScope::ALL.to_vec());
+        assert_eq!(owner, AuthScope::PAIRING_DEFAULT.to_vec());
 
         let readonly = match parse_scopes_arg("readonly") {
             Ok(scopes) => scopes,

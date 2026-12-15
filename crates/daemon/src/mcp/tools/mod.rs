@@ -17,6 +17,7 @@ mod html_render_bootstrap;
 mod model_choice;
 pub(super) mod peers;
 mod preview;
+mod request_card;
 mod secrets;
 mod threads;
 mod user;
@@ -30,6 +31,7 @@ use super::sessions::McpSessionInfo;
 use crate::DaemonState;
 
 pub(super) use background_tasks::BackgroundTaskRegistry;
+pub(super) use computer::read_decision;
 pub(super) use secrets::{AnswerError, SecretAnswer, SecretRequests};
 
 /// Who is calling and what they may do.
@@ -139,6 +141,8 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "report_background_task" => background_tasks::report_background_task(ctx, &args).await,
         "computer_status" => computer::computer_status(ctx).await,
         "computer_apps" => computer::computer_apps(ctx).await,
+        "computer_snapshot" => computer::computer_snapshot(ctx, &args).await,
+        "computer_act" => computer::computer_act(ctx, &args).await,
         "bot_notify" => bots::bot_notify(ctx, &args).await,
         "bot_remember" => bots::bot_remember(ctx, &args).await,
         "bot_forget" => bots::bot_forget(ctx, &args).await,

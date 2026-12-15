@@ -53,12 +53,14 @@ const PRESS_ACTIONS: &[&str] = &[
 
 const CHANGED: &str = "The app's window changed since the last snapshot, so that element is gone. Take a new snapshot.";
 
+type WindowOrigin<'a> = dyn Fn(&str, (f64, f64)) -> Option<(f64, f64)> + 'a;
+
 /// Which accessible apps belong to the app being used, and where its windows are.
 pub(super) struct AppWindows<'a> {
     /// Whether a process, with the name it gives itself, is the app.
     pub is_app: &'a dyn Fn(u32, &str) -> bool,
     /// The top left corner in screen units of the window with a title and size.
-    pub window_origin: &'a dyn Fn(&str, (f64, f64)) -> Option<(f64, f64)>,
+    pub window_origin: &'a WindowOrigin<'a>,
 }
 
 /// An app on the accessibility bus.

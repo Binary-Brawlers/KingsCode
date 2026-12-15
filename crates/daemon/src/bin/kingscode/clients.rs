@@ -16,8 +16,11 @@ fn summarize_scopes(raw_permissions: &[&str]) -> String {
         return "-".to_string();
     }
     let parsed = parse_scope_list(raw_permissions.iter().copied());
-    if parsed == AuthScope::ALL {
+    if parsed == AuthScope::PAIRING_DEFAULT {
         return "owner".to_string();
+    }
+    if parsed == AuthScope::ALL {
+        return "owner,computer:operate".to_string();
     }
     if parsed == OPERATOR_SCOPES {
         return "operator".to_string();
@@ -218,7 +221,10 @@ mod tests {
 
     #[test]
     fn formats_clients_table_with_expected_columns_and_scope_summaries() {
-        let all_scopes: Vec<&str> = AuthScope::ALL.into_iter().map(AuthScope::as_str).collect();
+        let all_scopes: Vec<&str> = AuthScope::PAIRING_DEFAULT
+            .into_iter()
+            .map(AuthScope::as_str)
+            .collect();
         let sessions = vec![
             json!({
                 "sessionId": "sess-1",

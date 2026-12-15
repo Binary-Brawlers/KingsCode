@@ -29,7 +29,10 @@ use kingscode_agents::acp::SecretReplyError;
 use kingscode_agents::mcp_stdio_bridge::StdioBridgeCommand;
 use kingscode_agents::{McpGrant, McpGrantFuture, McpSessionProvider};
 use kingscode_core::CoreStore;
-use kingscode_protocol::{EphemeralDelta, RpcError, ThreadStatus};
+use kingscode_protocol::{
+    EphemeralDelta, RpcError, ThreadStatus, UserInputAction, UserInputRespondParams,
+    UserInputRespondResult,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -38,6 +41,7 @@ use tracing::{debug, warn};
 use self::sessions::{McpSessionInfo, McpSessions};
 use self::tools::{AnswerError, BackgroundTaskRegistry, SecretAnswer, SecretRequests, ToolContext};
 use crate::DaemonState;
+use crate::computer_use::Decision;
 use crate::peer_access::{
     PeerAuthError, PeerConnection, authenticate_peer, register_peer_connection,
 };
@@ -305,6 +309,54 @@ fn rpc_error(code: &str, message: &str) -> RpcError {
     }
 }
 
+/// `user_input.respond` for an open computer use approval card; `None` when `request_id` is not
+/// one. `can_approve` says whether the caller may approve computer use.
+pub async fn respond_computer_use(
+    state: &Arc<DaemonState>,
+    can_approve: bool,
+    params: &UserInputRespondParams,
+) -> Option<Result<Value, RpcError>> {
+    let UserInputRespondParams {
+        thread_id,
+        request_id,
+        action,
+        content,
+    } = params;
+    if !state.computer_use.is_pending(thread_id, request_id) {
+        return None;
+    }
+    if !can_approve {
+        return Some(Err(rpc_error(
+            "forbidden",
+            "This device may not approve computer use. Answer on the computer itself, or pair this device again with the computer use permission.",
+        )));
+    }
+    let decision = match action {
+        UserInputAction::Accept => tools::read_decision(content.as_ref()),
+        UserInputAction::Decline => Decision::Deny,
+    };
+    // The stored answer says what was decided, whatever the client sent along.
+    let (action, content) = match decision {
+        Decision::Allow(_) => (UserInputAction::Accept, content.clone()),
+        Decision::Deny => (UserInputAction::Decline, None),
+    };
+    let resolution = match state
+        .store
+        .resolve_pending_user_input(thread_id, request_id, action, content)
+        .await
+    {
+        Ok(resolution) => resolution,
+        Err(err) => return Some(Err(rpc_error("internal_error", &err.to_string()))),
+    };
+    if !resolution.already_resolved {
+        state.computer_use.answer(request_id, decision);
+    }
+    Some(Ok(json!(UserInputRespondResult {
+        user_input: resolution.user_input,
+        already_resolved: resolution.already_resolved,
+    })))
+}
+
 /// `secret_request.respond`: the user's answer to a secret card. The values go straight to the
 /// waiting tool call's memory and are never logged or stored in the event log.
 pub async fn respond_secret_rpc(
@@ -374,8 +426,8 @@ pub async fn respond_secret_rpc(
     }
 }
 
-/// Ends a thread's open secret cards when the thread stops running (turn finished, interrupted or
-/// failed), and deletes its secret files when the thread is deleted. Runs until the daemon's event
+/// Ends a thread's open secret cards and its use of the computer when the thread stops running
+/// (turn finished, interrupted or failed), and deletes its secret files when the thread is deleted. Runs until the daemon's event
 /// bus closes.
 pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
     let mut receiver = state.store.subscribe_global_threads();
@@ -390,6 +442,7 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         // The thread is gone, so its reported work is too. Turn ends never
                         // reach here: background work outlives the turn that started it.
                         state.mcp.background_tasks.clear_thread(thread_id);
+                        state.computer_use.forget_thread(thread_id);
                     }
                     if let kingscode_protocol::DurableEvent::ThreadStatusChanged {
                         thread_id,
@@ -404,6 +457,10 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         )
                     {
                         state.mcp.secrets.end_thread(&thread_id);
+                        if state.computer_use.end_turn(&thread_id) {
+                            // Asks the operating system, which can take a moment.
+                            tokio::task::spawn_blocking(kingscode_computer::release);
+                        }
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {

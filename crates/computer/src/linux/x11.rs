@@ -380,9 +380,14 @@ impl Display {
         let Some(visible) = window.frame.intersection(&screen) else {
             return None;
         };
-        let start = (visible.x as i16, visible.y as i16);
+        // Never read the root desktop. The stacking order can change between
+        // enumeration and capture, exposing a newly opened window.
+        let start = (
+            (visible.x - window.frame.x) as i16,
+            (visible.y - window.frame.y) as i16,
+        );
         let size = (visible.width as u16, visible.height as u16);
-        let Some(mut pixels) = self.read_pixels(self.root, start, size) else {
+        let Some(mut pixels) = self.read_pixels(window.outer, start, size) else {
             return None;
         };
         for covered in above.filter_map(|other| other.intersection(&visible)) {

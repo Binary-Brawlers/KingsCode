@@ -2700,6 +2700,41 @@ pub struct ComputerUseStatus {
     pub platform: String,
     /// The permissions computer use needs here. Empty where the operating system asks for none.
     pub permissions: Vec<ComputerUsePermissionState>,
+    /// What this computer cannot do although computer use works, for people to read.
+    pub limitation: Option<String>,
+    /// The apps chats may use now without asking again.
+    pub approvals: Vec<ComputerUseApproval>,
+    /// The chat using the computer right now.
+    pub activity: Option<ComputerUseActivity>,
+}
+
+/// One app a chat may use without asking again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseApproval {
+    pub thread_id: String,
+    pub thread_title: String,
+    pub app_id: String,
+    pub app_name: String,
+    /// It ends with the current turn rather than with the thread.
+    pub this_turn_only: bool,
+}
+
+/// Which agent is using which app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseActivity {
+    pub thread_id: String,
+    pub agent_name: String,
+    pub app_name: String,
+}
+
+/// `computer.revoke` params: take one app approval back from a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseRevokeParams {
+    pub thread_id: String,
+    pub app_id: String,
 }
 
 /// `computer.request_permission` params: ask the operating system for one permission.

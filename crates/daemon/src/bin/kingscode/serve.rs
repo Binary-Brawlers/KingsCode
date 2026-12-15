@@ -270,7 +270,7 @@ pub async fn run(args: ServeArgs) -> i32 {
     }
 
     if args.print_bootstrap_json {
-        let owner_scopes: Vec<String> = AuthScope::ALL
+        let owner_scopes: Vec<String> = AuthScope::PAIRING_DEFAULT
             .into_iter()
             .map(|scope| scope.as_str().to_string())
             .collect();

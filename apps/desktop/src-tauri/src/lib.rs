@@ -1,4 +1,5 @@
 mod app_nap;
+mod computer_use_indicator;
 mod dev_data;
 mod editor;
 mod file_log;
@@ -1584,11 +1585,12 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .skip_initial_state(preview::MAIN_WEBVIEW_LABEL)
-                .with_denylist(&[BOT_COMPANION_LABEL])
+                .with_denylist(&[BOT_COMPANION_LABEL, computer_use_indicator::WINDOW_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(move |invoke| {
             // Defense in depth alongside webview-scoped capabilities: preview child webviews
@@ -1685,6 +1687,8 @@ pub fn run() {
             // commands that need it (including `get_daemon_bootstrap`) wait on `daemon_rx`.
             let setup_started = std::time::Instant::now();
             let (daemon_tx, daemon_rx) = tokio::sync::watch::channel(None);
+            let indicator_daemon_rx = daemon_rx.clone();
+            let indicator_app = app.handle().clone();
             let startup_app = app.handle().clone();
             setup_runtime.spawn(async move {
                 let started = match tokio::net::TcpListener::from_std(std_listener) {
@@ -1722,6 +1726,14 @@ pub fn run() {
                 runtime_handle: setup_runtime.clone(),
                 shutdown_started: AtomicBool::new(false),
                 shutdown_done: AtomicBool::new(false),
+            });
+            setup_runtime.spawn(async move {
+                match wait_for_daemon(indicator_daemon_rx).await {
+                    Ok(daemon) => computer_use_indicator::start(indicator_app, daemon).await,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "computer use indicator could not start")
+                    }
+                }
             });
 
             let updater_configured = is_updater_configured(app.handle());
