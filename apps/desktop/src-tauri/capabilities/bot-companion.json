@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "bot-companion",
+  "description": "Allow the companion webview to leave fullscreen with Escape",
+  "webviews": ["bot-companion"],
+  "permissions": ["core:window:allow-set-fullscreen"]
+}

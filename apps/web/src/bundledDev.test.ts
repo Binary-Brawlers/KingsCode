@@ -39,7 +39,13 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
     // real bootstrap runs its startup chain after React refresh is ready.
     await NodeFSP.writeFile(
       NodePath.join(root, "src/bridge/installTauriDesktopBridge.ts"),
-      "export const installTauriDesktopBridge = () => Promise.resolve();",
+      `export const installTauriDesktopBridge = () => Promise.resolve();
+export const isBotCompanionWindow = () => false;`,
+    );
+    // The companion branch never runs here, but its chunk must still resolve.
+    await NodeFSP.writeFile(
+      NodePath.join(root, "src/companionMain.tsx"),
+      "export const startup = Promise.resolve();",
     );
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),

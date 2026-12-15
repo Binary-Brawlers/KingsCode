@@ -1,0 +1,296 @@
+/* Scroll reveals & tactile micro-animations — strictly compositor-only
+   (transform & opacity) and fully disabled under prefers-reduced-motion. */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  }
+
+  /* ── Hero entrance choreography ──────────────────────────────────────────── */
+  @keyframes hero-rise {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 14px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  .hero-intro .release-link {
+    animation: hero-rise 0.55s var(--ease-out-expo) both;
+  }
+  .hero-intro h1 {
+    animation: hero-rise 0.65s var(--ease-out-expo) 70ms both;
+  }
+  .hero-intro p {
+    animation: hero-rise 0.65s var(--ease-out-expo) 130ms both;
+  }
+  .hero-intro .hero-actions {
+    animation: hero-rise 0.65s var(--ease-out-expo) 190ms both;
+  }
+  .workspace {
+    animation: hero-rise 0.75s var(--ease-out-expo) 240ms both;
+  }
+
+  /* ── Scroll-triggered section reveals ────────────────────────────────────── */
+  html.motion-ready [data-reveal="ready"][data-revealed="false"] {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  html.motion-ready [data-reveal="ready"] {
+    transition:
+      opacity 0.62s var(--ease-out-expo),
+      transform 0.62s var(--ease-out-expo);
+  }
+  html.motion-ready [data-reveal="ready"][data-revealed="true"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  /* Slight stagger for secondary stage beside an intro */
+  html.motion-ready .bot-demo[data-reveal="ready"],
+  html.motion-ready .handoff-visual[data-reveal="ready"],
+  html.motion-ready .architecture .source-info[data-reveal="ready"] {
+    transition-delay: 80ms;
+  }
+
+  /* Individual translate preserves SVG placement and the selected slab lift. */
+  .architecture .stack[data-revealed="true"] .layer {
+    animation: slab-enter 460ms var(--ease-out-expo) backwards;
+  }
+  .architecture .stack[data-revealed="true"] button {
+    animation: label-enter 330ms var(--ease-out-expo) backwards;
+  }
+  .architecture .stack button:focus-visible {
+    animation-duration: 0s;
+    animation-delay: 0s !important;
+  }
+  @keyframes slab-enter {
+    from {
+      opacity: 0;
+      translate: 0 -48px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes label-enter {
+    from {
+      opacity: 0;
+      translate: -12px 0;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+
+  /* ── Tactile button, link, and navigation micro-interactions ─────────────── */
+  .button {
+    transition:
+      background-color 0.2s var(--ease-out-expo),
+      box-shadow 0.22s var(--ease-out-expo),
+      transform 0.2s var(--ease-out-expo);
+  }
+  .button:active {
+    transform: translateY(0) scale(0.98);
+  }
+  .job-list svg:last-child {
+    transition: opacity 0.2s ease;
+  }
+  .release-link:hover {
+    transform: translateY(-1px);
+  }
+  .icon-button {
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      transform 0.2s var(--ease-out-expo);
+  }
+  .icon-button:active {
+    transform: scale(0.92);
+  }
+
+  /* Wordmark crown playful micro-tilt */
+  .wordmark svg {
+    transition: transform 0.3s var(--ease-spring);
+  }
+  .wordmark:hover svg {
+    transform: rotate(-7deg) scale(1.06);
+  }
+
+  /* Navbar animated underline indicator */
+  .nav-links a {
+    position: relative;
+    transition: color 0.18s ease;
+  }
+  .nav-links a::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -5px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: center;
+    transition: transform 0.26s var(--ease-out-expo);
+  }
+  .nav-links a:hover::after,
+  .nav-links a[aria-current]::after {
+    transform: scaleX(1);
+  }
+
+  /* ── Workspace window & switcher polish ──────────────────────────────────── */
+  .window {
+    transition:
+      transform 0.32s var(--ease-out-expo),
+      box-shadow 0.32s var(--ease-out-expo);
+  }
+  .window:hover {
+    transform: translateY(-3px);
+  }
+  .window img {
+    animation: frame-fade 0.32s var(--ease-out-expo);
+  }
+  @keyframes frame-fade {
+    from {
+      opacity: 0.72;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .workspace-switcher button,
+  .chapters button,
+  .platforms button,
+  .tracks button,
+  .bot-controls button {
+    transition:
+      background-color 0.2s var(--ease-out-expo),
+      color 0.2s var(--ease-out-expo),
+      border-color 0.2s var(--ease-out-expo),
+      box-shadow 0.22s var(--ease-out-expo),
+      transform 0.18s var(--ease-out-expo);
+  }
+  .workspace-switcher button:active,
+  .chapters button:active,
+  .platforms button:active,
+  .tracks button:active,
+  .bot-controls button:active {
+    transform: scale(0.97);
+  }
+
+  /* ── Bot job cards tactile hover & arrow glide ───────────────────────────── */
+  .job-list button {
+    transition:
+      background-color 0.2s var(--ease-out-expo),
+      border-color 0.2s var(--ease-out-expo),
+      box-shadow 0.24s var(--ease-out-expo),
+      transform 0.22s var(--ease-out-expo);
+  }
+  .job-list button:hover {
+    transform: translateX(3px);
+  }
+  .job-list button[aria-pressed="true"]:hover {
+    transform: translateX(0);
+  }
+
+  /* ── Workflow stage scene transitions & diff stagger ─────────────────────── */
+  .scene-copy {
+    animation: arrive 0.34s var(--ease-out-expo);
+  }
+  .diff span {
+    animation: diff-line 0.28s var(--ease-out-expo) both;
+  }
+  .diff span:nth-child(1) {
+    animation-delay: 20ms;
+  }
+  .diff span:nth-child(2) {
+    animation-delay: 45ms;
+  }
+  .diff span:nth-child(3) {
+    animation-delay: 70ms;
+  }
+  .diff span:nth-child(4) {
+    animation-delay: 95ms;
+  }
+  .diff span:nth-child(5) {
+    animation-delay: 120ms;
+  }
+  .diff span:nth-child(6) {
+    animation-delay: 145ms;
+  }
+  .diff span:nth-child(7) {
+    animation-delay: 170ms;
+  }
+  @keyframes diff-line {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 4px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  .limit-track span {
+    transition: width 0.55s var(--ease-out-expo);
+  }
+
+  /* ── Agent handoff & architecture slab hover lift ────────────────────────── */
+  .layer:not(.selected):hover .slab {
+    transform: translateY(-4px);
+  }
+  .agent-setup-body,
+  .installer-body:not([inert]) {
+    animation: arrive 0.32s var(--ease-out-expo);
+  }
+
+  /* ── CopyCommand tactile pop & toast arrival ─────────────────────────────── */
+  .command button svg {
+    animation: icon-pop 0.24s var(--ease-spring);
+  }
+  .command span:not(:empty) {
+    animation: toast-rise 0.22s var(--ease-out-expo);
+  }
+  @keyframes icon-pop {
+    from {
+      transform: scale(0.7);
+      opacity: 0.4;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes toast-rise {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 4px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  /* ── Tour dialog open entrance ───────────────────────────────────────────── */
+  dialog.tour[open] {
+    animation: dialog-in 0.26s var(--ease-out-expo);
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}

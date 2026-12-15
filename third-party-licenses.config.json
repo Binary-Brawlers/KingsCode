@@ -1,6 +1,14 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop"],
+      "license": "MIT",
+      "name": "Pocket TTS Rust CLI",
+      "version": "3.3.0",
+      "sourceUrl": "https://github.com/kyutai-labs/pocket-tts/tree/v4.0.1/rust",
+      "noticeFile": "third-party-licenses/pocket-tts.LICENSE"
+    },
+    {
       "bundles": ["desktop", "web"],
       "license": "MIT",
       "name": "T3 Code",
@@ -162,6 +170,15 @@
     }
   ],
   "packageOverrides": [
+    {
+      "name": "@rive-app/webgl2",
+      "version": "2.59.0",
+      "sourceUrl": "https://github.com/rive-app/rive-wasm",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2020-2021 Rive"]
+      }
+    },
     {
       "name": "entities",
       "version": "8.1.0",

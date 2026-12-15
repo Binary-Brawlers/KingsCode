@@ -6,7 +6,7 @@
  * fallback, re-polling on an interval so the count keeps itself current.
  */
 
-import { Star } from "lucide-react";
+import { Star } from "./LineIcons";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   formatStarCount,
@@ -123,12 +123,7 @@ export function StarsBadge({
   if (stars === null) return null;
   return (
     <span className={`inline-flex items-center gap-1 tabular-nums ${className}`}>
-      <Star
-        aria-hidden="true"
-        className={`h-3 w-3 ${starClassName}`}
-        fill="currentColor"
-        strokeWidth={0}
-      />
+      <Star aria-hidden="true" className={`h-3 w-3 ${starClassName}`} animated={false} />
       <span>{formatStarCount(stars)}</span>
     </span>
   );

@@ -1,9 +1,9 @@
 /**
  * The one-sentence bot creator: turns an everyday or technical description into a friendly name,
- * purpose, fitting avatar, optional detected schedule, and starter instructions. Deterministic
+ * purpose, KingsBot avatar, optional detected schedule, and starter instructions. Deterministic
  * and pure, so the same sentence always drafts the same bot and can be tested without the daemon.
  */
-import type { BotAvatar, BotAvatarStyle, ScheduledTaskUpsertSchedule } from "@kingscode/protocol";
+import type { BotAvatar, ScheduledTaskUpsertSchedule } from "@kingscode/protocol";
 
 import { hashString } from "./botAvatar.logic";
 
@@ -28,84 +28,86 @@ export interface BotQuickDraft {
 /** The longest name a draft suggests; the user can always type a longer one. */
 const MAX_NAME_LENGTH = 32;
 
-/** One keyword family: the name it suggests and the avatar style that fits the job. */
+type DraftRole = keyof typeof ROLE_COLORS;
+
+/** One keyword family: the name it suggests and the role that fits the job. */
 interface DraftRule {
   readonly pattern: RegExp;
   readonly name: string;
-  readonly style: BotAvatarStyle;
+  readonly role: DraftRole;
 }
 
-/**
- * Checked in order, first match wins: watching jobs (radar) beat code chores (terminal), which
- * beat everyday organizers/planners/writers so both technical and everyday descriptions land on
- * an apt name and avatar.
- */
+/** First match wins. Monitoring and code work take priority over general writing tasks. */
 const DRAFT_RULES: ReadonlyArray<DraftRule> = [
   {
     pattern: /\b(security|secure|auth\w*|vulnerab\w*|cve|secrets?|leaks?)\b/,
     name: "Security sentinel",
-    style: "radar",
+    role: "monitor",
   },
   {
     pattern: /\b(deploy\w*|staging|production|prod|rollouts?)\b/,
     name: "Deploy watcher",
-    style: "radar",
+    role: "monitor",
   },
   {
     pattern: /\b(alert\w*|monitor\w*|watch\w*|uptime|incidents?|outages?|errors?)\b/,
     name: "Watchdog",
-    style: "radar",
+    role: "monitor",
   },
-  { pattern: /\b(branch|branches)\b/, name: "Branch janitor", style: "terminal" },
-  { pattern: /\b(tests?|testing|ci|flaky)\b/, name: "Test runner", style: "terminal" },
-  { pattern: /\b(prs?|pull requests?|reviews?)\b/, name: "PR helper", style: "terminal" },
-  { pattern: /\b(git|commits?|merges?|rebase)\b/, name: "Git helper", style: "terminal" },
+  { pattern: /\b(branch|branches)\b/, name: "Branch janitor", role: "developer" },
+  { pattern: /\b(tests?|testing|ci|flaky)\b/, name: "Test runner", role: "developer" },
+  { pattern: /\b(prs?|pull requests?|reviews?)\b/, name: "PR helper", role: "developer" },
+  { pattern: /\b(git|commits?|merges?|rebase)\b/, name: "Git helper", role: "developer" },
   {
     pattern: /\b(code|refactor\w*|lint\w*|dependenc\w*)\b/,
     name: "Code helper",
-    style: "terminal",
+    role: "developer",
   },
-  { pattern: /\b(clean\w*|stale|tidy|prune)\b/, name: "Cleanup bot", style: "terminal" },
-  { pattern: /\b(specs?|specifications?)\b/, name: "Spec writer", style: "prism" },
-  { pattern: /\b(architecture|design)\b/, name: "Architect", style: "prism" },
-  { pattern: /\b(docs?|documentation|readme)\b/, name: "Docs keeper", style: "prism" },
-  { pattern: /\b(plans?|planning|roadmap)\b/, name: "Planner", style: "prism" },
-  { pattern: /\b(brief\w*|summar\w*|digest|recap)\b/, name: "Briefer", style: "prism" },
-  { pattern: /\b(meetings?|agendas?|minutes|standups?)\b/, name: "Meeting helper", style: "orb" },
+  { pattern: /\b(clean\w*|stale|tidy|prune)\b/, name: "Cleanup bot", role: "developer" },
+  { pattern: /\b(specs?|specifications?)\b/, name: "Spec writer", role: "writer" },
+  { pattern: /\b(architecture|design)\b/, name: "Architect", role: "writer" },
+  { pattern: /\b(docs?|documentation|readme)\b/, name: "Docs keeper", role: "writer" },
+  { pattern: /\b(plans?|planning|roadmap)\b/, name: "Planner", role: "writer" },
+  { pattern: /\b(brief\w*|summar\w*|digest|recap)\b/, name: "Briefer", role: "writer" },
+  {
+    pattern: /\b(meetings?|agendas?|minutes|standups?)\b/,
+    name: "Meeting helper",
+    role: "assistant",
+  },
   {
     pattern: /\b(research\w*|news|trends?|articles?|reading)\b/,
     name: "Research buddy",
-    style: "blob",
+    role: "researcher",
   },
   {
     pattern: /\b(follow[- ]?ups?|tasks?|todos?|deadlines?|promises?)\b/,
     name: "Follow-up buddy",
-    style: "dots",
+    role: "organizer",
   },
   {
     pattern: /\b(notes?|organiz\w*|writing|drafts?|journal)\b/,
     name: "Notes helper",
-    style: "orb",
+    role: "assistant",
   },
 ];
 
-/** Each style's color, from the picker's palette so the draft looks like a picked avatar. */
-const STYLE_COLORS: Record<BotAvatarStyle, string> = {
-  radar: "#f59e0b",
-  terminal: "#22c55e",
-  prism: "#8b5cf6",
-  face: "#0ea5e9",
-  orb: "#6366f1",
-  blob: "#ec4899",
-  dots: "#14b8a6",
+/** Accent colors for the different jobs. */
+const ROLE_COLORS = {
+  monitor: "#f59e0b",
+  developer: "#22c55e",
+  writer: "#8b5cf6",
+  general: "#0ea5e9",
+  assistant: "#6366f1",
+  researcher: "#ec4899",
+  organizer: "#14b8a6",
 };
 
 /** How each kind of bot works, for its starter instructions. */
-const STYLE_SOUL: Record<
-  BotAvatarStyle,
+const ROLE_SOUL: Record<
+  DraftRole,
   { readonly howIWork: ReadonlyArray<string>; readonly rules: ReadonlyArray<string> }
 > = {
-  radar: {
+  monitor: {
     howIWork: [
       "I check what I watch each time I wake up and compare it with what I saw last time.",
       "If everything looks fine I finish quietly; I only notify when something needs attention.",
@@ -115,7 +117,7 @@ const STYLE_SOUL: Record<
       "Every alert says what I saw, where, and how sure I am.",
     ],
   },
-  terminal: {
+  developer: {
     howIWork: [
       "I work in the workspace with the project's tools and recent history.",
       "I list what I plan to change before changing it, and summarize what I did after.",
@@ -125,7 +127,7 @@ const STYLE_SOUL: Record<
       "Leave anything I'm unsure about alone and ask about it instead.",
     ],
   },
-  prism: {
+  writer: {
     howIWork: [
       "I read the relevant notes, docs and recent activity before writing anything.",
       "I write clear, skimmable updates with the main takeaway first.",
@@ -135,7 +137,7 @@ const STYLE_SOUL: Record<
       "Link to the notes, files or chats I used.",
     ],
   },
-  orb: {
+  assistant: {
     howIWork: [
       "I gather the most important updates and organize them into a short, clear brief.",
       "I remember your preferences so each update matches how you like to work.",
@@ -145,7 +147,7 @@ const STYLE_SOUL: Record<
       "Ask before making changes you can't easily undo.",
     ],
   },
-  blob: {
+  researcher: {
     howIWork: [
       "I look into topics you care about and pull out the highlights worth your time.",
       "I keep notes on what you've already seen so I don't repeat myself.",
@@ -155,7 +157,7 @@ const STYLE_SOUL: Record<
       "If nothing new stands out, stay quiet instead of padding an update.",
     ],
   },
-  dots: {
+  organizer: {
     howIWork: [
       "I keep track of open follow-ups and nudge you at the right moment.",
       "I keep a tidy list of what's done and what still needs your attention.",
@@ -165,7 +167,7 @@ const STYLE_SOUL: Record<
       "Ask if a timing or priority isn't clear.",
     ],
   },
-  face: {
+  general: {
     howIWork: [
       "I do one job, quietly in the background, and check in when it's done.",
       "I keep notes as I learn so I get more helpful over time.",
@@ -351,11 +353,11 @@ export function draftBotFromPrompt(sentence: string): BotQuickDraft | null {
   const job = collapseWhitespace(cleaned.replace(FILLER_PREFIX, "")) || cleaned;
   const lower = job.toLowerCase();
   const rule = DRAFT_RULES.find((candidate) => candidate.pattern.test(lower));
-  const style = rule?.style ?? "face";
+  const role = rule?.role ?? "general";
   const name = rule?.name ?? fallbackName(job);
   const purpose = /[.!?]$/.test(job) ? capitalize(job) : `${capitalize(job)}.`;
   const schedule = inferScheduleFromPrompt(job);
-  const soulParts = STYLE_SOUL[style];
+  const soulParts = ROLE_SOUL[role];
   const soul = [
     `# ${name}`,
     "",
@@ -378,7 +380,7 @@ export function draftBotFromPrompt(sentence: string): BotQuickDraft | null {
   return {
     name,
     purpose,
-    avatar: { style, color: STYLE_COLORS[style], seed: hashString(lower) % 10_000 },
+    avatar: { style: "kingsbot", color: ROLE_COLORS[role], seed: hashString(lower) % 10_000 },
     schedule,
     soul,
   };

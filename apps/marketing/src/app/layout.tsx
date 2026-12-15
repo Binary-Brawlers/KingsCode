@@ -1,19 +1,23 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
+import { preload } from "react-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
+import "./hero.css";
+import "./bots.css";
+import "./features.css";
+import "./sections.css";
+import "./motion.css";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const geist = Geist({
   subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-geist",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const mono = Geist_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["400", "500", "600"],
+  variable: "--font-code",
   display: "swap",
 });
 
@@ -43,8 +47,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F6F5F1" },
-    { media: "(prefers-color-scheme: dark)", color: "#0C0C0E" },
+    { media: "(prefers-color-scheme: light)", color: "#c7eaff" },
+    { media: "(prefers-color-scheme: dark)", color: "#040d32" },
   ],
 };
 
@@ -69,16 +73,19 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Preload the artboard only where the guide renders; the multi-megabyte Rive
+  // WASM runtime is left to load when a renderer is actually chosen.
+  preload("/kingsbot/kingscode-bot.riv", {
+    as: "fetch",
+    crossOrigin: "anonymous",
+    media: "(min-width: 64rem) and (prefers-reduced-motion: no-preference)",
+  });
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} scroll-smooth`}
-    >
+    <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
-      <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased transition-colors duration-300 selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
+      <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

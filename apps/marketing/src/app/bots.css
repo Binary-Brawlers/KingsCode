@@ -1,0 +1,432 @@
+.bots {
+  overflow: clip;
+  padding-bottom: clamp(36px, 4vw, 64px);
+  background: linear-gradient(var(--page-bg), var(--surface));
+}
+.bot-layout {
+  display: grid;
+  grid-template-columns: 38% 58%;
+  align-items: center;
+  justify-content: space-between;
+}
+.bot-copy {
+  position: relative;
+  z-index: 1;
+}
+.bot-copy .intro {
+  text-align: left;
+  text-wrap: pretty;
+  margin: 0 0 30px;
+}
+.job-list {
+  display: grid;
+  gap: 5px;
+}
+.job-list button {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  text-align: left;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.job-list svg {
+  color: var(--text-muted);
+  stroke-width: 1.8;
+}
+.job-list svg:last-child {
+  margin-left: auto;
+  opacity: 0;
+}
+.job-list small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 450;
+  letter-spacing: 0;
+  margin-top: 2px;
+}
+.job-list button:hover {
+  background: var(--surface-subtle);
+}
+.job-list button[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow:
+    0 5px 28px -8px #2665c735,
+    0 1px 3px #152c5320;
+}
+.job-list button[aria-pressed="true"] svg,
+.job-list button:hover svg:last-child {
+  color: var(--accent);
+  opacity: 1;
+}
+.bot-demo {
+  position: relative;
+  isolation: isolate;
+  text-align: center;
+  container-type: inline-size;
+}
+.bot-scene {
+  width: 100%;
+  aspect-ratio: 1.25;
+  position: relative;
+}
+.bot-scene::before {
+  content: "";
+  position: absolute;
+  inset: -6% -8%;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse at 50% 56%,
+    color-mix(in srgb, var(--accent) 12%, transparent),
+    transparent 62%
+  );
+}
+.bot-speech {
+  display: inline-block;
+  position: relative;
+  z-index: 1;
+  margin-top: 5%;
+  padding: 0.85em 1.4em;
+  font-size: clamp(12px, 2.55cqw, 17px);
+  font-weight: 550;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 26px #17356419;
+  border-radius: 18px;
+}
+.bot-speech::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 8px);
+  bottom: -8px;
+  width: 16px;
+  height: 16px;
+  background: var(--surface);
+  transform: rotate(45deg);
+}
+.main-bot,
+.satellite {
+  position: absolute;
+  aspect-ratio: 1;
+}
+.main-bot {
+  width: 59%;
+  top: 21%;
+  left: 20.5%;
+  z-index: 1;
+}
+.main-bot canvas,
+.companion-avatar canvas,
+.bot-poster {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.main-bot canvas[data-ready="false"],
+.companion-avatar canvas[data-ready="false"] {
+  opacity: 0;
+}
+.bot-poster {
+  --artwork: url("/kingsbot/kingscode-bot.webp");
+  background-image: var(--artwork);
+  background-size: 500% 500%;
+}
+.bot-poster[data-shape="ClassicPod"] {
+  --artwork: url("/kingsbot-classic.webp");
+  background-size: 100% 100%;
+}
+.satellite {
+  width: 21%;
+  border-radius: 50%;
+}
+.bot-1 {
+  left: 0;
+  top: 40%;
+}
+.bot-2 {
+  right: 0;
+  top: 49%;
+}
+.satellite:hover .bot-poster {
+  transform: scale(1.12);
+}
+.satellite .bot-poster {
+  transition: transform 0.28s;
+}
+.bot-controls {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 50px;
+  background: var(--surface);
+  padding: 5px;
+  box-shadow: 0 4px 24px #17356413;
+}
+.bot-controls button {
+  padding: 0.7em 1em;
+  font-size: clamp(11px, 2.5cqw, 14px);
+  font-weight: 550;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+  border-radius: 30px;
+}
+.bot-controls button:hover {
+  color: var(--accent);
+}
+.bot-controls button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.bot-controls .play-toggle {
+  display: grid;
+  place-items: center;
+  padding: 0.8em;
+}
+
+.bot-demo .satellite {
+  animation: hover-bot 4s ease-in-out infinite alternate;
+}
+.bot-demo .bot-1 {
+  animation-delay: -2s;
+}
+.bot-demo .bot-2 {
+  animation-duration: 3.3s;
+}
+.bot-demo[data-playing="true"] .bot-speech {
+  animation: arrive 0.35s ease-out;
+}
+.bot-demo[data-playing="false"] :is(.satellite, .main-bot) {
+  animation-play-state: paused;
+}
+
+/* Concentric landing rings expand as the guide descends. */
+.main-bot::before,
+.main-bot::after {
+  content: "";
+  position: absolute;
+  inset: 81% 5% 1%;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #287dff33, transparent 65%);
+  transform: scale(calc(0.62 + 0.38 * var(--arrival, 1)));
+}
+.main-bot::after {
+  inset: 76% -14% -4%;
+  border-style: dashed;
+  opacity: 0.52;
+  background: none;
+}
+.bot-companion {
+  position: fixed;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  width: 320px;
+  aspect-ratio: 1;
+  pointer-events: none;
+  will-change: transform;
+}
+.bot-companion:not([style]),
+.bot-companion:has(canvas[data-ready="false"]) {
+  visibility: hidden;
+}
+/* Translate in screen pixels independently of the scroll controller's scale.
+   Keep the bottom of the Rive artboard at the edge during its own peek. */
+@media (prefers-reduced-motion: no-preference) {
+  .bot-companion:has(canvas[data-intro="rive"]) {
+    animation: companion-enter 2.7s both paused;
+    animation-delay: var(--peek-time, 0s);
+  }
+}
+@keyframes companion-enter {
+  0%,
+  11% {
+    translate: 0 calc(var(--floor) + var(--peek-size) * 0.55);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.25, 1);
+  }
+  29%,
+  63% {
+    translate: 0 calc(var(--floor) - var(--peek-size) * 0.46);
+    animation-timing-function: cubic-bezier(0.46, 0, 0.18, 1);
+  }
+  88% {
+    translate: 0 calc(var(--peek-size) * -0.05);
+    animation-timing-function: ease-in-out;
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+.bot-companion[data-over="control"]:not(:focus-within) a {
+  pointer-events: none;
+}
+.bot-companion a {
+  rotate: var(--bank);
+}
+.bot-companion .companion-hint {
+  transform: scale(var(--inverse));
+  transform-origin: right center;
+}
+.bot-companion[data-side="left"] .companion-hint {
+  transform-origin: left center;
+}
+.bot-companion a,
+.companion-avatar {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+.bot-companion a {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.companion-avatar::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 2%;
+  height: 14%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, #072a6840, transparent 72%);
+  pointer-events: none;
+  z-index: -1;
+}
+.bot-companion[data-playing="true"] .companion-avatar {
+  animation: companion-float 4.2s ease-in-out infinite;
+  transition: scale 220ms ease-out;
+}
+.bot-companion[data-playing="true"][data-hovered="true"] .companion-avatar {
+  scale: 1.06;
+}
+.companion-hint {
+  position: absolute;
+  right: 100%;
+  top: 29%;
+  white-space: nowrap;
+  visibility: hidden;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  box-shadow: 0 5px 20px #102c5b23;
+  pointer-events: none;
+}
+.bot-companion[data-side="left"] .companion-hint {
+  left: 100%;
+  right: auto;
+}
+.bot-companion[data-docked="false"] a:focus-visible .companion-hint {
+  visibility: visible;
+}
+@media (hover: hover) {
+  .bot-companion[data-docked="false"] a:hover .companion-hint {
+    visibility: visible;
+  }
+}
+@keyframes companion-float {
+  0%,
+  100% {
+    transform: translateY(1%);
+  }
+  50% {
+    transform: translateY(-3%);
+  }
+}
+@keyframes hover-bot {
+  50% {
+    transform: translateY(-6%);
+  }
+}
+@media (width < 54rem) {
+  .bot-layout {
+    grid-template-columns: 100%;
+    gap: 24px;
+  }
+  .bot-copy .intro {
+    text-align: center;
+  }
+  .bot-copy .intro {
+    text-wrap: balance;
+  }
+  .job-list {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .job-list button {
+    font-size: 14px;
+    gap: 7px;
+    padding: 12px;
+  }
+  .job-list svg:last-child {
+    display: none;
+  }
+  .bot-demo {
+    width: min(100%, 570px);
+    margin: auto;
+  }
+}
+@media (width < 40rem) {
+  .bots {
+    padding-block: 65px 32px;
+  }
+  .bot-layout {
+    gap: 14px;
+  }
+  .job-list {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .job-list button {
+    flex-direction: column;
+    text-align: center;
+    line-height: 1.3;
+    font-size: 13px;
+    padding: 10px 4px;
+  }
+  .job-list small {
+    font-size: 11px;
+  }
+  .bot-controls button {
+    padding: 0.75em 0.65em;
+    font-size: 12px;
+  }
+  .bot-scene {
+    aspect-ratio: 1.2;
+  }
+  .main-bot {
+    top: 25%;
+  }
+}
+@container (width < 340px) {
+  .bot-controls button {
+    padding: 0.8em 0.38em;
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
+  main :is(#workflows, #agents, #architecture, #download) {
+    padding-top: clamp(92px, 9vw, 148px);
+  }
+  footer .wrap {
+    padding-top: 88px;
+  }
+}

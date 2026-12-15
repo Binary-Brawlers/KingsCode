@@ -37,7 +37,7 @@ import { Textarea } from "../ui/textarea";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BotModelPicker, taskModelSelection, useBotModelChoices } from "./BotModelPicker";
-import { BOT_AVATAR_COLORS, hashString } from "./botAvatar.logic";
+import { BOT_AVATAR_COLORS, hashString, resolveBotAvatar } from "./botAvatar.logic";
 import { draftBotFromPrompt, type DraftedSchedule } from "./botQuickDraft.logic";
 import {
   groupBotTemplates,
@@ -58,11 +58,11 @@ function errorText(error: unknown): string {
 const CARD_CLASS =
   "flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** A new blank bot's avatar: a friendly face in a color picked from its seed. */
+/** A new blank bot's avatar: KingsBot in a color picked from its seed. */
 function blankAvatar(): BotAvatarValue {
   const seed = Math.floor(Math.random() * 10_000);
   return {
-    style: "face",
+    style: "kingsbot",
     color: BOT_AVATAR_COLORS[hashString(String(seed)) % BOT_AVATAR_COLORS.length] ?? "#6366f1",
     seed,
   };
@@ -134,7 +134,7 @@ export function NewBotDialog({
     setTemplate(picked);
     setName(picked?.name ?? "");
     setPurpose(picked?.summary ?? "");
-    setAvatar(picked?.avatar ?? blankAvatar());
+    setAvatar(picked?.avatar ? resolveBotAvatar(picked.avatar, picked.name) : blankAvatar());
     setSoul(null);
     setDraftedSchedule(null);
     setQuickSchedule("none");

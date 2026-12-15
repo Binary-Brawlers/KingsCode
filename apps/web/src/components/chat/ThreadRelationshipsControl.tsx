@@ -54,6 +54,7 @@ import {
   GitForkIcon,
   MessagesSquareIcon,
   MoreHorizontalIcon,
+  NetworkIcon,
   PlusIcon,
   SquareIcon,
   UnplugIcon,
@@ -86,6 +87,7 @@ import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestr
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
+import { AgentGraphDialog } from "./AgentGraphDialog";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -536,6 +538,7 @@ export function ThreadRelationshipsPanel(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [agentGraphOpen, setAgentGraphOpen] = useState(false);
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
   const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
@@ -674,6 +677,12 @@ export function ThreadRelationshipsPanel(props: {
     (projection?.subagents.filter(
       (agent) => agent.childThreadId === null && agent.status === "running",
     ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length;
+
+  // The agent graph earns its button once this thread delegates or was delegated.
+  const hasAgentGraph =
+    graph.edges.some((edge) => edge.kind === "subagent") ||
+    remoteActive.length > 0 ||
+    remotePrevious.length > 0;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -1075,6 +1084,7 @@ export function ThreadRelationshipsPanel(props: {
           showHeading={
             runningCount > 0 ||
             canDetach ||
+            hasAgentGraph ||
             related.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
@@ -1082,28 +1092,49 @@ export function ThreadRelationshipsPanel(props: {
           }
           data-thread-relationships-panel
           actions={
-            canDetach ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <ThreadDetailsControl
-                      size="icon-xs"
-                      variant="ghost"
-                      part="icon"
-                      aria-label={gt("More thread actions")}
-                      disabled={busyAction !== null}
-                    />
-                  }
-                >
-                  <MoreHorizontalIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
-                  <MenuItem onClick={() => void detach()}>
-                    <UnplugIcon className="size-3.5" />
-                    <T>Disconnect agent session</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
+            hasAgentGraph || canDetach ? (
+              <>
+                {hasAgentGraph ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <ThreadDetailsControl
+                        size="icon-xs"
+                        variant="ghost"
+                        part="icon"
+                        aria-label={gt("Show agent graph")}
+                        onClick={() => setAgentGraphOpen(true)}
+                      />
+                    }
+                    label={gt("Show agent graph")}
+                    side="left"
+                  >
+                    <NetworkIcon aria-hidden className="size-3.5" />
+                  </SharedTooltipTrigger>
+                ) : null}
+                {canDetach ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <ThreadDetailsControl
+                          size="icon-xs"
+                          variant="ghost"
+                          part="icon"
+                          aria-label={gt("More thread actions")}
+                          disabled={busyAction !== null}
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon className="size-3.5" />
+                    </MenuTrigger>
+                    <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+                      <MenuItem onClick={() => void detach()}>
+                        <UnplugIcon className="size-3.5" />
+                        <T>Disconnect agent session</T>
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
+                ) : null}
+              </>
             ) : null
           }
         >
@@ -1139,6 +1170,14 @@ export function ThreadRelationshipsPanel(props: {
             </ThreadLineageGroup>
           ))}
         </ThreadDetailsSection>
+      ) : null}
+      {hasAgentGraph ? (
+        <AgentGraphDialog
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          open={agentGraphOpen}
+          onOpenChange={setAgentGraphOpen}
+        />
       ) : null}
       {sideChatsVisible ? (
         <ThreadDetailsSection

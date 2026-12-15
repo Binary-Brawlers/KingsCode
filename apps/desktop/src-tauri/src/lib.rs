@@ -6,6 +6,8 @@ mod local_fs;
 mod native_io;
 mod navigation;
 mod notifications;
+mod pocket_pack;
+mod pocket_voice;
 mod preview;
 mod preview_tunnel;
 mod runtime_watchdog;
@@ -172,6 +174,7 @@ fn set_web_links_ready(app: tauri::AppHandle, ready: bool) {
 
 const DEFAULT_MAIN_INNER_SIZE: (f64, f64) = (1280.0, 820.0);
 const MIN_MAIN_INNER_SIZE: (f64, f64) = (900.0, 600.0);
+const BOT_COMPANION_LABEL: &str = "bot-companion";
 
 struct DesktopDaemonState {
     /// Filled once the embedded daemon is up. It starts while the window loads, so commands wait
@@ -197,6 +200,85 @@ pub struct AppInfo {
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+/// Opens or reuses the companion window. Monitor indices match Tauri's availableMonitors order.
+#[tauri::command]
+async fn open_bot_companion(
+    app: tauri::AppHandle,
+    monitor_index: Option<usize>,
+) -> Result<(), String> {
+    let monitor_position = if let Some(index) = monitor_index {
+        let monitors = match app.available_monitors() {
+            Ok(monitors) => monitors,
+            Err(err) => return Err(format!("Failed to list monitors: {err}")),
+        };
+        match monitors.get(index) {
+            Some(monitor) => {
+                let position = monitor.position();
+                Some(tauri::PhysicalPosition::new(
+                    f64::from(position.x),
+                    f64::from(position.y),
+                ))
+            }
+            None => return Err(format!("Monitor index {index} is unavailable")),
+        }
+    } else {
+        None
+    };
+
+    let (window, is_new) = if let Some(window) = app.get_webview_window(BOT_COMPANION_LABEL) {
+        (window, false)
+    } else {
+        match WebviewWindowBuilder::new(
+            &app,
+            BOT_COMPANION_LABEL,
+            WebviewUrl::App(PathBuf::from("index.html")),
+        )
+        .title("KingsCode Companion")
+        .decorations(true)
+        .resizable(true)
+        .inner_size(900.0, 650.0)
+        .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
+        .on_new_window(|_url, _features| NewWindowResponse::Deny)
+        .build()
+        {
+            Ok(window) => (window, true),
+            Err(err) => return Err(format!("Failed to open companion window: {err}")),
+        }
+    };
+
+    window_bounds::sync_webview_bounds(&window);
+    if is_new {
+        let window_for_events = window.clone();
+        window.on_window_event(move |event| match event {
+            tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                window_bounds::sync_webview_bounds(&window_for_events);
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                window_bounds::sync_webview_bounds(&window_for_events);
+            }
+            _ => {}
+        });
+    }
+
+    let fullscreen_result = match monitor_position {
+        Some(position) => window.set_fullscreen_on_monitor(position),
+        None => window.set_fullscreen(false),
+    };
+    if let Err(err) = fullscreen_result {
+        return Err(format!("Failed to set companion fullscreen state: {err}"));
+    }
+    if let Err(err) = window.unminimize() {
+        return Err(format!("Failed to restore companion window: {err}"));
+    }
+    if let Err(err) = window.show() {
+        return Err(format!("Failed to show companion window: {err}"));
+    }
+    match window.set_focus() {
+        Ok(()) => Ok(()),
+        Err(err) => Err(format!("Failed to focus companion window: {err}")),
+    }
 }
 
 #[tauri::command]
@@ -1387,6 +1469,13 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
     tauri::generate_handler![
         get_app_info,
         quit_app,
+        open_bot_companion,
+        pocket_voice::pocket_status,
+        pocket_voice::pocket_install,
+        pocket_voice::pocket_cancel_install,
+        pocket_voice::pocket_remove,
+        pocket_voice::pocket_synthesize,
+        pocket_voice::pocket_stop,
         open_external_url,
         set_web_links_ready,
         ssh::discover_ssh_hosts,
@@ -1495,6 +1584,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .skip_initial_state(preview::MAIN_WEBVIEW_LABEL)
+                .with_denylist(&[BOT_COMPANION_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
@@ -1554,6 +1644,9 @@ pub fn run() {
                 Ok(dir) => dir,
                 Err(err) => return Err(err),
             };
+            app.manage(pocket_voice::PocketVoice::new(
+                data_dir.join("voices/pocket-en"),
+            ));
             file_log::init(&data_dir.join("logs"));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "KingsCode starting");
             if let Some(release_identifier) = dev_seed_from.as_deref() {
@@ -1750,22 +1843,30 @@ pub fn run() {
                     - tauri_plugin_window_state::StateFlags::VISIBLE,
             );
             window_bounds::clamp_main_window_to_monitor(&window, MIN_MAIN_INNER_SIZE);
-            window_bounds::sync_main_webview_bounds(&window);
+            window_bounds::sync_webview_bounds(&window);
 
             let window_for_events = window.clone();
             window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(companion) = window_for_events
+                        .app_handle()
+                        .get_webview_window(BOT_COMPANION_LABEL)
+                    {
+                        let _ = companion.close();
+                    }
+                }
                 tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                    window_bounds::sync_main_webview_bounds(&window_for_events);
+                    window_bounds::sync_webview_bounds(&window_for_events);
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                    window_bounds::sync_main_webview_bounds(&window_for_events);
+                    window_bounds::sync_webview_bounds(&window_for_events);
                 }
                 _ => {}
             });
 
             let _ = window.show();
             let _ = window.set_focus();
-            window_bounds::sync_main_webview_bounds(&window);
+            window_bounds::sync_webview_bounds(&window);
 
             Ok(())
         });

@@ -1,222 +1,142 @@
 "use client";
 
-/**
- * Interactive Rust + Tauri v2 architecture explorer featuring a live animated
- * daemon data-flow strip, tactile pillar cards, and crate detail inspector.
- */
-
-import { AnimatePresence, motion } from "framer-motion";
-import { Box, Cpu, Database, FolderGit2, Layers, Terminal, Zap } from "lucide-react";
+import { ArrowUpRight, Box, Cable, Database, GitBranch, Monitor, Terminal } from "./LineIcons";
 import { useState } from "react";
-import { ARCHITECTURE_CRATES } from "@/lib/kingscode-data";
-import { EASE_SHARP, Reveal, SectionHeader } from "./MotionPrimitives";
+import { ARCHITECTURE_CRATES, GITHUB_REPO_URL } from "@/lib/kingscode-data";
+import { GitHubMark, KingsCodeCrown } from "./KingsCodeMark";
 
-const CRATE_ICONS = {
-  desktop: Layers,
-  daemon: Zap,
-  agents: Cpu,
-  core: Database,
-  git: FolderGit2,
-  pty: Terminal,
-} as const;
+const icons = [Monitor, Box, Cable, Database, GitBranch, Terminal];
+const layerReactions = ["Platform", "Idea", "Relay", "Storage", "Branch", "Shell"];
+const top = (index: number) => 92 + index * 60;
+const entranceDelay = (index: number) => (ARCHITECTURE_CRATES.length - 1 - index) * 185;
+const plate =
+  "M-143 -9 L-17 -72 Q0 -80 17 -72 L143 -9 Q161 0 143 9 L17 72 Q0 80 -17 72 L-143 9 Q-161 0 -143 -9Z";
 
-const SYSTEM_PILLARS = [
-  { label: "Daemon", value: "Rust 2024", detail: "Zero unwrap(), expect(), or ? via Clippy" },
-  { label: "Shell", value: "Tauri v2", detail: "Native OS webviews, zero Electron bloat" },
-  { label: "Storage", value: "Local SQLite", detail: "Atomic >64 KiB blob spilling & replay" },
-  { label: "License", value: "MIT", detail: "Open source — inspect, fork, or build locally" },
-] as const;
+function LayerStack({ active, onSelect }: { active: number; onSelect: (index: number) => void }) {
+  return (
+    <div className="stack" role="group" aria-label="Explore the architecture">
+      <svg viewBox="0 0 560 500" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="glass" x2="0.5" y2="1">
+            <stop stopColor="#c8e1ff" />
+            <stop offset="1" stopColor="#eff7ff" />
+          </linearGradient>
+          <linearGradient id="cobalt" x2="0.22" y2="1">
+            <stop stopColor="#75d8ff" />
+            <stop offset="1" stopColor="#1553ff" />
+          </linearGradient>
+          <linearGradient id="rim">
+            <stop stopColor="#a2c9f8" />
+            <stop offset=".49" stopColor="#d7e9ff" />
+            <stop offset=".52" stopColor="#82aff5" />
+            <stop offset="1" stopColor="#a7d8fa" />
+          </linearGradient>
+          <pattern id="traces" width="48" height="24" patternUnits="userSpaceOnUse">
+            <path stroke="currentColor" strokeWidth=".9" d="M0 0 24 12 48 0 M0 24 24 12 48 24" />
+            <circle r="1.7" fill="currentColor" cx="24" cy="12" />
+          </pattern>
+        </defs>
+        <path d="M54 87V402M293 87V402M174 87V460" stroke="#74adff" strokeDasharray="4 4" />
+        {ARCHITECTURE_CRATES.map(({ id }, i) => {
+          const selected = active === i;
+          return (
+            <g
+              key={id}
+              transform={`translate(174 ${top(i)})`}
+              style={{ animationDelay: entranceDelay(i) + "ms" }}
+              className={selected ? "layer selected" : "layer"}
+            >
+              <g data-reaction={layerReactions[i]} className="slab" onClick={() => onSelect(i)}>
+                <path
+                  d={plate}
+                  transform="translate(0 11)"
+                  fill={selected ? "#1346e5" : "url(#rim)"}
+                />
+                <path d="M-152 0v11L0 85l152-74V0Z" fill={selected ? "#1346e5" : "url(#rim)"} />
+                <path
+                  d={plate}
+                  fill={selected ? "url(#cobalt)" : "url(#glass)"}
+                  stroke="white"
+                  strokeWidth="2"
+                />
+                <path d={plate} fill="url(#traces)" opacity=".25" />
+                <path d={plate} transform="scale(.89)" stroke="currentColor" />
+                <path
+                  d="M-101 36l16 8m7 3.5 6 3m182-19 -5 2.5m-6 3 -5 2.5m-6 3 -5 2.5"
+                  stroke="white"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+                {i === 0 && (
+                  <g aria-hidden="true">
+                    <g
+                      transform="translate(0 3) scale(1 0.5) rotate(-45)"
+                      color={selected ? "#0b31b5" : "#ffffff"}
+                      opacity={selected ? 0.55 : 0.75}
+                    >
+                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
+                    </g>
+                    <g
+                      transform="scale(1 0.5) rotate(-45)"
+                      color={selected ? "#ffffff" : "#5a90ec"}
+                      opacity={selected ? 0.96 : 0.65}
+                    >
+                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
+                    </g>
+                  </g>
+                )}
+              </g>
+              <path
+                d={`M152 ${selected ? -5 : 5} H167 L182 5 H195`}
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <circle cx="195" cy="5" r="3" fill="currentColor" />
+            </g>
+          );
+        }).reverse()}
+      </svg>
+      {ARCHITECTURE_CRATES.map(({ id, title }, i) => {
+        const Icon = icons[i];
+        return (
+          <button
+            key={id}
+            type="button"
+            style={{ top: (top(i) + 5) / 5 + "%", animationDelay: entranceDelay(i) + 85 + "ms" }}
+            data-reaction={layerReactions[i]}
+            aria-pressed={active === i}
+            onClick={() => onSelect(i)}
+          >
+            <Icon aria-hidden="true" />
+            {title}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export function ArchitectureSection() {
-  const [selectedId, setSelectedId] = useState<string>(ARCHITECTURE_CRATES[0].id);
-
-  const activeCrate =
-    ARCHITECTURE_CRATES.find((crate) => crate.id === selectedId) ?? ARCHITECTURE_CRATES[0];
-
+  const [index, setIndex] = useState(0);
+  const crate = ARCHITECTURE_CRATES[index];
   return (
-    <section id="architecture" className="scroll-mt-20 py-20 sm:py-28">
-      <div className="mx-auto max-w-[1220px] px-4 sm:px-6">
-        <Reveal>
-          <SectionHeader
-            eyebrow="Rust + Tauri v2"
-            title="Built for native speed. Zero Electron."
-            description="KingsCode pairs a hardened multi-crate Rust daemon with a lightweight Tauri v2 shell. Cold starts stay instant, terminals run on OS threads, and protocol types are drift-checked in CI."
-          />
-        </Reveal>
-
-        {/* Four Editorial Stat Cards with Tactile Hover Lift */}
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {SYSTEM_PILLARS.map((pillar, index) => (
-            <Reveal key={pillar.label} delay={index * 0.05}>
-              <motion.div
-                whileHover={{ y: -4 }}
-                transition={{ type: "spring", stiffness: 360, damping: 28 }}
-                className="editorial-card h-full rounded-2xl p-5"
-              >
-                <div className="font-mono text-[11px] text-[var(--text-muted)] uppercase">
-                  {pillar.label}
-                </div>
-                <div className="mt-2 text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-                  {pillar.value}
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {pillar.detail}
-                </p>
-              </motion.div>
-            </Reveal>
-          ))}
+    <section id="architecture" className="block-section wrap architecture">
+      <div className="intro">
+        <h2>Built as a local Rust stack</h2>
+        <p>
+          KingsCode runs on your machine. Explore the layers behind a thread, from the desktop
+          window to the shell running your commands.
+        </p>
+      </div>
+      <LayerStack active={index} onSelect={setIndex} />
+      <div className="source-info" aria-live="polite">
+        <div key={crate.id}>
+          <h3>{crate.title}</h3>
+          <p>{crate.detail}</p>
+          <a href={`${GITHUB_REPO_URL}/tree/main/${crate.path}`} className="text-link">
+            <GitHubMark /> Explore {crate.path} <ArrowUpRight size={15} />
+          </a>
         </div>
-
-        {/* Live Animated Daemon Data-Flow Strip */}
-        <Reveal delay={0.08} className="mt-6">
-          <div className="editorial-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5 font-mono text-xs">
-            <div className="flex items-center gap-2 text-[var(--text-primary)]">
-              <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>Tauri v2 UI</span>
-            </div>
-            <div className="relative hidden h-[2px] flex-1 overflow-hidden rounded-full bg-[var(--border-strong)] sm:block">
-              <span
-                className="animate-beam-travel absolute inset-y-0 left-0 w-1/3 rounded-full"
-                style={{
-                  background: "linear-gradient(90deg, transparent, var(--accent), transparent)",
-                }}
-              />
-            </div>
-            <div className="flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-[var(--text-primary)]">
-              <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>127.0.0.1 Daemon (WS + Binary PTY)</span>
-            </div>
-            <div className="relative hidden h-[2px] flex-1 overflow-hidden rounded-full bg-[var(--border-strong)] sm:block">
-              <span
-                className="animate-beam-travel absolute inset-y-0 left-0 w-1/3 rounded-full [animation-delay:0.8s]"
-                style={{
-                  background: "linear-gradient(90deg, transparent, var(--accent), transparent)",
-                }}
-              />
-            </div>
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeCrate.id}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18 }}
-                className="flex items-center gap-1.5 text-[var(--accent)]"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                <span>{activeCrate.path}</span>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </Reveal>
-
-        {/* Interactive Crate Map + Dark Code Inspector */}
-        <Reveal delay={0.12} className="mt-5">
-          <div className="grid gap-5 lg:grid-cols-[1.12fr_0.88fr]">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {ARCHITECTURE_CRATES.map((crate) => {
-                const isSelected = crate.id === activeCrate.id;
-                const Icon = CRATE_ICONS[crate.id as keyof typeof CRATE_ICONS] ?? Box;
-
-                return (
-                  <motion.button
-                    key={crate.id}
-                    type="button"
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.99 }}
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
-                    onClick={() => setSelectedId(crate.id)}
-                    className={`group relative flex flex-col justify-between rounded-2xl border p-5 text-left transition-colors duration-200 ${
-                      isSelected
-                        ? "border-[var(--accent)] bg-[var(--surface)] shadow-[0_14px_34px_-16px_rgba(2,54,216,0.25)]"
-                        : "border-[var(--border)] bg-[var(--surface)]/80 hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] font-medium text-[var(--accent)]">
-                          {crate.path}
-                        </span>
-                        <Icon
-                          className={`h-4 w-4 transition-colors ${
-                            isSelected
-                              ? "text-[var(--accent)]"
-                              : "text-[var(--text-muted)] group-hover:text-[var(--text-primary)]"
-                          }`}
-                        />
-                      </div>
-                      <div className="mt-2.5 text-base font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-                        {crate.title}
-                      </div>
-                      <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                        {crate.role}
-                      </p>
-                    </div>
-                    <div className="mt-3.5 font-mono text-[10px] text-[var(--text-muted)]">
-                      {crate.metrics[0]}
-                    </div>
-                  </motion.button>
-                );
-              })}
-            </div>
-
-            {/* Right Dark Crate Inspector Panel */}
-            <div className="flex flex-col justify-between rounded-[24px] bg-[#0D0D10] p-6 text-white shadow-xl sm:p-7">
-              <div>
-                <div className="flex items-center justify-between border-b border-white/[0.08] pb-4 font-mono text-[11px]">
-                  <span className="text-neutral-400">Crate Inspector</span>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] text-emerald-300">
-                    clippy -D warnings
-                  </span>
-                </div>
-
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={activeCrate.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.24, ease: EASE_SHARP }}
-                    className="mt-5"
-                  >
-                    <div className="font-mono text-xs text-[#7C8CFF]">{activeCrate.path}</div>
-                    <h3 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-white">
-                      {activeCrate.title}
-                    </h3>
-                    <p className="mt-3 text-sm leading-relaxed text-neutral-300">
-                      {activeCrate.detail}
-                    </p>
-
-                    <div className="mt-5 flex flex-wrap gap-2">
-                      {activeCrate.metrics.map((metric, idx) => (
-                        <motion.span
-                          key={metric}
-                          initial={{ opacity: 0, scale: 0.92 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          transition={{ delay: idx * 0.05, duration: 0.2 }}
-                          className="rounded-full border border-white/12 bg-white/[0.06] px-3 py-1 font-mono text-[11px] text-neutral-200"
-                        >
-                          {metric}
-                        </motion.span>
-                      ))}
-                    </div>
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-
-              <div className="mt-6 rounded-xl border border-white/[0.08] bg-white/[0.04] p-4 font-mono text-[11px]">
-                <div className="flex items-center justify-between text-neutral-200">
-                  <span>crates/protocol → packages/protocol</span>
-                  <span className="text-[#7C8CFF]">ts_drift checked</span>
-                </div>
-                <p className="mt-1 text-[10px] leading-relaxed text-neutral-400">
-                  TypeScript wire bindings are exported straight from Rust and verified in CI via{" "}
-                  <code className="text-neutral-200">pnpm protocol:check</code>.
-                </p>
-              </div>
-            </div>
-          </div>
-        </Reveal>
       </div>
     </section>
   );

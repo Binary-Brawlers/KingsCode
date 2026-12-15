@@ -105,6 +105,8 @@ const browserTestProject = {
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",
+      "@tauri-apps/api/webview",
+      "@tauri-apps/plugin-dialog",
       "effect/testing",
       "saxes",
       "@betteroffice/docx/editor",
@@ -135,7 +137,10 @@ const browserTestProject = {
     browser: {
       enabled: true,
       headless: true,
-      provider: playwright(),
+      // Software WebGL stalls for tens of seconds compiling concurrent KingsBot shaders on macOS.
+      provider: playwright(
+        process.platform === "darwin" ? { launchOptions: { args: ["--use-angle=metal"] } } : {},
+      ),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
       commands: {

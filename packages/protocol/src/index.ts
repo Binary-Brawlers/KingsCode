@@ -83,6 +83,8 @@ export type { BlobReadParams } from "./generated/BlobReadParams";
 export type { BlobReadResult } from "./generated/BlobReadResult";
 export type { Bot } from "./generated/Bot";
 export type { BotAvatar } from "./generated/BotAvatar";
+export type { BotAvatarFinish } from "./generated/BotAvatarFinish";
+export type { BotAvatarShape } from "./generated/BotAvatarShape";
 export type { BotAvatarStyle } from "./generated/BotAvatarStyle";
 export type { BotChatsListInput } from "./generated/BotChatsListInput";
 export type { BotChatsListResult } from "./generated/BotChatsListResult";
@@ -248,6 +250,7 @@ export type { NotificationListResult } from "./generated/NotificationListResult"
 export type { NotificationMarkReadInput } from "./generated/NotificationMarkReadInput";
 export type { NotificationMarkReadResult } from "./generated/NotificationMarkReadResult";
 export type { NotificationSourceKind } from "./generated/NotificationSourceKind";
+export type { OutboundNotificationSettings } from "./generated/OutboundNotificationSettings";
 export type { PendingApproval } from "./generated/PendingApproval";
 export type { PendingRequestKind } from "./generated/PendingRequestKind";
 export type { PendingUserInput } from "./generated/PendingUserInput";

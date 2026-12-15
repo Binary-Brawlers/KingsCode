@@ -1612,6 +1612,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "outbound-notifications",
+    title: msg("Outbound notifications"),
+    to: "/settings/access",
+    searchTerms: [msg("phone push notifications gateway ntfy webhook alert")],
+  },
+  {
     id: "connections-environment",
     title: msg("This machine"),
     to: "/settings/access",
