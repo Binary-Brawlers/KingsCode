@@ -1,10 +1,12 @@
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import { RESOURCE_METER_POLL_MS } from "@t3tools/shared/hostResourceMeters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
-import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
+import { SidebarMenu, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { SidebarResourceMeters, SidebarResourceMetersRestoreItem } from "./SidebarResourceMeters";
-import { RESOURCE_METER_MODE_KEY, RESOURCE_METER_POLL_MS } from "./sidebarResourceMeters.logic";
+import { RESOURCE_METER_MODE_KEY } from "./sidebarResourceMeters.logic";
 
 const GIB = 1024 ** 3;
 const GB = 1000 ** 3;
@@ -42,6 +44,7 @@ function snapshot(overrides: Partial<HostResourcesSnapshot> = {}): HostResources
 function Footer() {
   return (
     <SidebarProvider defaultOpen>
+      <SidebarTrigger />
       <SidebarResourceMeters />
       <SidebarMenu>
         <SidebarResourceMetersRestoreItem />
@@ -120,9 +123,31 @@ describe("SidebarResourceMeters", () => {
   });
 
   it("asks for a new sample on an interval", async () => {
+    await page.viewport(1280, 800);
     using _timers = fakeTimers();
     await using _screen = await render(<Footer />);
     await act(() => vi.advanceTimersByTime(RESOURCE_METER_POLL_MS * 2));
+    expect(state.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("pauses polling while collapsed and samples immediately on reopen", async () => {
+    await page.viewport(1280, 800);
+    using _timers = fakeTimers();
+    await using screen = await render(<Footer />);
+    const trigger = screen.container.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]');
+    expect(trigger?.getAttribute("aria-pressed")).toBe("true");
+    await act(() => trigger?.click());
+    expect(trigger?.getAttribute("aria-pressed")).toBe("false");
+    await act(() => vi.advanceTimersByTime(30_000));
+    expect(state.refresh).not.toHaveBeenCalled();
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(state.refresh).not.toHaveBeenCalled();
+
+    await act(() => trigger?.click());
+    expect(state.refresh).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTime(RESOURCE_METER_POLL_MS));
     expect(state.refresh).toHaveBeenCalledTimes(2);
   });
 

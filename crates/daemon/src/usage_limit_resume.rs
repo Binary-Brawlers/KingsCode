@@ -144,7 +144,12 @@ impl ResumeScheduler {
     /// Resumes every limited thread due at `now_ms` and returns when the next one is due (epoch
     /// ms), if any is waiting.
     pub async fn tick(&mut self, now_ms: i64, auto_resume_setting: bool) -> Option<i64> {
-        let threads = match self.store.list_threads(None, false).await {
+        let held_thread_ids: Vec<_> = self.held_until_ms.keys().map(String::as_str).collect();
+        let threads = match self
+            .store
+            .list_usage_limit_resume_candidates(&held_thread_ids)
+            .await
+        {
             Ok(threads) => threads,
             Err(err) => {
                 warn!(error = %err, "could not list threads for usage limit resumes");

@@ -795,10 +795,16 @@ pub fn is_idle_compaction_due(
     let (Some(tokens), Some(last_activity_ms)) = (context_used_tokens, last_activity_ms) else {
         return false;
     };
-    let idle_ms = now_ms - last_activity_ms;
+    let (after_ms, through_ms) = idle_compaction_window(now_ms);
     tokens >= IDLE_COMPACTION_MIN_TOKENS
-        && (CLAUDE_PROMPT_CACHE_TTL_MS - IDLE_COMPACTION_LEAD_MS..CLAUDE_PROMPT_CACHE_TTL_MS)
-            .contains(&idle_ms)
+        && last_activity_ms > after_ms
+        && last_activity_ms <= through_ms
+}
+
+/// Finish times for which the cache is still warm and within the lead time.
+fn idle_compaction_window(now_ms: i64) -> (i64, i64) {
+    let expired_at_ms = now_ms - CLAUDE_PROMPT_CACHE_TTL_MS;
+    (expired_at_ms, expired_at_ms + IDLE_COMPACTION_LEAD_MS)
 }
 
 pub use kingscode_agents::idle_compaction::claude_instance_id;
@@ -822,40 +828,39 @@ pub fn spawn_idle_compaction_loop(state: Arc<DaemonState>) {
 
 async fn compact_idle_threads(state: &Arc<DaemonState>) {
     let view = state.background.ui_settings(&state.store).await;
-    let Ok(threads) = state.store.list_threads(None, false).await else {
-        return;
-    };
     let now_ms = crate::now_ms();
+    let threads = if kingscode_agents::idle_compaction::has_before_cache_expiry_compaction(&view.0)
+    {
+        let (after_ms, through_ms) = idle_compaction_window(now_ms);
+        match state
+            .store
+            .list_idle_compaction_candidates(after_ms, through_ms, IDLE_COMPACTION_MIN_TOKENS)
+            .await
+        {
+            Ok(threads) => threads,
+            Err(_) => return,
+        }
+    } else {
+        Vec::new()
+    };
     state.background.prune_compacted_turns(now_ms);
     for thread in threads {
         let Some(instance_id) = claude_instance_id(thread.provider, &thread.provider_agent_id)
         else {
             continue;
         };
-        if thread.archived
-            || thread.status != ThreadStatus::Idle
-            || thread.latest_turn_status != Some(TurnStatus::Completed)
-            || resolve_idle_compaction(&view, instance_id) != "beforeCacheExpires"
+        if resolve_idle_compaction(&view, instance_id) != "beforeCacheExpires"
+            || state.background.is_turn_compacted(&thread.turn_id)
         {
             continue;
         }
-        let Some(turn_id) = thread.latest_turn_id.clone() else {
-            continue;
-        };
-        if state.background.is_turn_compacted(&turn_id) {
-            continue;
-        }
-        let Ok(Some(turn)) = state.store.get_turn(&turn_id).await else {
-            continue;
-        };
-        if !is_idle_compaction_due(turn.context_used_tokens, turn.finished_at_ms, now_ms) {
-            continue;
-        }
-        state.background.record_compacted_turn(turn_id, now_ms);
+        state
+            .background
+            .record_compacted_turn(thread.turn_id, now_ms);
         match state
             .agent_manager
             .send_turn(
-                &thread.id,
+                &thread.thread_id,
                 IDLE_COMPACTION_PROMPT.to_string(),
                 Vec::new(),
                 None,
@@ -872,10 +877,10 @@ async fn compact_idle_threads(state: &Arc<DaemonState>) {
                 state
                     .background
                     .record_compacted_turn(compaction.id, now_ms);
-                info!(thread_id = %thread.id, "compacted idle thread before its cache expired");
+                info!(thread_id = %thread.thread_id, "compacted idle thread before its cache expired");
             }
             Err(err) => {
-                warn!(thread_id = %thread.id, error = %err, "could not compact idle thread")
+                warn!(thread_id = %thread.thread_id, error = %err, "could not compact idle thread")
             }
         }
     }
