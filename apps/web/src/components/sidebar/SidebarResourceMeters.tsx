@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
-import { memo, useEffect, useEffectEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useEffectEvent, useRef, type MouseEvent, type ReactNode } from "react";
 
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
@@ -23,7 +23,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem, useSidebarVisibility } from "../ui/sidebar";
 import {
   formatBytes,
   RESOURCE_METER_POLL_MS,
@@ -68,7 +68,7 @@ type MeterMenuItem = Exclude<ResourceMeterMode, "hidden"> | "hide";
 
 /**
  * CPU, memory and disk usage of the machine the primary environment runs on, at the foot of the
- * sidebar. Samples only while the window is visible, and not at all once hidden.
+ * sidebar. Polls only while both the sidebar and the document are visible.
  */
 export const SidebarResourceMeters = memo(function SidebarResourceMeters() {
   const [mode, setMode] = useResourceMeterMode();
@@ -109,17 +109,28 @@ function ResourceMetersPanel({
   const gt = useGT();
   const query = useEnvironmentQuery(serverEnvironment.hostResources({ environmentId, input: {} }));
 
+  const isSidebarVisible = useSidebarVisibility();
+  const wasCollapsed = useRef(false);
   const refreshIfVisible = useEffectEvent(() => {
     if (getDocumentActivity().visible) query.refresh();
   });
   useEffect(() => {
+    if (!isSidebarVisible) {
+      wasCollapsed.current = true;
+      return;
+    }
+    // The query already samples on mount. Only force a sample when reopening.
+    if (wasCollapsed.current) {
+      wasCollapsed.current = false;
+      refreshIfVisible();
+    }
     const timer = window.setInterval(refreshIfVisible, RESOURCE_METER_POLL_MS);
     const stopWatchingReturn = subscribeDocumentReturn(refreshIfVisible);
     return () => {
       window.clearInterval(timer);
       stopWatchingReturn();
     };
-  }, []);
+  }, [isSidebarVisible]);
 
   // A machine that cannot report resources has nothing to show.
   if (query.data === null && query.error !== null) return null;
