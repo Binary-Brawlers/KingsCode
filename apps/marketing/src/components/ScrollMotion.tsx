@@ -4,11 +4,7 @@ import { useEffect } from "react";
 
 const REVEAL_SELECTOR = [
   "main .block-section .intro",
-  ".bot-copy .job-list",
-  ".feature-stage",
-  ".handoff-visual",
-  ".architecture .stack",
-  ".architecture .source-info",
+  ".job-cols",
   ".download-panel",
 ].join(", ");
 

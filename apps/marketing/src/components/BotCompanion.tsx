@@ -71,11 +71,18 @@ export function BotCompanion({ playing, active, job, expression, override }: {
       if (control.matches('a[href^="https://github.com"]')) react("Applause");
     }
     const celebrate = () => react("Copied");
+    // Sections can cue a reaction directly, e.g. when a scroll story changes chapter.
+    function cue(event: Event) {
+      const name = (event as CustomEvent<string>).detail;
+      if (Object.hasOwn(reactions, name)) react(name as Reaction);
+    }
     document.addEventListener("click", respond, true);
     document.addEventListener("command-copied", celebrate);
+    document.addEventListener("bot-reaction", cue);
     return () => {
       document.removeEventListener("click", respond, true);
       document.removeEventListener("command-copied", celebrate);
+      document.removeEventListener("bot-reaction", cue);
       window.clearTimeout(reset);
       setReaction(null);
     };
@@ -152,7 +159,9 @@ export function BotCompanion({ playing, active, job, expression, override }: {
       const center = stageY - scroll;
 
       const launch = ease(scroll / Math.min(height * 0.62, 440));
-      const size = Math.min(150, Math.max(70, width * 0.11));
+      // In-flight size between sections; the gutters beside the pinned
+      // stories leave room for this up to ~1920px wide.
+      const size = Math.min(240, Math.max(96, width * 0.15));
       const edge = Math.max(size * 0.55, (width - 1120) * 0.32);
       const startY = Math.min(heroHeight * 0.88, height * 0.69);
       const heroSize = Math.min(262, width * 0.198);

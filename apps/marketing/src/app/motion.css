@@ -86,9 +86,6 @@
   .button:active {
     transform: translateY(0) scale(0.98);
   }
-  .job-list svg:last-child {
-    transition: opacity 0.2s ease;
-  }
   .release-link:hover {
     transform: translateY(-1px);
   }
@@ -173,20 +170,6 @@
     transform: scale(0.97);
   }
 
-  /* ── Bot job cards tactile hover & arrow glide ───────────────────────────── */
-  .job-list button {
-    transition:
-      background-color 0.2s var(--ease-out-expo),
-      border-color 0.2s var(--ease-out-expo),
-      box-shadow 0.24s var(--ease-out-expo),
-      transform 0.22s var(--ease-out-expo);
-  }
-  .job-list button:hover {
-    transform: translateX(3px);
-  }
-  .job-list button[aria-pressed="true"]:hover {
-    transform: translateX(0);
-  }
 
   /* ── Workflow stage scene transitions & diff stagger ─────────────────────── */
   .scene-copy {

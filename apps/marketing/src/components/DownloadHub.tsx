@@ -1,38 +1,35 @@
 "use client";
 
-import {
-  ArrowDownToLine,
-  ArrowUpRight,
-  Info,
-  Code2,
-  Laptop,
-  Monitor,
-  Terminal,
-} from "./LineIcons";
+import { ArrowDownToLine, ArrowUpRight, Code2 } from "./LineIcons";
 import { useEffect, useState } from "react";
 import {
   GITHUB_REPO_URL,
   PLATFORM_DOWNLOADS,
   RELEASES_ALL_URL,
   type PlatformId,
-  type PlatformDownloadSpec,
 } from "@/lib/kingscode-data";
 import {
   compareReleaseVersions,
   parseReleaseVersion,
-  type ReleaseSummary,
 } from "@/lib/releases";
 import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
 import { useReleases } from "./ReleaseProvider";
 
-const platformIcons = {
-  "macos-arm64": Laptop,
-  "macos-x64": Laptop,
-  "windows-x64": Monitor,
-  "linux-x64": Terminal,
-  source: Code2,
-};
+/*
+ * Download, kept quiet: one button for the detected platform, one line of
+ * real release facts, and the other platforms as a sentence of links. The
+ * landscape below is the picture. #download keeps its landscape and bottom
+ * padding: the companion bot lands there (see BotCompanion).
+ */
+
+// Fixed to UTC so the server and browser print the same date.
+const published = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 export function DownloadHub() {
   const releases = useReleases();
@@ -60,122 +57,84 @@ export function DownloadHub() {
       : null;
   const channels = { stable: releases.stable, beta };
   const release = track ? (channels[track] ?? releases.latest) : releases.latest;
-  const versions = [releases.latest];
-  for (const candidate of [releases.stable, beta]) {
-    if (candidate && candidate.version !== releases.latest.version) versions.push(candidate);
-  }
+
+  const source = platform.id === "source";
+  const filename = platform.filenameTemplate.replace("{version}", release.version);
+  const installer = release.assets[filename];
+  const date = release.publishedAt ? published.format(new Date(release.publishedAt)) : null;
+  const others = PLATFORM_DOWNLOADS.filter((item) => item !== platform);
+  const shortName = (label: string) => label.replace(" (x64)", "");
 
   return (
     <section id="download" className="block-section">
-      <div className="wrap">
-        <div className="intro">
-          <KingsCodeCrown tone="brand" className="mx-auto w-16" aria-hidden="true" />
-          <h2>Download KingsCode</h2>
-          <p>Free and open source. Pick your platform or build from source.</p>
-        </div>
-        <div className="download-panel">
-          <div className="platforms" role="group" aria-label="Choose your platform">
-            {PLATFORM_DOWNLOADS.map((item) => {
-              const Icon = platformIcons[item.id];
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={item === platform}
-                  onClick={() => setPlatformId(item.id)}
-                >
-                  <Icon size={18} />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="installer">
-            <div className="tracks" inert={platform.id === "source"}>
-              {(["stable", "beta"] as const).map((channel) => (
-                <button
-                  key={channel}
-                  type="button"
-                  disabled={!channels[channel]}
-                  aria-pressed={release.version === channels[channel]?.version}
-                  onClick={() => setTrack(channel)}
-                >
-                  {channel === "stable" ? "Stable" : "Beta"}
-                </button>
-              ))}
-              <a href={RELEASES_ALL_URL} className="text-link">
-                All releases <ArrowUpRight size={14} />
-              </a>
-            </div>
-            {PLATFORM_DOWNLOADS.map((item) =>
-              (item.id === "source" ? [release] : versions).map((version) => (
-                <InstallerBody
-                  key={item.id + version.version}
-                  platform={item}
-                  release={version}
-                  active={item === platform && version.version === release.version}
-                />
-              )),
+      <div className="wrap download-panel">
+        <KingsCodeCrown tone="brand" className="download-crown" aria-hidden="true" />
+        <h2>Download KingsCode.</h2>
+        <p className="download-lede">Free and open source, for macOS, Windows and Linux.</p>
+
+        <div className="download-main" key={platform.id + release.version}>
+          {source ? (
+            <a className="button primary download-cta" href={GITHUB_REPO_URL}>
+              <Code2 size={18} /> Build from source
+            </a>
+          ) : (
+            <a className="button primary download-cta" href={installer ?? release.htmlUrl}>
+              <ArrowDownToLine size={18} />
+              {installer ? `Download for ${shortName(platform.label)}` : "Find the installer on GitHub"}
+            </a>
+          )}
+
+          <p className="download-meta">
+            {source ? (
+              <span>{platform.requirement}</span>
+            ) : (
+              <>
+                <span>v{release.version}</span>
+                <span className="tracks" role="group" aria-label="Release channel">
+                  {(["stable", "beta"] as const).map((channel) => (
+                    <button key={channel} type="button" disabled={!channels[channel]}
+                      aria-pressed={release.version === channels[channel]?.version}
+                      onClick={() => setTrack(channel)}>
+                      {channel === "stable" ? "Stable" : "Beta"}
+                    </button>
+                  ))}
+                </span>
+                {date && <span>{date}</span>}
+                <span>{platform.requirement}</span>
+                <a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>
+                  SHA256SUMS <ArrowUpRight size={12} />
+                </a>
+              </>
             )}
-          </div>
-          <p id="how-it-works" className="quick-start">
-            <strong>First launch</strong> Open a repository, sign in under{" "}
-            <strong>Settings → Providers</strong>, then start a thread with your preferred agent.
+          </p>
+          {!source && installer && <p className="download-file">{filename}</p>}
+          {source && <CopyCommand command={filename} />}
+        </div>
+
+        <p className="platforms" role="group" aria-label="Choose your platform">
+          Also for{" "}
+          {others.map((item, i) => (
+            <span key={item.id}>
+              <button type="button" onClick={() => setPlatformId(item.id)}>
+                {item.id === "source" ? "building from source" : shortName(item.label)}
+              </button>
+              {i < others.length - 2 ? ", " : i === others.length - 2 ? " or " : "."}
+            </span>
+          ))}
+        </p>
+
+        <div className="download-note" key={platform.id}>
+          <p>
+            <b>{platform.postInstallTitle}.</b> {platform.postInstallNote}
+            {platform.extraFormats && <> {platform.extraFormats}.</>}
+          </p>
+          {platform.postInstallCommand && !source && <CopyCommand command={platform.postInstallCommand} />}
+          <p id="how-it-works" className="download-first">
+            <b>First launch.</b> Open a repository, sign in under Settings → Providers, then start a
+            thread with your preferred agent. <a href={RELEASES_ALL_URL}>All releases <ArrowUpRight size={12} /></a>
           </p>
         </div>
       </div>
     </section>
-  );
-}
-
-function InstallerBody({ platform, release, active }: {
-  platform: PlatformDownloadSpec;
-  release: ReleaseSummary;
-  active: boolean;
-}) {
-  const filename = platform.filenameTemplate.replace("{version}", release.version);
-  const installer = release.assets[filename];
-  const source = platform.id === "source";
-
-  return (
-    <div className="installer-body" data-source={source} inert={!active}>
-      <h3>{platform.label}</h3>
-      <p>{platform.requirement}</p>
-      {source ? (
-        <>
-          <CopyCommand command={filename} />
-          <a className="text-link" href={GITHUB_REPO_URL}>
-            Open repository <ArrowUpRight size={16} />
-          </a>
-        </>
-      ) : (
-        <>
-          {installer && <code className="block mt-3 text-xs break-all">{filename}</code>}
-          {platform.extraFormats && <p>{platform.extraFormats}</p>}
-          <div className="mt-6 flex flex-wrap items-center gap-5">
-            <a className="button primary" href={installer ?? release.htmlUrl}>
-              <ArrowDownToLine size={17} />
-              {installer ? `Download v${release.version}` : "Find installer on GitHub"}
-            </a>
-            <a
-              className="text-link"
-              href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}
-            >
-              SHA256SUMS.txt <ArrowUpRight size={14} />
-            </a>
-          </div>
-        </>
-      )}
-      <div className="post-install">
-        <h4>
-          <Info size={16} />
-          {platform.postInstallTitle}
-        </h4>
-        <p>{platform.postInstallNote}</p>
-        {platform.postInstallCommand && (
-          <CopyCommand key={platform.id} command={platform.postInstallCommand} />
-        )}
-      </div>
-    </div>
   );
 }

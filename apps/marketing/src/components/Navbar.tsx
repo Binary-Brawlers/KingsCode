@@ -18,6 +18,8 @@ const links = [
 export function Navbar() {
   const { theme, toggleTheme } = useSiteTheme();
   const [scrolled, setScrolled] = useState(false);
+  // Tuck the bar away while reading down the page; any upward scroll brings it back.
+  const [tucked, setTucked] = useState(false);
   const [active, setActive] = useState("");
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -36,9 +38,17 @@ export function Navbar() {
   }, [open]);
 
   useEffect(() => {
+    let lastY = window.scrollY;
     const onScroll = () => {
-      const next = window.scrollY > 32;
+      const y = window.scrollY;
+      const next = y > 32;
       setScrolled((prev) => (prev === next ? prev : next));
+      const delta = y - lastY;
+      if (Math.abs(delta) > 6 || y <= 120) {
+        const hide = y > 120 && delta > 0;
+        setTucked((prev) => (prev === hide ? prev : hide));
+        lastY = y;
+      }
       if (!next) setActive((prev) => (prev === "" ? prev : ""));
     };
     onScroll();
@@ -75,7 +85,7 @@ export function Navbar() {
   return (
     <header
       ref={header}
-      className={`site-header ${scrolled || open ? "solid" : ""}`}
+      className={`site-header ${scrolled || open ? "solid" : ""} ${tucked && !open ? "tucked" : ""}`}
       onKeyDown={(e) => {
         if (open && e.key === "Escape") {
           setOpen(false);

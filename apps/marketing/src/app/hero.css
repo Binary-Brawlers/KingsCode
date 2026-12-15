@@ -3,7 +3,20 @@
   position: fixed;
   inset: 0 0 auto;
   z-index: 10;
-  transition: background 0.2s;
+  transition:
+    background 0.2s,
+    transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s;
+}
+/* Hidden while scrolling down; keyboard focus always brings it back. */
+.site-header.tucked:not(:focus-within) {
+  transform: translateY(-100%);
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-header {
+    transition: background 0.2s;
+  }
 }
 .site-header.solid {
   background: color-mix(in srgb, var(--surface) 94%, transparent);
