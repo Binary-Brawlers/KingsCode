@@ -1,0 +1,28 @@
+[package]
+name = "kingscode-computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop computer use for KingsCode agents: operating system permissions, running apps and, per platform, screen and input access"
+
+[lints]
+workspace = true
+
+[dependencies]
+kingscode-protocol = { path = "../protocol" }
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "NSRunningApplication",
+  "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", features = [
+  "NSArray",
+  "NSDictionary",
+  "NSObject",
+  "NSProcessInfo",
+  "NSString",
+  "NSValue",
+] }

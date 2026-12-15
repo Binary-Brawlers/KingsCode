@@ -1749,3 +1749,47 @@ async fn stdio_bridge_relays_messages_to_the_server_over_loopback() {
     );
     assert_eq!(ended, Ok(()));
 }
+
+#[tokio::test]
+async fn computer_use_tools_stay_off_unless_enabled_inside_the_desktop_app() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let thread = h.add_thread(&project, None).await;
+    let token = h.token_for(&thread.id).await;
+    let lists_no_computer_tools = |list: &Value| {
+        tool_names(list)
+            .iter()
+            .all(|name| !name.starts_with("computer_"))
+    };
+
+    // Off by default: not listed, and a direct call says where to turn it on.
+    let (_, list) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(lists_no_computer_tools(&list));
+    let (is_error, body) = h.call_tool(&token, "computer_status", json!({})).await;
+    assert!(is_error);
+    assert!(
+        body.as_str()
+            .is_some_and(|text| text.contains("Settings → Computer use")),
+        "{body}"
+    );
+
+    // Turned on, a daemon outside the desktop app still withholds it.
+    ok_or_panic(
+        h.state()
+            .store
+            .set_ui_settings(&json!({ "computerUseEnabled": true }))
+            .await,
+        "enable computer use",
+    );
+    kingscode_daemon::background::apply_ui_settings(h.state()).await;
+    let (_, list) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(lists_no_computer_tools(&list));
+    let (is_error, body) = h.call_tool(&token, "computer_apps", json!({})).await;
+    assert!(is_error);
+    assert!(
+        body.as_str()
+            .is_some_and(|text| text.contains("desktop app")),
+        "{body}"
+    );
+    h.handle.shutdown().await;
+}

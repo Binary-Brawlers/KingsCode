@@ -313,6 +313,9 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "system.env_health" => AuthScope::DiagnosticsRead,
         "system.background_status" => AuthScope::DiagnosticsRead,
         "system.host_resources" => AuthScope::DiagnosticsRead,
+        "computer.status" => AuthScope::DiagnosticsRead,
+        // Shows a macOS permission prompt or opens System Settings on this computer.
+        "computer.request_permission" => AuthScope::SettingsWrite,
 
         "thread.merge_back" => AuthScope::SourceControlWrite,
 
@@ -474,6 +477,8 @@ mod tests {
             ("pty.attach", AuthScope::TerminalOperate),
             ("pty.detach", AuthScope::TerminalOperate),
             ("pty.write", AuthScope::TerminalOperate),
+            ("computer.status", AuthScope::DiagnosticsRead),
+            ("computer.request_permission", AuthScope::SettingsWrite),
         ];
 
         for (method, expected_scope) in cases {

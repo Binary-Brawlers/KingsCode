@@ -16,6 +16,7 @@ mod bot_preamble;
 pub mod bot_rpc;
 mod bot_runner;
 mod bot_templates;
+pub mod computer_use;
 pub mod diagnostics;
 pub mod exposure;
 pub mod filesystem_rpc;
@@ -125,6 +126,10 @@ pub struct DaemonConfig {
     /// Built web UI (`apps/web/dist`) served by the daemon itself. `None` keeps the daemon
     /// API-only, which is what the desktop app uses because Tauri serves its own UI.
     pub web_dir: Option<PathBuf>,
+    /// The daemon runs inside the KingsCode desktop app process. Only then are computer use
+    /// tools offered: the operating system grants screen and input permissions to that app, and
+    /// someone is at this computer's screen. The headless `kingscode` daemon leaves it `false`.
+    pub runs_in_desktop_app: bool,
 }
 
 impl DaemonConfig {
@@ -142,6 +147,7 @@ impl DaemonConfig {
             exposure_override: None,
             lan_port_override: None,
             web_dir: None,
+            runs_in_desktop_app: false,
         }
     }
 }
@@ -159,6 +165,8 @@ pub struct DaemonState {
     pub app_version: String,
     /// Built web UI served by the daemon; mirrors `DaemonConfig::web_dir`.
     pub web_dir: Option<PathBuf>,
+    /// Mirrors `DaemonConfig::runs_in_desktop_app`.
+    pub runs_in_desktop_app: bool,
     pub environment_id: String,
     pub environment_label: String,
     pub machine_kind: String,
@@ -642,6 +650,7 @@ impl DaemonHandle {
             data_dir: config.data_dir,
             app_version: config.app_version,
             web_dir: config.web_dir.clone(),
+            runs_in_desktop_app: config.runs_in_desktop_app,
             environment_id: env_meta.environment_id,
             environment_label: env_meta.label,
             machine_kind: env_meta.machine_kind,

@@ -1584,6 +1584,9 @@ pub fn run() {
             // Release bundles ship the built web app as a resource so the daemon can serve it to
             // browsers on this machine and, once network access is enabled, other devices.
             daemon_config.web_dir = bundled_web_dir(app);
+            // Screen and input permissions belong to this app process, so only this daemon may
+            // offer agents computer use.
+            daemon_config.runs_in_desktop_app = true;
 
             // The daemon starts while the window and its boot splash load, instead of before them;
             // commands that need it (including `get_daemon_bootstrap`) wait on `daemon_rx`.

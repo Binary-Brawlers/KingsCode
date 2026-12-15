@@ -401,6 +401,7 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
+import { ComputerUseRequestPermissionInput, ComputerUseStatus } from "./computerUse.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -632,6 +633,8 @@ export const WS_METHODS = {
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
+  serverGetComputerUseStatus: "server.getComputerUseStatus",
+  serverRequestComputerUsePermission: "server.requestComputerUsePermission",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1151,6 +1154,22 @@ const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, 
   success: HostResourcesSnapshot,
   error: EnvironmentAuthorizationError,
 });
+
+const WsServerGetComputerUseStatusRpc = Rpc.make(WS_METHODS.serverGetComputerUseStatus, {
+  payload: Schema.Struct({}),
+  success: ComputerUseStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Shows the operating system's permission prompt, or opens System Settings, on the server's machine. */
+const WsServerRequestComputerUsePermissionRpc = Rpc.make(
+  WS_METHODS.serverRequestComputerUsePermission,
+  {
+    payload: ComputerUseRequestPermissionInput,
+    success: ComputerUseStatus,
+    error: EnvironmentAuthorizationError,
+  },
+);
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
   payload: ServerProcessResourceHistoryInput,
@@ -2570,6 +2589,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
+  WsServerGetComputerUseStatusRpc,
+  WsServerRequestComputerUsePermissionRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

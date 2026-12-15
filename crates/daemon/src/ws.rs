@@ -1375,6 +1375,43 @@ async fn dispatch_rpc_inner(
                 .background_policy();
             serialize_result(state.background.status(&policy, &state.sleep_inhibitor))
         }
+        "computer.status" => serialize_result(crate::computer_use::status(
+            crate::computer_use::is_enabled(state).await,
+            state.runs_in_desktop_app,
+        )),
+        "computer.request_permission" => {
+            let parsed: kingscode_protocol::ComputerUseRequestPermissionParams =
+                match parse_params(params) {
+                    Ok(p) => p,
+                    Err(e) => return Err(e),
+                };
+            // Outside the desktop app the operating system would grant the permission to
+            // whatever process launched the daemon, not to KingsCode.
+            if !state.runs_in_desktop_app {
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Computer use only works in the KingsCode desktop app.".to_string(),
+                });
+            }
+            match tokio::task::spawn_blocking(move || {
+                kingscode_computer::request_permission(parsed.permission)
+            })
+            .await
+            {
+                Ok(Ok(())) => serialize_result(crate::computer_use::status(
+                    crate::computer_use::is_enabled(state).await,
+                    state.runs_in_desktop_app,
+                )),
+                Ok(Err(message)) => Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message,
+                }),
+                Err(err) => Err(RpcError {
+                    code: "internal_error".to_string(),
+                    message: format!("Requesting the permission failed: {err}"),
+                }),
+            }
+        }
         "system.host_resources" => {
             let data_dir = state.data_dir.clone();
             match tokio::task::spawn_blocking(move || crate::host_resources::sample(&data_dir))

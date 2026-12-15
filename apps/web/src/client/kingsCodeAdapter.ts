@@ -95,6 +95,7 @@ import type {
   AgentListSkillsResult,
   SystemInfo,
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
+  ComputerUseStatus as DaemonComputerUseStatus,
   SystemKeybindingsGetResult,
   SystemKeybindingsSetParams,
   SystemKeybindingsSetResult,
@@ -244,6 +245,7 @@ import {
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type ComputerUseRequestPermissionInput,
   type HostResourcesSnapshot,
   type IsoDateTime,
   type ModelSelection,
@@ -1459,8 +1461,7 @@ export function isUntouchedDaemonDefaultInstance(
   // The projection always fills `binaryPath`; any other non-empty field is a user change.
   return Object.entries(asConfigRecord(instance.config)).every(([key, value]) =>
     key === "binaryPath"
-      ? value === entry.defaults.command ||
-        (entry.driver === CODEX_DRIVER && value === "codex-acp")
+      ? value === entry.defaults.command || (entry.driver === CODEX_DRIVER && value === "codex-acp")
       : value === undefined || value === "",
   );
 }
@@ -1600,7 +1601,9 @@ function customDisplayName(agent: AcpAgentConfig, driver: ProviderDriverKind): s
   const name = agent.displayName.trim();
   const isBundledName =
     (driver === CODEX_DRIVER && name === "Codex (ACP)") ||
-    DRIVER_ACP_AGENTS.some((entry) => entry.driver === driver && entry.defaults.displayName === name);
+    DRIVER_ACP_AGENTS.some(
+      (entry) => entry.driver === driver && entry.defaults.displayName === name,
+    );
   return name && !isBundledName ? name : undefined;
 }
 
@@ -11420,6 +11423,13 @@ export function createKingsCodeRpcSessionLayer(
                   totalMemoryBytes: res.totalMemoryBytes,
                   disk: res.disk,
                 })),
+              );
+            case WS_METHODS.serverGetComputerUseStatus:
+              return runDaemonRpc<DaemonComputerUseStatus>("computer.status");
+            case WS_METHODS.serverRequestComputerUsePermission:
+              return runDaemonRpc<DaemonComputerUseStatus>(
+                "computer.request_permission",
+                payload as ComputerUseRequestPermissionInput,
               );
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);
