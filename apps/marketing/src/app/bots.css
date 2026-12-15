@@ -1,128 +1,160 @@
+/* Bots: the companion bot docks inside the headline, between the words, and
+   three job columns sit below. The .main-bot element is the companion's dock
+   (see BotCompanion): it must stay a sized box in the headline. */
 .bots {
   overflow: clip;
-  padding-bottom: clamp(36px, 4vw, 64px);
+  padding-bottom: clamp(56px, 6vw, 104px);
   background: linear-gradient(var(--page-bg), var(--surface));
 }
-.bot-layout {
-  display: grid;
-  grid-template-columns: 38% 58%;
-  align-items: center;
-  justify-content: space-between;
-}
-.bot-copy {
-  position: relative;
-  z-index: 1;
-}
-.bot-copy .intro {
-  text-align: left;
-  text-wrap: pretty;
-  margin: 0 0 30px;
-}
-.job-list {
-  display: grid;
-  gap: 5px;
-}
-.job-list button {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 18px;
-  text-align: left;
-  border-radius: 16px;
-  border: 1px solid transparent;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-.job-list svg {
-  color: var(--text-muted);
-  stroke-width: 1.8;
-}
-.job-list svg:last-child {
-  margin-left: auto;
-  opacity: 0;
-}
-.job-list small {
-  display: block;
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 450;
-  letter-spacing: 0;
-  margin-top: 2px;
-}
-.job-list button:hover {
-  background: var(--surface-subtle);
-}
-.job-list button[aria-pressed="true"] {
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow:
-    0 5px 28px -8px #2665c735,
-    0 1px 3px #152c5320;
-}
-.job-list button[aria-pressed="true"] svg,
-.job-list button:hover svg:last-child {
-  color: var(--accent);
-  opacity: 1;
-}
-.bot-demo {
-  position: relative;
-  isolation: isolate;
+.court {
   text-align: center;
-  container-type: inline-size;
 }
-.bot-scene {
-  width: 100%;
-  aspect-ratio: 1.25;
+.court-title {
+  max-width: 11.5em;
+  margin-inline: auto;
+  font-size: clamp(44px, 6.6vw, 104px);
+  font-weight: 550;
+  line-height: 1.04;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+.court-dock {
+  --dock-lift: clamp(11px, 1.7vw, 27px);
   position: relative;
+  display: inline-block;
+  width: 1.9em;
+  height: 1.9em;
+  margin: -0.32em -0.16em;
+  vertical-align: -0.62em;
 }
-.bot-scene::before {
+.court-dock::before {
   content: "";
   position: absolute;
-  inset: -6% -8%;
+  inset: -18%;
+  translate: 0 calc(-1 * var(--dock-lift));
   z-index: -1;
-  background: radial-gradient(
-    ellipse at 50% 56%,
-    color-mix(in srgb, var(--accent) 12%, transparent),
-    transparent 62%
-  );
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 16%, transparent), transparent 66%);
+}
+.court .main-bot {
+  position: absolute;
+  /* Keep the inline gap stable while aligning the visible model to the words. */
+  inset: calc(-1 * var(--dock-lift)) 0 var(--dock-lift);
+  z-index: 1;
+  display: block;
+}
+@media (width >= 64rem) {
+  .court-title-lead {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.36em;
+    white-space: nowrap;
+  }
+  .court-dock {
+    --dock-lift: 12px;
+    flex: none;
+    width: 1.55em;
+    height: 1.55em;
+    margin: 0;
+  }
+  .court-title-tail {
+    display: block;
+    margin-top: 0.08em;
+  }
 }
 .bot-speech {
-  display: inline-block;
-  position: relative;
-  z-index: 1;
-  margin-top: 5%;
-  padding: 0.85em 1.4em;
-  font-size: clamp(12px, 2.55cqw, 17px);
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + var(--dock-lift) - 0.06em);
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 320px;
+  padding: 0.7em 1.1em;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 26px #17356419;
+  font-size: 15px;
   font-weight: 550;
+  line-height: 1.35;
   letter-spacing: -0.015em;
   color: var(--text-primary);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 10px 26px #17356419;
-  border-radius: 18px;
 }
 .bot-speech::after {
   content: "";
   position: absolute;
-  left: calc(50% - 8px);
-  bottom: -8px;
-  width: 16px;
-  height: 16px;
+  left: calc(50% - 7px);
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
   background: var(--surface);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   transform: rotate(45deg);
 }
-.main-bot,
-.satellite {
-  position: absolute;
-  aspect-ratio: 1;
+.court-sub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  margin-top: clamp(22px, 3vw, 36px);
 }
-.main-bot {
-  width: 59%;
-  top: 21%;
-  left: 20.5%;
-  z-index: 1;
+.court-sub p {
+  max-width: 44ch;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
+
+/* Jobs: open columns; the active one is solid and shows the live check-in. */
+.job-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(24px, 4vw, 72px);
+  margin-top: clamp(56px, 7vw, 104px);
+  text-align: left;
+}
+.job-cols button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  opacity: 0.4;
+  transition: opacity 0.3s;
+}
+.job-cols button:hover {
+  opacity: 0.75;
+}
+.job-cols button[aria-pressed="true"] {
+  opacity: 1;
+}
+.job-bot {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 16px;
+}
+.job-cols b {
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+.job-cols small {
+  font-size: 15px;
+  color: var(--text-muted);
+}
+.job-line {
+  min-height: 3em;
+  margin-top: 12px;
+  max-width: 30ch;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .main-bot canvas,
 .companion-avatar canvas,
 .bot-poster {
@@ -143,24 +175,6 @@
 .bot-poster[data-shape="ClassicPod"] {
   --artwork: url("/kingsbot-classic.webp");
   background-size: 100% 100%;
-}
-.satellite {
-  width: 21%;
-  border-radius: 50%;
-}
-.bot-1 {
-  left: 0;
-  top: 40%;
-}
-.bot-2 {
-  right: 0;
-  top: 49%;
-}
-.satellite:hover .bot-poster {
-  transform: scale(1.12);
-}
-.satellite .bot-poster {
-  transition: transform 0.28s;
 }
 .bot-controls {
   position: relative;
@@ -196,37 +210,27 @@
   padding: 0.8em;
 }
 
-.bot-demo .satellite {
-  animation: hover-bot 4s ease-in-out infinite alternate;
-}
-.bot-demo .bot-1 {
-  animation-delay: -2s;
-}
-.bot-demo .bot-2 {
-  animation-duration: 3.3s;
-}
-.bot-demo[data-playing="true"] .bot-speech {
+.court[data-playing="true"] .bot-speech {
   animation: arrive 0.35s ease-out;
 }
-.bot-demo[data-playing="false"] :is(.satellite, .main-bot) {
+.court[data-playing="false"] .main-bot {
   animation-play-state: paused;
 }
 
 /* Concentric landing rings expand as the guide descends. */
-.main-bot::before,
-.main-bot::after {
+.main-bot::before, .main-bot::after {
   content: "";
   position: absolute;
   inset: 81% 5% 1%;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 50%;
   background: radial-gradient(ellipse, #287dff33, transparent 65%);
-  transform: scale(calc(0.62 + 0.38 * var(--arrival, 1)));
+  transform: scale(calc(.62 + .38 * var(--arrival, 1)));
 }
 .main-bot::after {
-  inset: 76% -14% -4%;
+  inset: 76% -5% -3%;
   border-style: dashed;
-  opacity: 0.52;
+  opacity: .52;
   background: none;
 }
 .bot-companion {
@@ -238,6 +242,7 @@
   aspect-ratio: 1;
   pointer-events: none;
   will-change: transform;
+
 }
 .bot-companion:not([style]),
 .bot-companion:has(canvas[data-ready="false"]) {
@@ -250,25 +255,22 @@
     animation: companion-enter 2.7s both paused;
     animation-delay: var(--peek-time, 0s);
   }
+
 }
 @keyframes companion-enter {
-  0%,
-  11% {
+  0%, 11% {
     translate: 0 calc(var(--floor) + var(--peek-size) * 0.55);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.25, 1);
+    animation-timing-function: cubic-bezier(.4, 0, .25, 1);
   }
-  29%,
-  63% {
+  29%, 63% {
     translate: 0 calc(var(--floor) - var(--peek-size) * 0.46);
-    animation-timing-function: cubic-bezier(0.46, 0, 0.18, 1);
+    animation-timing-function: cubic-bezier(.46, 0, .18, 1);
   }
   88% {
     translate: 0 calc(var(--peek-size) * -0.05);
     animation-timing-function: ease-in-out;
   }
-  100% {
-    translate: 0 0;
-  }
+  100% { translate: 0 0; }
 }
 .bot-companion[data-over="control"]:not(:focus-within) a {
   pointer-events: none;
@@ -355,70 +357,39 @@
   }
 }
 @media (width < 54rem) {
-  .bot-layout {
-    grid-template-columns: 100%;
-    gap: 24px;
+  .job-cols {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 420px;
+    margin-inline: auto;
   }
-  .bot-copy .intro {
-    text-align: center;
+  .job-cols button {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    column-gap: 16px;
   }
-  .bot-copy .intro {
-    text-wrap: balance;
+  .job-bot {
+    grid-row: span 3;
+    width: 56px;
+    height: 56px;
+    margin: 0;
   }
-  .job-list {
-    display: flex;
-    justify-content: center;
-    flex-wrap: wrap;
-  }
-  .job-list button {
-    font-size: 14px;
-    gap: 7px;
-    padding: 12px;
-  }
-  .job-list svg:last-child {
-    display: none;
-  }
-  .bot-demo {
-    width: min(100%, 570px);
-    margin: auto;
+  .job-line {
+    grid-column: 2;
+    min-height: 0;
+    margin-top: 6px;
   }
 }
 @media (width < 40rem) {
   .bots {
-    padding-block: 65px 32px;
+    padding-block: 65px 40px;
   }
-  .bot-layout {
-    gap: 14px;
-  }
-  .job-list {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .job-list button {
-    flex-direction: column;
-    text-align: center;
-    line-height: 1.3;
+  .bot-speech {
+    max-width: min(180px, 40vw);
     font-size: 13px;
-    padding: 10px 4px;
-  }
-  .job-list small {
-    font-size: 11px;
   }
   .bot-controls button {
     padding: 0.75em 0.65em;
     font-size: 12px;
-  }
-  .bot-scene {
-    aspect-ratio: 1.2;
-  }
-  .main-bot {
-    top: 25%;
-  }
-}
-@container (width < 340px) {
-  .bot-controls button {
-    padding: 0.8em 0.38em;
-    font-size: 11px;
   }
 }
 
@@ -430,3 +401,13 @@
     padding-top: 88px;
   }
 }
+
+
+.court[data-render-status]:not([data-render-status="ready"]) :is(.bot-speech, .main-bot::before, .main-bot::after) {
+  visibility: hidden;
+}
+.bot-status {
+  min-height: 1.5em;
+}
+.bot-status:empty { display: none; }
+.bot-controls button:disabled { opacity: 0.45; }

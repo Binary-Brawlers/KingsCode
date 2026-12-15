@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRotation, dockPath, ease, flightAxis, mix } from "@/lib/companion";
-import { KingsBot, reactions, type Reaction, type BotState, type Gaze } from "./KingsBot";
+import { KingsBot, reactions, type Reaction, type BotState, type BotRenderStatus, type Gaze } from "./KingsBot";
 
 const stops = [
   ["workflows", "Building"],
@@ -11,18 +11,13 @@ const stops = [
   ["download", "Shipping"],
 ] as const;
 
-export function BotCompanion({
-  playing,
-  active,
-  job,
-  expression,
-  override,
-}: {
+export function BotCompanion({ playing, active, job, expression, override, onStatus }: {
   playing: boolean;
   active: boolean;
   job: number;
   expression: BotState;
   override: number;
+  onStatus: (status: BotRenderStatus) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const gaze = useRef<Gaze>(null);
@@ -32,24 +27,10 @@ export function BotCompanion({
 
   // Keep direct interactions independent of idle gestures and page controls.
   // Preserve the unused choices while docking, pausing or switching tabs.
-  const [nextClick] = useState(() =>
-    createRotation<Reaction>([
-      "HighFive",
-      "TakeABow",
-      "Surprise",
-      "Encore",
-      "TaDa",
-      "MindBlown",
-      "MicDrop",
-      "Spar",
-      "Salute",
-      "Party",
-      "Goof",
-      "Shrug",
-      "Sneeze",
-      "Applause",
-    ]),
-  );
+  const [nextClick] = useState(() => createRotation<Reaction>([
+    "HighFive", "TakeABow", "Surprise", "Encore", "TaDa", "MindBlown", "MicDrop",
+    "Spar", "Salute", "Party", "Goof", "Shrug", "Sneeze", "Applause",
+  ]));
   const [reaction, setReaction] = useState<{ name: Reaction; id: number } | null>(null);
 
   // An explicit expression choice wins over a reaction still playing out.
@@ -91,11 +72,18 @@ export function BotCompanion({
       if (control.matches('a[href^="https://github.com"]')) react("Applause");
     }
     const celebrate = () => react("Copied");
+    // Sections can cue a reaction directly, e.g. when a scroll story changes chapter.
+    function cue(event: Event) {
+      const name = (event as CustomEvent<string>).detail;
+      if (Object.hasOwn(reactions, name)) react(name as Reaction);
+    }
     document.addEventListener("click", respond, true);
     document.addEventListener("command-copied", celebrate);
+    document.addEventListener("bot-reaction", cue);
     return () => {
       document.removeEventListener("click", respond, true);
       document.removeEventListener("command-copied", celebrate);
+      document.removeEventListener("bot-reaction", cue);
       window.clearTimeout(reset);
       setReaction(null);
     };
@@ -129,6 +117,8 @@ export function BotCompanion({
     }
     let bank = 0;
     let previousTime = 0;
+    let previousScroll = 0;
+    let previousLock = 0;
     let width = 0;
     let height = 0;
     let heroHeight = 0;
@@ -172,7 +162,9 @@ export function BotCompanion({
       const center = stageY - scroll;
 
       const launch = ease(scroll / Math.min(height * 0.62, 440));
-      const size = Math.min(150, Math.max(70, width * 0.11));
+      // In-flight size between sections; the gutters beside the pinned
+      // stories leave room for this up to ~1920px wide.
+      const size = Math.min(240, Math.max(96, width * 0.15));
       const edge = Math.max(size * 0.55, (width - 1120) * 0.32);
       const startY = Math.min(heroHeight * 0.88, height * 0.69);
       const heroSize = Math.min(262, width * 0.198);
@@ -232,9 +224,13 @@ export function BotCompanion({
       const gap = height - startY;
       const floor = entrance(gap * (1 - launch), dt, height * 1.35, instant);
       bot.style.setProperty("--floor", floor + "px");
-      bot.style.setProperty("--peek-size", (heroSize * floor) / gap + "px");
+      bot.style.setProperty("--peek-size", heroSize * floor / gap + "px");
       const nextX = horizontal(x, dt, Math.min(1650, width * 1.25), instant);
-      const nextY = vertical(y, dt, height * 1.35, instant);
+      // Carry the docked bot with its stage during ordinary scrolling. The
+      // spring handles local flight and any excess from a large scroll jump.
+      const scrollStep = Math.max(-height * 0.04, Math.min(height * 0.04, scroll - previousScroll));
+      const stageShift = -scrollStep * Math.min(previousLock, lock);
+      const nextY = vertical(y, dt, height * 1.35, instant, stageShift);
       const nextSize = resize(diameter, dt, Math.max(420, stageSize * 1.9), instant);
       const arrived = Math.hypot(nextX - x, nextY - y, nextSize - diameter) < 2;
       if (playing && arrived && scroll <= 1) {
@@ -243,8 +239,8 @@ export function BotCompanion({
       } else if (playing && arrived && finish === 1) {
         pose = "Goodbye";
       }
-      const settling =
-        nextX !== x || nextY !== y || nextSize !== diameter || floor !== gap * (1 - launch);
+      const settling = nextX !== x || nextY !== y || nextSize !== diameter ||
+        floor !== gap * (1 - launch);
       x = nextX;
       y = nextY;
       diameter = nextSize;
@@ -262,15 +258,17 @@ export function BotCompanion({
       const speed = previousTime ? (x - lastX) / dt : 0;
       bank = mix(bank, 15 * Math.tanh(speed * 0.7), 1 - Math.exp(-dt / 70));
       previousTime = time;
+      previousScroll = scroll;
+      previousLock = lock;
       lastX = x;
-      const tilt = bank + 5 * (1 - (2 * x) / width) * (1 - lock) * (1 - finish);
+      const tilt = (bank + 5 * (1 - 2 * x / width) * (1 - finish)) * (1 - lock);
       const scale = diameter / baseSize;
       moving = playing && (settling || Math.abs(bank) > 0.05);
       // Hit-testing every frame forces synchronous browser layout. Keep the
       // route click-through in flight, then check for controls once at rest.
       if (moving) {
         checkControls = true;
-        bot.dataset.over = "control";
+        if (bot.dataset.over !== "control") bot.dataset.over = "control";
       } else if (checkControls) {
         checkControls = false;
         // The bot's center can sit just past a control it still covers, so
@@ -284,18 +282,19 @@ export function BotCompanion({
           [x, y + radius],
         ];
         const over = samples.some(([sx, sy]) =>
-          document
-            .elementsFromPoint(sx, sy)
-            .some((el) => !bot.contains(el) && el.closest("button,a,input")),
+          document.elementsFromPoint(sx, sy).some(
+            (el) => !bot.contains(el) && el.closest("button,a,input"),
+          ),
         );
         bot.dataset.over = over ? "control" : "";
       }
-      bot.dataset.side = x < width / 2 ? "left" : "right";
+      const side = x < width / 2 ? "left" : "right";
+      if (bot.dataset.side !== side) bot.dataset.side = side;
       bot.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,-50%) scale(${scale})`;
       bot.style.setProperty("--bank", playing ? `${tilt}deg` : "0deg");
       bot.style.setProperty("--inverse", String(1 / scale));
       stage.style.setProperty("--arrival", String(lock));
-      const inDemo = lock > 0.55;
+      const inDemo = lock > (wasDocked ? 0.7 : 0.85);
       if (inDemo !== wasDocked) setDocked(inDemo);
       if (pose !== lastPose) setScene(pose);
       wasDocked = inDemo;
@@ -306,7 +305,7 @@ export function BotCompanion({
       if (!frame) frame = requestAnimationFrame(draw);
     }
     const observer = new ResizeObserver(measure);
-    for (const element of [hero, stage, footer, ...sections.map((s) => s.element), document.body]) {
+    for (const element of [hero, stage, footer, ...sections.map(s => s.element), document.body]) {
       observer.observe(element);
     }
     measure();
@@ -329,41 +328,16 @@ export function BotCompanion({
 
   const state = !playing || docked ? expression : scene;
   return (
-    <div
-      className="bot-companion"
-      ref={ref}
-      inert={!playing}
-      data-playing={playing && active}
-      data-state={state}
-      data-docked={docked}
-      data-hovered={hover}
+    <div className="bot-companion" ref={ref} inert={!playing} data-playing={playing && active}
+      data-state={state} data-docked={docked} data-hovered={hover}
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
-      onFocus={() => setHover(true)}
-      onBlur={() => setHover(false)}
-    >
-      <a
-        href="#bots"
-        onClick={(event) => {
-          if (docked) event.preventDefault();
-        }}
-        aria-label="Meet the bots"
-      >
+      onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
+      <a href="#bots" onClick={(event) => { if (docked) event.preventDefault(); }} aria-label="Meet the bots">
         <span className="companion-avatar">
-          <KingsBot
-            companion
-            hovered={hover}
-            gaze={gaze}
-            reaction={reaction}
-            index={job}
-            state={state}
-            playing={playing && active}
-            visible={active}
-          />
+          <KingsBot companion onStatus={onStatus} hovered={hover} gaze={gaze} reaction={reaction} index={job} state={state} playing={playing && active} visible={active} />
         </span>
-        <span className="companion-hint" aria-hidden="true">
-          Meet the bots
-        </span>
+        <span className="companion-hint" aria-hidden="true">Meet the bots</span>
       </a>
     </div>
   );

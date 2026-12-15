@@ -259,6 +259,22 @@ export function notifyBrowserSessionLost(
   return true;
 }
 
+/** A socket can close before its terminal auth error reaches the browser. */
+export async function recheckBrowserSessionAfterDisconnect(): Promise<void> {
+  if (!isKingsCodeBrowserMode() || !hasAuthenticatedBrowserSession || browserLogoutInProgress) {
+    return;
+  }
+  const previousGate = resolvedAuthenticatedGateState;
+  try {
+    const session = await fetchSessionState();
+    if (!session.authenticated && resolvedAuthenticatedGateState === previousGate) {
+      notifyBrowserSessionLost();
+    }
+  } catch {
+    // A network interruption alone does not invalidate the browser session.
+  }
+}
+
 /**
  * Signs out the current daemon-served browser session via `POST /api/auth/logout` (same-origin
  * cookie auth, no Bearer header), resets the daemon client, and returns to the pairing screen.

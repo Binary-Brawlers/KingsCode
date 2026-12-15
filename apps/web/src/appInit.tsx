@@ -35,6 +35,7 @@ import {
   capturePendingPairingTokenFromUrl,
   notifyBrowserSessionLost,
   onBrowserSessionInvalidated,
+  recheckBrowserSessionAfterDisconnect,
 } from "./environments/primary";
 import { isElectron } from "./env";
 import { KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
@@ -269,8 +270,16 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * revoked or invalidated (WS auth error, WS ticket 401, HTTP 401 `auth_invalid`, or logout).
  */
 function startBrowserSessionLossGuard(router: AppRouter): void {
-  getKingsCodeDaemonClient().onAuthError(() => {
+  const client = getKingsCodeDaemonClient();
+  client.onAuthError(() => {
     notifyBrowserSessionLost();
+  });
+  let wasConnected = client.getState() === "connected";
+  client.onConnectionStateChange((state) => {
+    if (state === "disconnected" && wasConnected) {
+      void recheckBrowserSessionAfterDisconnect();
+    }
+    wasConnected = state === "connected";
   });
   onBrowserSessionInvalidated(() => {
     if (router.state.location.pathname === "/pair") {

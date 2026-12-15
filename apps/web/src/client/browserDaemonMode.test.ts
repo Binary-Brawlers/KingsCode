@@ -22,6 +22,7 @@ import {
   logoutBrowserSession,
   notifyBrowserSessionLost,
   onBrowserSessionInvalidated,
+  recheckBrowserSessionAfterDisconnect,
   resolveInitialServerAuthGateState,
   submitServerAuthCredential,
   takePairingTokenFromUrl,
@@ -663,6 +664,25 @@ describe("daemon-served browser mode", () => {
       await guardedFetch("https://box.tailnet.ts.net/api/auth/pairing-token", { method: "POST" });
       expect(invalidated).toHaveBeenCalledTimes(1);
 
+      await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "requires-auth",
+        auth: DAEMON_AUTH_DESCRIPTOR,
+        errorMessage: BROWSER_SESSION_SIGNED_OUT_MESSAGE,
+      });
+    });
+
+    it("signs out after a socket disconnect only when the daemon reports session loss", async () => {
+      let authenticated = true;
+      await establishAuthenticatedBrowserSession({ authenticated: () => authenticated });
+      const invalidated = vi.fn();
+      onBrowserSessionInvalidated(invalidated);
+
+      await recheckBrowserSessionAfterDisconnect();
+      expect(invalidated).not.toHaveBeenCalled();
+
+      authenticated = false;
+      await recheckBrowserSessionAfterDisconnect();
+      expect(invalidated).toHaveBeenCalledTimes(1);
       await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
         status: "requires-auth",
         auth: DAEMON_AUTH_DESCRIPTOR,

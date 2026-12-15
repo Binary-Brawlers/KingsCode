@@ -43,6 +43,15 @@ test("a section can suggest a reaction but never repeat one before the catalog i
   assert.equal(createRotation(["None"])(), undefined);
 });
 
+test("a docked guide follows the stage without waiting for the spring", () => {
+  const y = flightAxis();
+  assert.equal(y(480, 16, 1200, true), 480);
+  assert.equal(y(454, 16, 1200, false, -26), 454);
+  assert.equal(y(470, 16, 1200, false, 16), 470);
+  const departure = y(370, 16, 1200, false);
+  assert.ok(departure < 470 && departure > 450);
+});
+
 test("wheel jumps and reversals respect the speed limit at different refresh rates", () => {
   for (const dt of [8, 16, 32]) {
     const advance = flightAxis();

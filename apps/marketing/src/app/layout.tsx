@@ -68,13 +68,24 @@ const THEME_BOOT_SCRIPT = `
 })();
 `;
 
+const BOT_RUNTIME_PRELOAD = `
+if (navigator.gpu && matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)").matches) {
+  var rivePreload = document.createElement("link");
+  rivePreload.rel = "preload";
+  rivePreload.as = "fetch";
+  rivePreload.type = "application/wasm";
+  rivePreload.crossOrigin = "anonymous";
+  rivePreload.href = "/kingsbot/rive-webgpu.wasm";
+  document.head.append(rivePreload);
+}
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Preload the artboard only where the guide renders; the multi-megabyte Rive
-  // WASM runtime is left to load when a renderer is actually chosen.
+  // Desktop motion gets the artboard while the rest of the page hydrates.
   preload("/kingsbot/kingscode-bot.riv", {
     as: "fetch",
     crossOrigin: "anonymous",
@@ -84,6 +95,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: BOT_RUNTIME_PRELOAD }} />
       </head>
       <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
         <ThemeProvider>{children}</ThemeProvider>

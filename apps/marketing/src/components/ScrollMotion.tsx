@@ -4,11 +4,7 @@ import { useEffect } from "react";
 
 const REVEAL_SELECTOR = [
   "main .block-section .intro",
-  ".bot-copy .job-list",
-  ".feature-stage",
-  ".handoff-visual",
-  ".architecture .stack",
-  ".architecture .source-info",
+  ".job-cols",
   ".download-panel",
 ].join(", ");
 
@@ -59,12 +55,8 @@ export function ScrollMotion() {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           const target = entry.target as HTMLElement;
-          if (
-            target.matches(".stack") &&
-            entry.intersectionRatio < 0.3 &&
-            entry.boundingClientRect.height < window.innerHeight * 2
-          )
-            continue;
+          if (target.matches(".stack") && entry.intersectionRatio < 0.3 &&
+              entry.boundingClientRect.height < window.innerHeight * 2) continue;
           target.dataset.revealed = "true";
           observer.unobserve(target);
         }

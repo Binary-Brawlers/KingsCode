@@ -95,10 +95,7 @@ export function HeroWorkspaceDemo({
 
   return (
     <figure id="interface" className="workspace">
-      <motion.div
-        className="workspace-preview"
-        style={{ "--workspace-scale": windowScale } as MotionStyle}
-      >
+      <motion.div className="workspace-preview" style={{ "--workspace-scale": windowScale } as MotionStyle}>
         <button
           className="window"
           type="button"
@@ -113,13 +110,7 @@ export function HeroWorkspaceDemo({
       </motion.div>
       <figcaption className="workspace-switcher" aria-label="Workspace screenshots">
         {views.map(({ id, label, reaction, icon: Icon }, i) => (
-          <button
-            type="button"
-            key={id}
-            data-reaction={reaction}
-            aria-pressed={index === i}
-            onClick={() => setIndex(i)}
-          >
+          <button type="button" key={id} data-reaction={reaction} aria-pressed={index === i} onClick={() => setIndex(i)}>
             <Icon size={16} />
             {label}
           </button>

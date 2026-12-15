@@ -654,23 +654,30 @@ async function main() {
     }
 
     // 7. Revoke the E2E browser session via CLI and verify live sign-out in the open tab.
+    const browserSession = await page.evaluate(async () => {
+      const response = await fetch("/api/auth/session", { credentials: "include" });
+      if (!response.ok) throw new Error(`Browser session lookup failed (HTTP ${response.status})`);
+      return response.json();
+    });
+    if (!browserSession.authenticated || !browserSession.sessionId) {
+      throw new Error("Expected the open browser to have an authenticated session before revoke");
+    }
     let e2eClient = null;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const clientsJson = JSON.parse(
         runCommandCapture(installedBin, ["clients", "list", "--data-dir", dataDir, "--json"]),
       );
       const match = (clientsJson.clientSessions ?? []).find(
-        (session) => session.client?.label === "E2E",
+        (session) => session.sessionId === browserSession.sessionId,
       );
       if (match?.connected) {
         e2eClient = match;
         break;
       }
-      e2eClient = match ?? null;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     if (!e2eClient?.sessionId) {
-      throw new Error("Expected kingscode clients list --json to include the E2E client session");
+      throw new Error("Expected the open browser session to have a live daemon connection");
     }
 
     const clientsTable = runCommandCapture(installedBin, [
