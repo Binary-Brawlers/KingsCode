@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use kingscode_agents::codex::is_codex_cli_command;
 use kingscode_agents::session_import::{
     DiscoveredSession, ParsedSession, SessionRoots, SessionSource, discover_sessions,
-    normalize_workspace_path, parse_session,
+    parse_session, workspace_key,
 };
 use kingscode_core::session_import::ImportSessionRequest;
 use kingscode_protocol::{AppSettings, ProviderKind, RpcError};
@@ -132,7 +132,7 @@ async fn scan(state: &Arc<DaemonState>) -> Result<ScanResult, RpcError> {
     };
     let project_ids: BTreeMap<String, String> = projects
         .into_iter()
-        .map(|project| (normalize_workspace_path(&project.root_path), project.id))
+        .map(|project| (workspace_key(&project.root_path), project.id))
         .collect();
     let candidates = group_candidates(&sessions, &imported, &project_ids, |path| {
         Path::new(path).is_dir()
@@ -140,24 +140,37 @@ async fn scan(state: &Arc<DaemonState>) -> Result<ScanResult, RpcError> {
     Ok(ScanResult { candidates })
 }
 
-/// One candidate per workspace folder that still exists, newest activity first.
+/// One candidate per workspace folder that still exists, newest activity first. Sessions and
+/// projects are matched by [`workspace_key`], so on Windows `c:\app` and `C:/app` are one folder.
+/// `project_ids` is keyed the same way.
 fn group_candidates(
     sessions: &[DiscoveredSession],
     imported: &HashSet<String>,
     project_ids: &BTreeMap<String, String>,
     exists: impl Fn(&str) -> bool,
 ) -> Vec<Candidate> {
-    let mut groups: BTreeMap<&str, Vec<&DiscoveredSession>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<&DiscoveredSession>> = BTreeMap::new();
     for session in sessions {
         groups
-            .entry(session.cwd.as_str())
+            .entry(workspace_key(&session.cwd))
             .or_default()
             .push(session);
     }
     let mut candidates: Vec<Candidate> = groups
         .into_iter()
-        .filter(|(path, _)| exists(path))
-        .map(|(path, group)| {
+        .filter_map(|(key, group)| {
+            // Shown as the newest session spelled it, the way the user last opened the folder.
+            let newest = group
+                .iter()
+                .copied()
+                .max_by_key(|session| session.modified_ms);
+            let Some(newest) = newest else {
+                return None;
+            };
+            let path = newest.cwd.as_str();
+            exists(path).then_some((key, path, group))
+        })
+        .map(|(key, path, group)| {
             let sources: BTreeSet<&'static str> = group
                 .iter()
                 .map(|session| session.source.contract_name())
@@ -166,7 +179,7 @@ fn group_candidates(
                 .iter()
                 .filter(|session| !imported.contains(&session.session_id))
                 .count();
-            let project_id = project_ids.get(path).cloned();
+            let project_id = project_ids.get(&key).cloned();
             let title = match Path::new(path)
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -230,9 +243,9 @@ async fn import(state: &Arc<DaemonState>, params: ImportParams) -> Result<Import
         Ok(project) => project,
         Err(err) => return Err(map_core_error(err)),
     };
-    let root = normalize_workspace_path(&project.root_path);
+    let root = workspace_key(&project.root_path);
     if let Some(expected) = params.expected_workspace_root.as_deref()
-        && normalize_workspace_path(expected) != root
+        && workspace_key(expected) != root
     {
         return Err(RpcError {
             code: PROJECT_CHANGED_CODE.to_string(),
@@ -260,7 +273,7 @@ async fn import(state: &Arc<DaemonState>, params: ImportParams) -> Result<Import
     };
     // Oldest first, so the newest session ends up on top of the thread list.
     for session in sessions.into_iter().rev() {
-        if session.cwd != root || imported_ids.contains(&session.session_id) {
+        if workspace_key(&session.cwd) != root || imported_ids.contains(&session.session_id) {
             continue;
         }
         let Some(agent_id) = agent_for(&settings, session.source) else {
@@ -315,7 +328,7 @@ mod tests {
     use std::collections::{BTreeMap, HashSet};
     use std::path::PathBuf;
 
-    use kingscode_agents::session_import::{DiscoveredSession, SessionSource};
+    use kingscode_agents::session_import::{DiscoveredSession, SessionSource, workspace_key};
     use kingscode_protocol::{AppSettings, ProviderKind};
 
     use super::{agent_for, group_candidates};
@@ -339,9 +352,8 @@ mod tests {
             session(SessionSource::Claude, "d", "/gone", 90),
         ];
         let imported: HashSet<String> = ["c".to_string()].into_iter().collect();
-        let projects: BTreeMap<String, String> = [("/work/lib".to_string(), "p-lib".to_string())]
-            .into_iter()
-            .collect();
+        let lib_key = workspace_key("/work/lib");
+        let projects = BTreeMap::from([(lib_key, "p-lib".to_string())]);
         let candidates = group_candidates(&sessions, &imported, &projects, |path| path != "/gone");
         assert_eq!(candidates.len(), 2);
         let Some(lib) = candidates.first() else {
@@ -359,6 +371,33 @@ mod tests {
         assert_eq!(app.thread_count, 2);
         assert_eq!(app.last_active_at_ms, Some(30));
         assert!(!app.already_imported);
+    }
+
+    #[test]
+    fn windows_spellings_of_one_folder_share_a_candidate_and_its_project() {
+        // A VS Code terminal records `c:\`, a regular one `C:\`, and some tools use slashes.
+        let sessions = vec![
+            session(SessionSource::Claude, "a", r"c:\Users\me\app", 10),
+            session(SessionSource::Codex, "b", r"C:\Users\me\app", 30),
+            session(SessionSource::Claude, "c", "C:/Users/me/app", 20),
+        ];
+        let app_key = workspace_key(r"C:\Users\Me\App");
+        let projects = BTreeMap::from([(app_key, "p-app".to_string())]);
+        let candidates = group_candidates(&sessions, &HashSet::new(), &projects, |_| true);
+        if cfg!(windows) {
+            assert_eq!(candidates.len(), 1);
+            let Some(app) = candidates.first() else {
+                panic!("missing app candidate");
+            };
+            assert_eq!(app.path, r"C:\Users\me\app");
+            assert_eq!(app.project_id.as_deref(), Some("p-app"));
+            assert_eq!(app.thread_count, 3);
+            assert_eq!(app.last_active_at_ms, Some(30));
+        } else {
+            // Paths are case-sensitive here, so these name three different folders.
+            assert_eq!(candidates.len(), 3);
+            assert!(candidates.iter().all(|app| app.project_id.is_none()));
+        }
     }
 
     #[test]
