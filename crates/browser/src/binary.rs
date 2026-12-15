@@ -2,6 +2,7 @@
 //! `chrome-headless-shell` on demand into `<data_dir>/browser/`.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -377,36 +378,53 @@ pub async fn ensure_browser_binary(data_dir: &Path) -> Result<ResolvedBrowserBin
     })
 }
 
+/// Windows' own `tar.exe` (bsdtar, Windows 10 1803 and later) reads ZIP archives. It is called
+/// by full path because a GNU tar from Git for Windows earlier on `PATH` cannot.
+#[cfg(windows)]
+fn windows_tar() -> PathBuf {
+    let root = match std::env::var_os("SystemRoot") {
+        Some(root) if !root.is_empty() => PathBuf::from(root),
+        _ => PathBuf::from(r"C:\Windows"),
+    };
+    root.join("System32").join("tar.exe")
+}
+
+/// Unpacks `zip_path` into `dest_dir`, replacing files that are already there. Paths go to the
+/// extractor as arguments, never inside a script, so quotes or brackets in them (a profile such
+/// as `C:\Users\O'Brien`) need no escaping.
 async fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), BinaryError> {
     #[cfg(windows)]
-    let status = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!(
-                "Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
-                zip_path.display(),
-                dest_dir.display()
-            ),
-        ])
-        .status()
-        .await;
+    let mut command = {
+        // The daemon runs inside the desktop app, which has no console for tar to share.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new(windows_tar());
+        command
+            .arg("-xf")
+            .arg(zip_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .creation_flags(CREATE_NO_WINDOW);
+        command
+    };
 
     #[cfg(not(windows))]
-    let status = Command::new("unzip")
-        .arg("-o")
-        .arg("-q")
-        .arg(zip_path)
-        .arg("-d")
-        .arg(dest_dir)
-        .status()
-        .await;
+    let mut command = {
+        let mut command = Command::new("unzip");
+        command
+            .arg("-o")
+            .arg("-q")
+            .arg(zip_path)
+            .arg("-d")
+            .arg(dest_dir);
+        command
+    };
 
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        Ok(exit) => Err(BinaryError::ExtractionFailed(format!(
-            "archive extractor exited with status {exit}"
+    match command.stdin(Stdio::null()).output().await {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(BinaryError::ExtractionFailed(format!(
+            "archive extractor exited with status {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
         ))),
         Err(err) => Err(BinaryError::ExtractionFailed(format!(
             "failed to launch archive extractor: {err}"
@@ -417,6 +435,52 @@ async fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), BinaryError
 #[cfg(test)]
 mod tests {
     use super::discover_local_browser;
+    #[cfg(windows)]
+    use super::{extract_zip, windows_tar};
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn extracts_into_a_windows_path_with_a_quote_and_brackets() {
+        // The old PowerShell command put paths inside quotes, so this profile name broke it.
+        let root = match tempfile::Builder::new().prefix("O'Brien [1] ").tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir failed: {err}"),
+        };
+        let source = root.path().join("source");
+        let packed = source.join("chrome-headless-shell-win64");
+        if let Err(err) = std::fs::create_dir_all(&packed) {
+            panic!("create source dir failed: {err}");
+        }
+        if let Err(err) = std::fs::write(packed.join("chrome-headless-shell.exe"), b"stub") {
+            panic!("write stub failed: {err}");
+        }
+        let zip_path = root.path().join("shell's [archive].zip");
+        let created = std::process::Command::new(windows_tar())
+            .args(["--format", "zip", "-cf"])
+            .arg(&zip_path)
+            .arg("-C")
+            .arg(&source)
+            .arg("chrome-headless-shell-win64")
+            .status();
+        assert!(matches!(created, Ok(status) if status.success()));
+
+        let install = root.path().join("install");
+        if let Err(err) = std::fs::create_dir_all(&install) {
+            panic!("create install dir failed: {err}");
+        }
+        // Twice: a second download must replace what the first one left.
+        for _ in 0..2 {
+            if let Err(err) = extract_zip(&zip_path, &install).await {
+                panic!("extract failed: {err}");
+            }
+        }
+        let extracted = std::fs::read(
+            install
+                .join("chrome-headless-shell-win64")
+                .join("chrome-headless-shell.exe"),
+        );
+        assert_eq!(extracted.ok().as_deref(), Some(&b"stub"[..]));
+    }
 
     #[test]
     fn managed_shell_discovery_does_not_panic_on_empty_dir() {
