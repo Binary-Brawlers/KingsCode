@@ -7,6 +7,7 @@ Thanks for helping out. By contributing you agree your work is released under th
 - [Rust](https://rustup.rs) stable (edition 2024, Rust 1.85+)
 - [Node.js](https://nodejs.org) 22
 - pnpm, via Corepack: run `corepack enable`; the version is pinned by the `packageManager` field in `package.json`
+  - **Windows:** `corepack enable` writes shims next to Node in `C:\Program Files\nodejs`, so it needs an elevated shell and fails with `EPERM` otherwise. Without admin rights, call pnpm through Corepack instead, e.g. `corepack pnpm install` and `corepack pnpm tauri:dev`.
 - Platform dependencies for Tauri v2:
   - **macOS:** Xcode Command Line Tools (macOS 13.3+ to run)
   - **Linux (Debian/Ubuntu):** `sudo apt install build-essential curl wget file patchelf libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev`
