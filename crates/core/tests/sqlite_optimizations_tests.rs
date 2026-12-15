@@ -1375,3 +1375,69 @@ async fn workspace_roots_list_project_roots_then_every_thread_worktree() {
         0
     );
 }
+
+#[tokio::test]
+async fn background_queries_select_the_latest_turn_and_keep_update_order() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let store = CoreStore::new(ok_or_panic(CoreDb::open(data_dir.path()).await, "open db"));
+    let pool = store.db().writer();
+    ok_or_panic(sqlx::raw_sql(
+        "INSERT INTO projects (id, name, root_path, default_branch, created_at_ms, updated_at_ms)
+         VALUES ('p', 'p', '/fixture', 'main', 0, 0);
+         WITH fixture(id, status, agent, updated) AS (VALUES
+           ('alias', 'idle', 'claudeAgent_work', 11), ('native', 'idle', 'claude-code', 10),
+           ('other', 'idle', 'opencode', 9), ('expired', 'idle', 'claude-code', 8),
+           ('recent', 'idle', 'claude-code', 7), ('small', 'idle', 'claude-code', 6),
+           ('failed', 'error', 'claude-code', 5), ('busy', 'running', 'claude-code', 4),
+           ('archived', 'idle', 'claude-code', 3), ('superseded', 'idle', 'claude-code', 2),
+           ('waiting', 'waiting_approval', 'claude-code', 1))
+         INSERT INTO threads (id, project_id, title, provider, provider_agent_id, workspace_mode,
+                              status, archived, created_at_ms, updated_at_ms)
+         SELECT id, 'p', id, CASE WHEN agent = 'claude-code' THEN 'claude_code' ELSE 'acp' END,
+                agent, 'local', status, id = 'archived', 0, updated FROM fixture;
+         INSERT INTO turns (id, thread_id, turn_index, status, started_at_ms, finished_at_ms, context_used_tokens)
+         SELECT id || '-1', id, 1, CASE WHEN id = 'failed' THEN 'failed' ELSE 'completed' END, 0,
+                CASE id WHEN 'expired' THEN 100 WHEN 'recent' THEN 201 WHEN 'alias' THEN 101 ELSE 200 END,
+                CASE WHEN id = 'small' THEN 199999 ELSE 200000 END FROM threads;
+         INSERT INTO turns (id, thread_id, turn_index, status, started_at_ms)
+         VALUES ('new', 'superseded', 2, 'running', 0);
+         UPDATE threads SET usage_limit_turn_id = id || '-1', usage_limit_reset_at_ms = 300,
+                limit_auto_resume = 1, snoozed_until_ms = 400
+         WHERE id IN ('failed', 'busy', 'archived', 'superseded', 'waiting');"
+    ).execute(pool).await, "seed mixed threads");
+    let compact = ok_or_panic(
+        store
+            .list_idle_compaction_candidates(100, 200, 200_000)
+            .await,
+        "compaction",
+    );
+    assert_eq!(
+        compact
+            .iter()
+            .map(|row| row.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["alias", "native", "other"]
+    );
+    let alias = some_or_panic(compact.first(), "alias candidate");
+    assert_eq!(alias.provider, kingscode_protocol::ProviderKind::Acp);
+    assert_eq!(alias.provider_agent_id, "claudeAgent_work");
+    assert_eq!(alias.turn_id, "alias-1");
+
+    let resume = ok_or_panic(
+        store
+            .list_usage_limit_resume_candidates(&["alias", "archived"])
+            .await,
+        "resume",
+    );
+    assert_eq!(
+        resume.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["alias", "failed", "busy", "superseded", "waiting"]
+    );
+    let limited = some_or_panic(resume.get(1), "limited candidate");
+    let limit = some_or_panic(limited.usage_limit.as_deref(), "current limit");
+    assert_eq!(limit.turn_id, "failed-1");
+    assert_eq!(limit.auto_resume, Some(true));
+    assert_eq!(limit.reset_at_ms, Some(300));
+    let organization = some_or_panic(limited.organization.as_deref(), "snooze");
+    assert_eq!(organization.snoozed_until_ms, Some(400));
+}
