@@ -147,8 +147,11 @@ for (const width of [390, 1440]) {
     await pose("Greeting");
     assert.equal(await companion.locator(".bot-poster").count(), 0);
     if (liveBot) {
+      // A slight scroll during renderer startup still leaves the bot in the hero.
+      await page.evaluate(() => window.scrollTo({ top: 35, behavior: "instant" }));
       const peek = companion.locator('canvas[data-ready="true"][data-gesture="PeekFromBottom"]');
       await peek.waitFor({ timeout: 60000 });
+      assert.equal(await page.evaluate(() => window.scrollY), 35);
       const entry = await companion.boundingBox();
       assert.ok(entry.x > width * 0.75 && entry.y > 600);
       await companion.locator('canvas[data-gesture="Wave"]').waitFor({ timeout: 10000 });

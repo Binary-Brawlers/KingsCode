@@ -93,16 +93,16 @@ async function loadRenderer(webglOnly: boolean) {
   // Both backends animate the same Rive artboard. WebGPU avoids the long
   // WebGL shader compilation on some integrated graphics drivers.
   const { gpu } = navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
-  if (!webglOnly && (await gpu?.requestAdapter().catch(() => null))) {
+  if (!webglOnly && await gpu?.requestAdapter().catch(() => null)) {
     const { Rive, RuntimeLoader } = await import("@rive-app/webgpu");
     RuntimeLoader.setWasmThreadsUrl(null);
     RuntimeLoader.setWasmUrl("/kingsbot/rive-webgpu.wasm");
-    return { Rive, backend: "webgpu" };
+    return { Rive, backend: "webgpu", warmup: RuntimeLoader.awaitInstance() };
   }
   const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
   RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
   RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
-  return { Rive, backend: "webgl2" };
+  return { Rive, backend: "webgl2", warmup: RuntimeLoader.awaitInstance() };
 }
 
 // The companion and the demo need independent GPU canvases but use the same file.
@@ -124,29 +124,11 @@ function loadArtboard() {
 // Reserve navigation, task feedback and entrances for explicit events.
 // These idle gestures read clearly even at the smaller travelling size.
 const idleGestures = [
-  "CrownTip",
-  "JuggleCrown",
-  "CoffeeBreak",
-  "MorningStretch",
-  "CrownYoYo",
-  "ReadingScroll",
-  "TinyConductor",
-  "LevitateCube",
-  "CrownSlipCatch",
-  "SighAndPolishCrown",
-  "TelescopeSearch",
-  "PowerSip",
-  "Vibe",
-  "Ponder",
-  "MagicTrickCrown",
-  "FogAndWipe",
-  "DJJam",
-  "DreamBubble",
-  "LightbulbEureka",
-  "GlassKnock",
-  "Laugh",
-  "Detective",
-  "CrownAsUmbrella",
+  "CrownTip", "JuggleCrown", "CoffeeBreak", "MorningStretch", "CrownYoYo",
+  "ReadingScroll", "TinyConductor", "LevitateCube", "CrownSlipCatch",
+  "SighAndPolishCrown", "TelescopeSearch", "PowerSip", "Vibe", "Ponder",
+  "MagicTrickCrown", "FogAndWipe", "DJJam", "DreamBubble",
+  "LightbulbEureka", "GlassKnock", "Laugh", "Detective", "CrownAsUmbrella",
 ];
 
 function companionCatalog(model: ViewModelInstance) {
@@ -254,11 +236,11 @@ export function KingsBot({
         }, 60000);
       }
     };
-    const fail = () => {
+    const fail = (backend = target.dataset.renderer) => {
       if (!disposed && !failed) {
         failed = true;
         // A failed artboard fetch says nothing about the graphics backend.
-        if (target.dataset.renderer === "webgpu") gpuFailures.current++;
+        if (backend === "webgpu") gpuFailures.current++;
         window.clearTimeout(timeout);
         window.clearTimeout(settleTimer.current);
         cancelAnimationFrame(frame);
@@ -309,8 +291,17 @@ export function KingsBot({
     const observer = new ResizeObserver(resize);
     async function load(element: HTMLCanvasElement) {
       armTimeout();
+      // Start the WASM runtime while the artboard is still downloading.
       const [{ Rive, backend }, buffer] = await Promise.all([
-        loadRenderer(gpuFailures.current >= 2),
+        loadRenderer(gpuFailures.current >= 2).then(async (renderer) => {
+          try {
+            await renderer.warmup;
+          } catch (error) {
+            fail(renderer.backend);
+            throw error;
+          }
+          return renderer;
+        }),
         loadArtboard(),
       ]);
       if (disposed || failed) return;
@@ -329,7 +320,7 @@ export function KingsBot({
         enableRiveAssetCDN: false,
         shouldDisableGamepad: true,
         shouldDisableRiveListeners: true,
-        onLoadError: fail,
+        onLoadError: () => fail(),
         onAdvance({ data }) {
           if (disposed || failed) return;
           // PeekFromBottom ducks for its first half second and jumps at 1.7s.
@@ -371,7 +362,7 @@ export function KingsBot({
         },
       });
     }
-    frame = requestAnimationFrame(() => void load(target).catch(fail));
+    frame = requestAnimationFrame(() => void load(target).catch(() => fail()));
     target.addEventListener("webglcontextlost", onContextLost);
     target.addEventListener("webglcontextrestored", onContextRestored);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -410,8 +401,9 @@ export function KingsBot({
       retry();
     };
     const delay = delays[retries.current];
-    const timer =
-      delay !== undefined && navigator.onLine ? window.setTimeout(retry, delay) : undefined;
+    const timer = delay !== undefined && navigator.onLine
+      ? window.setTimeout(retry, delay)
+      : undefined;
     window.addEventListener("online", recover);
     window.addEventListener("pageshow", recover);
     return () => {
@@ -429,14 +421,10 @@ export function KingsBot({
   }, [model, companion]);
 
   useLayoutEffect(() => {
-    // Only the very first reveal can start at the screen edge. A restored
-    // scroll position, a later hello or a GPU recovery keeps the current route.
+    // Greeting remains active through the first part of the hero. A small
+    // scroll while loading should not skip the entrance.
     const first = companion && !introduced.current && visible && showCanvas;
-    const enter =
-      first &&
-      greeting &&
-      !reaction &&
-      window.scrollY <= 1 &&
+    const enter = first && greeting && !reaction &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (first) introduced.current = true;
     if (enter) {
@@ -456,9 +444,7 @@ export function KingsBot({
       return;
     }
 
-    const rotation = ["Working", "Needs you", "Done", "Sleeping"].includes(state)
-      ? null
-      : catalog.current;
+    const rotation = ["Working", "Needs you", "Done", "Sleeping"].includes(state) ? null : catalog.current;
     const face = model.enum("expressionOverride")!;
     const activity = model.enum("activity")!;
     const gesture = model.enum("gesture")!;
@@ -577,5 +563,12 @@ export function KingsBot({
     };
   }, [model]);
 
-  return <canvas key={instanceKey} ref={canvas} data-ready={showCanvas} aria-hidden="true" />;
+  return (
+    <canvas
+      key={instanceKey}
+      ref={canvas}
+      data-ready={showCanvas}
+      aria-hidden="true"
+    />
+  );
 }

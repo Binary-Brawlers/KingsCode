@@ -41,5 +41,8 @@ BOTS_PLAN.md
 # Private planning note for the mobile app
 MOBILE_APP_PLAN.md
 
+# Private UI audit checklist (was committed by mistake)
+UI_AUDIT_ISSUES.md
+
 # ts-rs scratch output from `cargo test`; the real bindings live in packages/protocol/src/generated
 crates/protocol/bindings/
