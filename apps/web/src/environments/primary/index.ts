@@ -5,6 +5,7 @@ export {
   logoutBrowserSession,
   notifyBrowserSessionLost,
   onBrowserSessionInvalidated,
+  recheckBrowserSessionAfterDisconnect,
   peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,

@@ -12,10 +12,12 @@ export function mix(from: number, to: number, progress: number) {
 export function flightAxis() {
   let position = 0;
   let velocity = 0;
-  return (target: number, elapsed: number, speedLimit: number, instant: boolean) => {
+  return (target: number, elapsed: number, speedLimit: number, instant: boolean, frameShift = 0) => {
     if (instant) {
       position = target;
       velocity = 0;
+    } else {
+      position += frameShift;
     }
     for (let ms = elapsed; ms > 0; ms -= 8) {
       const dt = Math.min(ms, 8) / 1000;

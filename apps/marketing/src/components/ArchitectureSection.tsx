@@ -1,141 +1,183 @@
 "use client";
 
-import { ArrowUpRight, Box, Cable, Database, GitBranch, Monitor, Terminal } from "./LineIcons";
-import { useState } from "react";
+import { ArrowUpRight } from "./LineIcons";
+import { useEffect, useRef, useState } from "react";
 import { ARCHITECTURE_CRATES, GITHUB_REPO_URL } from "@/lib/kingscode-data";
 import { GitHubMark, KingsCodeCrown } from "./KingsCodeMark";
+import type { Reaction } from "./KingsBot";
 
-const icons = [Monitor, Box, Cable, Database, GitBranch, Terminal];
-const layerReactions = ["Platform", "Idea", "Relay", "Storage", "Branch", "Shell"];
-const top = (index: number) => 92 + index * 60;
-const entranceDelay = (index: number) => (ARCHITECTURE_CRATES.length - 1 - index) * 185;
-const plate =
-  "M-143 -9 L-17 -72 Q0 -80 17 -72 L143 -9 Q161 0 143 9 L17 72 Q0 80 -17 72 L-143 9 Q-161 0 -143 -9Z";
+/*
+ * Architecture as an exploded technical drawing: the six layers behind a
+ * thread start stacked tight and pull apart as the section scrolls into view
+ * (CSS reads --explode, 0–1). Each plate has a leader line to its crate.
+ */
 
-function LayerStack({ active, onSelect }: { active: number; onSelect: (index: number) => void }) {
-  return (
-    <div className="stack" role="group" aria-label="Explore the architecture">
-      <svg viewBox="0 0 560 500" fill="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="glass" x2="0.5" y2="1">
-            <stop stopColor="#c8e1ff" />
-            <stop offset="1" stopColor="#eff7ff" />
-          </linearGradient>
-          <linearGradient id="cobalt" x2="0.22" y2="1">
-            <stop stopColor="#75d8ff" />
-            <stop offset="1" stopColor="#1553ff" />
-          </linearGradient>
-          <linearGradient id="rim">
-            <stop stopColor="#a2c9f8" />
-            <stop offset=".49" stopColor="#d7e9ff" />
-            <stop offset=".52" stopColor="#82aff5" />
-            <stop offset="1" stopColor="#a7d8fa" />
-          </linearGradient>
-          <pattern id="traces" width="48" height="24" patternUnits="userSpaceOnUse">
-            <path stroke="currentColor" strokeWidth=".9" d="M0 0 24 12 48 0 M0 24 24 12 48 24" />
-            <circle r="1.7" fill="currentColor" cx="24" cy="12" />
-          </pattern>
-        </defs>
-        <path d="M54 87V402M293 87V402M174 87V460" stroke="#74adff" strokeDasharray="4 4" />
-        {ARCHITECTURE_CRATES.map(({ id }, i) => {
-          const selected = active === i;
-          return (
-            <g
-              key={id}
-              transform={`translate(174 ${top(i)})`}
-              style={{ animationDelay: entranceDelay(i) + "ms" }}
-              className={selected ? "layer selected" : "layer"}
-            >
-              <g data-reaction={layerReactions[i]} className="slab" onClick={() => onSelect(i)}>
-                <path
-                  d={plate}
-                  transform="translate(0 11)"
-                  fill={selected ? "#1346e5" : "url(#rim)"}
-                />
-                <path d="M-152 0v11L0 85l152-74V0Z" fill={selected ? "#1346e5" : "url(#rim)"} />
-                <path
-                  d={plate}
-                  fill={selected ? "url(#cobalt)" : "url(#glass)"}
-                  stroke="white"
-                  strokeWidth="2"
-                />
-                <path d={plate} fill="url(#traces)" opacity=".25" />
-                <path d={plate} transform="scale(.89)" stroke="currentColor" />
-                <path
-                  d="M-101 36l16 8m7 3.5 6 3m182-19 -5 2.5m-6 3 -5 2.5m-6 3 -5 2.5"
-                  stroke="white"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                />
-                {i === 0 && (
-                  <g aria-hidden="true">
-                    <g
-                      transform="translate(0 3) scale(1 0.5) rotate(-45)"
-                      color={selected ? "#0b31b5" : "#ffffff"}
-                      opacity={selected ? 0.55 : 0.75}
-                    >
-                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
-                    </g>
-                    <g
-                      transform="scale(1 0.5) rotate(-45)"
-                      color={selected ? "#ffffff" : "#5a90ec"}
-                      opacity={selected ? 0.96 : 0.65}
-                    >
-                      <KingsCodeCrown x="-68" y="-36" width="136" height="72" />
-                    </g>
-                  </g>
-                )}
-              </g>
-              <path
-                d={`M152 ${selected ? -5 : 5} H167 L182 5 H195`}
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <circle cx="195" cy="5" r="3" fill="currentColor" />
-            </g>
-          );
-        }).reverse()}
-      </svg>
-      {ARCHITECTURE_CRATES.map(({ id, title }, i) => {
-        const Icon = icons[i];
-        return (
-          <button
-            key={id}
-            type="button"
-            style={{ top: (top(i) + 5) / 5 + "%", animationDelay: entranceDelay(i) + 85 + "ms" }}
-            data-reaction={layerReactions[i]}
-            aria-pressed={active === i}
-            onClick={() => onSelect(i)}
-          >
-            <Icon aria-hidden="true" />
-            {title}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
+const REACTIONS: readonly Reaction[] = ["Platform", "Idea", "Relay", "Storage", "Branch", "Shell"];
+
+// One fact per layer, from each crate's Cargo.toml description.
+const TECH: Record<string, string> = {
+  desktop: "Tauri v2",
+  daemon: "Axum · WebSocket RPC",
+  agents: "ACP runtime",
+  core: "SQLite · event bus",
+  git: "Managed worktrees",
+  pty: "PTY · credit flow",
+};
+
+const MORE_CRATES = ["browser", "protocol", "env", "usage", "ssh"] as const;
+
+/* Drawing geometry, in viewBox units. */
+const VIEW = { w: 900, h: 760 };
+const CX = 450;
+const HALF_W = 150;
+const HALF_H = 75;
+const THICK = 16;
+const TOP = 150;
+const COMPACT = 30;
+const EXTRA = 70;
+
+const face = `M${-HALF_W} 0 L0 ${-HALF_H} L${HALF_W} 0 L0 ${HALF_H} Z`;
+const side = `M${-HALF_W} 0 L0 ${HALF_H} L${HALF_W} 0 L${HALF_W} ${THICK} L0 ${HALF_H + THICK} L${-HALF_W} ${THICK} Z`;
+const ridge = `M${-HALF_W} 0 L0 ${HALF_H} L${HALF_W} 0`;
+// Fine traces on the top face, like a circuit plate.
+const traces = [0.35, 0.7].flatMap((t) => [
+  `M${-HALF_W * (1 - t)} ${-HALF_H * t} L${HALF_W * t} ${HALF_H * (1 - t)}`,
+  `M${HALF_W * (1 - t)} ${-HALF_H * t} L${-HALF_W * t} ${HALF_H * (1 - t)}`,
+]).join(" ");
+
+const plateY = (i: number) => TOP + i * COMPACT;
+const pct = (value: number, of: number) => `${((value / of) * 100).toFixed(3)}%`;
 
 export function ArchitectureSection() {
-  const [index, setIndex] = useState(0);
-  const crate = ARCHITECTURE_CRATES[index];
+  const drawing = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(0);
+
+  // Pull the plates apart as the drawing scrolls into view.
+  useEffect(() => {
+    const element = drawing.current!;
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      if (media.matches) {
+        element.style.setProperty("--explode", "1");
+        element.dataset.labelsVisible = "true";
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      const progress = (window.innerHeight * 0.9 - rect.top) / (rect.height * 0.75);
+      element.style.setProperty("--explode", Math.min(1, Math.max(0, progress)).toFixed(4));
+      element.dataset.labelsVisible = String(progress >= 0.95);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    media.addEventListener("change", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      media.removeEventListener("change", schedule);
+    };
+  }, []);
+
+  const crate = ARCHITECTURE_CRATES[active];
+  function selectLayer(index: number) {
+    setActive(index);
+    if (window.matchMedia("(width < 64rem)").matches) {
+      requestAnimationFrame(() => {
+        const panel = detail.current;
+        if (panel && panel.getBoundingClientRect().bottom > window.innerHeight) {
+          panel.scrollIntoView({ block: "nearest", behavior: "instant" });
+        }
+      });
+    }
+  }
+
   return (
-    <section id="architecture" className="block-section wrap architecture">
-      <div className="intro">
-        <h2>Built as a local Rust stack</h2>
-        <p>
-          KingsCode runs on your machine. Explore the layers behind a thread, from the desktop
-          window to the shell running your commands.
-        </p>
-      </div>
-      <LayerStack active={index} onSelect={setIndex} />
-      <div className="source-info" aria-live="polite">
-        <div key={crate.id}>
-          <h3>{crate.title}</h3>
-          <p>{crate.detail}</p>
-          <a href={`${GITHUB_REPO_URL}/tree/main/${crate.path}`} className="text-link">
-            <GitHubMark /> Explore {crate.path} <ArrowUpRight size={15} />
-          </a>
+    <section id="architecture" className="block-section architecture">
+      <div className="wrap blueprint">
+        <div className="blueprint-copy">
+          <h2>Built as a local Rust stack.</h2>
+          <p className="blueprint-lede">
+            Everything behind a thread runs on your machine, from the desktop window down to the
+            shell that runs your commands.
+          </p>
+
+        </div>
+
+        <div className="blueprint-visual" ref={drawing}>
+          <div className="blueprint-drawing" style={{ aspectRatio: `${VIEW.w} / ${VIEW.h}` }}>
+            <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+              {/* Draw bottom-up so each plate covers the one beneath it. */}
+              {ARCHITECTURE_CRATES.map((item, i) => {
+                const right = i % 2 === 0;
+                const y = plateY(i);
+                const leaderEnd = right ? 664 - CX : 236 - CX;
+                const corner = right ? HALF_W : -HALF_W;
+                return (
+                  <g key={item.id} className="plate" data-active={i === active}
+                    style={{ transform: `translate(${CX}px, ${y}px) translateY(calc(var(--explode, 0) * ${i * EXTRA}px))` }}
+                    onClick={() => selectLayer(i)}>
+                    <path className="plate-side" d={side} />
+                    <path className="plate-face" d={face} />
+                    <path className="plate-traces" d={traces} />
+                    <path className="plate-ridge" d={ridge} />
+                    {i === 0 && (
+                      <g transform="scale(1 0.5) rotate(-45)">
+                        <KingsCodeCrown x="-46" y="-24" width="92" height="48" className="plate-crown" />
+                      </g>
+                    )}
+                    <path className="leader" d={`M${corner} 0 H${leaderEnd}`} />
+                    <circle className="leader-dot" cx={corner} cy={0} r={3.5} />
+                  </g>
+                );
+              }).reverse()}
+            </svg>
+          </div>
+          <div className="blueprint-callouts" role="group" aria-label="Architecture layers">
+            {ARCHITECTURE_CRATES.map((item, i) => {
+              const right = i % 2 === 0;
+              const y = pct(plateY(i), VIEW.h);
+              const drop = pct(i * EXTRA, VIEW.h);
+              return (
+                <button type="button" key={item.id} className="callout" data-side={right ? "right" : "left"}
+                  aria-pressed={i === active} aria-controls="architecture-detail" data-reaction={REACTIONS[i]}
+                  onClick={() => selectLayer(i)}
+                  style={{
+                    top: `calc(${y} + var(--explode, 0) * ${drop})`,
+                    ...(right ? { left: pct(670, VIEW.w) } : { right: pct(VIEW.w - 230, VIEW.w) }),
+                  }}>
+                  <span className="path">{item.path}</span>
+                  <span className="title">{item.title}</span>
+                  <span className="tech">{TECH[item.id]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="blueprint-info">
+          <div ref={detail} className="blueprint-detail" aria-live="polite" id="architecture-detail">
+            <h3>{crate.title}</h3>
+            <p>{crate.detail}</p>
+            <a className="text-link" href={`${GITHUB_REPO_URL}/tree/main/${crate.path}`}>
+              <GitHubMark /> {crate.path} <ArrowUpRight size={14} />
+            </a>
+          </div>
+
+          <p className="blueprint-more">
+            Also in the workspace:{" "}
+            {MORE_CRATES.map((id, i) => (
+              <span key={id}>
+                <a href={`${GITHUB_REPO_URL}/tree/main/crates/${id}`}>{id}</a>
+                {i < MORE_CRATES.length - 1 ? ", " : "."}
+              </span>
+            ))}
+          </p>
         </div>
       </div>
     </section>

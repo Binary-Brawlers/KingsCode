@@ -15,7 +15,7 @@ const catalog = resolveReleaseCatalogFromGitHubApi([
   { tag_name: "v1.3.0-beta.1", prerelease: true },
 ]);
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
   test(`marketing export at ${width}px`, async (t) => {
     const liveBot = process.env.TEST_RIVE === "1" && width >= 1024;
     const browser = await browserType.launch(liveBot ? { channel: "chrome", args: ["--enable-gpu"] } : {});
@@ -42,9 +42,19 @@ for (const width of [390, 1440]) {
     await page.goto("http://localhost/");
     await page.getByText("v1.3.0-beta.1 is live").waitFor();
     const button = (name) => page.getByRole("button", { name, exact: true });
+    // The header tucks away while scrolling down; a small scroll up brings it back.
+    const revealNav = async () => {
+      await page.mouse.wheel(0, -80);
+      await page.locator(".site-header:not(.tucked)").waitFor();
+    };
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.getByRole("link", { name: "Skip to main content" })
+      .evaluate((el) => document.activeElement === el), true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "main-content");
     const companion = page.locator(".bot-companion");
     const shortcut = page.getByRole("link", { name: "Meet the bots" });
     assert.equal(await shortcut.count(), 0);
@@ -68,54 +78,67 @@ for (const width of [390, 1440]) {
       .click();
     await page.waitForURL("**/#bots");
     await button("Play bot animation").waitFor();
-    await button("Preview Review sweep").click();
-    await button("Needs you").click();
-    await page.getByText("Two branches need a review. Start with auth?").waitFor();
-    await page.getByRole("button", { name: /Deploy watch On a deploy webhook/ }).click();
-    await button("Sleeping").click();
-    await page.getByText("I’ll wake up on the next deploy.").waitFor();
+    assert.equal(await button("Play bot animation").isEnabled(), false);
+    await page.waitForFunction(() => document.activeElement === document.querySelector("#bots h2"));
+    const jobs = page.locator(".job-cols");
+    await jobs.getByRole("button", { name: /^Review sweep\s*When a thread finishes/ }).click();
+    assert.equal(await button("Needs you").isEnabled(), false);
+    await jobs.getByRole("button", { name: /^Deploy watch\s*On a deploy webhook/ }).click();
+    assert.equal(await button("Sleeping").isEnabled(), false);
     assert.equal(await page.locator(".main-bot .bot-poster").count(), 0);
     await checkWidth();
+    await revealNav();
     if (width < 1024) await button("Open menu").click();
     await page.getByRole("link", { name: "Features", exact: true }).click();
     await page.waitForURL("**/#workflows");
-    await page.locator("#workflows").getByRole("button", { name: "Approvals" }).click();
+    // The chapter lines are the navigation; with reduced motion they act as buttons.
+    const session = page.locator("#workflows");
+    await button("Commands you approve.").click();
     await button("Approve").click();
-    await page.getByText("4 tests passed").waitFor();
-    await button("Next feature").click();
+    await session.getByText("18 passed, 0 failed").waitFor();
+    await button("A preview beside the code.").click();
     await button("Next.js").click();
-    await page.getByText("localhost:3000").waitFor();
-    await button("Secrets").click();
+    await session.locator(".kc-url", { hasText: "localhost:3000" }).waitFor();
+    await button("Keys that stay out of chat.").click();
     await button("Save to private file").click();
-    await button("Saved · Reset").waitFor();
-    await button("Auto-resume").click();
+    await session.getByText("Saved to a private local file").waitFor();
+    await button("Work that resumes itself.").click();
     await button("Skip to 14:20").click();
-    await page.getByText("Working again").waitFor();
+    await session.getByText("Resumed at 14:20").waitFor();
     await checkWidth();
     await button("Codex").click();
     await page.getByText("npm install -g @openai/codex").waitFor();
 
-    await button("Local storage").click();
-    const sourceLink = page.getByRole("link", { name: "Explore crates/core" });
+    await page.getByRole("button", { name: /^crates\/core\s*Local storage/ }).click();
+    const sourceLink = page.locator(".blueprint-detail a");
     assert.match(await sourceLink.getAttribute("href"), /tree\/main\/crates\/core$/);
     await checkWidth();
     await page.getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
-    await button("Windows (x64)").click();
+    // The platform chooser retains focus and every option shares the same layout.
     const installer = page.locator("#download a.primary:visible");
-    const downloadSizes = () => page.locator("#download, .download-panel, .quick-start")
-      .evaluateAll((nodes) => nodes.map((node) => [node.offsetWidth, node.offsetHeight, node.offsetTop]));
-    const initialSizes = await downloadSizes();
+    const downloadHeight = () => page.locator("#download").evaluate((el) => el.offsetHeight);
+    const initialHeight = await downloadHeight();
+    const choose = async (label) => {
+      const platform = page.locator("#download .platforms").getByRole("button", { name: label, exact: true });
+      await platform.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await platform.getAttribute("aria-pressed"), "true");
+      assert.equal(await platform.evaluate((el) => document.activeElement === el), true);
+      assert.equal(await downloadHeight(), initialHeight);
+    };
+    await choose("Windows");
+    await page.locator("#download .download-cta:visible", { hasText: "Download for Windows" }).waitFor();
     assert.match(await installer.getAttribute("href"), /1\.3\.0-beta\.1-windows-x64-setup\.exe$/);
     await button("Stable").click();
-    for (const label of ["macOS (Apple Silicon)", "macOS (Intel)", "Linux (x64)"]) {
-      await button(label).click();
-      assert.deepEqual(await downloadSizes(), initialSizes, label);
+    assert.equal(await downloadHeight(), initialHeight);
+    for (const label of ["macOS (Apple Silicon)", "macOS (Intel)", "Linux"]) {
+      await choose(label);
+      await page.locator("#download .download-cta:visible", { hasText: `Download for ${label}` }).waitFor();
     }
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
-    await button("Build from Source").click();
-    await page.getByRole("link", { name: "Open repository" }).waitFor();
-    assert.deepEqual(await downloadSizes(), initialSizes, "Build from Source");
+    await choose("Build from source");
+    await page.getByRole("link", { name: "Build from source" }).waitFor();
     await checkWidth();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     if (width < 1024) {

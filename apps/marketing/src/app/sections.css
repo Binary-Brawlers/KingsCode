@@ -1,462 +1,561 @@
-/* Agent handoffs */
+/* Agent handoffs: one sentence split across opposite corners ("Hand the
+   thread" / "to Codex."), the thread between them, and the agent marks as the
+   only navigation. Pins on wide screens, ~60svh of scroll per handoff. */
 .agents {
   --text-primary: #f3f8ff;
   --text-secondary: #b9c9df;
   --accent: #9fd3ff;
   --border: #bdcff42e;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
   color: var(--text-primary);
   background: #0a1326;
 }
-
-.agent-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
-  column-gap: clamp(28px, 5.2vw, 74px);
-  align-items: start;
-}
-
-.agents .agent-intro {
-  margin: 0;
-  align-self: end;
-  text-align: left;
-  text-wrap: pretty;
-}
-
-.agent-intro h2 {
-  max-width: 12ch;
-}
-
-.agent-intro p {
-  margin-inline: 0;
-  max-width: 43ch;
-}
-
-.handoff-visual {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  isolation: isolate;
-  position: relative;
-}
-
-.handoff-visual::before {
+.agents::before {
   content: "";
   position: absolute;
+  inset: 0;
   z-index: -1;
-  inset: 10% 0 3%;
-  background: radial-gradient(ellipse at 50% 56%, #17477b46, transparent 66%);
+  pointer-events: none;
+  background: radial-gradient(ellipse 50% 45% at 50% 52%, #17477b55, transparent 70%);
 }
 
-.agents .agent-instruction {
-  margin-bottom: 16px;
-  text-align: center;
-  font-size: 14px;
+.handoff[data-pinned="true"] .handoff-track {
+  height: calc(100svh + var(--steps) * 60svh);
 }
-
-.agent-options {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  column-gap: clamp(2px, 1vw, 10px);
+.handoff[data-pinned="true"] .handoff-pin {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  padding: 112px 0 36px;
 }
-
-.agent-options button {
+.handoff-pin {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 9px;
-  min-height: 82px;
-  padding: 3px 3px 0;
-  border-radius: 10px;
-  color: var(--text-secondary);
-  font-size: clamp(11px, 1.05vw, 14px);
-  font-weight: 570;
-  line-height: 1.22;
-  text-wrap: balance;
 }
-
-.agent-options button:hover,
-.agent-options button[aria-pressed="true"] {
-  color: var(--text-primary);
-}
-
-.agent-mark {
+.handoff-grid {
   display: grid;
-  width: clamp(38px, 4.3vw, 56px);
-  aspect-ratio: 1;
-  flex: none;
-  place-items: center;
-  border: 1px solid #fff;
-  border-radius: 13px;
-  background: #eaf0fb;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 540px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "top    top    ."
+    "side   window ."
+    ".      bottom bottom";
+  gap: 22px clamp(24px, 3vw, 48px);
+  width: min(92%, 1280px);
+}
+.handoff[data-pinned="true"] .handoff-grid {
+  height: 100%;
 }
 
-.agent-mark img {
-  width: 52%;
-  height: auto;
-  aspect-ratio: 1;
-  object-fit: contain;
+/* The split sentence. */
+.handoff-title {
+  display: contents;
 }
-
-.agent-options button[aria-pressed="true"] .agent-mark {
-  box-shadow: 0 0 0 3px #0a1326, 0 0 0 5px #70baff, 0 7px 22px #2876ff52;
+.handoff-title .say,
+.handoff-title .roll {
+  font-size: clamp(52px, 7.2vw, 116px);
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  white-space: nowrap;
 }
-
-.agent-routes {
+.handoff-title .say {
+  grid-area: top;
+  align-self: start;
+}
+.handoff-title .roll {
+  grid-area: bottom;
+  justify-self: end;
   display: block;
-  width: 100%;
-  height: clamp(70px, 9vw, 116px);
-  margin-top: 6px;
-  overflow: visible;
-}
-
-.agent-route {
-  fill: #667c9e;
-  stroke: #5c769a75;
-}
-
-.agent-route circle {
-  stroke: none;
-}
-
-.agent-route path {
-  fill: none;
-  stroke-width: 1.25;
-}
-
-.agent-route.selected {
-  fill: #c8eaff;
-  stroke: #77bdff;
-}
-
-.agent-route.selected path {
-  stroke-width: 2;
-}
-
-.agent-junction {
-  display: grid;
-  place-items: center;
-  position: relative;
-  margin: -10px auto 0;
-  width: clamp(58px, 6vw, 76px);
-  aspect-ratio: 1;
-  border: 1px solid #9acaef91;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 25%, #256bb7, #10294d 84%);
-  color: #f4faff;
-  box-shadow: 0 0 24px #4d9dff35, inset 0 0 0 5px #0b204d64;
-}
-
-.agent-junction svg {
-  width: 59%;
-}
-
-.agent-signal,
-.agent-echo {
-  display: none;
-}
-
-.agent-reply {
-  position: relative;
-  width: min(100%, 452px);
-  min-height: 130px;
-  margin: 24px auto 0;
-  padding: 17px 20px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: #101e34;
-}
-
-.agent-reply::before {
-  content: "";
-  position: absolute;
-  inset: auto auto 100% 50%;
-  width: 1px;
-  height: 24px;
-  background: #77bdff;
-}
-
-.agent-reply-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.agent-reply-header svg {
+  height: 1.06em;
+  overflow: hidden;
+  text-align: right;
   color: var(--accent);
 }
-
-.agent-reply-header strong {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 650;
+.handoff-title .strip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.handoff-title .strip i {
+  display: block;
+  height: 1.06em;
+  font-style: normal;
 }
 
-.agent-reply p {
-  margin-top: 8px;
-  color: var(--text-primary);
-  font-size: 15px;
-}
-
-.agent-setup {
-  grid-column: 1;
+/* Side: one line of copy, the agent marks, and how to connect the active one. */
+.handoff-side {
+  grid-area: side;
+  align-self: end;
   min-width: 0;
-  min-height: 210px;
-  margin-top: 28px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
+  max-width: 340px;
 }
-
-.agent-setup .command {
+.handoff-lede {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.agent-marks {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  margin-top: 40px;
+}
+.agent-marks button {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  opacity: 0.38;
+  transition:
+    opacity 0.3s,
+    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.agent-marks button:hover {
+  opacity: 0.75;
+  transform: translateY(-2px);
+}
+.agent-marks button[aria-pressed="true"] {
+  opacity: 1;
+}
+.agent-marks img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.crown-marker {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: calc(var(--at) * 58px + 26px);
+  width: 24px;
+  transform: translateX(-50%);
+  transition: left 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+  filter: drop-shadow(0 4px 10px #9fd3ff55);
+}
+.crown-marker svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.connect {
+  margin-top: 18px;
+}
+.connect p {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.connect b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.connect .command {
+  margin-top: 12px;
   border: 1px solid var(--border);
-  background: #0a1326;
+  background: #070e1d;
 }
-
-.agent-setup .command button {
+.connect .command button {
   display: grid;
   place-items: center;
   min-width: 44px;
   min-height: 44px;
   flex: none;
 }
-
-.agent-settings-path {
-  margin-block: 16px 4px;
+.connect-acp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 10px;
   font-size: 14px;
   font-weight: 550;
 }
-
-.agent-setup .text-link {
+.connect-acp .text-link {
   min-height: 44px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .agent-mark {
-    transition: transform 180ms ease-out, box-shadow 180ms ease-out;
-  }
-
-  .agent-options button:hover .agent-mark {
-    transform: translateY(-3px);
-  }
-
-  .agent-options button:active .agent-mark {
-    transform: scale(0.96);
-  }
-
-  .agent-route.selected .agent-signal {
-    display: block;
-    stroke: #f0faff;
-    stroke-width: 3.5;
-    stroke-linecap: round;
-    stroke-dasharray: 0.14 1.5;
-    animation: agent-signal 540ms ease-out both;
-  }
-
-  .agent-echo {
-    display: block;
-    position: absolute;
-    inset: 0;
-    border: 1px solid #a1daff;
-    border-radius: inherit;
-    pointer-events: none;
-    animation: agent-echo 440ms ease-out 415ms both;
-  }
-
-  .agent-reply [data-handoff="true"] {
-    animation: arrive 260ms ease-out 370ms both;
-  }
-
-  @keyframes agent-signal {
-    from { stroke-dashoffset: 0.14; }
-    85% { opacity: 1; }
-    to { stroke-dashoffset: -1; opacity: 0; }
-  }
-
-  @keyframes agent-echo {
-    from { transform: scale(0.96); opacity: 0.85; }
-    to { transform: scale(1.42); opacity: 0; }
-  }
+/* Window: the real app's chat column with "Context handoff" dividers. */
+.handoff-window {
+  grid-area: window;
+  min-width: 0;
+  min-height: 0;
+  height: min(540px, 100%);
+  align-self: center;
 }
-
-@media (width < 50rem) {
-  .agent-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .agent-intro h2 {
-    max-width: none;
-  }
-
-  .handoff-visual {
-    grid-area: auto;
-    width: min(100%, 560px);
-    margin: 28px auto 0;
-  }
-
-  .agent-setup {
-    min-height: 0;
-  }
+.kc-app.solo {
+  grid-template-columns: minmax(0, 1fr);
+  border-color: rgb(255 255 255 / 12%);
+  box-shadow: 0 40px 90px -30px #000c;
 }
-
-@media (width < 40rem) {
-  .agent-options button {
-    gap: 8px;
-    min-height: 72px;
-  }
-
-  .agent-reply {
-    padding: 14px 16px;
-  }
+.handoff-thread {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: hidden;
+  padding: 4px 22px 12px;
+  mask-image: linear-gradient(to bottom, transparent, #000 16%);
 }
-
-/* Architecture */
-.architecture {
-  display: grid;
-  grid-template-columns: minmax(0, 54%) minmax(0, 40%);
-  gap: 0 6%;
-  align-items: center;
+.handoff-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.architecture .intro {
-  text-align: left;
-  align-self: end;
-  text-wrap: pretty;
-  margin: 0;
+.handoff-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.architecture .intro p {
-  margin-inline: 0;
-}
-.source-info {
-  align-self: start;
-  border-top: 1px solid var(--border);
-  margin-top: 34px;
-  padding-top: 30px;
-  min-height: 230px;
-}
-.architecture .intro,
-.source-info {
-  grid-column: 2;
-}
-.stack {
-  grid-column: 1;
-  grid-row: 1/3;
-  position: relative;
-  isolation: isolate;
-  container-type: inline-size;
-}
-.stack::before {
-  content: "";
-  position: absolute;
-  inset: 0 25% -7% -10%;
-  z-index: -1;
-  background: radial-gradient(ellipse at 48% 64%, #64baff47, transparent 65%);
-}
-.stack > svg {
-  width: 100%;
-  filter: drop-shadow(0 20px 16px #264f9a20);
-}
-.layer {
-  color: #6b9aea;
-}
-.slab {
-  cursor: pointer;
-  filter: drop-shadow(0 10px 7px #1e4b9529);
-}
-.layer.selected {
-  color: #2874ff;
-}
-.layer.selected .slab {
-  color: white;
-  transform: translateY(-10px);
-  filter: drop-shadow(0 11px 10px #0049ff63);
-}
-.stack button {
-  position: absolute;
-  left: 68%;
-  transform: translateY(-50%);
-  white-space: nowrap;
+.kc-divider {
   display: flex;
   align-items: center;
-  gap: 1.1cqw;
-  min-height: 9cqw;
-  padding: 0 1.6cqw;
-  font-size: 2.6cqw;
-  font-weight: 540;
-  letter-spacing: -0.02em;
-  color: var(--text-secondary);
-  border-radius: 12px;
+  gap: 7px;
+  padding: 6px 0;
+  font-size: 11px;
+  color: var(--kc-muted);
+  white-space: nowrap;
 }
-.stack button svg {
-  width: 3.3cqw;
-  height: 3.3cqw;
+.kc-divider .rule {
+  flex: 1;
+  height: 1px;
+  background: var(--kc-border);
 }
-.stack button[aria-pressed="true"],
-.stack button:hover {
-  color: var(--accent);
-  background: var(--accent-soft);
+.kc-divider b {
+  font-weight: 500;
 }
-.source-info a {
-  margin-top: 22px;
+.kc-divider .ends {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.75;
 }
+.kc-divider .ends img {
+  width: 12px;
+  height: 12px;
+  object-fit: contain;
+}
+.kc-divider .arrow {
+  margin-inline: 2px;
+}
+.agents .mark-invert {
+  filter: invert(1);
+}
+.kc-composer .model img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .slab {
-    transition:
-      transform 0.3s,
-      box-shadow 0.3s,
-      filter 0.3s;
+  .handoff-turn[data-fresh="true"],
+  .kc-divider[data-fresh="true"],
+  .connect,
+  .kc-composer .model {
+    animation: arrive 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
-  .source-info > div {
-    animation: arrive 0.35s ease-out;
-  }
-}
-@media (width < 54rem) {
-  .architecture {
-    display: flex;
-    flex-direction: column;
-    gap: 38px;
-  }
-  .architecture .intro {
-    text-align: center;
-    align-self: center;
-    max-width: 540px;
-  }
-  .stack,
-  .source-info {
-    width: min(100%, 560px);
-    margin: auto;
-    min-height: 0;
-  }
-  .source-info {
-    padding-top: 22px;
+  .handoff-turn[data-fresh="true"] {
+    animation-delay: 0.12s;
   }
 }
-@media (width < 40rem) {
-  .stack {
-    width: 100%;
-  }
-  .stack > svg {
-    width: 92%;
-  }
-  .stack button {
-    left: 62%;
-    padding: 0 1cqw;
-    min-height: 9.8cqw;
-    font-size: 3.25cqw;
-    border-radius: 7px;
-    letter-spacing: -0.04em;
+@media (prefers-reduced-motion: reduce) {
+  .handoff-title .strip,
+  .crown-marker {
+    transition: none;
   }
 }
 
-@media (width < 26rem) {
-  .stack button {
-    font-size: max(11px, 3.35cqw);
+/* Unpinned layouts (narrow screens, short screens, reduced motion). */
+@media (width < 64rem) {
+  .handoff-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "top"
+      "bottom"
+      "window"
+      "side";
+    row-gap: 24px;
   }
-  .stack button svg {
+  .handoff-title .roll {
+    justify-self: start;
+    text-align: left;
+    margin-top: -12px;
+  }
+  .handoff-title .strip {
+    align-items: flex-start;
+  }
+  .handoff-title .say,
+  .handoff-title .roll {
+    font-size: clamp(40px, 10vw, 72px);
+  }
+  .handoff-window {
+    height: 500px;
+  }
+  .handoff-side {
+    max-width: none;
+  }
+}
+@media (width < 40rem) {
+  .agent-marks button {
+    width: 48px;
+    height: 48px;
+  }
+  .crown-marker {
+    left: calc(var(--at) * 54px + 24px);
+  }
+  .handoff-thread {
+    padding: 4px 14px 10px;
+  }
+  .kc-divider .ends {
     display: none;
   }
 }
 
-/* Downloads and first launch */
+/* Architecture: an exploded line drawing of the stack on a paper tone. The
+   plates pull apart with --explode (0–1); callouts track their plates. */
+.architecture {
+  /* Extra room below gives the companion bot empty air to cross to Download. */
+  padding-bottom: clamp(120px, 14vw, 260px);
+  --paper: #f2f1ec;
+  --ink: #1d2a44;
+  --ink-soft: color-mix(in srgb, var(--ink) 38%, transparent);
+  background: var(--paper);
+}
+.dark .architecture {
+  --paper: #0b1222;
+  --ink: #c9d6f0;
+}
+.blueprint {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  grid-template-areas: "copy drawing" "detail drawing";
+  align-items: center;
+  column-gap: clamp(24px, 3vw, 48px);
+  row-gap: 24px;
+}
+/* The companion bot docks in the left gutter here. */
+@media (min-width: 64rem) {
+  :is(.blueprint-copy, .blueprint-info) {
+    padding-left: clamp(0px, 6.5vw, 104px);
+  }
+}
+.blueprint-copy { grid-area: copy; align-self: end; }
+.blueprint-info { grid-area: detail; align-self: start; }
+.blueprint-copy h2 {
+  max-width: 15ch;
+  text-wrap: balance;
+  font-size: clamp(36px, 3.6vw, 54px);
+  font-weight: 550;
+  line-height: 1.04;
+  letter-spacing: -0.045em;
+  text-align: left;
+}
+.blueprint-lede {
+  margin-top: 16px;
+  max-width: 40ch;
+  font-size: 16.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.blueprint-detail h3 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.blueprint-detail p {
+  margin-top: 8px;
+  max-width: 36ch;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.blueprint-detail .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  margin-top: 6px;
+  font: 500 13px var(--font-code), monospace;
+}
+.blueprint-more {
+  margin-top: 18px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+.blueprint-more a {
+  font-family: var(--font-code), monospace;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.blueprint-more a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The drawing. */
+.blueprint-visual {
+  grid-area: drawing;
+  position: relative;
+  --explode: 1;
+}
+.blueprint-drawing {
+  position: relative;
+  width: 100%;
+}
+.blueprint-drawing svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.plate {
+  cursor: pointer;
+}
+.plate path {
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.plate-face,
+.plate-side {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 1.3;
+  transition: fill 0.3s, stroke 0.3s;
+}
+.plate-side {
+  fill: color-mix(in srgb, var(--ink) 6%, var(--paper));
+}
+.plate-traces {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 0.8;
+  stroke-dasharray: 3 4;
+}
+.plate-ridge {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.3;
+}
+.plate-crown {
+  color: var(--ink);
+  opacity: 0.55;
+}
+.leader {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 1;
+}
+.leader-dot {
+  fill: var(--ink);
+}
+.plate[data-active="true"] .plate-face {
+  fill: color-mix(in srgb, var(--accent) 14%, var(--paper));
+  stroke: var(--accent);
+}
+.plate[data-active="true"] .plate-side {
+  fill: color-mix(in srgb, var(--accent) 24%, var(--paper));
+  stroke: var(--accent);
+}
+.plate[data-active="true"] .plate-ridge,
+.plate[data-active="true"] .leader {
+  stroke: var(--accent);
+}
+.plate[data-active="true"] .leader-dot {
+  fill: var(--accent);
+}
+.plate[data-active="true"] .plate-crown {
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+@media (width >= 64rem) {
+  .blueprint-callouts { position: absolute; inset: 0; pointer-events: none; }
+  .blueprint-callouts button { pointer-events: auto; }
+  .blueprint-visual[data-labels-visible="false"] .blueprint-callouts:not(:focus-within) {
+    opacity: 0;
+  }
+  .blueprint-visual[data-labels-visible="false"] .blueprint-callouts:not(:focus-within) button {
+    pointer-events: none;
+  }
+}
+.callout {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  color: var(--text-primary);
+  transition: color 0.2s;
+}
+.callout[data-side="left"] {
+  align-items: flex-end;
+  text-align: right;
+}
+.callout[data-side="right"] {
+  align-items: flex-start;
+  text-align: left;
+}
+.callout .path {
+  font: 500 11.5px var(--font-code), monospace;
+  color: var(--text-muted);
+}
+.callout .title {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.callout .tech {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.callout:hover .title,
+.callout[aria-pressed="true"] .title,
+.callout[aria-pressed="true"] .path {
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .blueprint-detail {
+    animation: arrive 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (width < 64rem) {
+  .blueprint {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "copy" "drawing" "detail";
+    gap: 18px;
+  }
+  .blueprint-drawing { max-width: 360px; margin-inline: auto; }
+  .blueprint-drawing .leader, .blueprint-drawing .leader-dot { display: none; }
+  .blueprint-callouts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .blueprint-callouts .callout {
+    position: static;
+    transform: none;
+    align-items: flex-start;
+    min-height: 48px;
+    justify-content: center;
+    text-align: left;
+    white-space: normal;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .callout .tech { display: none; }
+  .callout[aria-pressed="true"] { background: var(--surface); }
+
+}
+
 #download {
   position: relative;
   isolation: isolate;
@@ -471,129 +570,161 @@
   background: var(--landscape) center bottom/cover no-repeat;
   mask-image: linear-gradient(transparent 3%, black 82%);
 }
+/* Download: one quiet column in the sky above the landscape. */
 .download-panel {
-  overflow: hidden;
-  width: min(100%, 910px);
-  margin: auto;
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
-  border-radius: 26px;
-  border: 1px solid var(--border-strong);
-  box-shadow:
-    0 0 0 7px #ffffff30,
-    0 24px 72px -12px #0c285858;
-  backdrop-filter: blur(24px);
-}
-.platforms,
-.platforms button,
-.tracks,
-.post-install h4,
-.tracks button {
+  position: relative;
+  isolation: isolate;
   display: flex;
+  flex-direction: column;
   align-items: center;
+  text-align: center;
 }
-.platforms {
-  padding: 11px;
-  gap: 5px;
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--border);
+/* A soft haze, not a card, keeps the small print legible over the hills. */
+.download-panel::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -8% 6% -14%;
+  background: radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--page-bg) 88%, transparent) 30%, transparent 72%);
+  pointer-events: none;
 }
-.platforms button,
-.tracks button {
-  font-size: 14px;
-  letter-spacing: -0.02em;
+.download-crown {
+  width: 52px;
+}
+.download-panel h2 {
+  margin-top: 20px;
+  font-size: clamp(44px, 6vw, 92px);
   font-weight: 550;
-  justify-content: center;
-  gap: 8px;
+  line-height: 1;
+  letter-spacing: -0.055em;
+}
+.download-lede {
+  margin-top: 16px;
+  font-size: 18px;
   color: var(--text-secondary);
-  border-radius: 12px;
-  padding: 14px 10px;
-  flex: auto;
 }
-.platforms button:not([aria-pressed="true"]):hover,
-.tracks button:not(:disabled):hover {
+.download-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 14px;
+}
+.download-cta {
+  min-height: 58px;
+  padding-inline: 30px;
+  border-radius: 16px;
+  font-size: 17px;
+}
+.download-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 14px;
+  margin-top: 18px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.download-meta a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--accent);
-}
-.platforms button[aria-pressed="true"],
-.tracks button[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--accent);
-  box-shadow:
-    0 1px 3px #0b275226,
-    0 4px 10px #0b245212;
-}
-/* Share a grid cell so every platform contributes to the card height,
-   including wrapped instructions at narrow widths. */
-.installer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  padding: clamp(20px, 4vw, 48px);
-}
-.installer > [inert] {
-  visibility: hidden;
-}
-.installer-body {
-  grid-area: 2 / 1;
-}
-.installer-body[data-source="true"] {
-  grid-row: 1 / 3;
 }
 .tracks {
-  grid-area: 1 / 1;
-  gap: 4px;
-  margin-bottom: 24px;
+  display: inline-flex;
+  gap: 8px;
 }
 .tracks button {
-  flex: none;
-  background: var(--surface-subtle);
-  font-size: 13px;
-  padding: 7px 16px;
-  border-radius: 8px;
+  font-size: 14px;
+  color: var(--text-muted);
 }
 .tracks button:disabled {
-  opacity: 0.5;
+  display: none;
 }
 .tracks button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  box-shadow: none;
-}
-.tracks .text-link {
-  margin-left: auto;
-}
-.installer .command + a {
-  margin-top: 24px;
-}
-.post-install {
-  margin-top: 28px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
-}
-.post-install h4 {
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.post-install h4 svg {
-  color: var(--accent);
-  flex: none;
-}
-.post-install p {
-  font-size: 14px;
-  margin-top: 8px;
-}
-.quick-start {
-  background: var(--surface-subtle);
-  text-align: center;
-  padding: 22px;
-  font-size: 14px;
-  text-wrap: balance;
-}
-.quick-start strong {
   color: var(--text-primary);
   font-weight: 600;
 }
-.quick-start strong:first-child {
-  margin-right: 8px;
+.tracks button:not(:disabled):not([aria-pressed="true"]):hover {
+  color: var(--accent);
+}
+.download-file {
+  margin-top: 6px;
+  font: 12.5px var(--font-code), monospace;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.download-main .command {
+  max-width: 620px;
+  text-align: left;
+}
+.platforms {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: clamp(24px, 3vw, 36px);
+}
+.platforms button, .tracks button {
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-weight: 550;
+}
+.platforms button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.download-panel > .tracks { margin-top: 12px; }
+.download-panel > .tracks[inert], .download-option[inert] { visibility: hidden; }
+.download-options {
+  display: grid;
+  width: min(100%, 640px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.download-option { grid-area: 1 / 1; min-width: 0; }
+.download-prompt {
+  align-self: start;
+  margin: 8px auto 0;
+  max-width: 34ch;
+  font-size: 17px;
+  color: var(--text-secondary);
+}
+.download-note {
+  margin: 20px auto 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.download-note b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.download-note .command {
+  margin: 12px auto 0;
+  max-width: 560px;
+  text-align: left;
+}
+.download-first {
+  max-width: 58ch;
+  margin-top: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.download-first a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
 }
 footer {
   background: #060f24;
@@ -632,19 +763,8 @@ footer .icon-button {
   border: 1px solid #ffffff40;
 }
 @media (width < 64rem) {
-  .platforms {
-    flex-wrap: wrap;
-  }
-  .platforms button {
-    font-size: 13px;
-    gap: 5px;
-    padding: 10px;
-  }
 }
 @media (width < 54rem) {
-  .platforms button {
-    flex-direction: column;
-  }
   footer .wrap {
     grid-template-columns: 1fr 1fr auto;
     padding-block: 48px;
@@ -658,22 +778,6 @@ footer .icon-button {
   }
 }
 @media (width < 44rem) {
-  .platforms {
-    justify-content: center;
-  }
-  .platforms button {
-    flex-direction: row;
-    padding: 9px 7px;
-  }
-  .download-panel {
-    border-radius: 19px;
-  }
-  .tracks button {
-    padding: 8px 11px;
-  }
-  .tracks .text-link {
-    font-size: 13px;
-  }
   footer .wrap {
     gap: 28px 12px;
   }
