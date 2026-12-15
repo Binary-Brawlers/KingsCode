@@ -401,7 +401,11 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
-import { ComputerUseRequestPermissionInput, ComputerUseStatus } from "./computerUse.ts";
+import {
+  ComputerUseRequestPermissionInput,
+  ComputerUseRevokeParams,
+  ComputerUseStatus,
+} from "./computerUse.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -635,6 +639,8 @@ export const WS_METHODS = {
   serverGetHostResources: "server.getHostResources",
   serverGetComputerUseStatus: "server.getComputerUseStatus",
   serverRequestComputerUsePermission: "server.requestComputerUsePermission",
+  serverRevokeComputerUseApproval: "server.revokeComputerUseApproval",
+  serverStopComputerUse: "server.stopComputerUse",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1170,6 +1176,17 @@ const WsServerRequestComputerUsePermissionRpc = Rpc.make(
     error: EnvironmentAuthorizationError,
   },
 );
+
+const WsServerRevokeComputerUseApprovalRpc = Rpc.make(WS_METHODS.serverRevokeComputerUseApproval, {
+  payload: ComputerUseRevokeParams,
+  success: ComputerUseStatus,
+  error: EnvironmentAuthorizationError,
+});
+const WsServerStopComputerUseRpc = Rpc.make(WS_METHODS.serverStopComputerUse, {
+  payload: Schema.Struct({}),
+  success: ComputerUseStatus,
+  error: EnvironmentAuthorizationError,
+});
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
   payload: ServerProcessResourceHistoryInput,
@@ -2591,6 +2608,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetHostResourcesRpc,
   WsServerGetComputerUseStatusRpc,
   WsServerRequestComputerUsePermissionRpc,
+  WsServerRevokeComputerUseApprovalRpc,
+  WsServerStopComputerUseRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

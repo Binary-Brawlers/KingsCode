@@ -8,6 +8,22 @@ import * as Schema from "effect/Schema";
 export const ComputerUsePermission = Schema.Literals(["screenRecording", "accessibility"]);
 export type ComputerUsePermission = typeof ComputerUsePermission.Type;
 
+export const ComputerUseApproval = Schema.Struct({
+  threadId: Schema.String,
+  threadTitle: Schema.String,
+  appId: Schema.String,
+  appName: Schema.String,
+  thisTurnOnly: Schema.Boolean,
+});
+export type ComputerUseApproval = typeof ComputerUseApproval.Type;
+
+export const ComputerUseActivity = Schema.Struct({
+  threadId: Schema.String,
+  agentName: Schema.String,
+  appName: Schema.String,
+});
+export type ComputerUseActivity = typeof ComputerUseActivity.Type;
+
 export const ComputerUseStatus = Schema.Struct({
   /** The `computerUseEnabled` setting. */
   enabled: Schema.Boolean,
@@ -21,6 +37,9 @@ export const ComputerUseStatus = Schema.Struct({
   permissions: Schema.Array(
     Schema.Struct({ permission: ComputerUsePermission, granted: Schema.Boolean }),
   ),
+  limitation: Schema.NullOr(Schema.String),
+  approvals: Schema.Array(ComputerUseApproval),
+  activity: Schema.NullOr(ComputerUseActivity),
 });
 export type ComputerUseStatus = typeof ComputerUseStatus.Type;
 
@@ -28,3 +47,9 @@ export const ComputerUseRequestPermissionInput = Schema.Struct({
   permission: ComputerUsePermission,
 });
 export type ComputerUseRequestPermissionInput = typeof ComputerUseRequestPermissionInput.Type;
+
+export const ComputerUseRevokeParams = Schema.Struct({
+  threadId: Schema.String,
+  appId: Schema.String,
+});
+export type ComputerUseRevokeParams = typeof ComputerUseRevokeParams.Type;

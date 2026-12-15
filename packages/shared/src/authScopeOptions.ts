@@ -1,6 +1,7 @@
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthComputerOperateScope,
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
@@ -55,6 +56,11 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
     scope: AuthPreviewOperateScope,
     title: msg("Control previews"),
     description: msg("Open browser previews and host browser automation."),
+  },
+  {
+    scope: AuthComputerOperateScope,
+    title: msg("Use this computer"),
+    description: msg("Approve computer use requests and stop agents controlling this computer."),
   },
   {
     scope: AuthDiagnosticsReadScope,

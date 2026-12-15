@@ -85,6 +85,7 @@ export type T3McpToolSummaryAction =
   | "ci-logs"
   | "ci-rerun"
   | "browser"
+  | "computer"
   | "device"
   | "html-preview"
   | "html-render"
@@ -228,6 +229,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  computer_status: tool(["Check", "Checking", "Checked", "computer use"], "computer"),
+  computer_apps: tool(["List", "Listing", "Listed", "desktop apps"], "computer"),
+  computer_snapshot: tool(["Inspect", "Inspecting", "Inspected", "a desktop app"], "computer"),
+  computer_act: tool(["Use", "Using", "Used", "a desktop app"], "computer"),
   create_threads: tool(["Create", "Creating", "Created", "KingsCode threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a KingsCode thread"], "thread-create"),
   // KingsCode's own thread tools (the `kingscode` MCP server) share the thread presentations.

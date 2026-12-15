@@ -89,6 +89,18 @@ describe("KingsCode's own MCP server", () => {
     );
   });
 
+  it("labels the desktop computer tools in thread activity", () => {
+    expect(resolveT3McpToolDefinition("mcp__kingscode__computer_snapshot")?.labels).toEqual([
+      "Inspect",
+      "Inspecting",
+      "Inspected",
+      "a desktop app",
+    ]);
+    expect(resolveT3McpToolDefinition("kingscode.computer_act")?.displayName).toBe(
+      "Use a desktop app",
+    );
+  });
+
   it("ignores unknown tools and other servers", () => {
     expect(resolveT3McpToolPresentation("mcp__kingscode__not_a_tool")).toBeNull();
     expect(resolveT3McpToolPresentation("mcp__kingscode-other__request_secret")).toBeNull();

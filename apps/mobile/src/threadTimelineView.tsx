@@ -5,7 +5,10 @@ import {
   deriveUsageLimitNoticeRows,
   withoutUsageLimitNoticeRows,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
+import {
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "@t3tools/client-runtime/work-log/item-detail";
 import type {
   OrchestrationV2GetTurnItemInput,
   OrchestrationV2GetTurnItemResult,
@@ -22,6 +25,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -257,6 +261,7 @@ export function ThreadTimeline({
               expanded={expanded.has(row.key)}
               toggle={() => toggle(row.key)}
               loadTurnItem={loadTurnItem}
+              session={session}
               peerReferences={peerReferences}
             />
           </View>
@@ -282,6 +287,7 @@ export function ThreadTimeline({
             expanded={expanded.has(row.key)}
             toggle={() => toggle(row.key)}
             loadTurnItem={loadTurnItem}
+            session={session}
             peerReferences={peerReferences}
           />
         );
@@ -428,12 +434,14 @@ function ToolCard({
   expanded,
   toggle,
   loadTurnItem,
+  session,
   peerReferences,
 }: {
   readonly tool: ToolRow;
   readonly expanded: boolean;
   readonly toggle: () => void;
   readonly loadTurnItem?: LoadTurnItem;
+  readonly session: ThreadSession | undefined;
   readonly peerReferences?: PeerReferences;
 }) {
   const colors = useBrowserColors();
@@ -478,7 +486,12 @@ function ToolCard({
       {expanded && (
         <View style={styles.indented}>
           {tool.detail && loadTurnItem ? (
-            <PeerToolOutput detail={tool.detail} loadTurnItem={loadTurnItem} fallback={output} />
+            <PeerToolOutput
+              detail={tool.detail}
+              loadTurnItem={loadTurnItem}
+              session={session}
+              fallback={output}
+            />
           ) : output ? (
             <ToolOutput text={output} />
           ) : null}
@@ -626,36 +639,68 @@ function PeerReferenceLinks({
 function PeerToolOutput({
   detail,
   loadTurnItem,
+  session,
   fallback,
 }: {
   readonly detail: NonNullable<ToolRow["detail"]>;
   readonly loadTurnItem: LoadTurnItem;
+  readonly session: ThreadSession | undefined;
   readonly fallback?: string;
 }) {
   const colors = useBrowserColors();
   const { threadId, itemId, revision, type } = detail;
   const [result, setResult] = useState<{
     readonly output: string | null;
+    readonly imageUrls: readonly string[];
     readonly revision: string | undefined;
   }>();
   useEffect(() => {
     const controller = new AbortController();
     void loadTurnItem({ threadId, itemId, revision }, controller.signal).then(
-      ({ item }) => {
+      async ({ item }) => {
+        if (item?.type !== type) {
+          if (!controller.signal.aborted) setResult({ revision, output: null, imageUrls: [] });
+          return;
+        }
+        const images = turnItemOutputImages(item);
+        const imageUrls = session
+          ? await Promise.all(
+              images.map(async (resource) => {
+                try {
+                  return await session.createAssetUrl({ resource }, controller.signal);
+                } catch {
+                  return null;
+                }
+              }),
+            )
+          : [];
         if (!controller.signal.aborted) {
-          setResult({ revision, output: item?.type === type ? turnItemOutputText(item) : null });
+          setResult({
+            revision,
+            output: turnItemOutputText(item),
+            imageUrls: imageUrls.filter((url): url is string => url !== null),
+          });
         }
       },
       () => {
-        if (!controller.signal.aborted) setResult({ revision, output: null });
+        if (!controller.signal.aborted) setResult({ revision, output: null, imageUrls: [] });
       },
     );
     return () => controller.abort();
-  }, [loadTurnItem, threadId, itemId, revision, type]);
+  }, [loadTurnItem, session, threadId, itemId, revision, type]);
 
   const current = result?.revision === revision ? result : undefined;
   return (
     <>
+      {current?.imageUrls.map((uri, index) => (
+        <Image
+          key={`${uri}:${index}`}
+          source={{ uri }}
+          accessibilityLabel={`Tool output image ${index + 1}`}
+          resizeMode="contain"
+          style={styles.toolOutputImage}
+        />
+      ))}
       {current?.output ? (
         <ToolOutput text={current.output} full />
       ) : fallback ? (
@@ -730,6 +775,7 @@ const styles = StyleSheet.create({
   workText: { flex: 1, gap: 1 },
   workTitle: { fontSize: 15, fontWeight: "500" },
   workDetail: { fontSize: 13, lineHeight: 18 },
+  toolOutputImage: { width: "100%", height: 240, marginBottom: spacing.sm },
   trailing: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   status: { fontSize: 13, fontWeight: "500" },
   chevron: { width: 12, height: 12 },

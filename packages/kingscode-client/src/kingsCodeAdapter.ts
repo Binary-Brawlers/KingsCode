@@ -160,6 +160,7 @@ import {
   type PeerLinkThreadItemInput,
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthComputerOperateScope,
   AuthStandardClientScopes,
   CheckpointId,
   CheckpointRef,
@@ -242,6 +243,7 @@ import {
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
   type ComputerUseRequestPermissionInput,
+  type ComputerUseRevokeParams,
   type HostResourcesSnapshot,
   type IsoDateTime,
   type ModelSelection,
@@ -1218,7 +1220,7 @@ function extractUnredactedRawInput(payload: unknown): string | undefined {
  * local Tauri-authenticated daemon connection.
  */
 export function kingsCodeAuthenticatedSessionState(): AuthSessionState {
-  const scopes = [...AuthStandardClientScopes];
+  const scopes = [...AuthStandardClientScopes, AuthComputerOperateScope];
   return {
     authenticated: true,
     auth: KINGSCODE_AUTH_DESCRIPTOR,
@@ -11432,6 +11434,13 @@ export function createKingsCodeRpcSessionLayer(
                 "computer.request_permission",
                 payload as ComputerUseRequestPermissionInput,
               );
+            case WS_METHODS.serverRevokeComputerUseApproval:
+              return runDaemonRpc<DaemonComputerUseStatus>(
+                "computer.revoke",
+                payload as ComputerUseRevokeParams,
+              );
+            case WS_METHODS.serverStopComputerUse:
+              return runDaemonRpc<DaemonComputerUseStatus>("computer.stop", {});
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);
             case WS_METHODS.serverGetUsageSummary: {

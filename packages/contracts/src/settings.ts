@@ -1,5 +1,6 @@
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
+  AuthComputerOperateScope,
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
@@ -1454,6 +1455,12 @@ export const ServerSettings = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Offers agents the computer use tools, which see and operate other apps on this machine. */
   computerUseEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** App IDs agents must never access through computer use. */
+  computerUseBlockedApps: Schema.Array(TrimmedString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Optional global shortcut that immediately stops computer use. */
+  computerUseStopShortcut: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -1931,6 +1938,8 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   computerUseEnabled: Schema.optionalKey(Schema.Boolean),
+  computerUseBlockedApps: Schema.optionalKey(Schema.Array(TrimmedString)),
+  computerUseStopShortcut: Schema.optionalKey(Schema.String),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
@@ -2093,8 +2102,16 @@ export function requiredScopesForServerSettingsPatch(
   let changesProviders = false;
   let changesSettings = false;
   let changesAccess = false;
+  let changesComputerUse = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
+    if (
+      key === "computerUseEnabled" ||
+      key === "computerUseBlockedApps" ||
+      key === "computerUseStopShortcut"
+    ) {
+      changesComputerUse = true;
+    }
     if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
       changesAccess = true;
     } else if (
@@ -2119,6 +2136,7 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
+    ...(changesComputerUse ? [AuthComputerOperateScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
   ];

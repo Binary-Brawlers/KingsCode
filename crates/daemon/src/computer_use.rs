@@ -203,6 +203,7 @@ pub enum Access {
 }
 
 struct Approval {
+    capture: Arc<kingscode_computer::CaptureSession>,
     app_name: String,
     /// The turn it ends with; `None` for the whole thread.
     turn_id: Option<String>,
@@ -392,6 +393,7 @@ impl ComputerUse {
         thread.approvals.insert(
             app_id.to_string(),
             Approval {
+                capture: Arc::default(),
                 app_name: app_name.to_string(),
                 turn_id: if lasts_for_thread {
                     None
@@ -400,6 +402,20 @@ impl ComputerUse {
                 },
             },
         );
+    }
+
+    /// Scope the OS sharing session to this specific grant, even across turns.
+    pub fn capture_session(
+        &self,
+        thread_id: &str,
+        app_id: &str,
+    ) -> Option<Arc<kingscode_computer::CaptureSession>> {
+        self.inner
+            .lock()
+            .threads
+            .get(thread_id)
+            .and_then(|thread| thread.approvals.get(app_id))
+            .map(|approval| Arc::clone(&approval.capture))
     }
 
     /// Takes an approval back. An action running in that app stops.

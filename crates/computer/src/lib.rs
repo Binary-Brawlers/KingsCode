@@ -95,12 +95,26 @@ pub fn running_apps() -> Vec<RunningApp> {
     apps
 }
 
+/// OS sharing state scoped to one approval. Dropping the approval discards its restore token.
+#[derive(Default)]
+pub struct CaptureSession {
+    #[cfg(target_os = "linux")]
+    restore_token: std::sync::Mutex<Option<String>>,
+}
+
 /// Captures the app's windows and reads its elements.
 ///
 /// # Errors
 /// When the app is not running, has no window on screen, or the system refused the capture.
-pub fn capture(app_id: &str) -> Result<AppView, String> {
-    match backend::capture(app_id) {
+pub fn capture(app_id: &str, session: &std::sync::Arc<CaptureSession>) -> Result<AppView, String> {
+    #[cfg(target_os = "linux")]
+    let captured = backend::capture(app_id, session);
+    #[cfg(not(target_os = "linux"))]
+    let captured = {
+        let _ = session;
+        backend::capture(app_id)
+    };
+    match captured {
         Ok(raw) => Ok(AppView::from_raw(raw)),
         Err(message) => Err(message),
     }

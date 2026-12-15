@@ -275,7 +275,15 @@ async fn capture(ctx: &ToolContext, app: &AllowedApp) -> Result<Arc<AppView>, St
         return Err("Computer use stopped.".to_string());
     }
     let app_id = app.app_id.clone();
-    let captured = tokio::task::spawn_blocking(move || kingscode_computer::capture(&app_id)).await;
+    let Some(session) = ctx
+        .state
+        .computer_use
+        .capture_session(&ctx.session.thread_id, &app_id)
+    else {
+        return Err("The approval ended.".to_string());
+    };
+    let captured =
+        tokio::task::spawn_blocking(move || kingscode_computer::capture(&app_id, &session)).await;
     let view = match captured {
         Ok(Ok(view)) => Arc::new(view),
         Ok(Err(message)) => return Err(message),

@@ -36,6 +36,8 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   WS_METHODS.serverGetHostResources,
   WS_METHODS.serverGetComputerUseStatus,
   WS_METHODS.serverRequestComputerUsePermission,
+  WS_METHODS.serverStopComputerUse,
+  WS_METHODS.serverRevokeComputerUseApproval,
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.subscribeServerLifecycle,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,

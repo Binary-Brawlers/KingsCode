@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -19,11 +19,11 @@ use zbus::zvariant::{DynamicType, OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
 use super::atspi::{AccessibilityBus, AccessibleApp, read_reply};
 use super::keysyms;
-use crate::RunningApp;
 use crate::act::{MouseButton, wheel_notches};
 use crate::image::Pixels;
 use crate::keys::{Key, KeyPress};
 use crate::view::ScreenRect;
+use crate::{CaptureSession, RunningApp};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -247,13 +247,16 @@ pub(super) fn release() {
     }
 }
 
-pub(super) fn capture(app_id: &str) -> Result<(ScreenRect, Pixels), String> {
-    let is_shared = matches!(current_share().as_ref(), Some(share) if share.app_id == app_id);
+pub(super) fn capture(
+    app_id: &str,
+    approval: &Arc<CaptureSession>,
+) -> Result<(ScreenRect, Pixels), String> {
+    let is_shared = matches!(current_share().as_ref(), Some(share) if share.app_id == app_id && share.approval.ptr_eq(&Arc::downgrade(approval)));
     if !is_shared {
         // Another app's window, if one is shared.
         release();
         let releases = RELEASES.load(Ordering::SeqCst);
-        let share = match Share::start(app_id, releases) {
+        let share = match Share::start(app_id, releases, approval) {
             Ok(share) => share,
             Err(message) => return Err(message),
         };
@@ -438,6 +441,7 @@ fn new_token() -> String {
 
 /// One window the user shares.
 struct Share {
+    approval: Weak<CaptureSession>,
     portal: Portal,
     session: OwnedObjectPath,
     app_id: String,
@@ -450,13 +454,14 @@ struct Share {
 
 impl Share {
     /// Asks the user, through the desktop, for a window.
-    fn start(app_id: &str, releases: u64) -> Result<Self, String> {
+    fn start(app_id: &str, releases: u64, approval: &Arc<CaptureSession>) -> Result<Self, String> {
         let portal = match Portal::connect() {
             Ok(portal) => portal,
             Err(message) => return Err(message),
         };
-        match open_session(&portal, releases) {
+        match open_session(&portal, releases, approval) {
             Ok(opened) => Ok(Share {
+                approval: Arc::downgrade(approval),
                 portal,
                 session: opened.session,
                 app_id: app_id.to_string(),
@@ -536,7 +541,11 @@ struct OpenedSession {
 }
 
 /// Goes through the portal's steps: a session, what it may do, and the user's choice.
-fn open_session(portal: &Portal, releases: u64) -> Result<OpenedSession, String> {
+fn open_session(
+    portal: &Portal,
+    releases: u64,
+    approval: &CaptureSession,
+) -> Result<OpenedSession, String> {
     let answers = match portal.listen() {
         Ok(answers) => answers,
         Err(message) => return Err(message),
@@ -547,6 +556,20 @@ fn open_session(portal: &Portal, releases: u64) -> Result<OpenedSession, String>
     } else {
         SCREEN_CAST
     };
+    // RemoteDesktop owns persistence for combined capture and input sessions.
+    let minimum_version = if can_control { 2 } else { 4 };
+    let mut persistence = Options::new();
+    if portal
+        .property(main_interface, "version")
+        .is_some_and(|version| version >= minimum_version)
+    {
+        persistence.insert("persist_mode", Value::from(1_u32));
+        if let Ok(mut saved) = approval.restore_token.lock()
+            && let Some(token) = saved.take()
+        {
+            persistence.insert("restore_token", Value::from(token));
+        }
+    }
     let token = new_token();
     let options = Options::from([
         ("handle_token", Value::from(token.clone())),
@@ -569,10 +592,11 @@ fn open_session(portal: &Portal, releases: u64) -> Result<OpenedSession, String>
     };
     if can_control {
         let token = new_token();
-        let options = Options::from([
+        let mut options = Options::from([
             ("handle_token", Value::from(token.clone())),
             ("types", Value::from(KEYBOARD_AND_POINTER)),
         ]);
+        options.extend(persistence.drain());
         let selected = portal.request(
             &answers,
             releases,
@@ -586,11 +610,12 @@ fn open_session(portal: &Portal, releases: u64) -> Result<OpenedSession, String>
         }
     }
     let token = new_token();
-    let options = Options::from([
+    let mut options = Options::from([
         ("handle_token", Value::from(token.clone())),
         ("types", Value::from(WINDOW_SOURCE)),
         ("multiple", Value::from(false)),
     ]);
+    options.extend(persistence);
     let selected = portal.request(
         &answers,
         releases,
@@ -619,6 +644,11 @@ fn open_session(portal: &Portal, releases: u64) -> Result<OpenedSession, String>
     let Some((stream, size)) = results.get("streams").and_then(|value| first_stream(value)) else {
         return Err("The user did not share a window.".to_string());
     };
+    if let Some(Value::Str(token)) = results.get("restore_token").map(|value| &**value)
+        && let Ok(mut saved) = approval.restore_token.lock()
+    {
+        *saved = Some(token.as_str().to_owned());
+    }
     // The user can allow seeing the window but not controlling it.
     let granted = match results.get("devices").map(|value| &**value) {
         Some(Value::U32(devices)) => *devices,

@@ -1659,6 +1659,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:request-computer-use-permission",
       tag: WS_METHODS.serverRequestComputerUsePermission,
     }),
+    revokeComputerUseApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:computer-use-revoke-approval",
+      tag: WS_METHODS.serverRevokeComputerUseApproval,
+    }),
+    stopComputerUse: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:computer-use-stop",
+      tag: WS_METHODS.serverStopComputerUse,
+    }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
       tag: WS_METHODS.serverGetProcessResourceHistory,

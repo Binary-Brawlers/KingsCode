@@ -70,9 +70,12 @@ pub fn release() {
     }
 }
 
-pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
+pub(crate) fn capture(
+    app_id: &str,
+    session: &std::sync::Arc<crate::CaptureSession>,
+) -> Result<RawCapture, String> {
     let captured: Result<(ScreenRect, Pixels), String> = if is_wayland() {
-        wayland::capture(app_id)
+        wayland::capture(app_id, session)
     } else {
         match Display::open() {
             Ok(display) => display.capture(app_id),
