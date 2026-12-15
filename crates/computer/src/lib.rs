@@ -1,21 +1,41 @@
 //! Desktop computer use for KingsCode agents.
 //!
 //! The same functions exist on every platform; each platform's module implements them with
-//! that operating system's public APIs. macOS is implemented first. Elsewhere every call reports
-//! that computer use is not available yet, so callers never need their own `cfg` checks.
+//! that operating system's public APIs. An agent works with one app at a time: [`capture`]
+//! returns an [`AppView`] (a screenshot of only that app's windows plus its elements), and
+//! [`act`] performs one [`Action`] against that view.
 //!
 //! This crate only talks to the operating system. Whether an agent may use it at all (the
-//! setting, bot chats, Plan mode, approvals) is decided by the daemon.
+//! setting, bot chats, Plan mode, approvals) is decided by the daemon. The exception is
+//! [`blocked_reason`]: the apps no approval can unlock.
+//!
+//! Every call blocks, some for seconds, so callers run them off the async runtime.
 
+mod act;
+mod blocked;
+mod keys;
+mod view;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as backend;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as backend;
+#[cfg(target_os = "windows")]
+mod win32;
+#[cfg(target_os = "windows")]
+use win32 as backend;
 
-#[cfg(not(target_os = "macos"))]
-mod unsupported;
-#[cfg(not(target_os = "macos"))]
-use unsupported as backend;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod image;
+
+pub use act::{Action, MouseButton, Target, act};
+pub use blocked::blocked_reason;
+pub use keys::{Key, KeyPress, Modifiers, NamedKey};
+pub use view::{AppView, Element};
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
 use serde::Serialize;
@@ -26,7 +46,8 @@ use serde::Serialize;
 pub struct RunningApp {
     /// The name the system shows for the app, e.g. `Finder`.
     pub name: String,
-    /// The stable ID later tools use to name this app: the bundle ID on macOS.
+    /// The stable ID the tools use to name this app: the bundle ID on macOS, the executable
+    /// path on Windows, the window class (X11) or executable name (Wayland) on Linux.
     pub app_id: String,
     /// It is the app receiving keyboard input.
     pub frontmost: bool,
@@ -43,6 +64,12 @@ pub fn platform() -> &'static str {
 /// (permissions aside).
 pub fn unsupported_reason() -> Option<String> {
     backend::unsupported_reason()
+}
+
+/// Something this computer cannot do although computer use works, for people to read: a Linux
+/// desktop that shares its screen but not its mouse and keyboard.
+pub fn limitation() -> Option<String> {
+    backend::limitation()
 }
 
 /// The permissions computer use needs here and whether KingsCode holds each. Empty where the
@@ -66,6 +93,23 @@ pub fn running_apps() -> Vec<RunningApp> {
     let mut apps = backend::running_apps();
     sort_apps(&mut apps);
     apps
+}
+
+/// Captures the app's windows and reads its elements.
+///
+/// # Errors
+/// When the app is not running, has no window on screen, or the system refused the capture.
+pub fn capture(app_id: &str) -> Result<AppView, String> {
+    match backend::capture(app_id) {
+        Ok(raw) => Ok(AppView::from_raw(raw)),
+        Err(message) => Err(message),
+    }
+}
+
+/// Ends anything the operating system keeps open between calls (the Wayland screen-sharing
+/// session). The next [`capture`] starts over.
+pub fn release() {
+    backend::release();
 }
 
 fn sort_apps(apps: &mut [RunningApp]) {

@@ -1,8 +1,14 @@
 //! macOS backend: Screen Recording and Accessibility permissions (CoreGraphics and
-//! ApplicationServices) and running apps (AppKit's `NSWorkspace`).
+//! ApplicationServices), running apps (AppKit's `NSWorkspace`), screenshots (ScreenCaptureKit),
+//! window contents (the Accessibility API) and input (CoreGraphics events).
 //!
 //! macOS grants these permissions to the app whose process asks, so they only mean something
-//! when this code runs inside the KingsCode app.
+//! when this code runs inside the KingsCode app. Positions are points in the global display
+//! space: the origin is the main display's top left corner.
+
+mod capture;
+mod elements;
+mod input;
 
 use std::ffi::c_void;
 use std::process::Command;
@@ -10,12 +16,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSDictionary, NSNumber, NSProcessInfo, NSString};
 
 use crate::RunningApp;
+pub(crate) use capture::capture;
+pub(crate) use elements::{focus_element, locate_element, press_element};
+pub(crate) use input::{
+    drag_pointer, has_focus, last_input_at, move_pointer, owns_point, pointer_button,
+    prepare_input, press_key, scroll, type_text,
+};
 
-/// Apple's one-shot screenshot API, which later computer use tools use, needs macOS 14.
+/// Apple's one-shot screenshot API needs macOS 14.
 const MINIMUM_MACOS_MAJOR_VERSION: isize = 14;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -48,6 +60,14 @@ pub fn unsupported_reason() -> Option<String> {
         None
     }
 }
+
+/// Every Mac that supports computer use supports all of it.
+pub fn limitation() -> Option<String> {
+    None
+}
+
+/// Nothing stays open between calls on macOS.
+pub fn release() {}
 
 pub fn permissions() -> Vec<ComputerUsePermissionState> {
     vec![
@@ -95,6 +115,26 @@ pub fn request_permission(permission: ComputerUsePermission) -> Result<(), Strin
             Ok(())
         }
     }
+}
+
+/// Why the app cannot be seen or used yet, or `Ok` when both permissions are granted.
+pub(crate) fn check_permissions() -> Result<(), String> {
+    let missing = if !screen_recording_granted() {
+        "Screen Recording"
+    } else if !accessibility_granted() {
+        "Accessibility"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "KingsCode does not have the macOS {missing} permission. Ask the user to allow it in KingsCode Settings → Computer use."
+    ))
+}
+
+/// The processes of a running app; several when it was opened more than once.
+pub(crate) fn instances(app_id: &str) -> Vec<Retained<NSRunningApplication>> {
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(app_id))
+        .to_vec()
 }
 
 pub fn running_apps() -> Vec<RunningApp> {
