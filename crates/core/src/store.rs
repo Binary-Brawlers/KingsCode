@@ -80,6 +80,14 @@ pub struct TrackedProcess {
     pub started_at_ms: i64,
 }
 
+/// Latest turn inside the compaction window, awaiting provider and instance policy checks.
+pub struct IdleCompactionCandidate {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub provider: ProviderKind,
+    pub provider_agent_id: String,
+}
+
 /// Central database + event bus store shared across daemon handlers and agent actors.
 #[derive(Clone)]
 pub struct CoreStore {
@@ -1653,6 +1661,61 @@ impl CoreStore {
             }
         }
         Ok(threads)
+    }
+
+    /// Returns idle threads whose latest completed turn finished in (after_ms, through_ms].
+    pub async fn list_idle_compaction_candidates(
+        &self,
+        after_ms: i64,
+        through_ms: i64,
+        min_tokens: i64,
+    ) -> Result<Vec<IdleCompactionCandidate>, CoreError> {
+        let rows = match sqlx::query_as::<_, (String, String, String, String)>(
+            "SELECT t.id, turn.id, t.provider, t.provider_agent_id
+             FROM threads t JOIN turns turn ON turn.id = t.latest_turn_id
+             WHERE t.archived = 0 AND t.status = 'idle' AND turn.status = 'completed'
+               AND turn.finished_at_ms > ? AND turn.finished_at_ms <= ?
+               AND turn.context_used_tokens >= ? ORDER BY t.updated_at_ms DESC",
+        )
+        .bind(after_ms)
+        .bind(through_ms)
+        .bind(min_tokens)
+        .fetch_all(self.db.reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_idle_compaction_candidates", err)),
+        };
+        rows.into_iter()
+            .map(|(thread_id, turn_id, provider, provider_agent_id)| {
+                parse_provider(&provider).map(|provider| IdleCompactionCandidate {
+                    thread_id,
+                    turn_id,
+                    provider,
+                    provider_agent_id,
+                })
+            })
+            .collect()
+    }
+
+    /// Includes active threads with retry holds so a cleared limit also clears its hold.
+    /// The scheduler still checks the latest turn, busy state and per-thread policy.
+    pub async fn list_usage_limit_resume_candidates(
+        &self,
+        held_thread_ids: &[&str],
+    ) -> Result<Vec<Thread>, CoreError> {
+        let rows = match sqlx::query(select_threads!(
+            "WHERE t.archived = 0 AND (t.usage_limit_turn_id IS NOT NULL \
+             OR t.id IN (SELECT value FROM json_each(?))) ORDER BY t.updated_at_ms DESC"
+        ))
+        .bind(sqlx::types::Json(held_thread_ids))
+        .fetch_all(self.db.reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_usage_limit_resume_candidates", err)),
+        };
+        rows.iter().map(row_to_thread).collect()
     }
 
     /// Searches non-archived thread titles and message events (`user_message` and
