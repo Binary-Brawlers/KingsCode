@@ -258,13 +258,18 @@ struct SessionReapCandidate {
     pty_id: String,
     is_running: bool,
     has_subscribers: bool,
+    /// Something besides the shell runs in it, such as a dev server or a watcher. Its output
+    /// does not count as activity, so the idle time alone cannot tell it from a forgotten shell.
+    has_running_subprocess: bool,
     last_active_at: Instant,
 }
 
 /// Selects session IDs that should be reaped:
 /// 1. Exited sessions with no active subscribers.
-/// 2. Inactive (unsubscribed) running sessions idle for at least `idle_ttl`.
-/// 3. Excess inactive (unsubscribed) running sessions beyond `max_inactive` (LRU first).
+/// 2. Inactive (unsubscribed) running sessions idle for at least `idle_ttl`, unless they are
+///    running a subprocess.
+/// 3. Excess inactive (unsubscribed) running sessions beyond `max_inactive`: plain shells
+///    first, then busy ones, least recently used first within each.
 fn select_sessions_to_reap(
     candidates: &[SessionReapCandidate],
     now: Instant,
@@ -282,7 +287,8 @@ fn select_sessions_to_reap(
             to_reap.push(candidate.pty_id.clone());
             continue;
         }
-        if now.saturating_duration_since(candidate.last_active_at) >= idle_ttl {
+        let is_expired = now.saturating_duration_since(candidate.last_active_at) >= idle_ttl;
+        if is_expired && !candidate.has_running_subprocess {
             to_reap.push(candidate.pty_id.clone());
         } else {
             surviving_inactive.push(candidate);
@@ -291,8 +297,9 @@ fn select_sessions_to_reap(
 
     if surviving_inactive.len() > max_inactive {
         surviving_inactive.sort_by(|a, b| {
-            a.last_active_at
-                .cmp(&b.last_active_at)
+            a.has_running_subprocess
+                .cmp(&b.has_running_subprocess)
+                .then_with(|| a.last_active_at.cmp(&b.last_active_at))
                 .then_with(|| a.pty_id.cmp(&b.pty_id))
         });
         let excess = surviving_inactive.len().saturating_sub(max_inactive);
@@ -1196,6 +1203,8 @@ impl PtyManager {
                     pty_id: session.id.clone(),
                     is_running: mutable.status == "running",
                     has_subscribers: !mutable.attached.is_empty() || !mutable.observers.is_empty(),
+                    // Checked now: the poller stops updating a session nobody watches.
+                    has_running_subprocess: detect_foreground_subprocess(&mutable),
                     last_active_at: mutable.last_active_at,
                 }
             })
@@ -1917,18 +1926,21 @@ mod lifecycle_tests {
                 pty_id: "exited-no-subs".to_string(),
                 is_running: false,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: now,
             },
             SessionReapCandidate {
                 pty_id: "exited-with-subs".to_string(),
                 is_running: false,
                 has_subscribers: true,
+                has_running_subprocess: false,
                 last_active_at: now,
             },
             SessionReapCandidate {
                 pty_id: "running-no-subs".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: now,
             },
         ];
@@ -1948,24 +1960,28 @@ mod lifecycle_tests {
                 pty_id: "active-old".to_string(),
                 is_running: true,
                 has_subscribers: true,
+                has_running_subprocess: false,
                 last_active_at: base,
             },
             SessionReapCandidate {
                 pty_id: "idle-expired".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(10),
             },
             SessionReapCandidate {
                 pty_id: "idle-at-boundary".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(60),
             },
             SessionReapCandidate {
                 pty_id: "idle-fresh".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(90),
             },
         ];
@@ -1988,30 +2004,35 @@ mod lifecycle_tests {
                 pty_id: "sub-oldest".to_string(),
                 is_running: true,
                 has_subscribers: true,
+                has_running_subprocess: false,
                 last_active_at: base,
             },
             SessionReapCandidate {
                 pty_id: "inactive-3".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(30),
             },
             SessionReapCandidate {
                 pty_id: "inactive-1".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(10),
             },
             SessionReapCandidate {
                 pty_id: "inactive-4".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(40),
             },
             SessionReapCandidate {
                 pty_id: "inactive-2".to_string(),
                 is_running: true,
                 has_subscribers: false,
+                has_running_subprocess: false,
                 last_active_at: base + Duration::from_secs(20),
             },
         ];
@@ -2020,6 +2041,42 @@ mod lifecycle_tests {
         assert_eq!(
             reaped,
             vec!["inactive-1".to_string(), "inactive-2".to_string()]
+        );
+    }
+
+    #[test]
+    fn select_sessions_to_reap_keeps_unwatched_terminals_that_run_a_subprocess() {
+        let base = Instant::now();
+        let ttl = Duration::from_secs(60);
+        let now = base + Duration::from_secs(120);
+        let candidate = |pty_id: &str, has_running_subprocess: bool, idle_since: u64| {
+            SessionReapCandidate {
+                pty_id: pty_id.to_string(),
+                is_running: true,
+                has_subscribers: false,
+                has_running_subprocess,
+                last_active_at: base + Duration::from_secs(idle_since),
+            }
+        };
+
+        // A dev server nobody has looked at for longer than the idle limit keeps running.
+        let candidates = vec![
+            candidate("idle-shell", false, 0),
+            candidate("dev-server", true, 0),
+        ];
+        let reaped = select_sessions_to_reap(&candidates, now, ttl, 32);
+        assert_eq!(reaped, vec!["idle-shell".to_string()]);
+
+        // Over the cap, plain shells go before busy terminals, even more recently used ones.
+        let candidates = vec![
+            candidate("old-dev-server", true, 70),
+            candidate("newer-shell", false, 90),
+            candidate("newest-dev-server", true, 100),
+        ];
+        let reaped = select_sessions_to_reap(&candidates, now, ttl, 1);
+        assert_eq!(
+            reaped,
+            vec!["newer-shell".to_string(), "old-dev-server".to_string()]
         );
     }
 
