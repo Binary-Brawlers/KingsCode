@@ -404,6 +404,9 @@ impl Display {
         (x, y): (i16, i16),
         (width, height): (u16, u16),
     ) -> Option<Pixels> {
+        if u64::from(width) * u64::from(height) > crate::image::MAX_PIXELS {
+            return None;
+        }
         let Some(image) = reply(self.connection.get_image(
             ImageFormat::Z_PIXMAP,
             drawable,

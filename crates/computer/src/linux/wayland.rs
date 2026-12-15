@@ -243,7 +243,8 @@ pub(super) fn release() {
     RELEASES.fetch_add(1, Ordering::SeqCst);
     let share = current_share().take();
     if let Some(share) = share {
-        share.close();
+        // Detach the exact old share before a new thread can start. D-Bus close can block.
+        std::thread::spawn(move || share.close());
     }
 }
 
@@ -757,6 +758,9 @@ fn decode_png(png: &[u8]) -> Option<Pixels> {
     let Some(length) = reader.output_buffer_size() else {
         return None;
     };
+    if length > crate::image::MAX_PIXELS as usize * 4 {
+        return None;
+    }
     let mut rgba = vec![0; length];
     match reader.next_frame(&mut rgba) {
         Ok(frame)

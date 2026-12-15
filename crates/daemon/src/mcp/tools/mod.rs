@@ -106,7 +106,10 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     }
     // Computer use reaches this computer's screen, so its tools appear only when the user
     // turned it on and the thread may use it.
-    if computer::withheld_reason(ctx).await.is_none() {
+    if ctx.state.runs_in_desktop_app
+        && crate::computer_use::is_enabled(&ctx.state).await
+        && computer::withheld_reason(ctx).await.is_none()
+    {
         specs.extend(computer::specs());
     }
     specs.into_iter().map(|spec| spec.to_json()).collect()

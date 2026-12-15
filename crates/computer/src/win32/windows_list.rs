@@ -6,19 +6,13 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
-};
-use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    PW_RENDERFULLCONTENT, WS_EX_TOOLWINDOW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -194,78 +188,14 @@ fn to_screen_rect(rect: &RECT) -> ScreenRect {
 }
 
 /// The window's own picture, even where another window covers it, and where it is.
-pub(super) fn capture_window(window: HWND) -> Option<(ScreenRect, Pixels)> {
-    let mut outer = RECT::default();
-    // SAFETY: `outer` is a valid place for the result.
-    if unsafe { GetWindowRect(window, &mut outer) }.is_err() {
-        return None;
-    }
-    let Some(pixels) = print_window(window, outer.right - outer.left, outer.bottom - outer.top)
-    else {
+pub(super) fn capture_window(window: HWND, app_id: &str) -> Option<(ScreenRect, Pixels)> {
+    let Some(visible) = window_attribute::<RECT>(window, DWMWA_EXTENDED_FRAME_BOUNDS) else {
         return None;
     };
-    // Windows 10 and 11 count an invisible resize border as part of the window; leave it out.
-    let visible = match window_attribute::<RECT>(window, DWMWA_EXTENDED_FRAME_BOUNDS) {
-        Some(visible) if visible.right > visible.left && visible.bottom > visible.top => visible,
-        _ => outer,
-    };
-    let mut cropped = Pixels::new(
-        (visible.right - visible.left) as u32,
-        (visible.bottom - visible.top) as u32,
-    );
-    cropped.draw(&pixels, outer.left - visible.left, outer.top - visible.top);
-    Some((to_screen_rect(&visible), cropped))
-}
-
-fn print_window(window: HWND, width: i32, height: i32) -> Option<Pixels> {
-    if width <= 0 || height <= 0 {
+    let pixels = super::capture::window_pixels(window);
+    // A window handle can be reused between enumeration and capture.
+    if window_app(window).as_deref() != Some(app_id) {
         return None;
     }
-    let mut info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            // Negative means rows run top to bottom.
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..BITMAPINFOHEADER::default()
-        },
-        ..BITMAPINFO::default()
-    };
-    let mut bytes = vec![0_u8; width as usize * height as usize * 4];
-    // SAFETY: every handle created here is released here, in reverse order. `bytes` has room
-    // for the `height` rows of `width` 32-bit pixels that `info` asks for.
-    let copied_rows = unsafe {
-        let screen = GetDC(None);
-        let memory = CreateCompatibleDC(Some(screen));
-        let bitmap = CreateCompatibleBitmap(screen, width, height);
-        let previous = SelectObject(memory, bitmap.into());
-        let printed = PrintWindow(window, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT));
-        // A bitmap cannot be read while it is selected.
-        SelectObject(memory, previous);
-        let rows = if printed.as_bool() {
-            GetDIBits(
-                memory,
-                bitmap,
-                0,
-                height as u32,
-                Some(bytes.as_mut_ptr().cast::<c_void>()),
-                &mut info,
-                DIB_RGB_COLORS,
-            )
-        } else {
-            0
-        };
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(memory);
-        ReleaseDC(None, screen);
-        rows
-    };
-    if copied_rows == height {
-        Pixels::from_bgrx(width as u32, height as u32, &bytes)
-    } else {
-        None
-    }
+    pixels.map(|pixels| (to_screen_rect(&visible), pixels))
 }

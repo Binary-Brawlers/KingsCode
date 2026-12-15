@@ -1,4 +1,4 @@
-//! Windows backend: window lists and screenshots (GDI), window contents (UI Automation) and
+//! Windows backend: window lists and screenshots (Windows Graphics Capture), window contents (UI Automation) and
 //! input (`SendInput`).
 //!
 //! Windows asks the user nothing before one app controls another, so the daemon's approvals and
@@ -8,6 +8,7 @@
 //! Positions are physical pixels of the virtual desktop. The KingsCode app is aware of
 //! per-monitor scaling, so Windows never converts them.
 
+mod capture;
 mod elements;
 mod input;
 mod windows_list;
@@ -29,7 +30,10 @@ use windows_list::{
 };
 
 pub fn unsupported_reason() -> Option<String> {
-    None
+    (!capture::is_supported()).then(|| {
+        "Window capture requires Windows 10 version 1903 or later and graphics capture support."
+            .to_string()
+    })
 }
 
 pub fn limitation() -> Option<String> {
@@ -80,7 +84,7 @@ pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
     let images: Vec<_> = windows
         .iter()
         .rev()
-        .filter_map(|window| capture_window(*window))
+        .filter_map(|window| capture_window(*window, app_id))
         .collect();
     let Some((area, canvas)) = join_windows(&images) else {
         return Err(

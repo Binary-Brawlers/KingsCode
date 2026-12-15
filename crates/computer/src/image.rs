@@ -3,6 +3,9 @@
 
 use crate::view::{ScreenRect, image_size};
 
+/// Bound intermediate images too. Offscreen windows may be arbitrarily far apart.
+pub(crate) const MAX_PIXELS: u64 = 64_000_000;
+
 /// An RGBA image, four bytes per pixel, rows top to bottom without padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pixels {
@@ -159,6 +162,9 @@ pub(crate) fn join_windows(windows: &[(ScreenRect, Pixels)]) -> Option<(ScreenRe
     let Some(area) = area.filter(|area| !area.is_empty()) else {
         return None;
     };
+    if area.width * area.height > MAX_PIXELS as f64 {
+        return None;
+    }
     let mut canvas = Pixels::new(area.width.round() as u32, area.height.round() as u32);
     for (frame, pixels) in windows {
         canvas.draw(
@@ -216,6 +222,20 @@ mod tests {
         // Between the windows there is another app, which must not show.
         assert_eq!(pixel(&canvas, 5, 0), Some([0, 0, 0, 0].as_slice()));
         assert!(join_windows(&[]).is_none());
+        let frame = ScreenRect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let distant = ScreenRect {
+            x: 100_000.0,
+            y: 100_000.0,
+            ..frame
+        };
+        assert!(
+            join_windows(&[(frame, Pixels::new(10, 10)), (distant, Pixels::new(10, 10))]).is_none()
+        );
     }
 
     #[test]

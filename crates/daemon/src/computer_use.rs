@@ -221,7 +221,6 @@ struct ThreadAccess {
     has_untrusted_messages: bool,
     /// The turn in which the user pressed Stop.
     stopped_turn_id: Option<String>,
-    used_computer: bool,
     /// Held during a tool call, so calls an agent makes at the same time run one by one.
     calls: Arc<tokio::sync::Mutex<()>>,
 }
@@ -388,6 +387,11 @@ impl ComputerUse {
     ) {
         let mut inner = self.inner.lock();
         let thread = inner.threads.entry(thread_id.to_string()).or_default();
+        if thread.authorized_turn.as_deref() != Some(turn_id)
+            || thread.stopped_turn_id.as_deref() == Some(turn_id)
+        {
+            return;
+        }
         // An untrusted message may have arrived while the card was open.
         let lasts_for_thread = length == ApprovalLength::Thread && !thread.has_untrusted_messages;
         thread.approvals.insert(
@@ -557,8 +561,6 @@ impl ComputerUse {
                 stop
             }
         };
-        let thread = inner.threads.entry(activity.thread_id.clone()).or_default();
-        thread.used_computer = true;
         self.activity.send_if_modified(|current| {
             let is_new = current.as_ref() != Some(&activity);
             if is_new {
@@ -589,6 +591,7 @@ impl ComputerUse {
 
     fn clear_active(&self, inner: &mut Inner) {
         inner.active = None;
+        kingscode_computer::release();
         self.set_indicator_ready(false);
         self.activity
             .send_if_modified(|current| current.take().is_some());
@@ -636,9 +639,8 @@ impl ComputerUse {
     }
 
     /// Ends everything tied to a thread's turn: open cards, one-turn approvals, snapshots and
-    /// the running action. Returns whether the thread used the computer, so the caller can
-    /// release what the operating system keeps open.
-    pub fn end_turn(&self, thread_id: &str) -> bool {
+    /// the running action.
+    pub fn end_turn(&self, thread_id: &str) {
         let mut inner = self.inner.lock();
         // Dropping a card's sender tells the waiting tool call.
         inner
@@ -646,14 +648,13 @@ impl ComputerUse {
             .retain(|_, pending| pending.thread_id != thread_id);
         self.stop_if_active(&mut inner, thread_id);
         let Some(thread) = inner.threads.get_mut(thread_id) else {
-            return false;
+            return;
         };
         thread.authorized_turn = None;
         thread
             .approvals
             .retain(|_, approval| approval.turn_id.is_none());
         thread.views.clear();
-        std::mem::take(&mut thread.used_computer)
     }
 
     /// Forgets a deleted thread.
@@ -772,6 +773,7 @@ mod tests {
     #[test]
     fn approvals_cover_one_app_for_the_thread_or_the_turn() {
         let computer = ComputerUse::default();
+        computer.authorize_turn("a", "turn");
         let ask = Access::Ask(ApprovalLength::Thread);
         assert_eq!(computer.access("a", "turn", "notes"), ask);
         computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
@@ -781,7 +783,7 @@ mod tests {
         assert_eq!(computer.access("a", "next", "mail"), ask);
         assert_eq!(computer.access("b", "turn", "notes"), ask);
 
-        assert!(!computer.end_turn("a"));
+        computer.end_turn("a");
         assert_eq!(computer.approvals().len(), 1);
         computer.revoke("a", "notes");
         assert_eq!(computer.access("a", "turn", "notes"), ask);
@@ -790,13 +792,17 @@ mod tests {
     #[test]
     fn an_untrusted_message_ends_approvals_and_limits_later_ones_to_a_turn() {
         let computer = ComputerUse::default();
+        computer.authorize_turn("a", "turn");
         computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
         computer.note_untrusted_message("a");
         assert_eq!(
             computer.access("a", "turn", "notes"),
             Access::Ask(ApprovalLength::Turn)
         );
-        // Even when the card shown before the message offered the whole thread.
+        // A late answer must not restore access. A fresh authorized turn can ask again.
+        computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
+        assert!(computer.approvals().is_empty());
+        computer.authorize_turn("a", "turn");
         computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
         assert_eq!(computer.access("a", "turn", "notes"), Access::Approved);
         assert_eq!(
@@ -814,7 +820,7 @@ mod tests {
         computer.approve("b", "turn", "notes", "Notes", ApprovalLength::Thread);
         let refused = computer.begin("turn", "notes", activity("b"));
         assert!(matches!(refused, Err(message) if message.contains("Codex in another chat")));
-        assert!(computer.end_turn("a"));
+        computer.end_turn("a");
         begin(&computer, "b");
         assert_eq!(computer.activity(), Some(activity("b")));
     }

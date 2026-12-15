@@ -457,10 +457,7 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         )
                     {
                         state.mcp.secrets.end_thread(&thread_id);
-                        if state.computer_use.end_turn(&thread_id) {
-                            // Asks the operating system, which can take a moment.
-                            tokio::task::spawn_blocking(kingscode_computer::release);
-                        }
+                        state.computer_use.end_turn(&thread_id);
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {

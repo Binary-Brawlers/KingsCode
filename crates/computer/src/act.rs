@@ -255,7 +255,12 @@ impl GuardedInput<'_> {
 
     fn note_own_input(&mut self) {
         std::thread::sleep(EVENT_SETTLE);
-        self.known_input = backend::last_input_at();
+        // macOS reports hardware input separately. Advancing the baseline here would
+        // discard a real keystroke that arrived while our own event was settling.
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.known_input = backend::last_input_at();
+        }
     }
 
     fn move_to(&mut self, x: f64, y: f64) -> Result<(), String> {
@@ -274,6 +279,10 @@ impl GuardedInput<'_> {
             return Err(message);
         }
         for click in 1..=count {
+            // A click can open another window under the cursor before a double click ends.
+            if !matches!(backend::owns_point(self.app_id, x, y), Ok(true)) {
+                return Err("The approved app no longer owns that point.".to_string());
+            }
             // Press and release go out together, so a stop never leaves the button held.
             let sent = self.send(|| {
                 let pressed = backend::pointer_button(x, y, button, true, click);
@@ -311,11 +320,18 @@ impl GuardedInput<'_> {
                 break;
             }
             let progress = f64::from(step) / f64::from(DRAG_STEPS);
-            position = (
+            let next = (
                 from.0 + (to.0 - from.0) * progress,
                 from.1 + (to.1 - from.1) * progress,
             );
-            dragged = self.send(|| backend::drag_pointer(position.0, position.1));
+            if !matches!(backend::owns_point(self.app_id, next.0, next.1), Ok(true)) {
+                dragged = Err("The drag would cross another app.".to_string());
+                break;
+            }
+            dragged = self.send(|| backend::drag_pointer(next.0, next.1));
+            if dragged.is_ok() {
+                position = next;
+            }
         }
         // The button is let go however the drag ended.
         let released = backend::pointer_button(position.0, position.1, MouseButton::Left, false, 1);
