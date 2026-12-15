@@ -19,6 +19,7 @@
   text-wrap: balance;
 }
 .court-dock {
+  --dock-lift: clamp(11px, 1.7vw, 27px);
   position: relative;
   display: inline-block;
   width: 1.9em;
@@ -30,22 +31,44 @@
   content: "";
   position: absolute;
   inset: -18%;
+  translate: 0 calc(-1 * var(--dock-lift));
   z-index: -1;
   border-radius: 50%;
   background: radial-gradient(circle, color-mix(in srgb, var(--accent) 16%, transparent), transparent 66%);
 }
 .court .main-bot {
   position: absolute;
-  inset: 0;
+  /* Keep the inline gap stable while aligning the visible model to the words. */
+  inset: calc(-1 * var(--dock-lift)) 0 var(--dock-lift);
   z-index: 1;
   display: block;
+}
+@media (width >= 64rem) {
+  .court-title-lead {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.36em;
+    white-space: nowrap;
+  }
+  .court-dock {
+    --dock-lift: 12px;
+    flex: none;
+    width: 1.55em;
+    height: 1.55em;
+    margin: 0;
+  }
+  .court-title-tail {
+    display: block;
+    margin-top: 0.08em;
+  }
 }
 .bot-speech {
   position: absolute;
   z-index: 2;
-  bottom: calc(100% - 0.06em);
+  bottom: calc(100% + var(--dock-lift) - 0.06em);
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   width: max-content;
   max-width: 320px;
   padding: 0.7em 1.1em;
@@ -205,7 +228,7 @@
   transform: scale(calc(.62 + .38 * var(--arrival, 1)));
 }
 .main-bot::after {
-  inset: 76% -14% -4%;
+  inset: 76% -5% -3%;
   border-style: dashed;
   opacity: .52;
   background: none;
@@ -361,7 +384,7 @@
     padding-block: 65px 40px;
   }
   .bot-speech {
-    max-width: 220px;
+    max-width: min(180px, 40vw);
     font-size: 13px;
   }
   .bot-controls button {
@@ -378,3 +401,13 @@
     padding-top: 88px;
   }
 }
+
+
+.court[data-render-status]:not([data-render-status="ready"]) :is(.bot-speech, .main-bot::before, .main-bot::after) {
+  visibility: hidden;
+}
+.bot-status {
+  min-height: 1.5em;
+}
+.bot-status:empty { display: none; }
+.bot-controls button:disabled { opacity: 0.45; }

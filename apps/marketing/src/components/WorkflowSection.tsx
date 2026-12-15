@@ -467,7 +467,7 @@ function ThreadCard({ badge, project, title, status, current }: {
 
 /** Fit a focus rectangle into the stage: returns the camera's scale and offset. */
 function frame(focus: Focus, stage: { w: number; h: number }) {
-  const scale = Math.min(1.3, Math.max(0.5, Math.min(stage.w / focus.w, stage.h / focus.h) * 0.94));
+  const scale = Math.min(1.3, Math.min(stage.w / focus.w, stage.h / focus.h) * 0.94);
   const x = stage.w / 2 - (focus.x + focus.w / 2) * scale;
   const y = stage.h / 2 - (focus.y + focus.h / 2) * scale;
   return `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${scale.toFixed(4)})`;
@@ -495,7 +495,12 @@ export function WorkflowSection() {
   const finished = index === total - 1 && resumed;
   const status: Status = finished ? "Done" : chapter.status;
   const composer = finished ? { placeholder: DEFAULT_PROMPT, working: false } : chapter.composer;
-  const camera = size.w ? frame(chapter.focus, size) : undefined;
+  // On phones the overview shows the thread first, rather than shrinking
+  // both the thread and diff into an unreadably narrow split view.
+  const focus = index === 0 && size.w < 520
+    ? { x: 236, y: 0, w: 584, h: 780 }
+    : chapter.focus;
+  const camera = size.w ? frame(focus, size) : undefined;
 
   return (
     <section className="block-section session" id="workflows" ref={section} data-pinned={pinned}>

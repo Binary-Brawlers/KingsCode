@@ -50,6 +50,7 @@ const pct = (value: number, of: number) => `${((value / of) * 100).toFixed(3)}%`
 
 export function ArchitectureSection() {
   const drawing = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
 
   // Pull the plates apart as the drawing scrolls into view.
@@ -59,10 +60,15 @@ export function ArchitectureSection() {
     let frame = 0;
     const update = () => {
       frame = 0;
-      if (media.matches) return element.style.setProperty("--explode", "1");
+      if (media.matches) {
+        element.style.setProperty("--explode", "1");
+        element.dataset.labelsVisible = "true";
+        return;
+      }
       const rect = element.getBoundingClientRect();
       const progress = (window.innerHeight * 0.9 - rect.top) / (rect.height * 0.75);
       element.style.setProperty("--explode", Math.min(1, Math.max(0, progress)).toFixed(4));
+      element.dataset.labelsVisible = String(progress >= 0.95);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -80,6 +86,17 @@ export function ArchitectureSection() {
   }, []);
 
   const crate = ARCHITECTURE_CRATES[active];
+  function selectLayer(index: number) {
+    setActive(index);
+    if (window.matchMedia("(width < 64rem)").matches) {
+      requestAnimationFrame(() => {
+        const panel = detail.current;
+        if (panel && panel.getBoundingClientRect().bottom > window.innerHeight) {
+          panel.scrollIntoView({ block: "nearest", behavior: "instant" });
+        }
+      });
+    }
+  }
 
   return (
     <section id="architecture" className="block-section architecture">
@@ -91,7 +108,60 @@ export function ArchitectureSection() {
             shell that runs your commands.
           </p>
 
-          <div className="blueprint-detail" aria-live="polite" key={crate.id}>
+        </div>
+
+        <div className="blueprint-visual" ref={drawing}>
+          <div className="blueprint-drawing" style={{ aspectRatio: `${VIEW.w} / ${VIEW.h}` }}>
+            <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+              {/* Draw bottom-up so each plate covers the one beneath it. */}
+              {ARCHITECTURE_CRATES.map((item, i) => {
+                const right = i % 2 === 0;
+                const y = plateY(i);
+                const leaderEnd = right ? 664 - CX : 236 - CX;
+                const corner = right ? HALF_W : -HALF_W;
+                return (
+                  <g key={item.id} className="plate" data-active={i === active}
+                    style={{ transform: `translate(${CX}px, ${y}px) translateY(calc(var(--explode, 0) * ${i * EXTRA}px))` }}
+                    onClick={() => selectLayer(i)}>
+                    <path className="plate-side" d={side} />
+                    <path className="plate-face" d={face} />
+                    <path className="plate-traces" d={traces} />
+                    <path className="plate-ridge" d={ridge} />
+                    {i === 0 && (
+                      <g transform="scale(1 0.5) rotate(-45)">
+                        <KingsCodeCrown x="-46" y="-24" width="92" height="48" className="plate-crown" />
+                      </g>
+                    )}
+                    <path className="leader" d={`M${corner} 0 H${leaderEnd}`} />
+                    <circle className="leader-dot" cx={corner} cy={0} r={3.5} />
+                  </g>
+                );
+              }).reverse()}
+            </svg>
+          </div>
+          <div className="blueprint-callouts" role="group" aria-label="Architecture layers">
+            {ARCHITECTURE_CRATES.map((item, i) => {
+              const right = i % 2 === 0;
+              const y = pct(plateY(i), VIEW.h);
+              const drop = pct(i * EXTRA, VIEW.h);
+              return (
+                <button type="button" key={item.id} className="callout" data-side={right ? "right" : "left"}
+                  aria-pressed={i === active} aria-controls="architecture-detail" data-reaction={REACTIONS[i]}
+                  onClick={() => selectLayer(i)}
+                  style={{
+                    top: `calc(${y} + var(--explode, 0) * ${drop})`,
+                    ...(right ? { left: pct(670, VIEW.w) } : { right: pct(VIEW.w - 230, VIEW.w) }),
+                  }}>
+                  <span className="path">{item.path}</span>
+                  <span className="title">{item.title}</span>
+                  <span className="tech">{TECH[item.id]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="blueprint-info">
+          <div ref={detail} className="blueprint-detail" aria-live="polite" id="architecture-detail">
             <h3>{crate.title}</h3>
             <p>{crate.detail}</p>
             <a className="text-link" href={`${GITHUB_REPO_URL}/tree/main/${crate.path}`}>
@@ -108,54 +178,6 @@ export function ArchitectureSection() {
               </span>
             ))}
           </p>
-        </div>
-
-        <div className="blueprint-drawing" ref={drawing}
-          style={{ aspectRatio: `${VIEW.w} / ${VIEW.h}` }}>
-          <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
-            {/* Draw bottom-up so each plate covers the one beneath it. */}
-            {ARCHITECTURE_CRATES.map((item, i) => {
-              const right = i % 2 === 0;
-              const y = plateY(i);
-              const leaderEnd = right ? 664 - CX : 236 - CX;
-              const corner = right ? HALF_W : -HALF_W;
-              return (
-                <g key={item.id} className="plate" data-active={i === active}
-                  style={{ transform: `translate(${CX}px, ${y}px) translateY(calc(var(--explode, 0) * ${i * EXTRA}px))` }}
-                  onClick={() => setActive(i)}>
-                  <path className="plate-side" d={side} />
-                  <path className="plate-face" d={face} />
-                  <path className="plate-traces" d={traces} />
-                  <path className="plate-ridge" d={ridge} />
-                  {i === 0 && (
-                    <g transform="scale(1 0.5) rotate(-45)">
-                      <KingsCodeCrown x="-46" y="-24" width="92" height="48" className="plate-crown" />
-                    </g>
-                  )}
-                  <path className="leader" d={`M${corner} 0 H${leaderEnd}`} />
-                  <circle className="leader-dot" cx={corner} cy={0} r={3.5} />
-                </g>
-              );
-            }).reverse()}
-          </svg>
-
-          {ARCHITECTURE_CRATES.map((item, i) => {
-            const right = i % 2 === 0;
-            const y = pct(plateY(i), VIEW.h);
-            const drop = pct(i * EXTRA, VIEW.h);
-            return (
-              <button type="button" key={item.id} className="callout" data-side={right ? "right" : "left"}
-                aria-pressed={i === active} data-reaction={REACTIONS[i]} onClick={() => setActive(i)}
-                style={{
-                  top: `calc(${y} + var(--explode, 0) * ${drop})`,
-                  ...(right ? { left: pct(670, VIEW.w) } : { right: pct(VIEW.w - 230, VIEW.w) }),
-                }}>
-                <span className="path">{item.path}</span>
-                <span className="title">{item.title}</span>
-                <span className="tech">{TECH[item.id]}</span>
-              </button>
-            );
-          })}
         </div>
       </div>
     </section>

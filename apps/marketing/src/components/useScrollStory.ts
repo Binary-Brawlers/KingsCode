@@ -35,24 +35,44 @@ export function useScrollStory(total: number, reactions?: readonly Reaction[]) {
       return;
     }
     let frame = 0;
+    let top = 0;
+    let range = 1;
+    let lastProgress = "";
+    let lastIndex = -1;
     const update = () => {
       frame = 0;
-      const rect = element.getBoundingClientRect();
-      const range = Math.max(1, rect.height - window.innerHeight);
-      const progress = Math.min(1, Math.max(0, -rect.top / range)) * total;
-      root.style.setProperty("--progress", progress.toFixed(3));
-      setIndex(Math.min(total - 1, Math.floor(progress)));
+      const progress = Math.min(1, Math.max(0, (window.scrollY - top) / range)) * total;
+      const fraction = progress.toFixed(3);
+      if (fraction !== lastProgress) {
+        root.style.setProperty("--progress", fraction);
+        lastProgress = fraction;
+      }
+      const step = Math.min(total - 1, Math.floor(progress));
+      if (step !== lastIndex) {
+        lastIndex = step;
+        setIndex(step);
+      }
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
-    update();
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      top = rect.top + window.scrollY;
+      range = Math.max(1, rect.height - window.innerHeight);
+      schedule();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(document.body);
+    measure();
     window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", measure);
+      observer.disconnect();
     };
   }, [pinned, total]);
 

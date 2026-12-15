@@ -59,30 +59,37 @@ export function Navbar() {
       .map((id) => document.getElementById(id))
       .filter((element): element is HTMLElement => element !== null);
     const visible = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) visible.add(entry.target.id);
-          else visible.delete(entry.target.id);
-        }
-        if (window.scrollY <= 32) {
-          setActive("");
-          return;
-        }
-        const current = sectionIds.findLast((id) => visible.has(id));
-        if (current) setActive((prev) => (prev === current ? prev : current));
-      },
-      { rootMargin: "-35% 0px -60% 0px" },
-    );
-    for (const element of elements) observer.observe(element);
+    let observer: IntersectionObserver;
+    const observeSections = () => {
+      observer?.disconnect();
+      visible.clear();
+      const height = window.innerHeight;
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) visible.add(entry.target.id);
+            else visible.delete(entry.target.id);
+          }
+          const current = window.scrollY > 32 ? sectionIds.findLast((id) => visible.has(id)) : "";
+          setActive(current ?? "");
+        },
+        { rootMargin: `-${Math.round(height * 0.35)}px 0px -${Math.round(height * 0.6)}px 0px` },
+      );
+      for (const element of elements) observer.observe(element);
+    };
+    observeSections();
+    window.addEventListener("resize", observeSections);
 
     return () => {
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", observeSections);
       observer.disconnect();
     };
   }, []);
 
   return (
+    <>
+    <a href="#main-content" className="skip-link">Skip to main content</a>
     <header
       ref={header}
       className={`site-header ${scrolled || open ? "solid" : ""} ${tucked && !open ? "tucked" : ""}`}
@@ -97,7 +104,18 @@ export function Navbar() {
         aria-label="Main"
         className="site-nav"
         onClick={(e) => {
-          if (e.target instanceof Element && e.target.closest("a")) setOpen(false);
+          const link = e.target instanceof Element ? e.target.closest("a") : null;
+          if (!link) return;
+          setOpen(false);
+          if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+          const hash = link.getAttribute("href");
+          if (!hash?.startsWith("#") || hash.length === 1) return;
+          const section = document.getElementById(hash.slice(1));
+          const destination = section?.querySelector<HTMLElement>("h2, h1") ?? section;
+          if (destination) {
+            destination.tabIndex = -1;
+            requestAnimationFrame(() => destination.focus({ preventScroll: true }));
+          }
         }}
       >
         <a href="#" className="wordmark">
@@ -123,7 +141,7 @@ export function Navbar() {
             <GitHubMark className="size-[19px]" />
             <StarsBadge starClassName="opacity-65" />
           </a>
-          <a href="#download" className="button nav-download">
+          <a href="#download" className="button nav-download" aria-current={active === "download" ? "location" : undefined}>
             Download <ArrowDownToLine size={15} />
           </a>
           <button
@@ -150,5 +168,6 @@ export function Navbar() {
         </div>
       </nav>
     </header>
+    </>
   );
 }

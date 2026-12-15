@@ -25,7 +25,7 @@ export default async function HomePage() {
         <ScrollMotion />
         <Navbar />
 
-        <main>
+        <main id="main-content" tabIndex={-1}>
           <HeroSection />
           <BotShowcase />
           <WorkflowSection />

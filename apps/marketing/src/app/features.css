@@ -54,15 +54,14 @@
   font-weight: 550;
   line-height: 1.12;
   letter-spacing: -0.04em;
-  color: var(--text-primary);
-  opacity: 0.22;
-  transition: opacity 0.4s;
+  color: var(--text-secondary);
+  transition: color 0.2s;
 }
 .session-lines button:hover {
-  opacity: 0.5;
+  color: var(--accent);
 }
 .session-lines li[data-active="true"] button {
-  opacity: 1;
+  color: var(--text-primary);
 }
 .session-detail {
   overflow: hidden;

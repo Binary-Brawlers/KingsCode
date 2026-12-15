@@ -93,16 +93,25 @@ async function loadRenderer(webglOnly: boolean) {
   // Both backends animate the same Rive artboard. WebGPU avoids the long
   // WebGL shader compilation on some integrated graphics drivers.
   const { gpu } = navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
-  if (!webglOnly && await gpu?.requestAdapter().catch(() => null)) {
-    const { Rive, RuntimeLoader } = await import("@rive-app/webgpu");
-    RuntimeLoader.setWasmThreadsUrl(null);
-    RuntimeLoader.setWasmUrl("/kingsbot/rive-webgpu.wasm");
-    return { Rive, backend: "webgpu" };
+  if (!webglOnly && gpu) {
+    const [adapter, webgpu] = await Promise.all([
+      gpu.requestAdapter().catch(() => null),
+      import("@rive-app/webgpu").catch(() => null),
+    ]);
+    if (adapter && webgpu) {
+      const { Rive, RuntimeLoader } = webgpu;
+      RuntimeLoader.setWasmThreadsUrl(null);
+      RuntimeLoader.setWasmUrl("/kingsbot/rive-webgpu.wasm");
+      return { Rive, backend: "webgpu", warmup: RuntimeLoader.awaitInstance() };
+    }
   }
+  const probe = document.createElement("canvas").getContext("webgl2");
+  if (!probe) throw new Error("No compatible graphics renderer for KingsBot");
+  probe.getExtension("WEBGL_lose_context")?.loseContext();
   const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
   RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
   RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
-  return { Rive, backend: "webgl2" };
+  return { Rive, backend: "webgl2", warmup: RuntimeLoader.awaitInstance() };
 }
 
 // The companion and the demo need independent GPU canvases but use the same file.
@@ -140,6 +149,8 @@ function companionCatalog(model: ViewModelInstance) {
   };
 }
 
+export type BotRenderStatus = "loading" | "ready" | "unavailable";
+
 export type Gaze = (x: number, y: number, inside: boolean) => void;
 
 export function KingsBot({
@@ -147,6 +158,7 @@ export function KingsBot({
   reaction,
   companion = false,
   hovered = false,
+  onStatus,
   index,
   state,
   playing,
@@ -156,6 +168,7 @@ export function KingsBot({
   reaction?: { name: Reaction; id: number } | null;
   companion?: boolean;
   hovered?: boolean;
+  onStatus?: (status: BotRenderStatus) => void;
   index: number;
   state: BotState;
   playing: boolean;
@@ -199,12 +212,26 @@ export function KingsBot({
     setPainted(false);
     let checked = false;
     let nextProbe = 0;
+    function confirmFrame() {
+      checked = true;
+      retries.current = 0;
+      gpuFailures.current = 0;
+      window.clearTimeout(timeout);
+      setPainted(true);
+    }
     // Some GPU drivers initialize the state machine but leave the canvas
     // transparent. Sample after drawing, before the compositor clears it.
     const probe = document.createElement("canvas");
     probe.width = probe.height = 12;
     function checkFrame() {
       if (checked || disposed || failed || !ready || !target || document.hidden) return;
+      // WebGPU reports load failures before it advances the artboard. A canvas
+      // readback here stalls the GPU queue for seconds on some integrated GPUs.
+      // Start after the first rendered tick once the rig is ready.
+      if (target.dataset.renderer === "webgpu") {
+        confirmFrame();
+        return;
+      }
       if (performance.now() < nextProbe) return;
       // A pending shader may belong to a later pose. Trust the actual frame.
       nextProbe = performance.now() + (player.current?.pendingShaderBuilds ? 750 : 100);
@@ -214,14 +241,9 @@ export function KingsBot({
       context.drawImage(target, 0, 0, 12, 12);
       const pixels = context.getImageData(0, 0, 12, 12).data;
       if (pixels.some((value, i) => i % 4 === 3 && value > 128)) {
-        checked = true;
-        retries.current = 0;
-        gpuFailures.current = 0;
-        window.clearTimeout(timeout);
-        setPainted(true);
+        confirmFrame();
       }
     }
-    let frame = 0;
     let timeout: number | undefined;
     let ready = false;
     let failed = false;
@@ -236,14 +258,13 @@ export function KingsBot({
         }, 60000);
       }
     };
-    const fail = () => {
+    const fail = (backend = target.dataset.renderer) => {
       if (!disposed && !failed) {
         failed = true;
         // A failed artboard fetch says nothing about the graphics backend.
-        if (target.dataset.renderer === "webgpu") gpuFailures.current++;
+        if (backend === "webgpu") gpuFailures.current++;
         window.clearTimeout(timeout);
         window.clearTimeout(settleTimer.current);
-        cancelAnimationFrame(frame);
         entrance.current?.guide.style.removeProperty("--peek-time");
         delete target.dataset.intro;
         entrance.current = null;
@@ -278,7 +299,7 @@ export function KingsBot({
       // CSS layout width. Keep a stable retina buffer throughout the flight.
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const size = companion
-        ? Math.ceil(384 * dpr)
+        ? Math.min(512, Math.ceil(320 * dpr))
         : Math.min(512, Math.max(64, Math.ceil(dpr * target.clientWidth)));
       if (target.width === size && target.height === size) return;
       target.width = target.height = size;
@@ -291,8 +312,17 @@ export function KingsBot({
     const observer = new ResizeObserver(resize);
     async function load(element: HTMLCanvasElement) {
       armTimeout();
+      // Start the WASM runtime while the artboard is still downloading.
       const [{ Rive, backend }, buffer] = await Promise.all([
-        loadRenderer(gpuFailures.current >= 2),
+        loadRenderer(gpuFailures.current >= 2).then(async (renderer) => {
+          try {
+            await renderer.warmup;
+          } catch (error) {
+            fail(renderer.backend);
+            throw error;
+          }
+          return renderer;
+        }),
         loadArtboard(),
       ]);
       if (disposed || failed) return;
@@ -311,7 +341,7 @@ export function KingsBot({
         enableRiveAssetCDN: false,
         shouldDisableGamepad: true,
         shouldDisableRiveListeners: true,
-        onLoadError: fail,
+        onLoadError: () => fail(),
         onAdvance({ data }) {
           if (disposed || failed) return;
           // PeekFromBottom ducks for its first half second and jumps at 1.7s.
@@ -353,7 +383,7 @@ export function KingsBot({
         },
       });
     }
-    frame = requestAnimationFrame(() => void load(target).catch(fail));
+    void load(target).catch(() => fail());
     target.addEventListener("webglcontextlost", onContextLost);
     target.addEventListener("webglcontextrestored", onContextRestored);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -363,7 +393,6 @@ export function KingsBot({
       entrance.current = null;
       window.clearTimeout(timeout);
       window.clearTimeout(settleTimer.current);
-      cancelAnimationFrame(frame);
       observer.disconnect();
       target.removeEventListener("webglcontextlost", onContextLost);
       target.removeEventListener("webglcontextrestored", onContextRestored);
@@ -405,6 +434,9 @@ export function KingsBot({
   }, [loadFailed, visible]);
 
   const showCanvas = !!model && painted;
+  useEffect(() => {
+    onStatus?.(showCanvas ? "ready" : loadFailed ? "unavailable" : "loading");
+  }, [loadFailed, onStatus, showCanvas]);
 
   useLayoutEffect(() => {
     catalog.current = model && companion ? companionCatalog(model) : null;
@@ -412,10 +444,10 @@ export function KingsBot({
   }, [model, companion]);
 
   useLayoutEffect(() => {
-    // Only the very first reveal can start at the screen edge. A restored
-    // scroll position, a later hello or a GPU recovery keeps the current route.
+    // Greeting remains active through the first part of the hero. A small
+    // scroll while loading should not skip the entrance.
     const first = companion && !introduced.current && visible && showCanvas;
-    const enter = first && greeting && !reaction && window.scrollY <= 1 &&
+    const enter = first && greeting && !reaction &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (first) introduced.current = true;
     if (enter) {
@@ -495,6 +527,12 @@ export function KingsBot({
     let gestureNext = false;
     let deadline = performance.now() + 4500;
     const rotate = () => {
+      // Startup compilation can pause Rive while wall time keeps running.
+      // Let the actual entrance finish before requesting the hello wave.
+      if (entrance.current && element.dataset.gesture === "PeekFromBottom") {
+        timer = window.setTimeout(rotate, 100);
+        return;
+      }
       if (
         request.value !== completed.value &&
         request.value !== cancelled.value &&
@@ -505,10 +543,6 @@ export function KingsBot({
       }
       activity.value = "Idle";
       if (element.dataset.gesture === "PeekFromBottom" && state === "Greeting") {
-        if (entrance.current && performance.now() < deadline) {
-          timer = window.setTimeout(rotate, 100);
-          return;
-        }
         playGesture("Wave");
         deadline = performance.now() + 4500;
       } else if (gestureNext) {
@@ -546,11 +580,19 @@ export function KingsBot({
     const horizontal = model?.number("pointerX");
     const vertical = model?.number("pointerY");
     const tracking = model?.boolean("pointerInside");
+    let wasInside = false;
+    let lastX = 0;
+    let lastY = 0;
     return (x, y, inside) => {
       if (!horizontal || !vertical || !tracking) return;
-      horizontal.value = x;
-      vertical.value = y;
-      tracking.value = inside;
+      if (inside && (!wasInside || Math.hypot(x - lastX, y - lastY) >= 0.003)) {
+        horizontal.value = x;
+        vertical.value = y;
+        lastX = x;
+        lastY = y;
+      }
+      if (inside !== wasInside) tracking.value = inside;
+      wasInside = inside;
     };
   }, [model]);
 

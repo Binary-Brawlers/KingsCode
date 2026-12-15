@@ -15,7 +15,7 @@ const catalog = resolveReleaseCatalogFromGitHubApi([
   { tag_name: "v1.3.0-beta.1", prerelease: true },
 ]);
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
   test(`marketing export at ${width}px`, async (t) => {
     const liveBot = process.env.TEST_RIVE === "1" && width >= 1024;
     const browser = await browserType.launch(liveBot ? { channel: "chrome", args: ["--enable-gpu"] } : {});
@@ -50,6 +50,11 @@ for (const width of [390, 1440]) {
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.getByRole("link", { name: "Skip to main content" })
+      .evaluate((el) => document.activeElement === el), true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "main-content");
     const companion = page.locator(".bot-companion");
     const shortcut = page.getByRole("link", { name: "Meet the bots" });
     assert.equal(await shortcut.count(), 0);
@@ -73,13 +78,13 @@ for (const width of [390, 1440]) {
       .click();
     await page.waitForURL("**/#bots");
     await button("Play bot animation").waitFor();
+    assert.equal(await button("Play bot animation").isEnabled(), false);
+    await page.waitForFunction(() => document.activeElement === document.querySelector("#bots h2"));
     const jobs = page.locator(".job-cols");
     await jobs.getByRole("button", { name: /^Review sweep\s*When a thread finishes/ }).click();
-    await button("Needs you").click();
-    await jobs.getByText("Two branches need a review. Start with auth?").waitFor();
+    assert.equal(await button("Needs you").isEnabled(), false);
     await jobs.getByRole("button", { name: /^Deploy watch\s*On a deploy webhook/ }).click();
-    await button("Sleeping").click();
-    await jobs.getByText("I’ll wake up on the next deploy.").waitFor();
+    assert.equal(await button("Sleeping").isEnabled(), false);
     assert.equal(await page.locator(".main-bot .bot-poster").count(), 0);
     await checkWidth();
     await revealNav();
@@ -110,22 +115,29 @@ for (const width of [390, 1440]) {
     await checkWidth();
     await page.getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
-    // The detected platform gets the button; the others are links in a sentence.
+    // The platform chooser retains focus and every option shares the same layout.
     const installer = page.locator("#download a.primary:visible");
+    const downloadHeight = () => page.locator("#download").evaluate((el) => el.offsetHeight);
+    const initialHeight = await downloadHeight();
     const choose = async (label) => {
-      const other = page.locator("#download .platforms").getByRole("button", { name: label, exact: true });
-      if (await other.count()) await other.click();
+      const platform = page.locator("#download .platforms").getByRole("button", { name: label, exact: true });
+      await platform.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await platform.getAttribute("aria-pressed"), "true");
+      assert.equal(await platform.evaluate((el) => document.activeElement === el), true);
+      assert.equal(await downloadHeight(), initialHeight);
     };
     await choose("Windows");
-    await page.locator("#download .download-cta", { hasText: "Download for Windows" }).waitFor();
+    await page.locator("#download .download-cta:visible", { hasText: "Download for Windows" }).waitFor();
     assert.match(await installer.getAttribute("href"), /1\.3\.0-beta\.1-windows-x64-setup\.exe$/);
     await button("Stable").click();
+    assert.equal(await downloadHeight(), initialHeight);
     for (const label of ["macOS (Apple Silicon)", "macOS (Intel)", "Linux"]) {
       await choose(label);
-      await page.locator("#download .download-cta", { hasText: `Download for ${label}` }).waitFor();
+      await page.locator("#download .download-cta:visible", { hasText: `Download for ${label}` }).waitFor();
     }
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
-    await choose("building from source");
+    await choose("Build from source");
     await page.getByRole("link", { name: "Build from source" }).waitFor();
     await checkWidth();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
@@ -150,8 +162,10 @@ for (const width of [390, 1440]) {
     await pose("Greeting");
     assert.equal(await companion.locator(".bot-poster").count(), 0);
     if (liveBot) {
+      await page.evaluate(() => window.scrollTo({ top: 35, behavior: "instant" }));
       const peek = companion.locator('canvas[data-ready="true"][data-gesture="PeekFromBottom"]');
       await peek.waitFor({ timeout: 60000 });
+      assert.equal(await page.evaluate(() => window.scrollY), 35);
       const entry = await companion.boundingBox();
       assert.ok(entry.x > width * 0.75 && entry.y > 600);
       await companion.locator('canvas[data-gesture="Wave"]').waitFor({ timeout: 10000 });

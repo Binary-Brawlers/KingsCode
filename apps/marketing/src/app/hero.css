@@ -1,3 +1,16 @@
+.skip-link {
+  position: fixed;
+  inset: 12px auto auto 12px;
+  z-index: 30;
+  padding: 10px 8px;
+  font-size: 13px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  translate: 0 -160%;
+}
+.skip-link:focus { translate: 0 0; }
+
 /* Navigation */
 .site-header {
   position: fixed;

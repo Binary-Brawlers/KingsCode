@@ -4,7 +4,7 @@ import { useInView } from "framer-motion";
 import { Pause, Play } from "./LineIcons";
 import { useEffect, useRef, useState } from "react";
 import { BotCompanion } from "./BotCompanion";
-import { BotThumbnail, KingsBot, type BotState } from "./KingsBot";
+import { BotThumbnail, KingsBot, type BotRenderStatus, type BotState } from "./KingsBot";
 
 const states: BotState[] = ["Working", "Needs you", "Done", "Sleeping"];
 const reactions = ["Wait", "Inspect", "Search"] as const;
@@ -42,11 +42,12 @@ const jobs = [
 ];
 
 export function BotShowcase() {
+  const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLSpanElement>(null);
   // The stage holds the speech bubble and satellites; only the canvas itself
   // decides whether the bot can draw, so expression buttons below it still work.
   const visible = useInView(stage, { amount: 0.05 });
-  const visited = useInView(stage, { once: true });
+  const visited = useInView(section, { once: true });
   const [desktop, setDesktop] = useState(false);
   const [reduced, setReduced] = useState(true);
   const [tabActive, setTabActive] = useState(true);
@@ -70,13 +71,14 @@ export function BotShowcase() {
     };
   }, []);
   const [paused, setPaused] = useState<boolean | null>(null);
+  const [renderStatus, setRenderStatus] = useState<BotRenderStatus>("loading");
   const [job, setJob] = useState(0);
   // Bumped to abandon any in-flight click reaction when an expression is picked.
   const [override, setOverride] = useState(0);
   const [step, setStep] = useState(0);
   const playing = !(paused ?? reduced);
   const current = jobs[job];
-  const running = visible && tabActive && playing;
+  const running = visible && tabActive && playing && renderStatus === "ready";
 
   useEffect(() => {
     if (!running) return;
@@ -101,41 +103,49 @@ export function BotShowcase() {
 
   return (
     <>
-      <section className="block-section bots" id="bots">
-        <div className="wrap court" data-playing={running}>
+      <section className="block-section bots" id="bots" ref={section}>
+        <div className="wrap court" data-playing={running} data-render-status={renderStatus}>
           {/* The companion bot docks inside the headline, between the words. */}
           <h2 className="court-title">
-            Bots that{" "}
-            <span className="court-dock" aria-hidden="true">
-              <span className="bot-speech" key={current.name + step}>
-                {current.updates[step]}
-              </span>
-              <span className="main-bot" ref={stage} data-state={states[step]}>
-                {!desktop && visited && (
-                  <KingsBot index={job} state={states[step]} playing={running} visible={visible && tabActive} />
-                )}
-              </span>
+            <span className="court-title-lead">
+              <span>Bots that</span>{" "}
+              <span className="court-dock" aria-hidden="true">
+                <span className="bot-speech" key={current.name + step}>
+                  {current.updates[step]}
+                </span>
+                <span className="main-bot" ref={stage} data-state={states[step]}>
+                  {!desktop && visited && (
+                    <KingsBot index={job} state={states[step]} playing={running} visible={visible && tabActive} onStatus={setRenderStatus} />
+                  )}
+                </span>
+              </span>{" "}
+              <span>work</span>
             </span>{" "}
-            work while you’re away.
+            <span className="court-title-tail">while you’re away.</span>
           </h2>
-          <p className="sr-only" aria-live={playing ? "off" : "polite"}>{current.updates[step]}</p>
+          <p className="sr-only" aria-live={running ? "off" : "polite"}>{current.updates[step]}</p>
 
           <div className="court-sub">
             <p>
               Give a bot a job and a trigger. It works in the background and checks in with
               results or questions.
             </p>
+            <p className="bot-status" role="status">
+              {renderStatus === "loading" && "Loading the live bot…"}
+              {renderStatus === "unavailable" && "The live bot couldn’t load. You can still explore the jobs below."}
+            </p>
             <div className="bot-controls" role="group" aria-label="Bot expressions">
               <button
                 className="play-toggle"
                 type="button"
+                disabled={renderStatus !== "ready"}
                 onClick={() => setPaused(playing)}
                 aria-label={playing ? "Pause bot animation" : "Play bot animation"}
               >
                 {playing ? <Pause size={14} /> : <Play size={14} />}
               </button>
               {states.map((name, i) => (
-                <button key={name} type="button" onClick={() => selectStep(i)} aria-pressed={step === i}>
+                <button key={name} type="button" disabled={renderStatus !== "ready"} onClick={() => selectStep(i)} aria-pressed={step === i}>
                   {name}
                 </button>
               ))}
@@ -162,6 +172,7 @@ export function BotShowcase() {
           job={job}
           expression={states[step]}
           override={override}
+          onStatus={setRenderStatus}
         />
       )}
     </>
