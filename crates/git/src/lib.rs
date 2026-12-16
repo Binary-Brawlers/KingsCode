@@ -23,7 +23,10 @@ pub use checkpoint::{
 pub use diff::StatusOptions;
 pub use error::GitError;
 pub use gh_cli::{GhCliOutput, run_gh_cli, validate_gh_cli_args};
-pub use pr::{GitPullRequestInfo, PrStatusCache, fetch_pr_status, parse_gh_pr_json};
+pub use pr::{
+    GitPullRequestInfo, PrChecksResult, PrStatusCache, fetch_pr_checks, fetch_pr_status,
+    parse_gh_checks_json, parse_gh_pr_json,
+};
 pub use runner::{GitRunner, RawGitOutput, RepoMetadata};
 pub use source_control::{
     CloneJobManager, CloneJobSnapshot, GhAuthAccountInfo, GitRepositoryMetadata,

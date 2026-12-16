@@ -359,6 +359,67 @@ async fn run_gh_pr_view(
     }
 }
 
+/// How a pull request's CI checks stand overall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrChecksResult {
+    /// At least one check failed.
+    Failed,
+    /// Some check is still running and none has failed.
+    Pending,
+    /// Every check that ran passed.
+    Passed,
+}
+
+/// Sums up `gh pr checks --json bucket` output. Skipped and cancelled checks are ignored: a
+/// newer push cancelling an older run is not a failure. Returns `None` for malformed JSON or a
+/// pull request without checks.
+pub fn parse_gh_checks_json(stdout: &[u8]) -> Option<PrChecksResult> {
+    let Ok(serde_json::Value::Array(checks)) = serde_json::from_slice::<serde_json::Value>(stdout)
+    else {
+        return None;
+    };
+    let buckets: Vec<&str> = checks
+        .iter()
+        .filter_map(|check| check.get("bucket").and_then(serde_json::Value::as_str))
+        .collect();
+    if buckets.contains(&"fail") {
+        Some(PrChecksResult::Failed)
+    } else if buckets.contains(&"pending") {
+        Some(PrChecksResult::Pending)
+    } else if buckets.contains(&"pass") {
+        Some(PrChecksResult::Passed)
+    } else {
+        None
+    }
+}
+
+/// Reads how pull request `number`'s CI checks stand. `gh pr checks` exits non-zero while a
+/// check fails or is pending yet still prints its JSON, so the exit status is not used. A
+/// missing `gh` and a pull request without checks give `Ok(None)`.
+///
+/// # Errors
+/// `Io` when `gh` cannot be awaited; `Timeout` when it exceeds `GH_TIMEOUT`.
+pub async fn fetch_pr_checks(
+    cwd: &Path,
+    env_map: &HashMap<String, String>,
+    number: i64,
+) -> Result<Option<PrChecksResult>, GitError> {
+    let number = number.to_string();
+    match run_gh(
+        cwd,
+        env_map,
+        &["pr", "checks", &number, "--json", "bucket"],
+        None,
+        GH_TIMEOUT,
+    )
+    .await
+    {
+        Ok(output) => Ok(parse_gh_checks_json(&output.stdout)),
+        Err(GitError::NotFound(_)) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// Returns the pull request for the branch checked out at `cwd`.
 ///
 /// Returns `Ok(None)` without running `gh` for non-repositories, detached `HEAD`, and branches
@@ -892,6 +953,37 @@ pub async fn switch_to_clean_branch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_sum_up_to_failed_pending_or_passed() {
+        let parse = |json: &str| parse_gh_checks_json(json.as_bytes());
+        assert_eq!(
+            parse(r#"[{"bucket":"pass"},{"bucket":"fail"},{"bucket":"pending"}]"#),
+            Some(PrChecksResult::Failed)
+        );
+        assert_eq!(
+            parse(r#"[{"bucket":"pass"},{"bucket":"pending"}]"#),
+            Some(PrChecksResult::Pending)
+        );
+        assert_eq!(
+            parse(r#"[{"bucket":"pass"},{"bucket":"skipping"}]"#),
+            Some(PrChecksResult::Passed)
+        );
+    }
+
+    #[test]
+    fn cancelled_skipped_missing_or_malformed_checks_give_no_result() {
+        let parse = |json: &str| parse_gh_checks_json(json.as_bytes());
+        // A newer push cancelling an older run is not a failure.
+        assert_eq!(
+            parse(r#"[{"bucket":"cancel"},{"bucket":"pass"}]"#),
+            Some(PrChecksResult::Passed)
+        );
+        assert_eq!(parse(r#"[{"bucket":"skipping"},{"bucket":"cancel"}]"#), None);
+        assert_eq!(parse("[]"), None);
+        assert_eq!(parse(""), None);
+        assert_eq!(parse(r#"{"bucket":"fail"}"#), None);
+    }
 
     #[test]
     fn pr_cache_store_evicts_entries_past_ttl() {
