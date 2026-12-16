@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::binary::{ResolvedBrowserBinary, discover_local_browser, ensure_browser_binary};
 use crate::cdp::CdpClient;
+use crate::process_tree::ProcessTreeGuard;
 use crate::tab::{BrowserTab, NewBrowserTabParams};
 use crate::types::{
     BrowserError, BrowserProfileInfo, PreviewEvent, PreviewListResult, PreviewNavStatus,
@@ -43,6 +44,9 @@ const PREVIEW_EVENT_CHANNEL_CAPACITY: usize = 256;
 struct RunningBrowser {
     child: Child,
     cdp: Arc<CdpClient>,
+    /// Ends Chromium's helper processes with it, and on Windows also when KingsCode dies.
+    /// Declared after `child` so stopping kills the browser process before the rest.
+    _tree: ProcessTreeGuard,
 }
 
 /// Options for opening a new server-hosted browser tab.
@@ -268,7 +272,7 @@ impl BrowserManager {
             )));
         }
 
-        let (mut child, ws_url) = match spawn_chromium(&binary, &profile_dir).await {
+        let (mut child, tree, ws_url) = match spawn_chromium(&binary, &profile_dir).await {
             Ok(pair) => pair,
             Err(err) => return Err(err),
         };
@@ -296,6 +300,7 @@ impl BrowserManager {
         *guard = Some(RunningBrowser {
             child,
             cdp: Arc::clone(&cdp),
+            _tree: tree,
         });
         Ok(cdp)
     }
@@ -663,7 +668,7 @@ fn sanitize_profile_id(raw: &str) -> String {
 async fn spawn_chromium(
     binary: &ResolvedBrowserBinary,
     user_data_dir: &Path,
-) -> Result<(Child, String), BrowserError> {
+) -> Result<(Child, ProcessTreeGuard, String), BrowserError> {
     let mut cmd = Command::new(&binary.path);
     if !binary.is_headless_shell {
         cmd.arg("--headless=new");
@@ -710,6 +715,9 @@ async fn spawn_chromium(
             )));
         }
     };
+    // Before Chromium starts its helpers, so they join the job too. Dropped on the error paths
+    // below, it also ends whatever had started.
+    let tree = ProcessTreeGuard::attach(&child);
 
     let Some(stderr) = child.stderr.take() else {
         let _ = child.kill().await;
@@ -727,7 +735,7 @@ async fn spawn_chromium(
     };
 
     info!(binary = %binary.path.display(), "headless Chromium ready for server browser");
-    Ok((child, ws_url))
+    Ok((child, tree, ws_url))
 }
 
 async fn read_devtools_ws_url(stderr: tokio::process::ChildStderr) -> Result<String, BrowserError> {
