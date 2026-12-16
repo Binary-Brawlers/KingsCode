@@ -240,6 +240,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   create_threads: tool(["Create", "Creating", "Created", "KingsCode threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a KingsCode thread"], "thread-create"),
   // KingsCode's own thread tools (the `kingscode` MCP server) share the thread presentations.
+  project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   thread_list: tool(["List", "Listing", "Listed", "KingsCode threads"], "thread-list"),
   thread_read: tool(["Read", "Reading", "Read", "a KingsCode thread"], "thread-read"),
   thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),

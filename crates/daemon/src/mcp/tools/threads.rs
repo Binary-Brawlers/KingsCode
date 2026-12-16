@@ -1,9 +1,14 @@
-//! Thread tools: list, read, launch, message and interrupt threads.
+//! Thread tools: list projects, and list, read, launch, message and interrupt threads.
 //!
 //! They call the same RPC handlers the UI uses (`thread.list`, `thread.create`, `turn.queue_add`,
 //! `turn.interrupt`), so every rule of those paths (worktrees, busy checks, queueing) applies.
-//! Scope: only threads in the caller's own project. A launched thread never gets more runtime
-//! permission than its launcher, and there is no tool that deletes anything.
+//!
+//! Scope: a thread reaches threads in every project, defaulting to its own, because they are all
+//! the same user's. A bot's chat is the exception: it runs unattended, often on webhooks and other
+//! outside events, so it stays in its own project. Permission never grows along the way: a
+//! launched thread gets its launcher's runtime mode, a thread in another project with more
+//! runtime permission than the sender cannot be messaged, and every message is untrusted for
+//! computer use (see `ws::dispatch_rpc`). There is no tool that deletes anything.
 
 use std::sync::Arc;
 
@@ -11,6 +16,7 @@ use kingscode_protocol::{Thread, ThreadStatus};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::delegation::runtime_mode_rank;
 use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
 use crate::DaemonState;
 use crate::ws::{self, ConnectionSubscriptions};
@@ -27,16 +33,25 @@ pub(super) const DEFAULT_READ_LIMIT: usize = 20;
 /// Longest message text `thread_read` returns per message.
 const MAX_READ_TEXT_CHARS: usize = 4_000;
 
-const OUT_OF_SCOPE: &str = "That thread does not exist in this thread's project";
+/// A thread or project the caller cannot reach answers exactly like a missing one, so a bot's chat
+/// learns nothing about other projects.
+const THREAD_NOT_FOUND: &str = "That thread does not exist or this thread cannot reach it";
+const PROJECT_NOT_FOUND: &str = "That project does not exist or this thread cannot reach it";
 
 pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
+            name: "project_list",
+            description: "List the projects whose threads this thread can list, read, launch and message, most recently updated first. Pass a `projectId` from here to thread_list or thread_launch.",
+            input_schema: json!({ "type": "object", "properties": {} }),
+        },
+        ToolSpec {
             name: "thread_list",
-            description: "List the threads in this thread's project, newest first.",
+            description: "List the threads in a project, newest first: this thread's project unless projectId names another one (see project_list).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
+                    "projectId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "A project from project_list. Defaults to this thread's project." },
                     "includeArchived": { "type": "boolean", "description": "Include archived threads. Default false." },
                     "limit": {
                         "type": "integer", "minimum": 1, "maximum": MAX_LIST_LIMIT,
@@ -47,7 +62,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_read",
-            description: "Read the most recent messages of a thread in this project, oldest first. Page backwards with beforeSeq.",
+            description: "Read the most recent messages of a thread in any project, oldest first. Page backwards with beforeSeq.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -66,11 +81,12 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_launch",
-            description: "Start a new thread in this project with a prompt, optionally on another agent or model. It never has more permissions than this thread. Without worktree it works in the project folder alongside other threads there; set worktree to true to keep its changes apart.",
+            description: "Start a new thread with a prompt in this project, or in another one with projectId (see project_list), optionally on another agent or model. It never has more permissions than this thread. Without worktree it works in the project folder alongside other threads there; set worktree to true to keep its changes apart.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "prompt": { "type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "The first message of the new thread." },
+                    "projectId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "A project from project_list. Defaults to this thread's project." },
                     "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
                     "agentId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "Which agent runs it (for example \"claude-code\", \"codex\", \"opencode\"). Defaults to the app's default agent." },
                     "model": { "type": "string", "maxLength": MAX_MODEL_CHARS, "description": "A `models[].id` the agent offers, from `orchestrator_capabilities`." },
@@ -83,7 +99,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_send",
-            description: "Send a message to another thread in this project. It starts right away when that thread is idle and is queued behind its current turn otherwise.",
+            description: "Send a message to another thread in any project. It starts right away when that thread is idle and is queued behind its current turn otherwise. A thread in another project with more runtime permission than this one cannot be messaged.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -95,7 +111,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_interrupt",
-            description: "Interrupt the running turn of another thread in this project.",
+            description: "Interrupt the running turn of another thread in any project.",
             input_schema: json!({
                 "type": "object",
                 "properties": { "threadId": { "type": "string", "maxLength": MAX_ID_CHARS } },
@@ -121,12 +137,43 @@ pub(super) async fn rpc(
     }
 }
 
-/// The thread `id` when it exists in the caller's project. A thread elsewhere answers exactly
-/// like a missing one.
+/// The calling thread when it may reach every project: any thread but a bot's chat. A caller
+/// that cannot be read stays in its own project too, so the check fails closed. Read on every
+/// call, so a thread that just became a bot's chat loses its reach at once.
+async fn cross_project_caller(ctx: &ToolContext) -> Option<Thread> {
+    match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+        Ok(caller) if caller.bot_id.is_none() => Some(caller),
+        _ => None,
+    }
+}
+
+async fn can_reach_project(ctx: &ToolContext, project_id: &str) -> bool {
+    project_id == ctx.session.project_id || cross_project_caller(ctx).await.is_some()
+}
+
+/// The thread `id` when the caller may reach it. An unreachable thread answers exactly like a
+/// missing one.
 async fn thread_in_scope(ctx: &ToolContext, id: &str) -> Result<Thread, String> {
     match ctx.state.store.get_thread(id).await {
-        Ok(thread) if thread.project_id == ctx.session.project_id => Ok(thread),
-        _ => Err(OUT_OF_SCOPE.to_string()),
+        Ok(thread) if can_reach_project(ctx, &thread.project_id).await => Ok(thread),
+        _ => Err(THREAD_NOT_FOUND.to_string()),
+    }
+}
+
+/// The `projectId` argument when it names a project the caller may reach, else the caller's own
+/// project.
+async fn project_id_arg(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    let project_id = match optional_text(args, "projectId", MAX_ID_CHARS) {
+        Ok(Some(project_id)) => project_id,
+        Ok(None) => return Ok(ctx.session.project_id.clone()),
+        Err(message) => return Err(message),
+    };
+    if !can_reach_project(ctx, &project_id).await {
+        return Err(PROJECT_NOT_FOUND.to_string());
+    }
+    match ctx.state.store.get_project(&project_id).await {
+        Ok(project) => Ok(project.id),
+        Err(_) => Err(PROJECT_NOT_FOUND.to_string()),
     }
 }
 
@@ -167,6 +214,7 @@ fn status_name(status: ThreadStatus) -> &'static str {
 fn thread_summary(thread: &Thread, current_thread_id: Option<&str>) -> Value {
     let mut summary = json!({
         "threadId": thread.id,
+        "projectId": thread.project_id,
         "title": thread.title,
         "status": status_name(thread.status),
         "agentId": thread.provider_agent_id,
@@ -191,6 +239,27 @@ fn truncated(text: &str, max_chars: usize) -> String {
     cut
 }
 
+pub(super) async fn project_list(ctx: &ToolContext) -> ToolResult {
+    let projects = match ctx.state.store.list_projects().await {
+        Ok(projects) => projects,
+        Err(err) => return ToolResult::Err(format!("Could not list projects: {err}")),
+    };
+    let reaches_every_project = cross_project_caller(ctx).await.is_some();
+    let listed: Vec<Value> = projects
+        .iter()
+        .filter(|project| reaches_every_project || project.id == ctx.session.project_id)
+        .map(|project| {
+            json!({
+                "projectId": project.id,
+                "name": project.name,
+                "rootPath": project.root_path,
+                "isThisProject": project.id == ctx.session.project_id,
+            })
+        })
+        .collect();
+    ToolResult::Ok(json!({ "projects": listed }))
+}
+
 pub(super) async fn thread_list(ctx: &ToolContext, args: &Value) -> ToolResult {
     let include_archived = match bool_arg(args, "includeArchived", false) {
         Ok(flag) => flag,
@@ -200,9 +269,13 @@ pub(super) async fn thread_list(ctx: &ToolContext, args: &Value) -> ToolResult {
         Ok(limit) => limit,
         Err(message) => return ToolResult::Err(message),
     };
+    let project_id = match project_id_arg(ctx, args).await {
+        Ok(project_id) => project_id,
+        Err(message) => return ToolResult::Err(message),
+    };
     list_project_threads(
         &ctx.state,
-        &ctx.session.project_id,
+        &project_id,
         Some(&ctx.session.thread_id),
         include_archived,
         limit,
@@ -351,6 +424,10 @@ pub(super) async fn thread_launch(ctx: &ToolContext, args: &Value) -> ToolResult
         Ok(options) => options,
         Err(message) => return ToolResult::Err(message),
     };
+    let project_id = match project_id_arg(ctx, args).await {
+        Ok(project_id) => project_id,
+        Err(message) => return ToolResult::Err(message),
+    };
     let state = &ctx.state;
     let parent = match state.store.get_thread(&ctx.session.thread_id).await {
         Ok(parent) => parent,
@@ -382,7 +459,7 @@ pub(super) async fn thread_launch(ctx: &ToolContext, args: &Value) -> ToolResult
         };
     let base_ref = if worktree { base_ref } else { None };
     let create = json!({
-        "projectId": parent.project_id,
+        "projectId": project_id,
         "title": title,
         "providerAgentId": agent_id,
         "model": selection.model,
@@ -448,6 +525,19 @@ pub(super) async fn thread_send(ctx: &ToolContext, args: &Value) -> ToolResult {
         Ok(thread) => thread,
         Err(message) => return ToolResult::Err(message),
     };
+    // A message asks its thread to act, so a sender must not borrow more runtime permission from
+    // a thread in another project. Messages within the caller's own project were never checked
+    // and stay that way, so existing workflows keep working.
+    if thread.project_id != ctx.session.project_id {
+        let Some(caller) = cross_project_caller(ctx).await else {
+            return ToolResult::Err(THREAD_NOT_FOUND.to_string());
+        };
+        if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(caller.runtime_mode) {
+            return ToolResult::Err(
+                "That thread has more runtime permission than this one, so this thread cannot message it from another project".to_string(),
+            );
+        }
+    }
     match rpc(
         &ctx.state,
         "turn.queue_add",

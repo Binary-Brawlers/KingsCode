@@ -81,6 +81,7 @@ describe("KingsCode's own MCP server", () => {
       "Send a message",
     );
     expect(resolveT3McpSummaryAction("mcp__kingscode__thread_read", {})).toBe("thread-read");
+    expect(resolveT3McpSummaryAction("mcp__kingscode__project_list", {})).toBe("project-list");
     expect(resolveT3McpToolDefinition("mcp__kingscode__thread_launch")?.summaryAction).toBe(
       "thread-create",
     );
