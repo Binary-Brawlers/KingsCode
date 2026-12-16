@@ -7,13 +7,47 @@ use serde::Serialize;
 
 /// Most elements one view lists; a longer tree is cut and marked truncated.
 pub(crate) const MAX_ELEMENTS: usize = 400;
+/// Most accessibility nodes visited in a single capture so huge container trees cannot burn the budget.
+pub(crate) const MAX_VISITED_NODES: usize = 2_000;
 /// Deepest level of an app's element tree that is read.
 pub(crate) const MAX_DEPTH: usize = 40;
 /// Longest element name or value returned.
 pub(crate) const MAX_TEXT_CHARS: usize = 200;
-/// Longest side of a screenshot in pixels. Models scale larger images down anyway, so more
-/// pixels would only cost tokens.
-pub(crate) const MAX_IMAGE_EDGE: f64 = 1_568.0;
+/// Longest side of a screenshot in pixels. 1280px keeps UI labels crisp while cutting
+/// image encoding, transfer size, and vision token latency significantly.
+pub(crate) const MAX_IMAGE_EDGE: f64 = 1_280.0;
+
+/// What parts of an app to collect during a capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureOptions {
+    /// Capture and encode the screenshot image.
+    pub screenshot: bool,
+    /// Walk and return the accessibility element tree.
+    pub elements: bool,
+}
+
+impl CaptureOptions {
+    pub const FULL: Self = Self {
+        screenshot: true,
+        elements: true,
+    };
+
+    pub const SCREENSHOT_ONLY: Self = Self {
+        screenshot: true,
+        elements: false,
+    };
+
+    pub const ELEMENTS_ONLY: Self = Self {
+        screenshot: false,
+        elements: true,
+    };
+}
+
+impl Default for CaptureOptions {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
 
 /// A rectangle in the operating system's screen units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,11 +116,16 @@ pub(crate) struct RawElement {
     pub focused: bool,
     /// Its position on screen, when the app reports one.
     pub frame: Option<ScreenRect>,
+    /// Live macOS accessibility handle for O(1) element lookup without re-walking the tree.
+    #[cfg(target_os = "macos")]
+    pub handle: Option<crate::macos::ElementHandle>,
 }
 
 /// One capture as a backend made it.
 pub(crate) struct RawCapture {
-    pub png: Vec<u8>,
+    /// Encoded screenshot bytes (empty when `CaptureOptions::screenshot` is false).
+    pub image: Vec<u8>,
+    pub image_mime_type: &'static str,
     pub image_width: u32,
     pub image_height: u32,
     /// The part of the screen the image shows.
@@ -130,8 +169,9 @@ fn is_false(flag: &bool) -> bool {
 
 /// One app's windows and elements at one moment.
 pub struct AppView {
-    /// The screenshot, as PNG.
-    pub png: Vec<u8>,
+    /// Encoded screenshot bytes (`image_mime_type`), or empty when screenshot capture was skipped.
+    pub image: Vec<u8>,
+    pub image_mime_type: &'static str,
     pub width: u32,
     pub height: u32,
     pub elements: Vec<Element>,
@@ -144,7 +184,8 @@ pub struct AppView {
 impl AppView {
     pub(crate) fn from_raw(raw: RawCapture) -> Self {
         let mut view = AppView {
-            png: raw.png,
+            image: raw.image,
+            image_mime_type: raw.image_mime_type,
             width: raw.image_width,
             height: raw.image_height,
             elements: Vec::new(),
@@ -256,13 +297,16 @@ pub(crate) mod tests {
             enabled: true,
             focused: false,
             frame,
+            #[cfg(target_os = "macos")]
+            handle: None,
         }
     }
 
     pub(crate) fn view(elements: Vec<RawElement>) -> AppView {
         // A 400x200 area at (100, 50) shown as an 800x400 image, like a Retina window.
         AppView::from_raw(RawCapture {
-            png: Vec::new(),
+            image: Vec::new(),
+            image_mime_type: "image/jpeg",
             image_width: 800,
             image_height: 400,
             area: ScreenRect {
@@ -302,8 +346,8 @@ pub(crate) mod tests {
     #[test]
     fn large_screenshots_are_scaled_down_and_small_ones_keep_their_pixels() {
         assert_eq!(image_size(400.0, 200.0, 2.0), (800, 400));
-        assert_eq!(image_size(3136.0, 1568.0, 1.0), (1568, 784));
-        assert_eq!(image_size(1568.0, 784.0, 2.0), (1568, 784));
+        assert_eq!(image_size(2560.0, 1280.0, 1.0), (1280, 640));
+        assert_eq!(image_size(1280.0, 640.0, 2.0), (1280, 640));
     }
 
     #[test]

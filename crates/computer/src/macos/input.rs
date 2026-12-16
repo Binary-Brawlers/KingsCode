@@ -13,13 +13,15 @@ use objc2_core_graphics::{
     CGEventType, CGMouseButton, CGScrollEventUnit,
 };
 
-use super::elements::{app_element, element_attribute};
+use super::elements::{app_element, element_attribute, unminimize_windows};
 use super::{check_permissions, instances};
 use crate::act::MouseButton;
 use crate::keys::{Key, KeyPress, Modifiers, NamedKey};
 
 /// How long an app may take to come to the front.
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(2);
+/// Poll interval while waiting for macOS window activation.
+const ACTIVATION_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// `kCGAnyInputEventType`.
 const ANY_INPUT_EVENT: CGEventType = CGEventType(u32::MAX);
 /// Most UTF-16 units macOS takes in one keyboard event.
@@ -40,6 +42,7 @@ pub(crate) fn prepare_input(app_id: &str) -> Result<(), String> {
             app.unhide();
             app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
         }
+        unminimize_windows(app_id);
         // From macOS 14 an app can refuse to give up the front; the Accessibility permission
         // lets KingsCode insist.
         if let Some(app) = app_element(app_id) {
@@ -51,7 +54,7 @@ pub(crate) fn prepare_input(app_id: &str) -> Result<(), String> {
     });
     let deadline = Instant::now() + ACTIVATION_TIMEOUT;
     while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(ACTIVATION_POLL_INTERVAL);
         match has_focus(app_id) {
             Ok(true) => return Ok(()),
             Ok(false) => {}

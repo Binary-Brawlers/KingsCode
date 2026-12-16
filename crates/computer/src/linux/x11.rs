@@ -474,7 +474,7 @@ impl Display {
         }
         let deadline = Instant::now() + ACTIVATION_TIMEOUT;
         while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(15));
             if self.has_focus(app_id) {
                 return Ok(());
             }

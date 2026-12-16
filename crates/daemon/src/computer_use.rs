@@ -411,6 +411,16 @@ impl ComputerUse {
         );
     }
 
+    /// The display name recorded when `app_id` was approved for `thread_id`.
+    pub fn approved_app_name(&self, thread_id: &str, app_id: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .threads
+            .get(thread_id)
+            .and_then(|thread| thread.approvals.get(app_id))
+            .map(|approval| approval.app_name.clone())
+    }
+
     /// Scope the OS sharing session to this specific grant, even across turns.
     pub fn capture_session(
         &self,

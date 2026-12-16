@@ -1,48 +1,94 @@
 //! Screenshots of one app with ScreenCaptureKit, which leaves every other app out of the image
 //! itself, so a window lying over the app never shows.
+//!
+//! When an approved app is not yet open, hidden, minimized, on another Space, or running with
+//! zero open windows, capture surfaces or launches it automatically before taking the snapshot.
+//! Screenshot capture and accessibility tree reading run in parallel.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep,
+    NSImageCompressionFactor,
+};
+use objc2_core_foundation::{CFBoolean, CFString, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRunningApplication, SCScreenshotManager, SCShareableContent,
     SCStreamConfiguration, SCWindow,
 };
 
-use super::{check_permissions, elements};
-use crate::view::{RawCapture, ScreenRect, image_size};
+use super::{check_permissions, elements, instances, open_or_reopen_app};
+use crate::view::{CaptureOptions, RawCapture, ScreenRect, image_size};
 
-/// How long macOS may take to answer. It normally takes well under a second.
+/// How long macOS may take to answer a single ScreenCaptureKit request.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long to wait for a newly launched, reopened, or unminimized window to appear on screen.
+const SURFACE_TIMEOUT: Duration = Duration::from_secs(4);
+/// Poll interval while waiting for a surfaced or launched window to appear.
+const SURFACE_POLL_INTERVAL: Duration = Duration::from_millis(60);
+/// Minimum dimension in points for a window to count as a real application window rather than
+/// a 1x1 tracking helper or tiny menu-bar status icon.
+const MIN_WINDOW_EDGE_POINTS: f64 = 24.0;
+/// JPEG quality factor (0.0..=1.0). 0.78 keeps UI text crisp while cutting payload size ~85%
+/// and encoding time ~8x compared to PNG.
+const JPEG_QUALITY: f64 = 0.78;
 
-pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
+pub(crate) fn capture(app_id: &str, options: CaptureOptions) -> Result<RawCapture, String> {
     autoreleasepool(|_| {
         if let Err(message) = check_permissions() {
             return Err(message);
         }
-        let content = match shareable_content() {
-            Ok(content) => content,
-            Err(message) => return Err(message),
-        };
-        let (display, area) = match visible_area(&content, app_id) {
+        let (content, display, area) = match find_or_surface_window(app_id) {
             Ok(found) => found,
             Err(message) => return Err(message),
         };
-        let screenshot = match take_screenshot(&content, app_id, &display, &area) {
+
+        let (screenshot_result, (elements, truncated)) = if options.screenshot && options.elements {
+            std::thread::scope(|scope| {
+                let ax_handle = scope.spawn(|| elements::read(app_id, &area));
+                let shot = take_screenshot(&content, app_id, &display, &area);
+                let ax = match ax_handle.join() {
+                    Ok(result) => result,
+                    Err(_) => (Vec::new(), true),
+                };
+                (shot, ax)
+            })
+        } else if options.screenshot {
+            (
+                take_screenshot(&content, app_id, &display, &area),
+                (Vec::new(), false),
+            )
+        } else {
+            let scale = display_scale(&content, app_id, &display);
+            let (width, height) = image_size(area.width, area.height, scale);
+            let shot = Ok(Screenshot {
+                bytes: Vec::new(),
+                mime_type: "image/jpeg",
+                width,
+                height,
+            });
+            let ax = if options.elements {
+                elements::read(app_id, &area)
+            } else {
+                (Vec::new(), false)
+            };
+            (shot, ax)
+        };
+
+        let screenshot = match screenshot_result {
             Ok(screenshot) => screenshot,
             Err(message) => return Err(message),
         };
-        let (elements, truncated) = elements::read(app_id, &area);
         Ok(RawCapture {
-            png: screenshot.png,
+            image: screenshot.bytes,
+            image_mime_type: screenshot.mime_type,
             image_width: screenshot.width,
             image_height: screenshot.height,
             area,
@@ -50,6 +96,66 @@ pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
             truncated,
         })
     })
+}
+
+/// Finds an on-screen window for `app_id`, automatically unhiding, unminimizing, activating,
+/// reopening, or launching the app when it currently has no window on screen.
+fn find_or_surface_window(
+    app_id: &str,
+) -> Result<
+    (
+        Retained<SCShareableContent>,
+        Retained<SCDisplay>,
+        ScreenRect,
+    ),
+    String,
+> {
+    let content = match shareable_content() {
+        Ok(content) => content,
+        Err(message) => return Err(message),
+    };
+    if let Ok((display, area)) = visible_area(&content, app_id) {
+        return Ok((content, display, area));
+    }
+
+    let running = instances(app_id);
+    let mut reopened = false;
+    if running.is_empty() {
+        if let Err(message) = open_or_reopen_app(app_id) {
+            return Err(message);
+        }
+        reopened = true;
+    } else {
+        for app in &running {
+            app.unhide();
+            app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+        }
+        elements::unminimize_windows(app_id);
+        if let Some(app) = elements::app_element(app_id) {
+            // SAFETY: sets boolean attribute `AXFrontmost` to true.
+            unsafe {
+                app.set_attribute_value(&CFString::from_str("AXFrontmost"), CFBoolean::new(true))
+            };
+        }
+    }
+
+    let deadline = Instant::now() + SURFACE_TIMEOUT;
+    let reopen_after = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < deadline {
+        std::thread::sleep(SURFACE_POLL_INTERVAL);
+        if let Ok(content) = shareable_content()
+            && let Ok((display, area)) = visible_area(&content, app_id)
+        {
+            return Ok((content, display, area));
+        }
+        // If an already-running macOS app still has no window after unhide/unminimize/activate
+        // (e.g. user closed its last window with Cmd+W), send a Dock-style reopen event.
+        if !reopened && Instant::now() >= reopen_after {
+            let _ = open_or_reopen_app(app_id);
+            reopened = true;
+        }
+    }
+    Err("The app has no window on screen even after trying to open and surface it.".to_string())
 }
 
 fn to_screen_rect(rect: CGRect) -> ScreenRect {
@@ -109,19 +215,48 @@ fn belongs_to(window: &SCWindow, app_id: &str) -> bool {
     }
 }
 
+fn is_meaningful_frame(frame: &ScreenRect) -> bool {
+    !frame.is_empty()
+        && frame.width >= MIN_WINDOW_EDGE_POINTS
+        && frame.height >= MIN_WINDOW_EDGE_POINTS
+}
+
 /// The display showing most of the app, and the part of it the app's windows cover.
+/// Prefers normal application windows (`windowLayer == 0`) so menu-bar status icons or tiny
+/// invisible helper windows do not hijack or stretch the capture rectangle.
 fn visible_area(
     content: &SCShareableContent,
     app_id: &str,
 ) -> Result<(Retained<SCDisplay>, ScreenRect), String> {
     // SAFETY: reads immutable properties of live objects.
-    let frames: Vec<ScreenRect> = unsafe { content.windows() }
+    let app_windows: Vec<(isize, ScreenRect)> = unsafe { content.windows() }
         .to_vec()
         .iter()
         .filter(|window| belongs_to(window, app_id))
-        .map(|window| to_screen_rect(unsafe { window.frame() }))
-        .filter(|frame| !frame.is_empty())
+        .map(|window| {
+            let layer = unsafe { window.windowLayer() };
+            let frame = to_screen_rect(unsafe { window.frame() });
+            (layer, frame)
+        })
+        .filter(|(_, frame)| is_meaningful_frame(frame))
         .collect();
+
+    let normal_frames: Vec<ScreenRect> = app_windows
+        .iter()
+        .filter(|(layer, _)| *layer == 0)
+        .map(|(_, frame)| *frame)
+        .collect();
+    let frames: Vec<ScreenRect> = if normal_frames.is_empty() {
+        // Fall back to floating panels below the status-bar layer (layer 25).
+        app_windows
+            .iter()
+            .filter(|(layer, _)| *layer < 25)
+            .map(|(_, frame)| *frame)
+            .collect()
+    } else {
+        normal_frames
+    };
+
     let mut best: Option<(Retained<SCDisplay>, ScreenRect, f64)> = None;
     // SAFETY: as above.
     for display in unsafe { content.displays() }.to_vec() {
@@ -158,9 +293,38 @@ fn visible_area(
 }
 
 struct Screenshot {
-    png: Vec<u8>,
+    bytes: Vec<u8>,
+    mime_type: &'static str,
     width: u32,
     height: u32,
+}
+
+fn content_filter(
+    content: &SCShareableContent,
+    app_id: &str,
+    display: &SCDisplay,
+) -> Retained<SCContentFilter> {
+    // SAFETY: reads immutable properties of live objects.
+    let apps: Vec<Retained<SCRunningApplication>> = unsafe { content.applications() }
+        .to_vec()
+        .into_iter()
+        .filter(|app| unsafe { app.bundleIdentifier() }.to_string() == app_id)
+        .collect();
+    // SAFETY: the display and apps come from the same shareable content.
+    unsafe {
+        SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+            SCContentFilter::alloc(),
+            display,
+            &NSArray::from_retained_slice(&apps),
+            &NSArray::<SCWindow>::new(),
+        )
+    }
+}
+
+fn display_scale(content: &SCShareableContent, app_id: &str, display: &SCDisplay) -> f64 {
+    let filter = content_filter(content, app_id, display);
+    // SAFETY: available from macOS 14, which computer use requires.
+    f64::from(unsafe { filter.pointPixelScale() })
 }
 
 fn take_screenshot(
@@ -169,21 +333,7 @@ fn take_screenshot(
     display: &SCDisplay,
     area: &ScreenRect,
 ) -> Result<Screenshot, String> {
-    // SAFETY: reads immutable properties of live objects.
-    let apps: Vec<Retained<SCRunningApplication>> = unsafe { content.applications() }
-        .to_vec()
-        .into_iter()
-        .filter(|app| unsafe { app.bundleIdentifier() }.to_string() == app_id)
-        .collect();
-    // SAFETY: the display and apps come from the same shareable content.
-    let filter = unsafe {
-        SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
-            SCContentFilter::alloc(),
-            display,
-            &NSArray::from_retained_slice(&apps),
-            &NSArray::<SCWindow>::new(),
-        )
-    };
+    let filter = content_filter(content, app_id, display);
     // SAFETY: available from macOS 14, which computer use requires.
     let scale = f64::from(unsafe { filter.pointPixelScale() });
     let (width, height) = image_size(area.width, area.height, scale);
@@ -212,7 +362,7 @@ fn take_screenshot(
     let handler = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
         // SAFETY: null or a valid image for the length of the callback.
         let result = match unsafe { image.as_ref() } {
-            Some(image) => encode_png(image),
+            Some(image) => encode_image(image),
             None => Err(error_text(error)),
         };
         let _ = sender.send(result);
@@ -226,23 +376,42 @@ fn take_screenshot(
         );
     }
     match receiver.recv_timeout(CAPTURE_TIMEOUT) {
-        Ok(Ok(png)) => Ok(Screenshot { png, width, height }),
+        Ok(Ok((bytes, mime_type))) => Ok(Screenshot {
+            bytes,
+            mime_type,
+            width,
+            height,
+        }),
         Ok(Err(message)) => Err(message),
         Err(_) => Err("macOS did not finish the screenshot in time.".to_string()),
     }
 }
 
-fn encode_png(image: &CGImage) -> Result<Vec<u8>, String> {
+fn encode_image(image: &CGImage) -> Result<(Vec<u8>, &'static str), String> {
     let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
-    // SAFETY: PNG encoding needs no properties, so the dictionary is empty.
-    let data = unsafe {
+    let quality = NSNumber::new_f64(JPEG_QUALITY);
+    // SAFETY: `NSImageCompressionFactor` is an immutable AppKit key valid for the process life,
+    // and `NSNumber` is a valid `AnyObject` value for JPEG compression factor.
+    let jpeg_props = unsafe {
+        let key: &NSString = NSImageCompressionFactor;
+        let value: &AnyObject = &*Retained::as_ptr(&quality).cast::<AnyObject>();
+        NSDictionary::from_slices(&[key], &[value])
+    };
+    let jpeg_data = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &jpeg_props)
+    };
+    if let Some(data) = jpeg_data {
+        return Ok((data.to_vec(), "image/jpeg"));
+    }
+    // Fallback to PNG if AppKit ever refuses JPEG encoding for an unusual colorspace.
+    let png_data = unsafe {
         bitmap.representationUsingType_properties(
             NSBitmapImageFileType::PNG,
             &NSDictionary::<NSString, AnyObject>::new(),
         )
     };
-    match data {
-        Some(data) => Ok(data.to_vec()),
+    match png_data {
+        Some(data) => Ok((data.to_vec(), "image/png")),
         None => Err("Encoding the screenshot failed.".to_string()),
     }
 }

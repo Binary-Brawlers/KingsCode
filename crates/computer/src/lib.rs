@@ -32,10 +32,10 @@ use win32 as backend;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod image;
 
-pub use act::{Action, MouseButton, Target, act};
+pub use act::{Action, MouseButton, SequenceError, Target, act, act_sequence};
 pub use blocked::blocked_reason;
 pub use keys::{Key, KeyPress, Modifiers, NamedKey};
-pub use view::{AppView, Element};
+pub use view::{AppView, CaptureOptions, Element};
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
 use serde::Serialize;
@@ -53,6 +53,16 @@ pub struct RunningApp {
     pub frontmost: bool,
     /// The user hid it, so its windows are not on screen.
     pub hidden: bool,
+}
+
+/// An installed desktop app that can be opened even when it is not currently running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    /// The display name of the app, e.g. `Notes`.
+    pub name: String,
+    /// The stable app ID (bundle ID on macOS, executable path on Windows, desktop/exec on Linux).
+    pub app_id: String,
 }
 
 /// This computer's operating system as Rust names it: `macos`, `windows` or `linux`.
@@ -95,6 +105,30 @@ pub fn running_apps() -> Vec<RunningApp> {
     apps
 }
 
+/// Installed desktop apps on this machine, sorted by name. Used when an agent wants to discover
+/// and open an app that is not running yet.
+pub fn installed_apps() -> Vec<InstalledApp> {
+    let mut seen = std::collections::HashSet::new();
+    let mut apps: Vec<InstalledApp> = backend::installed_apps()
+        .into_iter()
+        .filter(|app| seen.insert(app.app_id.clone()))
+        .collect();
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps
+}
+
+/// Resolves an app's display name and whether it is currently running. Checks running apps first,
+/// then installed apps so unopened apps can be approved and launched cleanly.
+pub fn resolve_app(app_id: &str) -> Option<(String, bool)> {
+    if let Some(app) = backend::running_apps()
+        .into_iter()
+        .find(|app| app.app_id == app_id)
+    {
+        return Some((app.name, true));
+    }
+    backend::resolve_installed_app(app_id).map(|name| (name, false))
+}
+
 /// OS sharing state scoped to one approval. Dropping the approval discards its restore token.
 #[derive(Default)]
 pub struct CaptureSession {
@@ -102,17 +136,31 @@ pub struct CaptureSession {
     restore_token: std::sync::Mutex<Option<String>>,
 }
 
-/// Captures the app's windows and reads its elements.
+/// Captures the app's windows and reads its elements (both screenshot and accessibility tree).
 ///
 /// # Errors
-/// When the app is not running, has no window on screen, or the system refused the capture.
+/// When the app cannot be opened or surfaced, has no window, or the system refused the capture.
 pub fn capture(app_id: &str, session: &std::sync::Arc<CaptureSession>) -> Result<AppView, String> {
+    capture_with_options(app_id, session, CaptureOptions::FULL)
+}
+
+/// Captures selected parts of the app (screenshot, accessibility elements, or both). If the app
+/// is not running, hidden, minimized, on another desktop, or has no open window, the backend
+/// launches or surfaces it first.
+///
+/// # Errors
+/// When the app cannot be opened or surfaced, has no window, or the system refused the capture.
+pub fn capture_with_options(
+    app_id: &str,
+    session: &std::sync::Arc<CaptureSession>,
+    options: CaptureOptions,
+) -> Result<AppView, String> {
     #[cfg(target_os = "linux")]
-    let captured = backend::capture(app_id, session);
+    let captured = backend::capture(app_id, session, options);
     #[cfg(not(target_os = "linux"))]
     let captured = {
         let _ = session;
-        backend::capture(app_id)
+        backend::capture(app_id, options)
     };
     match captured {
         Ok(raw) => Ok(AppView::from_raw(raw)),

@@ -187,6 +187,13 @@ fn to_screen_rect(rect: &RECT) -> ScreenRect {
     }
 }
 
+/// The window's visible screen rectangle, when Windows reports it.
+pub(super) fn window_rect(window: HWND) -> Option<ScreenRect> {
+    window_attribute::<RECT>(window, DWMWA_EXTENDED_FRAME_BOUNDS)
+        .map(|rect| to_screen_rect(&rect))
+        .filter(|rect| !rect.is_empty())
+}
+
 /// The window's own picture, even where another window covers it, and where it is.
 pub(super) fn capture_window(window: HWND, app_id: &str) -> Option<(ScreenRect, Pixels)> {
     let Some(visible) = window_attribute::<RECT>(window, DWMWA_EXTENDED_FRAME_BOUNDS) else {

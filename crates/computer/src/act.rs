@@ -6,21 +6,27 @@ use std::time::{Duration, Instant};
 
 use crate::backend;
 use crate::keys::{Key, KeyPress, Modifiers, NamedKey};
-use crate::view::{AppView, ElementRef};
+use crate::view::{AppView, RawElement};
 
 /// How long the user's hands must be off the mouse and keyboard before an action starts.
-const USER_IDLE_BEFORE_ACTING: Duration = Duration::from_millis(500);
+const USER_IDLE_BEFORE_ACTING: Duration = Duration::from_millis(300);
 /// How long to wait for that before giving up.
 const USER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Lets the system process our own event before reading when the last input happened.
-const EVENT_SETTLE: Duration = Duration::from_millis(15);
+/// Lets non-macOS systems process our own event before reading when the last input happened.
+#[cfg(not(target_os = "macos"))]
+const EVENT_SETTLE: Duration = Duration::from_millis(12);
+/// Small pacing delay between drag steps on macOS so apps register continuous pointer movement.
+#[cfg(target_os = "macos")]
+const DRAG_STEP_DELAY: Duration = Duration::from_millis(4);
 /// Input later than the last one we know of by more than this came from the user. Covers the
 /// millisecond rounding in "time since last input" counters.
 const INPUT_CLOCK_JITTER: Duration = Duration::from_millis(60);
-/// Characters typed between two checks.
-const TYPE_CHUNK_CHARS: usize = 16;
+/// Characters typed between two stop/focus checks.
+const TYPE_CHUNK_CHARS: usize = 80;
 /// Pointer positions a drag passes through, so apps see a movement rather than a jump.
-const DRAG_STEPS: u32 = 12;
+const DRAG_STEPS: u32 = 8;
+/// Granularity for checking Stop and user takeover during an explicit wait step.
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 const STOPPED: &str = "The user stopped computer use.";
 const USER_TOOK_OVER: &str = "The user moved the mouse or typed, so the action stopped. Ask before trying again; the app may be in a half-finished state.";
@@ -71,6 +77,18 @@ pub enum Action {
         from: Target,
         to: Target,
     },
+    /// Pauses briefly between batched steps (e.g. waiting for a menu or animation), still
+    /// stopping immediately on Stop or user input.
+    Wait {
+        ms: u64,
+    },
+}
+
+/// Failure during [`act_sequence`], reporting how many earlier steps succeeded before the error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SequenceError {
+    pub completed: usize,
+    pub message: String,
 }
 
 /// How many lines apps scroll by default for one notch of a mouse wheel.
@@ -89,33 +107,76 @@ pub(crate) fn wheel_notches(lines: i32) -> i32 {
 /// When the app cannot take input, the target is gone or belongs to another app, the user took
 /// over, or `stop` was set. The message says which, for the agent to read.
 pub fn act(app_id: &str, view: &AppView, action: &Action, stop: &AtomicBool) -> Result<(), String> {
+    match act_sequence(app_id, view, std::slice::from_ref(action), stop) {
+        Ok(()) => Ok(()),
+        Err(err) => Err(err.message),
+    }
+}
+
+/// Performs a sequence of actions in `app_id` under one focus/idle check and one [`GuardedInput`]
+/// guard, stopping immediately if a step fails, the user takes over, or `stop` is triggered.
+///
+/// # Errors
+/// Returns [`SequenceError`] with the number of completed steps and the reason it stopped.
+pub fn act_sequence(
+    app_id: &str,
+    view: &AppView,
+    actions: &[Action],
+    stop: &AtomicBool,
+) -> Result<(), SequenceError> {
+    if actions.is_empty() {
+        return Ok(());
+    }
     if let Err(message) = wait_for_idle_user(stop) {
-        return Err(message);
+        return Err(SequenceError {
+            completed: 0,
+            message,
+        });
     }
     if let Err(message) = backend::prepare_input(app_id) {
-        return Err(message);
+        return Err(SequenceError {
+            completed: 0,
+            message,
+        });
     }
     let mut input = GuardedInput {
         app_id,
         stop,
         known_input: backend::last_input_at(),
     };
+    for (index, action) in actions.iter().enumerate() {
+        if let Err(message) = run_one(app_id, view, action, &mut input) {
+            return Err(SequenceError {
+                completed: index,
+                message,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn run_one(
+    app_id: &str,
+    view: &AppView,
+    action: &Action,
+    input: &mut GuardedInput<'_>,
+) -> Result<(), String> {
     match action {
         Action::Click {
             target: Target::Element(id),
             button: MouseButton::Left,
             count: 1,
         } => {
-            let reference = match view.element(*id) {
-                Ok(element) => &element.reference,
+            let element = match view.element(*id) {
+                Ok(element) => element,
                 Err(message) => return Err(message),
             };
             if let Err(message) = input.check() {
                 return Err(message);
             }
-            match backend::press_element(app_id, reference) {
+            match backend::press_element(app_id, element) {
                 Ok(true) => Ok(()),
-                Ok(false) => match element_center(app_id, reference) {
+                Ok(false) => match element_center(app_id, element) {
                     Ok(point) => input.click(point, MouseButton::Left, 1),
                     Err(message) => Err(message),
                 },
@@ -165,6 +226,7 @@ pub fn act(app_id: &str, view: &AppView, action: &Action, stop: &AtomicBool) -> 
             };
             input.drag(from, to)
         }
+        Action::Wait { ms } => input.wait(Duration::from_millis(*ms)),
     }
 }
 
@@ -173,15 +235,15 @@ fn resolve(app_id: &str, view: &AppView, target: &Target) -> Result<(f64, f64), 
     match target {
         Target::Point { x, y } => view.to_screen(*x, *y),
         Target::Element(id) => match view.element(*id) {
-            Ok(element) => element_center(app_id, &element.reference),
+            Ok(element) => element_center(app_id, element),
             Err(message) => Err(message),
         },
     }
 }
 
 /// Reads the element's position again, since its window may have moved since the snapshot.
-fn element_center(app_id: &str, reference: &ElementRef) -> Result<(f64, f64), String> {
-    match backend::locate_element(app_id, reference) {
+fn element_center(app_id: &str, element: &RawElement) -> Result<(f64, f64), String> {
+    match backend::locate_element(app_id, element) {
         Ok(Some(frame)) => Ok(frame.center()),
         Ok(None) => Err(
             "The app does not say where that element is. Use a point from the screenshot instead."
@@ -197,14 +259,22 @@ fn wait_for_idle_user(stop: &AtomicBool) -> Result<(), String> {
         if stop.load(Ordering::SeqCst) {
             return Err(STOPPED.to_string());
         }
-        match backend::last_input_at() {
-            Some(at) if at.elapsed() < USER_IDLE_BEFORE_ACTING => {}
-            _ => return Ok(()),
-        }
+        let sleep_for = match backend::last_input_at() {
+            Some(at) => {
+                let elapsed = at.elapsed();
+                if elapsed >= USER_IDLE_BEFORE_ACTING {
+                    return Ok(());
+                }
+                USER_IDLE_BEFORE_ACTING
+                    .saturating_sub(elapsed)
+                    .min(WAIT_POLL_INTERVAL)
+            }
+            None => return Ok(()),
+        };
         if Instant::now() >= deadline {
             return Err(USER_BUSY.to_string());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(sleep_for);
     }
 }
 
@@ -254,12 +324,26 @@ impl GuardedInput<'_> {
     }
 
     fn note_own_input(&mut self) {
-        std::thread::sleep(EVENT_SETTLE);
-        // macOS reports hardware input separately. Advancing the baseline here would
-        // discard a real keystroke that arrived while our own event was settling.
+        // macOS reports hardware input separately (`HIDSystemState` excludes synthetic events), so
+        // sleeping here adds pure latency without affecting takeover detection.
         #[cfg(not(target_os = "macos"))]
         {
+            std::thread::sleep(EVENT_SETTLE);
             self.known_input = backend::last_input_at();
+        }
+    }
+
+    fn wait(&self, duration: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + duration;
+        loop {
+            if let Err(message) = self.check() {
+                return Err(message);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(remaining.min(WAIT_POLL_INTERVAL));
         }
     }
 
@@ -331,6 +415,8 @@ impl GuardedInput<'_> {
             dragged = self.send(|| backend::drag_pointer(next.0, next.1));
             if dragged.is_ok() {
                 position = next;
+                #[cfg(target_os = "macos")]
+                std::thread::sleep(DRAG_STEP_DELAY);
             }
         }
         // The button is let go however the drag ended.
@@ -340,16 +426,16 @@ impl GuardedInput<'_> {
     }
 
     fn focus(&mut self, view: &AppView, id: usize) -> Result<(), String> {
-        let reference = match view.element(id) {
-            Ok(element) => &element.reference,
+        let element = match view.element(id) {
+            Ok(element) => element,
             Err(message) => return Err(message),
         };
         if let Err(message) = self.check() {
             return Err(message);
         }
-        match backend::focus_element(self.app_id, reference) {
+        match backend::focus_element(self.app_id, element) {
             Ok(true) => Ok(()),
-            Ok(false) => match element_center(self.app_id, reference) {
+            Ok(false) => match element_center(self.app_id, element) {
                 Ok(point) => self.click(point, MouseButton::Left, 1),
                 Err(message) => Err(message),
             },
