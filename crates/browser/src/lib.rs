@@ -6,6 +6,7 @@ pub mod binary;
 pub mod cdp;
 pub mod locators;
 pub mod manager;
+mod process_tree;
 pub mod tab;
 pub mod types;
 pub mod url_policy;
