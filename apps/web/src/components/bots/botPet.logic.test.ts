@@ -1,6 +1,32 @@
+import type { BotItem } from "@kingscode/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPetRequest, petSpeaks } from "./botPet.logic";
+import {
+  isOfferedAnswer,
+  isPetRequest,
+  isPetSnapshot,
+  PET_MAX_OPTIONS,
+  petQuestion,
+  petSpeaks,
+} from "./botPet.logic";
+
+function item(id: string, question: BotItem["question"], status: BotItem["status"] = "needs_you") {
+  return {
+    id,
+    botId: "bot-1",
+    number: 1,
+    title: "Dependency update",
+    doneMeans: null,
+    status,
+    question,
+    links: [],
+    version: 1,
+    createdAt: "2026-12-16T09:00:00.000Z",
+    updatedAt: "2026-12-16T09:00:00.000Z",
+  } satisfies BotItem;
+}
+
+const ship = { ask: "Merge the update?", options: ["Yes", "Not yet"], recommended: "Yes" };
 
 describe("isPetRequest", () => {
   it("accepts only the requests the main window handles", () => {
@@ -11,6 +37,62 @@ describe("isPetRequest", () => {
     expect(isPetRequest("ready")).toBe(false);
     expect(isPetRequest(null)).toBe(false);
     expect(isPetRequest([{ type: "open" }])).toBe(false);
+  });
+
+  it("needs an item and an answer to accept an answer", () => {
+    expect(isPetRequest({ type: "answer", itemId: "i1", answer: "Yes" })).toBe(true);
+    expect(isPetRequest({ type: "answer", itemId: "i1" })).toBe(false);
+    expect(isPetRequest({ type: "answer", answer: "Yes" })).toBe(false);
+    expect(isPetRequest({ type: "answer", itemId: 1, answer: "Yes" })).toBe(false);
+  });
+});
+
+describe("isPetSnapshot", () => {
+  it("accepts only the main window's snapshot", () => {
+    expect(isPetSnapshot({ type: "snapshot", bot: null, question: null })).toBe(true);
+    expect(isPetSnapshot([{ id: "bot-1" }])).toBe(false);
+    expect(isPetSnapshot({ type: "snapshot" })).toBe(false);
+  });
+});
+
+describe("petQuestion", () => {
+  it("offers the first waiting question that has a short list of answers", () => {
+    expect(
+      petQuestion([
+        item("done", ship, "done"),
+        item("open-ended", { ask: "What next?", options: [], recommended: null }),
+        item("i1", ship),
+      ]),
+    ).toEqual({
+      itemId: "i1",
+      ask: "Merge the update?",
+      options: ["Yes", "Not yet"],
+      recommended: "Yes",
+    });
+  });
+
+  it("leaves long lists and missing questions to the Bots page", () => {
+    const many = Array.from({ length: PET_MAX_OPTIONS + 1 }, (_, index) => `Option ${index}`);
+    expect(petQuestion([item("i1", { ask: "Pick one", options: many, recommended: null })])).toBe(
+      null,
+    );
+    expect(petQuestion([item("i1", null)])).toBe(null);
+    expect(petQuestion([])).toBe(null);
+  });
+
+  it("drops a recommendation that is not one of the options", () => {
+    expect(petQuestion([item("i1", { ...ship, recommended: "Maybe" })])?.recommended).toBe(null);
+  });
+});
+
+describe("isOfferedAnswer", () => {
+  const question = petQuestion([item("i1", ship)]);
+
+  it("sends only an offered answer to the question being shown", () => {
+    expect(isOfferedAnswer(question, { itemId: "i1", answer: "Not yet" })).toBe(true);
+    expect(isOfferedAnswer(question, { itemId: "i1", answer: "Delete everything" })).toBe(false);
+    expect(isOfferedAnswer(question, { itemId: "i2", answer: "Yes" })).toBe(false);
+    expect(isOfferedAnswer(null, { itemId: "i1", answer: "Yes" })).toBe(false);
   });
 });
 

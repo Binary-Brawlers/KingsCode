@@ -26,12 +26,18 @@ import {
   EMPTY_BOT_SUMMARY,
   type BotSummary,
 } from "./botStatus.logic";
-import { isPetRequest, PET_CHANNEL } from "./botPet.logic";
+import {
+  isOfferedAnswer,
+  isPetRequest,
+  PET_CHANNEL,
+  type PetSnapshot,
+  petQuestion,
+} from "./botPet.logic";
 import { useBotVoice } from "./botVoice";
 import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
-import { type BotsState, useBots } from "./useBots";
+import { answerBotItem, type BotsState, useBots } from "./useBots";
 
 interface BotDirectoryValue extends BotsState {
   readonly environmentId: EnvironmentId | null;
@@ -153,7 +159,13 @@ function CompanionPublisher({ botId }: { readonly botId: string | null }) {
 
 /** Opens the desktop pet, feeds it `botId`'s state and acts on its clicks. */
 function PetPublisher({ botId, onHide }: { readonly botId: string; readonly onHide: () => void }) {
-  const snapshot = useCompanionSnapshot(botId);
+  const bots = useCompanionSnapshot(botId);
+  const { summaries } = useBotDirectory();
+  const items = (summaries.get(botId) ?? EMPTY_BOT_SUMMARY).items;
+  const snapshot = useMemo(
+    (): PetSnapshot => ({ type: "snapshot", bot: bots[0] ?? null, question: petQuestion(items) }),
+    [bots, items],
+  );
   const navigate = useNavigate();
   useEffect(() => {
     // Opening an open pet only shows it, so this also restores one after a reload.
@@ -170,12 +182,20 @@ function PetPublisher({ botId, onHide }: { readonly botId: string; readonly onHi
       .catch(() => undefined);
   });
   const hide = useEffectEvent(onHide);
+  // Answers the question shown in the pet's bubble, which wakes the bot. If that fails, the Bots
+  // page shows the question with room to retry or write another answer.
+  const answer = useEffectEvent((itemId: string, text: string) => {
+    if (!isOfferedAnswer(snapshot.question, { itemId, answer: text })) return;
+    void answerBotItem(itemId, text).catch(() => openBot());
+  });
   useEffect(() => {
     const channel = new BroadcastChannel(PET_CHANNEL);
     channel.onmessage = (event: MessageEvent<unknown>) => {
-      if (!isPetRequest(event.data)) return;
-      if (event.data.type === "ready") channel.postMessage(snapshot);
-      else if (event.data.type === "hide") hide();
+      const request = event.data;
+      if (!isPetRequest(request)) return;
+      if (request.type === "ready") channel.postMessage(snapshot);
+      else if (request.type === "hide") hide();
+      else if (request.type === "answer") answer(request.itemId, request.answer);
       else openBot();
     };
     channel.postMessage(snapshot);
