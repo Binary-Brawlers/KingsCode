@@ -40,13 +40,16 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
     await NodeFSP.writeFile(
       NodePath.join(root, "src/bridge/installTauriDesktopBridge.ts"),
       `export const installTauriDesktopBridge = () => Promise.resolve();
-export const isBotCompanionWindow = () => false;`,
+export const isBotCompanionWindow = () => false;
+export const isBotPetWindow = () => false;`,
     );
-    // The companion branch never runs here, but its chunk must still resolve.
-    await NodeFSP.writeFile(
-      NodePath.join(root, "src/companionMain.tsx"),
-      "export const startup = Promise.resolve();",
-    );
+    // The companion and pet windows have their own chunks that still need to resolve.
+    for (const entryPoint of ["companionMain", "petMain"]) {
+      await NodeFSP.writeFile(
+        NodePath.join(root, `src/${entryPoint}.tsx`),
+        "export const startup = Promise.resolve();",
+      );
+    }
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
