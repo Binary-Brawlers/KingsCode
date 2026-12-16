@@ -1121,7 +1121,12 @@ async fn create_pairing_token_with_peer_grant(
         }
         None => match access_choice {
             Some(access) => access.scopes(),
-            None => ctx.scopes.clone(),
+            // Computer use is only passed on when the request names it.
+            None => {
+                let mut scopes = ctx.scopes.clone();
+                scopes.retain(|scope| *scope != AuthScope::ComputerOperate);
+                scopes
+            }
         },
     };
 

@@ -91,6 +91,7 @@ import type {
   CheckpointFileSummary as DaemonCheckpointFileSummary,
   SystemInfo,
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
+  ComputerUseStatus as DaemonComputerUseStatus,
   SystemKeybindingsGetResult,
   SystemKeybindingsSetParams,
   SystemKeybindingsSetResult,
@@ -159,6 +160,7 @@ import {
   type PeerLinkThreadItemInput,
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthComputerOperateScope,
   AuthStandardClientScopes,
   CheckpointId,
   CheckpointRef,
@@ -240,6 +242,8 @@ import {
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type ComputerUseRequestPermissionInput,
+  type ComputerUseRevokeParams,
   type HostResourcesSnapshot,
   type IsoDateTime,
   type ModelSelection,
@@ -1216,7 +1220,7 @@ function extractUnredactedRawInput(payload: unknown): string | undefined {
  * local Tauri-authenticated daemon connection.
  */
 export function kingsCodeAuthenticatedSessionState(): AuthSessionState {
-  const scopes = [...AuthStandardClientScopes];
+  const scopes = [...AuthStandardClientScopes, AuthComputerOperateScope];
   return {
     authenticated: true,
     auth: KINGSCODE_AUTH_DESCRIPTOR,
@@ -11423,6 +11427,20 @@ export function createKingsCodeRpcSessionLayer(
                   disk: res.disk,
                 })),
               );
+            case WS_METHODS.serverGetComputerUseStatus:
+              return runDaemonRpc<DaemonComputerUseStatus>("computer.status");
+            case WS_METHODS.serverRequestComputerUsePermission:
+              return runDaemonRpc<DaemonComputerUseStatus>(
+                "computer.request_permission",
+                payload as ComputerUseRequestPermissionInput,
+              );
+            case WS_METHODS.serverRevokeComputerUseApproval:
+              return runDaemonRpc<DaemonComputerUseStatus>(
+                "computer.revoke",
+                payload as ComputerUseRevokeParams,
+              );
+            case WS_METHODS.serverStopComputerUse:
+              return runDaemonRpc<DaemonComputerUseStatus>("computer.stop", {});
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);
             case WS_METHODS.serverGetUsageSummary: {

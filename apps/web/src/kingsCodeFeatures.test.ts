@@ -44,6 +44,7 @@ describe("KingsCode feature gating", () => {
       "/settings/providers",
       "/settings/threads",
       "/settings/browser",
+      "/settings/computer-use",
       "/settings/scheduled-tasks",
       "/settings/automations",
       "/settings/projects",

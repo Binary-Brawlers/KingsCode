@@ -1868,6 +1868,50 @@ async fn stdio_bridge_relays_messages_to_the_server_over_loopback() {
 }
 
 #[tokio::test]
+async fn computer_use_tools_stay_off_unless_enabled_inside_the_desktop_app() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let thread = h.add_thread(&project, None).await;
+    let token = h.token_for(&thread.id).await;
+    let lists_no_computer_tools = |list: &Value| {
+        tool_names(list)
+            .iter()
+            .all(|name| !name.starts_with("computer_"))
+    };
+
+    // Off by default: not listed, and a direct call says where to turn it on.
+    let (_, list) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(lists_no_computer_tools(&list));
+    let (is_error, body) = h.call_tool(&token, "computer_status", json!({})).await;
+    assert!(is_error);
+    assert!(
+        body.as_str()
+            .is_some_and(|text| text.contains("Settings → Computer use")),
+        "{body}"
+    );
+
+    // Turned on, a daemon outside the desktop app still withholds it.
+    ok_or_panic(
+        h.state()
+            .store
+            .set_ui_settings(&json!({ "computerUseEnabled": true }))
+            .await,
+        "enable computer use",
+    );
+    kingscode_daemon::background::apply_ui_settings(h.state()).await;
+    let (_, list) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(lists_no_computer_tools(&list));
+    let (is_error, body) = h.call_tool(&token, "computer_apps", json!({})).await;
+    assert!(is_error);
+    assert!(
+        body.as_str()
+            .is_some_and(|text| text.contains("desktop app")),
+        "{body}"
+    );
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn claude_delegation_can_explicitly_retry_in_scratch_when_parent_folder_is_unavailable() {
     let h = Harness::start().await;
     h.use_fake_claude();
@@ -2007,5 +2051,50 @@ async fn claude_delegation_reports_cli_only_cwd_denial_without_forwarding_stderr
     assert!(!summary.contains("private stderr detail"));
     assert!(wake.contains(summary), "{wake}");
     assert!(!wake.contains("private stderr detail"));
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn only_callers_with_the_permission_can_approve_computer_use() {
+    use kingscode_daemon::computer_use::{ApprovalLength, Decision};
+    use kingscode_protocol::{UserInputAction, UserInputRespondParams};
+
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let thread = h.add_thread(&project, None).await;
+    let card = ok_or_panic(
+        h.state()
+            .store
+            .insert_pending_user_input(&thread.id, None, "Use Notes?", json!({ "type": "object" }))
+            .await,
+        "store the card",
+    );
+    let answer = |request_id: &str| UserInputRespondParams {
+        thread_id: thread.id.clone(),
+        request_id: request_id.to_string(),
+        action: UserInputAction::Accept,
+        content: Some(json!({ "access": "turn" })),
+    };
+    // Not a computer use card: left to the agent's own questions.
+    let other =
+        kingscode_daemon::mcp::respond_computer_use(h.state(), true, &answer(&card.id)).await;
+    assert!(other.is_none());
+
+    let mut decision = h.state().computer_use.ask(&thread.id, "turn", &card.id);
+    let refused =
+        kingscode_daemon::mcp::respond_computer_use(h.state(), false, &answer(&card.id)).await;
+    assert!(matches!(refused, Some(Err(err)) if err.code == "forbidden"));
+    assert!(decision.try_recv().is_err());
+
+    let accepted =
+        kingscode_daemon::mcp::respond_computer_use(h.state(), true, &answer(&card.id)).await;
+    let Some(Ok(result)) = accepted else {
+        panic!("the answer must be accepted");
+    };
+    assert_eq!(
+        result.pointer("/userInput/status"),
+        Some(&json!("answered"))
+    );
+    assert_eq!(decision.await, Ok(Decision::Allow(ApprovalLength::Turn)));
     h.handle.shutdown().await;
 }

@@ -1196,14 +1196,16 @@ impl AgentManager {
             context_json,
             provider_agent_id,
             None,
+            None,
         )
         .await
     }
 
     /// [`Self::send_turn_on_agent`], reporting the turn through `start_signal` as soon as its
     /// row and opening events exist. The caller can then reply while the session launches.
+    /// `on_created` records caller permissions before an agent can discover session tools.
     #[allow(clippy::too_many_arguments)]
-    async fn send_turn_on_agent_signaled(
+    pub async fn send_turn_on_agent_signaled(
         &self,
         thread_id: &str,
         text: String,
@@ -1215,6 +1217,7 @@ impl AgentManager {
         context_json: Option<serde_json::Value>,
         provider_agent_id: Option<String>,
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
+        on_created: Option<&(dyn Fn(&Turn) + Sync)>,
     ) -> Result<Turn, AgentError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(AgentError::ShuttingDown);
@@ -1297,6 +1300,10 @@ impl AgentManager {
             Ok(t) => t,
             Err(err) => return Err(AgentError::Core(err)),
         };
+
+        if let Some(record) = on_created {
+            record(&turn);
+        }
 
         if let Err(err) = self
             .store
@@ -1924,6 +1931,7 @@ impl AgentManager {
                 queued.context_json.clone(),
                 queued.provider_agent_id.clone(),
                 start_signal,
+                None,
             )
             .await
         {

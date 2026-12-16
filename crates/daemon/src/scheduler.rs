@@ -562,7 +562,10 @@ async fn execute_task(
     };
 
     let (thread_id, created) = match bound {
-        Some(thread_id) => (thread_id, false),
+        Some(thread_id) => {
+            state.computer_use.note_untrusted_message(&thread_id);
+            (thread_id, false)
+        }
         None => {
             let (workspace_mode, base_ref, worktree_path, start_from_origin) =
                 workspace_params(&record.workspace_strategy);

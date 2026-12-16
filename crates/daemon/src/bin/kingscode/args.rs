@@ -484,7 +484,7 @@ pub fn parse_scopes_arg(raw: &str) -> Result<Vec<AuthScope>, String> {
         return Err("--scopes cannot be empty.".to_string());
     }
     match trimmed {
-        "owner" => Ok(AuthScope::ALL.to_vec()),
+        "owner" => Ok(AuthScope::PAIRING_DEFAULT.to_vec()),
         "operator" => Ok(OPERATOR_SCOPES.to_vec()),
         "readonly" => Ok(READONLY_SCOPES.to_vec()),
         _ => {
@@ -493,6 +493,22 @@ pub fn parse_scopes_arg(raw: &str) -> Result<Vec<AuthScope>, String> {
                 let candidate = item.trim();
                 if candidate.is_empty() {
                     return Err(format!("Invalid empty entry in --scopes '{raw}'."));
+                }
+                // `kingscode clients` prints a preset plus extra scopes, e.g.
+                // `owner,computer:operate`, so accept presets inside a list too.
+                let preset: &[AuthScope] = match candidate {
+                    "owner" => &AuthScope::PAIRING_DEFAULT,
+                    "operator" => &OPERATOR_SCOPES,
+                    "readonly" => &READONLY_SCOPES,
+                    _ => &[],
+                };
+                if !preset.is_empty() {
+                    for scope in preset {
+                        if !parsed.contains(scope) {
+                            parsed.push(*scope);
+                        }
+                    }
+                    continue;
                 }
                 let scope = match AuthScope::parse(candidate) {
                     Some(scope) => scope,
@@ -777,7 +793,7 @@ fn parse_pair(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
     let mut parsed = PairArgs {
         label: None,
         ttl_ms: None,
-        scopes: AuthScope::ALL.to_vec(),
+        scopes: AuthScope::PAIRING_DEFAULT.to_vec(),
         peer: false,
         peer_access: None,
         projects: Vec::new(),
@@ -1651,7 +1667,7 @@ mod tests {
             Ok(scopes) => scopes,
             Err(err) => panic!("owner preset failed: {err}"),
         };
-        assert_eq!(owner, AuthScope::ALL.to_vec());
+        assert_eq!(owner, AuthScope::PAIRING_DEFAULT.to_vec());
 
         let readonly = match parse_scopes_arg("readonly") {
             Ok(scopes) => scopes,
@@ -1691,6 +1707,14 @@ mod tests {
             custom,
             vec![AuthScope::OrchestrationRead, AuthScope::FilesystemRead]
         );
+        // What `kingscode clients` prints for a client with every scope.
+        let every = match parse_scopes_arg("owner,computer:operate") {
+            Ok(scopes) => scopes,
+            Err(err) => panic!("owner plus computer use failed: {err}"),
+        };
+        let mut all = AuthScope::ALL.to_vec();
+        all.sort_unstable();
+        assert_eq!(every, all);
         assert!(parse_scopes_arg("unknown:scope").is_err());
         assert!(parse_scopes_arg("orchestration:read,").is_err());
         assert!(parse_scopes_arg("   ").is_err());

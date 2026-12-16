@@ -2384,6 +2384,17 @@ impl CodexActor {
                 self.file_changes.remove(&item_id);
                 let streamed = turn.tool_output.remove(&item_id);
                 let (status, output) = tool_result_for(item, streamed);
+                let found = match item.pointer("/result/content") {
+                    Some(content) => crate::tool_images::collect_tool_images(content),
+                    None => crate::tool_images::ToolImages::default(),
+                };
+                let stored = crate::tool_images::store_tool_images(
+                    &self.store,
+                    &self.config.thread_id,
+                    found,
+                )
+                .await;
+                let output = crate::tool_images::output_with_notes(output, &stored.notes);
                 self.append_event(
                     Some(&turn.turn_id),
                     DurableEvent::ToolCallFinished {
@@ -2393,7 +2404,7 @@ impl CodexActor {
                         status,
                         output,
                         raw_output: None,
-                        images: Vec::new(),
+                        images: stored.refs,
                     },
                 )
                 .await;

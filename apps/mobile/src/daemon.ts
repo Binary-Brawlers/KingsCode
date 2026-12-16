@@ -43,6 +43,7 @@ import { applyShellStreamEvent } from "@t3tools/client-runtime/state/shell";
 import { applyTerminalMetadataStreamEvent } from "@t3tools/client-runtime/state/terminal";
 import {
   applyWorkflowRunsUpdate,
+  AuthComputerOperateScope,
   AuthStandardClientScopes,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   ORCHESTRATION_V2_WS_METHODS,
@@ -108,8 +109,8 @@ export async function pairWithDaemon(input: PairingInput) {
         bootstrapRemoteBearerSession({
           httpBaseUrl: url.origin,
           credential,
-          // Same grant as a remotely paired browser, so later phases don't need a re-pair.
-          scopes: AuthStandardClientScopes,
+          // The daemon intersects this list with the user's explicit pairing grant.
+          scopes: [...AuthStandardClientScopes, AuthComputerOperateScope],
           clientMetadata: { deviceType, surface: "mobile-app" },
           timeoutMs: HTTP_TIMEOUT_MS,
         }).pipe(Effect.provide(httpClient)),

@@ -17,6 +17,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -38,6 +39,19 @@ const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
   ),
 );
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+
+describe("computer use settings", () => {
+  it("defaults the stop shortcut and blocked app list and requires its device scope", () => {
+    expect(DEFAULT_SERVER_SETTINGS.computerUseStopShortcut).toBe("");
+    expect(DEFAULT_SERVER_SETTINGS.computerUseBlockedApps).toEqual([]);
+    expect(
+      requiredScopesForServerSettingsPatch({ computerUseBlockedApps: ["com.example.app"] }),
+    ).toEqual(["settings:write", "computer:operate"]);
+    expect(
+      requiredScopesForServerSettingsPatch({ computerUseStopShortcut: "Ctrl+Alt+Shift+." }),
+    ).toEqual(["settings:write", "computer:operate"]);
+  });
+});
 const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);

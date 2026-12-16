@@ -85,6 +85,19 @@ describe("authorization grants", () => {
     },
   );
 
+  it("uses a legacy label for computer use errors without granting access", () => {
+    expect(authScopeRequiredResponse("computer:operate")).toEqual({
+      requiredScope: "orchestration:operate",
+      requiredPermission: "computer:operate",
+    });
+    expect(
+      sessionGrantsScope(
+        { authenticated: true, scopes: ["orchestration:operate"] },
+        "computer:operate",
+      ),
+    ).toBe(false);
+  });
+
   it("keeps old clients able to decode grants with new permissions", () => {
     const response = authScopeResponse(AuthStandardClientScopes);
     expect(decodeOldScopes(response.scopes)).toEqual(response.scopes);
