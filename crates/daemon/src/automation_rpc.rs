@@ -733,7 +733,9 @@ pub(crate) fn validate_schedule(schedule: &ScheduledTaskUpsertSchedule) -> Resul
 
 /// Refuses triggers the engine has no event source for, so an automation is never saved that
 /// can never run.
-fn validate_trigger(trigger: &kingscode_protocol::AutomationTrigger) -> Result<(), String> {
+pub(crate) fn validate_trigger(
+    trigger: &kingscode_protocol::AutomationTrigger,
+) -> Result<(), String> {
     use kingscode_protocol::AutomationTrigger;
     match trigger {
         AutomationTrigger::ThreadStatus { status } => match status.as_deref() {
