@@ -1,4 +1,5 @@
 mod app_nap;
+mod bot_pet;
 mod dev_data;
 mod editor;
 mod file_log;
@@ -1470,6 +1471,8 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         get_app_info,
         quit_app,
         open_bot_companion,
+        bot_pet::open_bot_pet,
+        bot_pet::close_bot_pet,
         pocket_voice::pocket_status,
         pocket_voice::pocket_install,
         pocket_voice::pocket_cancel_install,
@@ -1584,7 +1587,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .skip_initial_state(preview::MAIN_WEBVIEW_LABEL)
-                .with_denylist(&[BOT_COMPANION_LABEL])
+                .with_denylist(&[BOT_COMPANION_LABEL, bot_pet::BOT_PET_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
@@ -1845,11 +1848,11 @@ pub fn run() {
             let window_for_events = window.clone();
             window.on_window_event(move |event| match event {
                 tauri::WindowEvent::Destroyed => {
-                    if let Some(companion) = window_for_events
-                        .app_handle()
-                        .get_webview_window(BOT_COMPANION_LABEL)
-                    {
-                        let _ = companion.close();
+                    let app = window_for_events.app_handle();
+                    for label in [BOT_COMPANION_LABEL, bot_pet::BOT_PET_LABEL] {
+                        if let Some(display) = app.get_webview_window(label) {
+                            let _ = display.close();
+                        }
                     }
                 }
                 tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
