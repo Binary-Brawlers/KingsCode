@@ -1112,7 +1112,7 @@ async fn thread_tools_default_to_the_callers_project_and_reach_other_projects() 
         .call_tool(&token, "thread_list", json!({ "projectId": other_project }))
         .await;
     assert!(!is_error, "{elsewhere}");
-    assert_eq!(thread_ids(&elsewhere), [stranger.id.clone()]);
+    assert_eq!(thread_ids(&elsewhere), std::slice::from_ref(&stranger.id));
     let (is_error, text) = h
         .call_tool(
             &token,
@@ -1261,7 +1261,7 @@ async fn a_bot_chat_stays_in_its_own_project() {
 
     let (is_error, projects) = h.call_tool(&token, "project_list", json!({})).await;
     assert!(!is_error, "{projects}");
-    assert_eq!(project_ids(&projects), [project.clone()]);
+    assert_eq!(project_ids(&projects), std::slice::from_ref(&project));
     let (is_error, listed) = h.call_tool(&token, "thread_list", json!({})).await;
     assert!(!is_error);
     assert!(thread_ids(&listed).contains(&sibling.id));
