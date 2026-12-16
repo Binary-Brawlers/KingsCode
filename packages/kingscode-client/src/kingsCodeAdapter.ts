@@ -92,6 +92,7 @@ import type {
   SystemInfo,
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
   ComputerUseStatus as DaemonComputerUseStatus,
+  LingoqlStatus as DaemonLingoqlStatus,
   SystemKeybindingsGetResult,
   SystemKeybindingsSetParams,
   SystemKeybindingsSetResult,
@@ -244,6 +245,8 @@ import {
   type GitRunStackedActionResult,
   type ComputerUseRequestPermissionInput,
   type ComputerUseRevokeParams,
+  type LingoqlConnectInput,
+  LingoqlConnectionError,
   type HostResourcesSnapshot,
   type IsoDateTime,
   type ModelSelection,
@@ -11441,6 +11444,19 @@ export function createKingsCodeRpcSessionLayer(
               );
             case WS_METHODS.serverStopComputerUse:
               return runDaemonRpc<DaemonComputerUseStatus>("computer.stop", {});
+            case WS_METHODS.serverGetLingoqlStatus:
+              return runDaemonRpc<DaemonLingoqlStatus>("lingoql.status");
+            case WS_METHODS.serverConnectLingoql:
+              return runDaemonRpc<DaemonLingoqlStatus>(
+                "lingoql.connect",
+                payload as LingoqlConnectInput,
+              ).pipe(
+                Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
+              );
+            case WS_METHODS.serverDisconnectLingoql:
+              return runDaemonRpc<DaemonLingoqlStatus>("lingoql.disconnect").pipe(
+                Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
+              );
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);
             case WS_METHODS.serverGetUsageSummary: {

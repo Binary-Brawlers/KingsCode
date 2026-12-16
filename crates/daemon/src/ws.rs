@@ -1508,6 +1508,34 @@ async fn dispatch_rpc_inner(
                 .background_policy();
             serialize_result(state.background.status(&policy, &state.sleep_inhibitor))
         }
+        "lingoql.status" => serialize_result(state.lingoql.status()),
+        "lingoql.connect" => {
+            let parsed: kingscode_protocol::LingoqlConnectParams =
+                match serde_json::from_value(params) {
+                    Ok(parsed) => parsed,
+                    // Serde's message could repeat the key.
+                    Err(_) => {
+                        return Err(RpcError {
+                            code: "invalid_params".to_string(),
+                            message: "Invalid lingoql.connect parameters".to_string(),
+                        });
+                    }
+                };
+            match state.lingoql.connect(&parsed.api_key).await {
+                Ok(()) => serialize_result(state.lingoql.status()),
+                Err(message) => Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message,
+                }),
+            }
+        }
+        "lingoql.disconnect" => match state.lingoql.disconnect() {
+            Ok(()) => serialize_result(state.lingoql.status()),
+            Err(message) => Err(RpcError {
+                code: "internal_error".to_string(),
+                message,
+            }),
+        },
         "computer.status" => serialize_result(crate::computer_use::settings_status(state).await),
         "computer.stop" => {
             crate::computer_use::stop(state).await;
@@ -2514,6 +2542,9 @@ async fn dispatch_rpc_inner(
             if let Some(result) =
                 crate::mcp::respond_computer_use(state, can_approve, &parsed).await
             {
+                return result;
+            }
+            if let Some(result) = crate::mcp::respond_lingoql(state, &parsed).await {
                 return result;
             }
             let res = match state

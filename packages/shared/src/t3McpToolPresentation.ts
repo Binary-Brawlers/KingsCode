@@ -41,6 +41,7 @@ export type T3McpToolSummaryAction =
   | "question-read"
   | "question-respond"
   | "secret-request"
+  | "lingoql"
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
@@ -229,6 +230,9 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  deploy_to_lingoql: tool(["Deploy to", "Deploying to", "Deployed to", "LingoQL"], "lingoql"),
+  lingoql_tools: tool(["List", "Listing", "Listed", "LingoQL tools"], "lingoql"),
+  lingoql_call: tool(["Use", "Using", "Used", "LingoQL"], "lingoql"),
   computer_status: tool(["Check", "Checking", "Checked", "computer use"], "computer"),
   computer_apps: tool(["List", "Listing", "Listed", "desktop apps"], "computer"),
   computer_snapshot: tool(["Inspect", "Inspecting", "Inspected", "a desktop app"], "computer"),

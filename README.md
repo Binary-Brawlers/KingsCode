@@ -46,6 +46,7 @@ Checksums for every file are in `SHA256SUMS.txt` on each release.
 - Usage limits: when an agent stops because you hit a usage limit, the thread shows "limited" with the reset time, and you can snooze it until then or have KingsCode resume it automatically after the reset, even across a restart (per thread, or with "Resume after usage limits" in Settings)
 - Git status, branch switching, commit/push, live diffs, debounced workspace watchers, and locked managed worktrees under `~/.kingscode/worktrees`
 - Pull requests and issues through the GitHub CLI: create a PR from your changes, check out a PR into a thread, and a full review page (diffs, checks, activity, comments and review threads, reviews, labels, reviewers, merge/close); GitHub issues (list, read, create, comment, edit, close/reopen); clone, create (`~/KingsCode Projects`) and publish repositories
+- Deploying to [LingoQL](https://lingoql.com): connect your account in **Settings → Deployments**, then ask any agent to deploy the project and get a public link. Agents can also add custom domains, read logs and manage workspaces; the API key stays on your machine and out of the agent's reach, and deployments, plus calls that could lose data or change who has access, ask you first
 - First-run setup that walks you through installing and signing in to an agent and opening a project
 - Confined workspace file viewing/editing and file/content search (`ignore` + `regex`)
 - Embedded PTY terminal drawer (`crates/pty` over binary WebSocket frames with credit flow control and scrollback replay)

@@ -34,6 +34,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRequestComputerUsePermission]: AuthSettingsWriteScope,
   [WS_METHODS.serverRevokeComputerUseApproval]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverStopComputerUse]: AuthOrchestrationOperateScope,
+  // The saved key deploys to, and manages, the owner's LingoQL account.
+  [WS_METHODS.serverConnectLingoql]: AuthSettingsWriteScope,
+  [WS_METHODS.serverDisconnectLingoql]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,

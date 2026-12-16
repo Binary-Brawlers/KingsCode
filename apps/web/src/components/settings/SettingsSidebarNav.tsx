@@ -34,6 +34,7 @@ import {
   SmartphoneIcon,
   WrenchIcon,
   XIcon,
+  RocketIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -114,6 +115,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/automations": ZapIcon,
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
+  "/settings/deployments": RocketIcon,
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,

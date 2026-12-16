@@ -238,6 +238,8 @@ export type { GitTurnDiffResult } from "./generated/GitTurnDiffResult";
 export type { InFlightMessage } from "./generated/InFlightMessage";
 export type { InFlightSnapshot } from "./generated/InFlightSnapshot";
 export type { InteractionMode } from "./generated/InteractionMode";
+export type { LingoqlConnectParams } from "./generated/LingoqlConnectParams";
+export type { LingoqlStatus } from "./generated/LingoqlStatus";
 export type { LocalServerAgentAttribution } from "./generated/LocalServerAgentAttribution";
 export type { LocalServerTerminalAttribution } from "./generated/LocalServerTerminalAttribution";
 export type { LocalServersListResult } from "./generated/LocalServersListResult";

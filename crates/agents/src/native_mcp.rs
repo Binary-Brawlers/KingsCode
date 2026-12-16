@@ -38,7 +38,8 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// KingsCode tools that only read state; they run without approval and in plan mode.
-const READ_ONLY_TOOLS: [&str; 6] = [
+const READ_ONLY_TOOLS: [&str; 7] = [
+    "lingoql_tools",
     "orchestrator_capabilities",
     "preview_snapshot",
     "preview_status",

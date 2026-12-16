@@ -335,26 +335,61 @@ pub async fn respond_computer_use(
         UserInputAction::Accept => tools::read_decision(content.as_ref()),
         UserInputAction::Decline => Decision::Deny,
     };
-    // The stored answer says what was decided, whatever the client sent along.
-    let (action, content) = match decision {
-        Decision::Allow(_) => (UserInputAction::Accept, content.clone()),
-        Decision::Deny => (UserInputAction::Decline, None),
-    };
-    let resolution = match state
-        .store
-        .resolve_pending_user_input(thread_id, request_id, action, content)
-        .await
+    let is_allowed = matches!(decision, Decision::Allow(_));
+    let stored = store_approval_answer(state, params, is_allowed).await;
+    if let Ok(result) = &stored
+        && !result.already_resolved
     {
-        Ok(resolution) => resolution,
-        Err(err) => return Some(Err(rpc_error("internal_error", &err.to_string()))),
-    };
-    if !resolution.already_resolved {
         state.computer_use.answer(request_id, decision);
     }
-    Some(Ok(json!(UserInputRespondResult {
-        user_input: resolution.user_input,
-        already_resolved: resolution.already_resolved,
-    })))
+    Some(stored.map(|result| json!(result)))
+}
+
+/// `user_input.respond` for an open LingoQL approval card; `None` when `request_id` is not one.
+pub async fn respond_lingoql(
+    state: &Arc<DaemonState>,
+    params: &UserInputRespondParams,
+) -> Option<Result<Value, RpcError>> {
+    if !state
+        .lingoql
+        .is_pending(&params.thread_id, &params.request_id)
+    {
+        return None;
+    }
+    let is_allowed = params.action == UserInputAction::Accept
+        && tools::is_lingoql_call_allowed(params.content.as_ref());
+    let stored = store_approval_answer(state, params, is_allowed).await;
+    if let Ok(result) = &stored
+        && !result.already_resolved
+    {
+        state.lingoql.answer(&params.request_id, is_allowed);
+    }
+    Some(stored.map(|result| json!(result)))
+}
+
+/// Stores the answer to an approval card. It says what was decided, whatever the client sent
+/// along.
+async fn store_approval_answer(
+    state: &Arc<DaemonState>,
+    params: &UserInputRespondParams,
+    is_allowed: bool,
+) -> Result<UserInputRespondResult, RpcError> {
+    let (action, content) = if is_allowed {
+        (UserInputAction::Accept, params.content.clone())
+    } else {
+        (UserInputAction::Decline, None)
+    };
+    match state
+        .store
+        .resolve_pending_user_input(&params.thread_id, &params.request_id, action, content)
+        .await
+    {
+        Ok(resolution) => Ok(UserInputRespondResult {
+            user_input: resolution.user_input,
+            already_resolved: resolution.already_resolved,
+        }),
+        Err(err) => Err(rpc_error("internal_error", &err.to_string())),
+    }
 }
 
 /// `secret_request.respond`: the user's answer to a secret card. The values go straight to the
@@ -426,9 +461,9 @@ pub async fn respond_secret_rpc(
     }
 }
 
-/// Ends a thread's open secret cards when the thread stops running (turn finished, interrupted
-/// or failed), ends its use of the computer when its turn ends, and deletes its secret files
-/// when the thread is deleted. Runs until the daemon's event bus closes.
+/// Ends a thread's open secret and LingoQL approval cards when the thread stops running (turn
+/// finished, interrupted or failed), ends its use of the computer when its turn ends, and deletes
+/// its secret files when the thread is deleted. Runs until the daemon's event bus closes.
 pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
     spawn_computer_turn_end_watcher(Arc::clone(&state));
     let mut receiver = state.store.subscribe_global_threads();
@@ -458,6 +493,7 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         )
                     {
                         state.mcp.secrets.end_thread(&thread_id);
+                        state.lingoql.end_thread(&thread_id);
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {

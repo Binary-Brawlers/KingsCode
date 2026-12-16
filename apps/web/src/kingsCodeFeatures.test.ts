@@ -50,6 +50,7 @@ describe("KingsCode feature gating", () => {
       "/settings/projects",
       "/settings/source-control",
       "/settings/worktrees",
+      "/settings/deployments",
       "/settings/connections",
       "/settings/access",
       "/settings/maintenance",

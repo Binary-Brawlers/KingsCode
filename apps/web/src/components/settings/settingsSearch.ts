@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/computer-use"
+  | "/settings/deployments"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/automations"
@@ -112,6 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/computer-use": msg("Computer use"),
+  "/settings/deployments": msg("Deployments"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/automations": msg("Automations"),
@@ -171,7 +173,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: [
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/worktrees",
+      "/settings/deployments",
+    ],
   },
   {
     heading: msg("Connections"),
@@ -1287,6 +1294,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("screen recording accessibility macos privacy security system settings")],
   },
   {
+    id: "lingoql",
+    title: msg("LingoQL"),
+    to: "/settings/deployments",
+    searchTerms: [msg("deploy host hosting publish website app online domain api key lingoql")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",
@@ -1702,6 +1715,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/computer-use": "environment-defaults",
+  "/settings/deployments": "environment",
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",

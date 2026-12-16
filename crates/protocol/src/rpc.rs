@@ -2744,6 +2744,22 @@ pub struct ComputerUseRequestPermissionParams {
     pub permission: ComputerUsePermission,
 }
 
+/// `lingoql.status`: whether projects can be deployed to the user's LingoQL account. The API key
+/// itself never leaves the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LingoqlStatus {
+    /// An API key is saved. It worked when it was saved.
+    pub connected: bool,
+}
+
+/// `lingoql.connect` params: the API key to check and save. Not `Debug`, so it cannot be logged.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LingoqlConnectParams {
+    pub api_key: String,
+}
+
 /// `system.host_resources`: how busy the machine running the daemon is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
