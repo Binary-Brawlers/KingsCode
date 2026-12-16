@@ -1,8 +1,22 @@
 // Share the daemon subscription and speech queue between the sidebar, Bots page and companion.
-import { createContext, type ReactNode, use, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
 import { useGT, useMessages } from "gt-react";
 
 import type { EnvironmentId } from "@t3tools/contracts";
+import { isTauriRuntime } from "../../bridge/tauriNative";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import {
@@ -12,6 +26,7 @@ import {
   EMPTY_BOT_SUMMARY,
   type BotSummary,
 } from "./botStatus.logic";
+import { isPetRequest, PET_CHANNEL } from "./botPet.logic";
 import { useBotVoice } from "./botVoice";
 import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
 import { useBotReplies } from "./useBotReplies";
@@ -24,6 +39,9 @@ interface BotDirectoryValue extends BotsState {
   readonly nowMs: number;
   readonly voice?: ReturnType<typeof useBotVoice>;
   readonly showCompanion?: (botId: string | null) => void;
+  /** The bot shown as the desktop pet, or null when none is. Desktop only. */
+  readonly pet?: string | null;
+  readonly showPet?: (botId: string | null) => void;
 }
 
 const BotDirectory = createContext<BotDirectoryValue>({
@@ -44,16 +62,35 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const voice = useBotVoice();
   // Undefined until opened. Null selects the whole team.
   const [display, showCompanion] = useState<string | null>();
+  // Remembered on this device, so the pet comes back when KingsCode starts again.
+  const [savedPet, setSavedPet] = useLocalStorage("kingscode:bots:pet", null, PetSetting);
+  const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
+  // A deleted bot takes its pet with it. Until bots load, keep the saved choice.
+  const pet =
+    desktop &&
+    savedPet !== null &&
+    (!snapshot.loaded || snapshot.bots.some((b) => b.id === savedPet))
+      ? savedPet
+      : null;
+  function showPet(botId: string | null) {
+    setSavedPet(botId);
+    if (botId === null) void invoke("close_bot_pet").catch(() => undefined);
+  }
   useNowMinute();
   const nowMs = Date.now();
   return (
-    <BotDirectory value={{ ...snapshot, environmentId, summaries, nowMs, voice, showCompanion }}>
+    <BotDirectory
+      value={{ ...snapshot, environmentId, summaries, nowMs, voice, showCompanion, pet, showPet }}
+    >
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
       {display !== undefined && <CompanionPublisher botId={display} />}
+      {pet !== null && <PetPublisher botId={pet} onHide={() => showPet(null)} />}
       {children}
     </BotDirectory>
   );
 }
+
+const PetSetting = Schema.NullOr(Schema.String);
 
 function ReplyListener({ speak }: { readonly speak: (id: string, text: string) => void }) {
   const { bots, summaries, voice } = useBotDirectory();
@@ -63,45 +100,87 @@ function ReplyListener({ speak }: { readonly speak: (id: string, text: string) =
   return null;
 }
 
-function CompanionPublisher({ botId }: { readonly botId: string | null }) {
+/** Presentation data for the companion display and the desktop pet. */
+function useCompanionSnapshot(botId: string | null): readonly CompanionBot[] {
   const { bots, summaries, nowMs, voice, offline } = useBotDirectory();
   const speaking = voice?.speaking;
   const messages = useMessages();
   const gt = useGT();
+  return useMemo(
+    () =>
+      bots
+        .filter((bot) => botId === null || bot.id === botId)
+        .map((bot): CompanionBot => {
+          const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+          const mood = botMood(bot, summary, nowMs);
+          const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
+          return {
+            id: bot.id,
+            name: bot.name,
+            avatar: bot.avatar,
+            mood,
+            activity: offline
+              ? "Offline"
+              : speaking === bot.id
+                ? "Speaking"
+                : queued
+                  ? "Thinking"
+                  : undefined,
+            status: offline
+              ? gt("Offline")
+              : speaking === bot.id
+                ? gt("Speaking")
+                : botStatusLine(bot, summary, nowMs, messages),
+          };
+        }),
+    [botId, bots, summaries, nowMs, offline, speaking, messages, gt],
+  );
+}
+
+function CompanionPublisher({ botId }: { readonly botId: string | null }) {
+  const snapshot = useCompanionSnapshot(botId);
   useEffect(() => {
     const channel = new BroadcastChannel(COMPANION_CHANNEL);
-    const snapshot = bots
-      .filter((bot) => botId === null || bot.id === botId)
-      .map((bot): CompanionBot => {
-        const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
-        const mood = botMood(bot, summary, nowMs);
-        const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
-        return {
-          id: bot.id,
-          name: bot.name,
-          avatar: bot.avatar,
-          mood,
-          activity: offline
-            ? "Offline"
-            : speaking === bot.id
-              ? "Speaking"
-              : queued
-                ? "Thinking"
-                : undefined,
-          status: offline
-            ? gt("Offline")
-            : speaking === bot.id
-              ? gt("Speaking")
-              : botStatusLine(bot, summary, nowMs, messages),
-        };
-      });
     // Either window may finish loading first. Re-send on companion refresh.
     channel.onmessage = (event) => {
       if (event.data === "ready") channel.postMessage(snapshot);
     };
     channel.postMessage(snapshot);
     return () => channel.close();
-  }, [botId, bots, summaries, nowMs, offline, speaking, messages, gt]);
+  }, [snapshot]);
+  return null;
+}
+
+/** Opens the desktop pet, feeds it `botId`'s state and acts on its clicks. */
+function PetPublisher({ botId, onHide }: { readonly botId: string; readonly onHide: () => void }) {
+  const snapshot = useCompanionSnapshot(botId);
+  const navigate = useNavigate();
+  useEffect(() => {
+    // Opening an open pet only shows it, so this also restores one after a reload.
+    void invoke("open_bot_pet").catch(() => undefined);
+  }, []);
+  // Clicking the pet brings KingsCode forward on the bot's page.
+  const openBot = useEffectEvent(() => {
+    void navigate({ to: "/bots", search: { bot: botId } });
+    const main = getCurrentWindow();
+    void main
+      .unminimize()
+      .then(() => main.show())
+      .then(() => main.setFocus())
+      .catch(() => undefined);
+  });
+  const hide = useEffectEvent(onHide);
+  useEffect(() => {
+    const channel = new BroadcastChannel(PET_CHANNEL);
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+      if (!isPetRequest(event.data)) return;
+      if (event.data.type === "ready") channel.postMessage(snapshot);
+      else if (event.data.type === "hide") hide();
+      else openBot();
+    };
+    channel.postMessage(snapshot);
+    return () => channel.close();
+  }, [snapshot]);
   return null;
 }
 

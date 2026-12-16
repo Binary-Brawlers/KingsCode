@@ -3,7 +3,7 @@ import type { Bot } from "@kingscode/protocol";
 import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { MonitorIcon, Volume2Icon, SquareIcon } from "lucide-react";
+import { MonitorIcon, PawPrintIcon, Volume2Icon, SquareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isTauriRuntime } from "../../bridge/tauriNative";
@@ -21,7 +21,7 @@ function localVoices() {
 /** The Bots header opens a team display, or a solo display from a bot's detail page. */
 export function BotCompanionControls({ selected }: { readonly selected: Bot | null }) {
   const gt = useGT();
-  const { bots, voice, showCompanion } = useBotDirectory();
+  const { bots, voice, showCompanion, pet, showPet } = useBotDirectory();
   const [open, setOpen] = useState(false);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -120,6 +120,22 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   </p>
                 )}
               </div>
+              {showPet && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="justify-start"
+                  aria-pressed={pet === bot.id}
+                  onClick={() => showPet(pet === bot.id ? null : bot.id)}
+                >
+                  <PawPrintIcon />
+                  <span className="truncate">
+                    {pet === bot.id
+                      ? gt("Hide desktop pet")
+                      : gt("Keep {name} on your desktop", { name: bot.name })}
+                  </span>
+                </Button>
+              )}
               <hr />
             </>
           )}

@@ -616,6 +616,11 @@ export function isBotCompanionWindow(): boolean {
   return isTauriRuntime() && getCurrentWindow().label === "bot-companion";
 }
 
+/** True in the desktop pet window, which boots `petMain` instead of the full app. */
+export function isBotPetWindow(): boolean {
+  return isTauriRuntime() && getCurrentWindow().label === "bot-pet";
+}
+
 /**
  * Installs a Tauri v2 `window.desktopBridge` shim before `main.tsx` loads so the
  * web UI activates desktop layout, dialogs, external links, and theming,

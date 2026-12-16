@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "bot-pet",
+  "description": "Let the desktop pet show itself once drawn and be dragged around the screen",
+  "webviews": ["bot-pet"],
+  "permissions": ["core:window:allow-show", "core:window:allow-start-dragging"]
+}
