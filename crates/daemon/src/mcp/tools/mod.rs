@@ -135,6 +135,7 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "preview_set_appearance" => preview::preview_set_appearance(ctx, &args).await,
         "preview_dialog" => preview::preview_dialog(ctx, &args).await,
         "t3_preview_close" => preview::preview_close(ctx, &args).await,
+        "project_list" => threads::project_list(ctx).await,
         "thread_list" => threads::thread_list(ctx, &args).await,
         "thread_read" => threads::thread_read(ctx, &args).await,
         "thread_launch" => threads::thread_launch(ctx, &args).await,

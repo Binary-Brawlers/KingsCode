@@ -89,6 +89,8 @@ impl ThreadTool {
     }
 }
 
+/// Peer versions of the local thread tools. Local-only tools (such as `project_list`, whose peer
+/// version is defined below) are dropped.
 fn thread_specs(outbound: bool, write: bool) -> Vec<ToolSpec> {
     super::threads::specs()
         .into_iter()

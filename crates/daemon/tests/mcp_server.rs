@@ -8,11 +8,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use kingscode_core::ThreadBroadcastItem;
+use kingscode_core::{NewBot, ThreadBroadcastItem};
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, build_router};
 use kingscode_protocol::{
-    AgentBackgroundTask, DurableEvent, EphemeralDelta, ProjectAddParams, RuntimeMode, Thread,
-    ThreadCreateParams, ThreadStatus,
+    AgentBackgroundTask, BotFallback, DurableEvent, EphemeralDelta, ProjectAddParams, RuntimeMode,
+    TaskModelSelection, Thread, ThreadCreateParams, ThreadStatus,
 };
 use kingscode_test_fixtures::fake_acp_agent_bin_path;
 use serde_json::{Value, json};
@@ -1060,21 +1060,39 @@ fn thread_ids(result: &Value) -> Vec<String> {
         })
 }
 
+fn project_ids(result: &Value) -> Vec<String> {
+    result
+        .get("projects")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |projects| {
+            projects
+                .iter()
+                .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+}
+
 #[tokio::test]
-async fn thread_tools_are_scoped_to_the_callers_project() {
+async fn thread_tools_default_to_the_callers_project_and_reach_other_projects() {
     let h = Harness::start().await;
     let project = h.add_project("mine").await;
     let other_project = h.add_project("other").await;
-    let me = h.add_thread(&project, None).await;
+    let me = h
+        .add_thread(&project, Some(RuntimeMode::AutoAcceptEdits))
+        .await;
     let sibling = h.add_thread(&project, None).await;
-    let stranger = h.add_thread(&other_project, None).await;
+    let stranger = h
+        .add_thread(&other_project, Some(RuntimeMode::FullAccess))
+        .await;
     let token = h.token_for(&me.id).await;
 
+    // Without projectId, listing stays in the caller's project as before.
     let (is_error, listed) = h.call_tool(&token, "thread_list", json!({})).await;
     assert!(!is_error);
     let ids = thread_ids(&listed);
     assert!(ids.contains(&me.id) && ids.contains(&sibling.id));
-    assert!(!ids.contains(&stranger.id), "other projects stay hidden");
+    assert!(!ids.contains(&stranger.id), "the default is this project");
     let (is_error, limited) = h
         .call_tool(&token, "thread_list", json!({ "limit": 1 }))
         .await;
@@ -1085,23 +1103,106 @@ async fn thread_tools_are_scoped_to_the_callers_project() {
         .await;
     assert!(is_error);
 
-    // Out-of-project threads look like missing ones for every thread tool.
-    for (tool, args) in [
-        ("thread_read", json!({ "threadId": stranger.id })),
-        (
+    // Every project can be discovered and listed.
+    let (is_error, projects) = h.call_tool(&token, "project_list", json!({})).await;
+    assert!(!is_error, "{projects}");
+    let listed_projects = project_ids(&projects);
+    assert!(listed_projects.contains(&project) && listed_projects.contains(&other_project));
+    let (is_error, elsewhere) = h
+        .call_tool(&token, "thread_list", json!({ "projectId": other_project }))
+        .await;
+    assert!(!is_error, "{elsewhere}");
+    assert_eq!(thread_ids(&elsewhere), std::slice::from_ref(&stranger.id));
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "thread_list",
+            json!({ "projectId": "no-such-project" }),
+        )
+        .await;
+    assert!(is_error);
+    assert!(
+        text.as_str()
+            .is_some_and(|text| text.contains("does not exist"))
+    );
+
+    // Threads in other projects can be read and interrupted.
+    let (is_error, read) = h
+        .call_tool(&token, "thread_read", json!({ "threadId": stranger.id }))
+        .await;
+    assert!(!is_error, "{read}");
+    assert_eq!(
+        read.pointer("/thread/projectId").and_then(Value::as_str),
+        Some(other_project.as_str())
+    );
+    let (is_error, interrupted) = h
+        .call_tool(
+            &token,
+            "thread_interrupt",
+            json!({ "threadId": stranger.id }),
+        )
+        .await;
+    assert!(!is_error, "{interrupted}");
+
+    // A thread in another project with more runtime permission cannot be messaged.
+    let (is_error, text) = h
+        .call_tool(
+            &token,
             "thread_send",
             json!({ "threadId": stranger.id, "message": "hi" }),
-        ),
-        ("thread_interrupt", json!({ "threadId": stranger.id })),
-        ("thread_read", json!({ "threadId": "no-such-thread" })),
-    ] {
-        let (is_error, text) = h.call_tool(&token, tool, args).await;
-        assert!(is_error, "{tool} must refuse");
-        assert!(
-            text.as_str()
-                .is_some_and(|text| text.contains("does not exist"))
-        );
-    }
+        )
+        .await;
+    assert!(is_error);
+    assert!(
+        text.as_str()
+            .is_some_and(|text| text.contains("more runtime permission")),
+        "{text}"
+    );
+
+    // A thread launched in another project keeps the launcher's runtime mode and can be
+    // messaged from here.
+    let (is_error, launched) = h
+        .call_tool(
+            &token,
+            "thread_launch",
+            json!({ "prompt": "say hello", "projectId": other_project, "agentId": "opencode" }),
+        )
+        .await;
+    assert!(!is_error, "{launched}");
+    let child_id = some_or_panic(
+        launched.get("threadId").and_then(Value::as_str),
+        "child thread id",
+    )
+    .to_string();
+    let child = ok_or_panic(h.state().store.get_thread(&child_id).await, "child thread");
+    assert_eq!(child.project_id, other_project);
+    assert_eq!(
+        child.runtime_mode,
+        RuntimeMode::AutoAcceptEdits,
+        "no escalation"
+    );
+    let (is_error, sent) = h
+        .call_tool(
+            &token,
+            "thread_send",
+            json!({ "threadId": child_id, "message": "and again" }),
+        )
+        .await;
+    assert!(!is_error, "{sent}");
+
+    // Unknown threads still look missing.
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "thread_read",
+            json!({ "threadId": "no-such-thread" }),
+        )
+        .await;
+    assert!(is_error);
+    assert!(
+        text.as_str()
+            .is_some_and(|text| text.contains("does not exist"))
+    );
 
     // A thread cannot message or interrupt itself.
     let (is_error, _) = h
@@ -1116,6 +1217,77 @@ async fn thread_tools_are_scoped_to_the_callers_project() {
         .call_tool(&token, "thread_interrupt", json!({ "threadId": me.id }))
         .await;
     assert!(is_error);
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_bot_chat_stays_in_its_own_project() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let other_project = h.add_project("other").await;
+    let bot_chat = h.add_thread(&project, None).await;
+    let sibling = h.add_thread(&project, None).await;
+    let stranger = h.add_thread(&other_project, None).await;
+    let bot = ok_or_panic(
+        h.state()
+            .store
+            .create_bot(NewBot {
+                name: "Helper".to_string(),
+                purpose: "Tests".to_string(),
+                avatar: None,
+                template_id: None,
+                project_ids: Vec::new(),
+                model_selection: TaskModelSelection {
+                    agent_id: "opencode".to_string(),
+                    instance_id: None,
+                    model: None,
+                    options: None,
+                },
+                fallback: BotFallback::default(),
+                runtime_mode: RuntimeMode::FullAccess,
+                home_root: h.proj_dir.path().join("bots"),
+            })
+            .await,
+        "create_bot",
+    );
+    ok_or_panic(
+        h.state()
+            .store
+            .assign_thread_to_bot(&bot_chat.id, &bot.id, None)
+            .await,
+        "assign_thread_to_bot",
+    );
+    let token = h.token_for(&bot_chat.id).await;
+
+    let (is_error, projects) = h.call_tool(&token, "project_list", json!({})).await;
+    assert!(!is_error, "{projects}");
+    assert_eq!(project_ids(&projects), std::slice::from_ref(&project));
+    let (is_error, listed) = h.call_tool(&token, "thread_list", json!({})).await;
+    assert!(!is_error);
+    assert!(thread_ids(&listed).contains(&sibling.id));
+
+    // Other projects look missing for every thread tool.
+    for (tool, args) in [
+        ("thread_list", json!({ "projectId": other_project })),
+        (
+            "thread_launch",
+            json!({ "prompt": "hi", "projectId": other_project }),
+        ),
+        ("thread_read", json!({ "threadId": stranger.id })),
+        (
+            "thread_send",
+            json!({ "threadId": stranger.id, "message": "hi" }),
+        ),
+        ("thread_interrupt", json!({ "threadId": stranger.id })),
+    ] {
+        let (is_error, text) = h.call_tool(&token, tool, args).await;
+        assert!(is_error, "{tool} must refuse");
+        assert!(
+            text.as_str()
+                .is_some_and(|text| text.contains("does not exist")),
+            "{tool}: {text}"
+        );
+    }
     h.handle.shutdown().await;
 }
 
