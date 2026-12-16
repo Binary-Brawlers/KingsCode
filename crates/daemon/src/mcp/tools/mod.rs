@@ -10,12 +10,14 @@
 
 mod background_tasks;
 mod bots;
+mod computer;
 mod delegation;
 mod html_render;
 mod html_render_bootstrap;
 mod model_choice;
 pub(super) mod peers;
 mod preview;
+mod request_card;
 mod secrets;
 mod threads;
 mod user;
@@ -29,6 +31,7 @@ use super::sessions::McpSessionInfo;
 use crate::DaemonState;
 
 pub(super) use background_tasks::BackgroundTaskRegistry;
+pub(super) use computer::read_decision;
 pub(super) use secrets::{AnswerError, SecretAnswer, SecretRequests};
 
 /// Who is calling and what they may do.
@@ -101,6 +104,14 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     if is_bot_chat {
         specs.extend(bots::specs());
     }
+    // Computer use reaches this computer's screen, so its tools appear only when the user
+    // turned it on and the thread may use it.
+    if ctx.state.runs_in_desktop_app
+        && crate::computer_use::is_enabled(&ctx.state).await
+        && computer::withheld_reason(ctx).await.is_none()
+    {
+        specs.extend(computer::specs());
+    }
     specs.into_iter().map(|spec| spec.to_json()).collect()
 }
 
@@ -131,6 +142,10 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "task_status" => delegation::task_status(ctx, &args).await,
         "task_cancel" => delegation::task_cancel(ctx, &args).await,
         "report_background_task" => background_tasks::report_background_task(ctx, &args).await,
+        "computer_status" => computer::computer_status(ctx).await,
+        "computer_apps" => computer::computer_apps(ctx).await,
+        "computer_snapshot" => computer::computer_snapshot(ctx, &args).await,
+        "computer_act" => computer::computer_act(ctx, &args).await,
         "bot_notify" => bots::bot_notify(ctx, &args).await,
         "bot_remember" => bots::bot_remember(ctx, &args).await,
         "bot_forget" => bots::bot_forget(ctx, &args).await,

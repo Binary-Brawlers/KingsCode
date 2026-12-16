@@ -1647,6 +1647,26 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
         request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
     }),
+    // Permissions are granted in System Settings, outside KingsCode, so poll while it is shown.
+    computerUseStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:computer-use-status",
+      tag: WS_METHODS.serverGetComputerUseStatus,
+      staleTimeMs: 5_000,
+      refreshIntervalMs: 5_000,
+      idleTtlMs: 0,
+    }),
+    requestComputerUsePermission: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:request-computer-use-permission",
+      tag: WS_METHODS.serverRequestComputerUsePermission,
+    }),
+    revokeComputerUseApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:computer-use-revoke-approval",
+      tag: WS_METHODS.serverRevokeComputerUseApproval,
+    }),
+    stopComputerUse: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:computer-use-stop",
+      tag: WS_METHODS.serverStopComputerUse,
+    }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
       tag: WS_METHODS.serverGetProcessResourceHistory,

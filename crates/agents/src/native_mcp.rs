@@ -68,11 +68,12 @@ pub struct ToolPresentation {
     pub needs_approval: bool,
 }
 
-/// A finished call's text for the model.
+/// Text and a screenshot returned by a KingsCode tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallOutput {
     pub text: String,
     pub is_error: bool,
+    pub screenshot: Option<Value>,
 }
 
 /// A live MCP session for one native agent session. Dropping it revokes the token.
@@ -243,13 +244,14 @@ impl KingsCodeTools {
             return ToolCallOutput {
                 text: format!("Unknown tool '{model_name}'."),
                 is_error: true,
+                screenshot: None,
             };
         };
         let params = json!({ "name": name, "arguments": args });
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => {
-                return ToolCallOutput { text: "Cancelled by the user.".to_string(), is_error: true };
+                return ToolCallOutput { text: "Cancelled by the user.".to_string(), is_error: true, screenshot: None };
             }
             result = self.request("tools/call", params) => result,
         };
@@ -258,6 +260,7 @@ impl KingsCodeTools {
             Err(err) => ToolCallOutput {
                 text: format!("The KingsCode tool '{name}' failed: {err}"),
                 is_error: true,
+                screenshot: None,
             },
         }
     }
@@ -426,6 +429,19 @@ fn call_output(result: &Value) -> ToolCallOutput {
         text
     };
     ToolCallOutput {
+        screenshot: result
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|blocks| {
+                blocks
+                    .iter()
+                    .find(|block| {
+                        block.get("type").and_then(Value::as_str) == Some("image")
+                            && block.get("mimeType").and_then(Value::as_str) == Some("image/png")
+                            && block.get("data").is_some_and(Value::is_string)
+                    })
+                    .cloned()
+            }),
         text: truncate_middle(text, MAX_OUTPUT_BYTES),
         is_error,
     }
@@ -526,6 +542,14 @@ mod tests {
     }
 
     #[test]
+    fn screenshots_are_kept_separate_from_text() {
+        let image = json!({"type":"image","mimeType":"image/png","data":"YWJj"});
+        let output = call_output(&json!({"content":[{"type":"text","text":"elements"},image]}));
+        assert_eq!(output.text, "elements");
+        assert_eq!(output.screenshot, Some(image));
+    }
+
+    #[test]
     fn call_output_joins_text_and_keeps_the_error_flag() {
         let out = call_output(&json!({
             "content": [{ "type": "text", "text": "a" }, { "type": "image" }, { "type": "text", "text": "b" }],
@@ -535,7 +559,8 @@ mod tests {
             out,
             ToolCallOutput {
                 text: "a\nb".to_string(),
-                is_error: true
+                is_error: true,
+                screenshot: None,
             }
         );
         assert_eq!(call_output(&json!({})).text, "(no output)");

@@ -1,5 +1,6 @@
 mod app_nap;
 mod bot_pet;
+mod computer_use_indicator;
 mod dev_data;
 mod editor;
 mod file_log;
@@ -1587,11 +1588,16 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .skip_initial_state(preview::MAIN_WEBVIEW_LABEL)
-                .with_denylist(&[BOT_COMPANION_LABEL, bot_pet::BOT_PET_LABEL])
+                .with_denylist(&[
+                    BOT_COMPANION_LABEL,
+                    bot_pet::BOT_PET_LABEL,
+                    computer_use_indicator::WINDOW_LABEL,
+                ])
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(move |invoke| {
             // Defense in depth alongside webview-scoped capabilities: preview child webviews
@@ -1680,11 +1686,16 @@ pub fn run() {
             // Release bundles ship the built web app as a resource so the daemon can serve it to
             // browsers on this machine and, once network access is enabled, other devices.
             daemon_config.web_dir = bundled_web_dir(app);
+            // Screen and input permissions belong to this app process, so only this daemon may
+            // offer agents computer use.
+            daemon_config.runs_in_desktop_app = true;
 
             // The daemon starts while the window and its boot splash load, instead of before them;
             // commands that need it (including `get_daemon_bootstrap`) wait on `daemon_rx`.
             let setup_started = std::time::Instant::now();
             let (daemon_tx, daemon_rx) = tokio::sync::watch::channel(None);
+            let indicator_daemon_rx = daemon_rx.clone();
+            let indicator_app = app.handle().clone();
             let startup_app = app.handle().clone();
             setup_runtime.spawn(async move {
                 let started = match tokio::net::TcpListener::from_std(std_listener) {
@@ -1722,6 +1733,14 @@ pub fn run() {
                 runtime_handle: setup_runtime.clone(),
                 shutdown_started: AtomicBool::new(false),
                 shutdown_done: AtomicBool::new(false),
+            });
+            setup_runtime.spawn(async move {
+                match wait_for_daemon(indicator_daemon_rx).await {
+                    Ok(daemon) => computer_use_indicator::start(indicator_app, daemon).await,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "computer use indicator could not start")
+                    }
+                }
             });
 
             let updater_configured = is_updater_configured(app.handle());

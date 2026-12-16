@@ -10,6 +10,7 @@ members = [
   "crates/usage",
   "crates/agents",
   "crates/browser",
+  "crates/computer",
   "crates/daemon",
   "crates/ssh",
   "apps/desktop/src-tauri",

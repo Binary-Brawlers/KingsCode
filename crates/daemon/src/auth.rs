@@ -856,6 +856,7 @@ pub fn legacy_parent_scope(scope: AuthScope) -> AuthScope {
         AuthScope::SettingsWrite
         | AuthScope::ProvidersManage
         | AuthScope::EnvironmentMaintain
+        | AuthScope::ComputerOperate
         | AuthScope::PreviewOperate
         | AuthScope::SourceControlWrite
         | AuthScope::FilesystemWrite => AuthScope::OrchestrationOperate,

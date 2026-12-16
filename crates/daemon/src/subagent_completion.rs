@@ -118,6 +118,10 @@ pub(crate) async fn maybe_deliver_subagent_completion(
     }
 
     let message = build_completion_message(&claimed, terminal_status, summary.as_deref());
+    // Another agent wrote it, so it must not use the parent's computer use approvals.
+    state
+        .computer_use
+        .note_untrusted_message(&meta.parent_thread_id);
     if let Err(err) = state
         .agent_manager
         .steer(&meta.parent_thread_id, message)

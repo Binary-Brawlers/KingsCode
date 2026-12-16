@@ -9,19 +9,16 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
-use kingscode_protocol::{
-    DurableEvent, SECRET_SCHEMA_MARKER, ThreadStatus, TurnStatus, UserInputAction, UserInputStatus,
-};
+use kingscode_protocol::{SECRET_SCHEMA_MARKER, UserInputStatus};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use tracing::warn;
 
+use super::request_card::RequestCard;
 use super::{ToolContext, ToolResult, ToolSpec, optional_text, required_text};
-use crate::DaemonState;
 
 const MAX_LABEL_CHARS: usize = 100;
 const MAX_REASON_CHARS: usize = 1_000;
@@ -101,7 +98,8 @@ impl SecretRequests {
             .is_some_and(|entry| entry.thread_id == thread_id)
     }
 
-    fn forget(&self, request_id: &str) {
+    /// Forgets a card that closed without an answer.
+    pub(super) fn forget(&self, request_id: &str) {
         self.pending.lock().remove(request_id);
     }
 
@@ -410,138 +408,6 @@ fn parse_request(args: &Value) -> Result<SecretRequestSpec, String> {
     })
 }
 
-/// Ends a request in the log and SQLite exactly once, even when the tool call is dropped
-/// (the agent hung up) before the user answered.
-struct RequestGuard {
-    state: Arc<DaemonState>,
-    thread_id: String,
-    turn_id: Option<String>,
-    request_id: String,
-    finished: bool,
-}
-
-impl RequestGuard {
-    async fn finish(mut self, status: UserInputStatus) {
-        self.finished = true;
-        resolve_request(
-            &self.state,
-            &self.thread_id,
-            self.turn_id.as_deref(),
-            &self.request_id,
-            status,
-        )
-        .await;
-    }
-}
-
-impl Drop for RequestGuard {
-    fn drop(&mut self) {
-        if self.finished {
-            return;
-        }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let state = Arc::clone(&self.state);
-        let thread_id = self.thread_id.clone();
-        let turn_id = self.turn_id.clone();
-        let request_id = self.request_id.clone();
-        runtime.spawn(async move {
-            resolve_request(
-                &state,
-                &thread_id,
-                turn_id.as_deref(),
-                &request_id,
-                UserInputStatus::Cancelled,
-            )
-            .await;
-        });
-    }
-}
-
-/// Records how a card ended. The event never carries the answer.
-async fn resolve_request(
-    state: &Arc<DaemonState>,
-    thread_id: &str,
-    turn_id: Option<&str>,
-    request_id: &str,
-    status: UserInputStatus,
-) {
-    state.mcp.secrets.forget(request_id);
-    let stored = match status {
-        UserInputStatus::Answered => state
-            .store
-            .resolve_pending_user_input(thread_id, request_id, UserInputAction::Accept, None)
-            .await
-            .map(|_| ()),
-        UserInputStatus::Declined => state
-            .store
-            .resolve_pending_user_input(thread_id, request_id, UserInputAction::Decline, None)
-            .await
-            .map(|_| ()),
-        _ => state
-            .store
-            .cancel_pending_user_input(request_id)
-            .await
-            .map(|_| ()),
-    };
-    if let Err(err) = stored {
-        warn!(error = %err, "failed to close secret request");
-    }
-    if let Err(err) = state
-        .store
-        .append_durable_event(
-            thread_id,
-            turn_id,
-            DurableEvent::UserInputResolved {
-                thread_id: thread_id.to_string(),
-                turn_id: turn_id.map(str::to_string),
-                request_id: request_id.to_string(),
-                status,
-                content: None,
-            },
-        )
-        .await
-    {
-        warn!(error = %err, "failed to record secret request outcome");
-    }
-    resume_running_status(state, thread_id).await;
-}
-
-/// Shows the thread as waiting on the user while its card is open, like an agent's own question.
-async fn mark_waiting_for_user(state: &Arc<DaemonState>, thread_id: &str) {
-    let is_running = matches!(
-        state.store.get_thread(thread_id).await,
-        Ok(thread) if thread.status == ThreadStatus::Running
-    );
-    if is_running
-        && let Err(err) = state
-            .store
-            .update_thread_status(thread_id, ThreadStatus::WaitingApproval, None)
-            .await
-    {
-        warn!(error = %err, "failed to mark thread as waiting for a secret");
-    }
-}
-
-/// Puts the thread back to running once no request is left open and its turn still runs.
-async fn resume_running_status(state: &Arc<DaemonState>, thread_id: &str) {
-    let should_resume = matches!(
-        state.store.get_thread(thread_id).await,
-        Ok(thread) if thread.status == ThreadStatus::WaitingApproval
-            && thread.pending_request_kind.is_none()
-            && thread.latest_turn_status == Some(TurnStatus::Running)
-    );
-    if should_resume
-        && let Err(err) = state
-            .store
-            .update_thread_status(thread_id, ThreadStatus::Running, None)
-            .await
-    {
-        warn!(error = %err, "failed to mark thread as running after a secret");
-    }
-}
-
 enum Outcome {
     Answer(SecretAnswer),
     /// The turn ended, the user interrupted, or the session was revoked.
@@ -626,91 +492,57 @@ pub(super) async fn request_secret(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err("This thread no longer exists".to_string()),
     };
-    let turn_id = thread.latest_turn_id;
     let schema = json!({
         "type": "object",
         "properties": {},
         SECRET_SCHEMA_MARKER: spec.card_json(),
     });
-    let pending = match state
-        .store
-        .insert_pending_user_input(thread_id, turn_id.as_deref(), &spec.label, schema)
-        .await
-    {
-        Ok(pending) => pending,
-        Err(err) => {
-            warn!(error = %err, "failed to store secret request");
-            return ToolResult::Err("KingsCode could not record the request".to_string());
-        }
-    };
-    // From here the guard closes the card however this call ends. It must exist before the next
-    // await: an agent that hangs up there would otherwise leave the card pending for good.
-    let guard = RequestGuard {
-        state: Arc::clone(state),
-        thread_id: thread_id.to_string(),
-        turn_id: turn_id.clone(),
-        request_id: pending.id.clone(),
-        finished: false,
-    };
     let (reply_tx, reply_rx) = oneshot::channel();
-    state.mcp.secrets.register(
-        &pending.id,
-        PendingSecret {
-            thread_id: thread_id.to_string(),
-            input_keys: spec.input_keys(),
-            reply: reply_tx,
-        },
-    );
-    mark_waiting_for_user(state, thread_id).await;
-    if let Err(err) = state
-        .store
-        .append_durable_event(
-            thread_id,
-            turn_id.as_deref(),
-            DurableEvent::UserInputRequested {
+    let shown = RequestCard::show(state, &thread, &spec.label, schema, |request_id| {
+        state.mcp.secrets.register(
+            request_id,
+            PendingSecret {
                 thread_id: thread_id.to_string(),
-                turn_id: turn_id.clone(),
-                request_id: pending.id.clone(),
-                message: pending.message,
-                requested_schema: pending.requested_schema,
+                input_keys: spec.input_keys(),
+                reply: reply_tx,
             },
-        )
-        .await
-    {
-        warn!(error = %err, "failed to announce secret request");
-        guard.finish(UserInputStatus::Cancelled).await;
-        return ToolResult::Err("KingsCode could not show the request".to_string());
-    }
+        );
+    })
+    .await;
+    let card = match shown {
+        Ok(card) => card,
+        Err(message) => return ToolResult::Err(message),
+    };
 
     match wait_for_outcome(reply_rx, ctx.ended.clone()).await {
         Outcome::Answer(SecretAnswer::Save(values)) => {
-            match write_secret_files(&state.mcp.secrets.root, &pending.id, &values) {
+            match write_secret_files(&state.mcp.secrets.root, card.request_id(), &values) {
                 Ok((dir, files)) => {
                     state.mcp.secrets.remember_dir(thread_id, dir.clone());
                     tokio::spawn(async move {
                         tokio::time::sleep(FILE_TTL).await;
                         remove_dir(&dir);
                     });
-                    guard.finish(UserInputStatus::Answered).await;
+                    card.finish(UserInputStatus::Answered, None).await;
                     ToolResult::Ok(saved_result(&files))
                 }
                 Err(err) => {
                     warn!(error = %err, "failed to store secret file");
-                    guard.finish(UserInputStatus::Cancelled).await;
+                    card.finish(UserInputStatus::Cancelled, None).await;
                     ToolResult::Err("KingsCode could not store the secret".to_string())
                 }
             }
         }
         Outcome::Answer(SecretAnswer::Decline) => {
-            guard.finish(UserInputStatus::Declined).await;
+            card.finish(UserInputStatus::Declined, None).await;
             ToolResult::Ok(json!({ "status": "declined", "note": DECLINED_NOTE }))
         }
         Outcome::Ended => {
-            guard.finish(UserInputStatus::Cancelled).await;
+            card.finish(UserInputStatus::Cancelled, None).await;
             ToolResult::Ok(json!({ "status": "cancelled", "note": ENDED_NOTE }))
         }
         Outcome::TimedOut => {
-            guard.finish(UserInputStatus::Cancelled).await;
+            card.finish(UserInputStatus::Cancelled, None).await;
             ToolResult::Ok(json!({ "status": "timed_out", "note": TIMED_OUT_NOTE }))
         }
     }

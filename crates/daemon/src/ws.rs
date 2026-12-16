@@ -1196,6 +1196,7 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
                                 dispatch_rpc_inner(
                                     &state,
                                     &auth_ctx,
+                                    auth_ctx.has(crate::auth_scope::AuthScope::ComputerOperate),
                                     &method,
                                     params,
                                     &reply_tx,
@@ -1256,6 +1257,30 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
     let _ = writer_task.await;
 }
 
+/// Tells computer use about a message written by someone who may not approve it, so the message
+/// cannot make use of an approval the thread already has.
+fn note_untrusted_message(state: &DaemonState, method: &str, params: &Value) {
+    let thread_key = match method {
+        "turn.send" | "turn.queue_add" | "turn.steer" | "turn.queue_edit"
+        | "user_input.respond" => "threadId",
+        "thread.merge_back" => "targetThreadId",
+        _ => return,
+    };
+    let Some(thread_id) = params.get(thread_key).and_then(Value::as_str) else {
+        return;
+    };
+    // Answers to an approval card are checked on their own, and say nothing to the agent.
+    let answers_approval = params
+        .get("requestId")
+        .and_then(Value::as_str)
+        .is_some_and(|request_id| state.computer_use.is_pending(thread_id, request_id));
+    if !answers_approval {
+        state.computer_use.note_untrusted_message(thread_id);
+    }
+}
+
+/// Runs an RPC for an agent's tool. Agents get every method the tools use, but their messages
+/// to other threads are not the user's.
 pub(crate) async fn dispatch_rpc(
     state: &Arc<DaemonState>,
     method: &str,
@@ -1265,13 +1290,17 @@ pub(crate) async fn dispatch_rpc(
     req_seq: u64,
 ) -> Result<Value, RpcError> {
     let owner = crate::auth::AuthContext::owner();
-    dispatch_rpc_inner(state, &owner, method, params, reply_tx, subs, req_seq, None).await
+    dispatch_rpc_inner(
+        state, &owner, false, method, params, reply_tx, subs, req_seq, None,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_rpc_inner(
     state: &Arc<DaemonState>,
     auth: &crate::auth::AuthContext,
+    can_operate_computer: bool,
     method: &str,
     params: Value,
     reply_tx: &mpsc::WeakSender<WsOutbound>,
@@ -1294,6 +1323,9 @@ async fn dispatch_rpc_inner(
                 message: format!("This client lacks the {} permission", required.as_str()),
             });
         }
+    }
+    if !can_operate_computer {
+        note_untrusted_message(state, method, &params);
     }
 
     match method {
@@ -1442,15 +1474,26 @@ async fn dispatch_rpc_inner(
             serialize_result(SystemUiSettingsGetResult { settings })
         }
         "system.ui_settings_set" => {
-            let parsed: SystemUiSettingsSetParams = match parse_params(params) {
+            let mut parsed: SystemUiSettingsSetParams = match parse_params(params) {
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            if !can_operate_computer {
+                let current = match state.store.get_ui_settings().await {
+                    Ok(current) => current,
+                    Err(err) => return Err(map_core_error(err)),
+                };
+                crate::computer_use::keep_protected_settings(
+                    &mut parsed.settings,
+                    current.as_ref(),
+                );
+            }
             let saved = match state.store.set_ui_settings(&parsed.settings).await {
                 Ok(s) => s,
                 Err(err) => return Err(map_core_error(err)),
             };
             crate::background::apply_ui_settings(state).await;
+            state.computer_use.apply_settings(&saved);
             serialize_result(SystemUiSettingsSetResult { settings: saved })
         }
         "storage.cleanup_run" => {
@@ -1464,6 +1507,49 @@ async fn dispatch_rpc_inner(
                 .await
                 .background_policy();
             serialize_result(state.background.status(&policy, &state.sleep_inhibitor))
+        }
+        "computer.status" => serialize_result(crate::computer_use::settings_status(state).await),
+        "computer.stop" => {
+            crate::computer_use::stop(state).await;
+            serialize_result(crate::computer_use::settings_status(state).await)
+        }
+        "computer.revoke" => {
+            let parsed: kingscode_protocol::ComputerUseRevokeParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            state.computer_use.revoke(&parsed.thread_id, &parsed.app_id);
+            serialize_result(crate::computer_use::settings_status(state).await)
+        }
+        "computer.request_permission" => {
+            let parsed: kingscode_protocol::ComputerUseRequestPermissionParams =
+                match parse_params(params) {
+                    Ok(p) => p,
+                    Err(e) => return Err(e),
+                };
+            // Outside the desktop app the operating system would grant the permission to
+            // whatever process launched the daemon, not to KingsCode.
+            if !state.runs_in_desktop_app {
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Computer use only works in the KingsCode desktop app.".to_string(),
+                });
+            }
+            match tokio::task::spawn_blocking(move || {
+                kingscode_computer::request_permission(parsed.permission)
+            })
+            .await
+            {
+                Ok(Ok(())) => serialize_result(crate::computer_use::settings_status(state).await),
+                Ok(Err(message)) => Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message,
+                }),
+                Err(err) => Err(RpcError {
+                    code: "internal_error".to_string(),
+                    message: format!("Requesting the permission failed: {err}"),
+                }),
+            }
         }
         "system.host_resources" => {
             let data_dir = state.data_dir.clone();
@@ -2197,7 +2283,7 @@ async fn dispatch_rpc_inner(
             };
             let turn = match state
                 .agent_manager
-                .send_turn_on_agent(
+                .send_turn_on_agent_signaled(
                     &parsed.thread_id,
                     parsed.text,
                     attachments,
@@ -2207,6 +2293,14 @@ async fn dispatch_rpc_inner(
                     parsed.provider_text,
                     parsed.context_json,
                     parsed.provider_agent_id,
+                    None,
+                    Some(&|turn| {
+                        if can_operate_computer {
+                            state
+                                .computer_use
+                                .authorize_turn(&parsed.thread_id, &turn.id);
+                        }
+                    }),
                 )
                 .await
             {
@@ -2415,6 +2509,12 @@ async fn dispatch_rpc_inner(
                     code: "invalid_params".to_string(),
                     message: "Use peerLinks.answerRequest for link requests".to_string(),
                 });
+            }
+            let can_approve = can_operate_computer;
+            if let Some(result) =
+                crate::mcp::respond_computer_use(state, can_approve, &parsed).await
+            {
+                return result;
             }
             let res = match state
                 .agent_manager

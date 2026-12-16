@@ -43,6 +43,34 @@ const SEEN_MAP_SHRINK_THRESHOLD: usize = 64;
 struct PrSeenEntry {
     state: Option<(i64, String)>,
     last_seen_ms: i64,
+    /// The last checks result seen for the pull request with this number, while some
+    /// automation wants checks events.
+    checks: Option<(i64, kingscode_git::PrChecksResult)>,
+}
+
+/// The `PullRequestState` filters that fire on CI checks rather than on the pull request's state.
+pub(crate) const PR_CHECKS_FAILED: &str = "checks_failed";
+pub(crate) const PR_CHECKS_PASSED: &str = "checks_passed";
+
+/// Whether a `PullRequestState` trigger's `state` filter is about CI checks.
+pub(crate) fn is_pr_checks_filter(state: Option<&str>) -> bool {
+    matches!(state, Some(PR_CHECKS_FAILED | PR_CHECKS_PASSED))
+}
+
+/// The checks event to fire when a pull request's checks go from `last` to `current`: a
+/// finished result that differs from the last one seen. The first look (`last` is `None`) only
+/// records, and pending is a step in between, so fail, push, pending, fail fires twice.
+fn checks_event(
+    last: Option<kingscode_git::PrChecksResult>,
+    current: Option<kingscode_git::PrChecksResult>,
+) -> Option<&'static str> {
+    use kingscode_git::PrChecksResult;
+    match (last, current) {
+        (Some(last), Some(current)) if last == current => None,
+        (Some(_), Some(PrChecksResult::Failed)) => Some(PR_CHECKS_FAILED),
+        (Some(_), Some(PrChecksResult::Passed)) => Some(PR_CHECKS_PASSED),
+        _ => None,
+    }
 }
 
 /// Drops expired entries from the settle deduplication map and caps its size by evicting the
@@ -224,18 +252,30 @@ pub fn spawn_automation_event_loops(state: Arc<DaemonState>) {
 
 /// Whether any enabled automation reacts to pull request changes, so the watcher only runs
 /// `gh` when something listens.
-async fn wants_pull_request_events(state: &DaemonState) -> bool {
-    match state.store.list_automations(None).await {
-        Ok(automations) => automations.iter().any(|record| {
-            record.automation.enabled
-                && record.automation.disabled_reason.is_none()
-                && matches!(
-                    record.trigger,
-                    kingscode_protocol::AutomationTrigger::PullRequestState { .. }
-                )
-        }),
-        Err(_) => false,
+/// Which pull request events some enabled automation listens for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct PrWants {
+    /// Any `PullRequestState` trigger.
+    any: bool,
+    /// A `PullRequestState` trigger filtered on CI checks, which costs a `gh pr checks` call.
+    checks: bool,
+}
+
+async fn wants_pull_request_events(state: &DaemonState) -> PrWants {
+    let Ok(automations) = state.store.list_automations(None).await else {
+        return PrWants::default();
+    };
+    let mut wants = PrWants::default();
+    for record in &automations {
+        if !record.automation.enabled || record.automation.disabled_reason.is_some() {
+            continue;
+        }
+        if let kingscode_protocol::AutomationTrigger::PullRequestState { state } = &record.trigger {
+            wants.any = true;
+            wants.checks |= is_pr_checks_filter(state.as_deref());
+        }
     }
+    wants
 }
 
 /// One folder whose pull request is watched, and the thread its events are about.
@@ -311,7 +351,8 @@ fn spawn_pull_request_watcher(state: Arc<DaemonState>) {
             if state.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            if !wants_pull_request_events(&state).await {
+            let wants = wants_pull_request_events(&state).await;
+            if !wants.any {
                 // Nothing listens; forget the states so a later rule starts from a fresh look.
                 seen.clear();
                 seen.shrink_to_fit();
@@ -343,11 +384,24 @@ fn spawn_pull_request_watcher(state: Arc<DaemonState>) {
                     Err(_) => continue,
                 };
                 let current = info.as_ref().map(|pr| (pr.number, pr.state.clone()));
+                // Checks are read only for an open pull request some automation wants them for.
+                let checks = match &info {
+                    Some(pr) if wants.checks && pr.state == "open" => {
+                        match kingscode_git::fetch_pr_checks(&checkout.cwd, &env_map, pr.number)
+                            .await
+                        {
+                            Ok(result) => result.map(|result| (pr.number, result)),
+                            Err(_) => None,
+                        }
+                    }
+                    _ => None,
+                };
                 let previous = seen.insert(
                     checkout.cwd.clone(),
                     PrSeenEntry {
                         state: current.clone(),
                         last_seen_ms: now_ms,
+                        checks,
                     },
                 );
                 let Some(previous) = previous else {
@@ -356,7 +410,13 @@ fn spawn_pull_request_watcher(state: Arc<DaemonState>) {
                 let Some(pr) = info else {
                     continue;
                 };
-                if previous.state == current {
+                let state_changed = previous.state != current;
+                let last_checks = match previous.checks {
+                    Some((number, result)) if number == pr.number => Some(result),
+                    _ => None,
+                };
+                let checks_detail = checks_event(last_checks, checks.map(|(_, result)| result));
+                if !state_changed && checks_detail.is_none() {
                     continue;
                 }
                 // The thread on the PR's branch, else the folder's most recent thread.
@@ -369,19 +429,31 @@ fn spawn_pull_request_watcher(state: Arc<DaemonState>) {
                     Some((thread, _)) => thread.clone(),
                     None => continue,
                 };
-                let event = crate::automation_hub::TriggerEvent {
-                    key: format!("pr_state:{}:{}:{}", thread.id, pr.number, pr.state),
+                let event = |key: String, detail: String| crate::automation_hub::TriggerEvent {
+                    key,
                     kind: crate::automation_hub::TriggerKind::PullRequestState,
                     thread_id: Some(thread.id.clone()),
                     project_id: Some(thread.project_id.clone()),
                     thread_title: Some(thread.title.clone()),
                     agent_id: Some(thread.provider_agent_id.clone()),
-                    detail: Some(pr.state.clone()),
+                    detail: Some(detail),
                 };
-                let engine = AutomationEngine::new(Arc::downgrade(&state));
-                tokio::spawn(async move {
-                    engine.on_event(event).await;
-                });
+                let mut events = Vec::new();
+                if state_changed {
+                    let key = format!("pr_state:{}:{}:{}", thread.id, pr.number, pr.state);
+                    events.push(event(key, pr.state.clone()));
+                }
+                if let Some(detail) = checks_detail {
+                    // A pull request can fail, pass and fail again, so each change gets its own key.
+                    let key = format!("pr_checks:{}:{}:{detail}:{now_ms}", thread.id, pr.number);
+                    events.push(event(key, detail.to_string()));
+                }
+                for event in events {
+                    let engine = AutomationEngine::new(Arc::downgrade(&state));
+                    tokio::spawn(async move {
+                        engine.on_event(event).await;
+                    });
+                }
             }
             let _ = prune_pr_seen(
                 &mut seen,
@@ -399,7 +471,41 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
 
-    use super::{PrSeenEntry, prune_pr_seen, prune_settle_seen};
+    use kingscode_git::PrChecksResult::{Failed, Passed, Pending};
+
+    use super::{
+        PR_CHECKS_FAILED, PR_CHECKS_PASSED, PrSeenEntry, checks_event, is_pr_checks_filter,
+        prune_pr_seen, prune_settle_seen,
+    };
+
+    #[test]
+    fn checks_events_fire_on_a_finished_result_that_changed() {
+        assert_eq!(checks_event(Some(Passed), Some(Failed)), Some(PR_CHECKS_FAILED));
+        assert_eq!(checks_event(Some(Pending), Some(Failed)), Some(PR_CHECKS_FAILED));
+        assert_eq!(checks_event(Some(Failed), Some(Passed)), Some(PR_CHECKS_PASSED));
+        assert_eq!(checks_event(Some(Pending), Some(Passed)), Some(PR_CHECKS_PASSED));
+        // Fail, push, pending, fail again: the second failure fires too.
+        assert_eq!(checks_event(Some(Failed), Some(Pending)), None);
+        assert_eq!(checks_event(Some(Pending), Some(Failed)), Some(PR_CHECKS_FAILED));
+    }
+
+    #[test]
+    fn checks_events_stay_quiet_on_a_first_look_no_change_or_no_checks() {
+        assert_eq!(checks_event(None, Some(Failed)), None);
+        assert_eq!(checks_event(Some(Failed), Some(Failed)), None);
+        assert_eq!(checks_event(Some(Passed), Some(Passed)), None);
+        assert_eq!(checks_event(Some(Passed), Some(Pending)), None);
+        assert_eq!(checks_event(Some(Failed), None), None);
+    }
+
+    #[test]
+    fn only_the_two_checks_filters_count_as_checks_filters() {
+        assert!(is_pr_checks_filter(Some("checks_failed")));
+        assert!(is_pr_checks_filter(Some("checks_passed")));
+        assert!(!is_pr_checks_filter(Some("any")));
+        assert!(!is_pr_checks_filter(Some("merged")));
+        assert!(!is_pr_checks_filter(None));
+    }
 
     #[test]
     fn prune_settle_seen_enforces_ttl_and_max_entries() {
@@ -427,6 +533,7 @@ mod tests {
             PrSeenEntry {
                 state: Some((1, "OPEN".to_string())),
                 last_seen_ms: 1000,
+                checks: None,
             },
         );
         seen.insert(
@@ -434,6 +541,7 @@ mod tests {
             PrSeenEntry {
                 state: None,
                 last_seen_ms: 100,
+                checks: None,
             },
         );
         seen.insert(
@@ -441,6 +549,7 @@ mod tests {
             PrSeenEntry {
                 state: Some((2, "OPEN".to_string())),
                 last_seen_ms: 950,
+                checks: None,
             },
         );
         seen.insert(
@@ -448,6 +557,7 @@ mod tests {
             PrSeenEntry {
                 state: Some((3, "MERGED".to_string())),
                 last_seen_ms: 1000,
+                checks: None,
             },
         );
 

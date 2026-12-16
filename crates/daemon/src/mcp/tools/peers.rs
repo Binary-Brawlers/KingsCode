@@ -453,6 +453,8 @@ async fn launch_thread(
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err("Could not create the peer thread.".to_string()),
     };
+    // A linked peer wrote it, so it must not use computer use approvals.
+    state.computer_use.note_untrusted_message(&thread.id);
     // Use the queue path so an initial prompt also waits for normal worktree setup.
     match state
         .agent_manager
@@ -494,6 +496,7 @@ async fn send_thread(
             "This thread's approval policy exceeds the caller's mode limit.".to_string(),
         );
     }
+    state.computer_use.note_untrusted_message(&thread.id);
     match state
         .agent_manager
         .queue_message(&thread.id, prompt_message(message))

@@ -2667,6 +2667,83 @@ pub struct SystemBackgroundStatus {
     pub last_git_fetch_at_ms: Option<i64>,
 }
 
+/// An operating system permission computer use needs before it can see or control other apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ComputerUsePermission {
+    /// macOS Screen Recording: taking screenshots of other apps' windows.
+    ScreenRecording,
+    /// macOS Accessibility: reading other apps' window contents and sending clicks and keys.
+    Accessibility,
+}
+
+/// Whether KingsCode holds one [`ComputerUsePermission`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUsePermissionState {
+    pub permission: ComputerUsePermission,
+    pub granted: bool,
+}
+
+/// `computer.status`: whether agents can use computer use on the machine running the daemon,
+/// and what it still needs. Also what the `computer_status` agent tool returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseStatus {
+    /// The `computerUseEnabled` setting.
+    pub enabled: bool,
+    /// This machine and host can run computer use, permissions aside.
+    pub supported: bool,
+    /// Why `supported` is false, for people to read.
+    pub unsupported_reason: Option<String>,
+    /// The daemon's operating system: `macos`, `windows` or `linux`.
+    pub platform: String,
+    /// The permissions computer use needs here. Empty where the operating system asks for none.
+    pub permissions: Vec<ComputerUsePermissionState>,
+    /// What this computer cannot do although computer use works, for people to read.
+    pub limitation: Option<String>,
+    /// The apps chats may use now without asking again.
+    pub approvals: Vec<ComputerUseApproval>,
+    /// The chat using the computer right now.
+    pub activity: Option<ComputerUseActivity>,
+}
+
+/// One app a chat may use without asking again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseApproval {
+    pub thread_id: String,
+    pub thread_title: String,
+    pub app_id: String,
+    pub app_name: String,
+    /// It ends with the current turn rather than with the thread.
+    pub this_turn_only: bool,
+}
+
+/// Which agent is using which app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseActivity {
+    pub thread_id: String,
+    pub agent_name: String,
+    pub app_name: String,
+}
+
+/// `computer.revoke` params: take one app approval back from a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseRevokeParams {
+    pub thread_id: String,
+    pub app_id: String,
+}
+
+/// `computer.request_permission` params: ask the operating system for one permission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseRequestPermissionParams {
+    pub permission: ComputerUsePermission,
+}
+
 /// `system.host_resources`: how busy the machine running the daemon is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

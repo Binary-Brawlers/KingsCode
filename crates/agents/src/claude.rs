@@ -3173,13 +3173,14 @@ impl ClaudeActor {
             }
             // Foreground subagents emit `task_started` without a `task_notification`; drop their
             // call mapping once the tool result lands unless the task is still live in the background.
-            self.background_task_calls.retain(|task_id, mapped_call_id| {
-                mapped_call_id != &call_id
-                    || self
-                        .background_tasks
-                        .iter()
-                        .any(|task| task.task_id == *task_id)
-            });
+            self.background_task_calls
+                .retain(|task_id, mapped_call_id| {
+                    mapped_call_id != &call_id
+                        || self
+                            .background_tasks
+                            .iter()
+                            .any(|task| task.task_id == *task_id)
+                });
             let is_error = item.get("is_error").and_then(Value::as_bool) == Some(true);
             let content = item.get("content");
             let found = match content {

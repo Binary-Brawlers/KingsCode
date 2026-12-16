@@ -95,7 +95,14 @@ pub fn matches(automation: &Automation, event: &TriggerEvent) -> bool {
                 Some(wanted) => wanted,
                 None => "merged",
             };
-            if event.detail.as_deref() != Some(wanted) && wanted != "any" {
+            let detail = event.detail.as_deref();
+            // `any` means any state change, as before checks events existed.
+            let matches = if wanted == "any" {
+                !crate::automation_events::is_pr_checks_filter(detail)
+            } else {
+                detail == Some(wanted)
+            };
+            if !matches {
                 return false;
             }
         }
@@ -411,6 +418,7 @@ impl AutomationEngine {
         // Mark the thread first: the turn's id is only known once `send_turn` returns, and a
         // turn that ends before then must still not trigger automations.
         state.automation_hub.begin_starting(thread_id);
+        state.computer_use.note_untrusted_message(thread_id);
         let sent = state
             .agent_manager
             .send_turn(
@@ -733,6 +741,34 @@ mod tests {
             &failed,
             &event(TriggerKind::TurnEnded, Some("completed"))
         ));
+    }
+
+    #[test]
+    fn pull_request_checks_events_reach_only_rules_filtered_on_them() {
+        let rule = |state: Option<&str>| {
+            automation(
+                AutomationTrigger::PullRequestState {
+                    state: state.map(str::to_string),
+                },
+                vec![],
+            )
+        };
+        let failed = event(TriggerKind::PullRequestState, Some("checks_failed"));
+        let passed = event(TriggerKind::PullRequestState, Some("checks_passed"));
+        let merged = event(TriggerKind::PullRequestState, Some("merged"));
+
+        assert!(matches(&rule(Some("checks_failed")), &failed));
+        assert!(!matches(&rule(Some("checks_failed")), &passed));
+        assert!(!matches(&rule(Some("checks_failed")), &merged));
+        assert!(matches(&rule(Some("checks_passed")), &passed));
+
+        // Rules saved before checks events existed behave as they did.
+        assert!(matches(&rule(Some("any")), &merged));
+        assert!(!matches(&rule(Some("any")), &failed));
+        assert!(!matches(&rule(Some("any")), &passed));
+        assert!(matches(&rule(None), &merged));
+        assert!(!matches(&rule(None), &failed));
+        assert!(!matches(&rule(Some("open")), &failed));
     }
 
     #[test]

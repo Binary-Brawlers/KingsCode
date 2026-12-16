@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/browser"
+  | "/settings/computer-use"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/automations"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
+  "/settings/computer-use": msg("Computer use"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/automations": msg("Automations"),
@@ -161,6 +163,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/threads",
       "/settings/browser",
+      "/settings/computer-use",
       "/settings/devices",
       "/settings/scheduled-tasks",
       "/settings/automations",
@@ -1269,6 +1272,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "computer-use",
+    title: msg("Agents can use this computer"),
+    to: "/settings/computer-use",
+    searchTerms: [
+      msg("computer use desktop control screen apps mouse keyboard click type automation"),
+    ],
+  },
+  {
+    id: "computer-use-permissions",
+    title: msg("Computer use permissions"),
+    to: "/settings/computer-use",
+    targetId: "computer-use-permissions",
+    searchTerms: [msg("screen recording accessibility macos privacy security system settings")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",
@@ -1683,6 +1701,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/browser": null,
+  "/settings/computer-use": "environment-defaults",
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
