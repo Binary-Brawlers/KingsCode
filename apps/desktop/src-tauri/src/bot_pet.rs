@@ -10,8 +10,8 @@ use crate::{navigation, preview};
 
 pub(crate) const BOT_PET_LABEL: &str = "bot-pet";
 
-/// Room for the avatar and a two-line speech bubble above it.
-const PET_SIZE: (f64, f64) = (200.0, 250.0);
+/// Room for the avatar and a speech bubble above it with a question and its answer buttons.
+const PET_SIZE: (f64, f64) = (240.0, 300.0);
 /// Gap kept between the pet and the edges of the work area, in logical pixels.
 const PET_MARGIN: f64 = 16.0;
 
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn the_pet_sits_in_the_bottom_right_corner_above_the_taskbar() {
-        assert_eq!(bottom_right_corner(FULL_HD, PET_SIZE), (1704.0, 774.0));
+        assert_eq!(bottom_right_corner(FULL_HD, PET_SIZE), (1664.0, 724.0));
     }
 
     #[test]
@@ -138,7 +138,7 @@ mod tests {
             width: 1280.0,
             height: 1000.0,
         };
-        assert_eq!(bottom_right_corner(left, PET_SIZE), (-216.0, 534.0));
+        assert_eq!(bottom_right_corner(left, PET_SIZE), (-256.0, 484.0));
     }
 
     #[test]
