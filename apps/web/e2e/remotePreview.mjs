@@ -20,13 +20,22 @@ const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 async function waitForVitePort(readPtyScrollback) {
   const deadline = Date.now() + TIMEOUT;
-  let scrollback;
+  let scrollback = "";
+  let lastReadError;
   do {
-    scrollback = await readPtyScrollback();
+    // Each read opens a fresh WebSocket. While Vite and Chromium start on a busy CI runner one of
+    // them can miss the daemon's auth window, so a failed read is retried until the deadline.
+    try {
+      scrollback = await readPtyScrollback();
+      lastReadError = undefined;
+    } catch (error) {
+      lastReadError = error;
+    }
     const match = scrollback.match(/^KINGSCODE_VITE_PORT=(\d+)\s*$/m);
     if (match) return Number(match[1]);
     await delay(200);
   } while (Date.now() < deadline);
+  if (lastReadError) throw lastReadError;
   throw new Error(`Vite did not start in the PTY:\n${scrollback}`);
 }
 
