@@ -67,7 +67,9 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
   // A deleted bot takes its pet with it. Until bots load, keep the saved choice.
   const pet =
-    desktop && savedPet !== null && (!snapshot.loaded || snapshot.bots.some((b) => b.id === savedPet))
+    desktop &&
+    savedPet !== null &&
+    (!snapshot.loaded || snapshot.bots.some((b) => b.id === savedPet))
       ? savedPet
       : null;
   function showPet(botId: string | null) {
@@ -107,30 +109,30 @@ function useCompanionSnapshot(botId: string | null): readonly CompanionBot[] {
   return useMemo(
     () =>
       bots
-      .filter((bot) => botId === null || bot.id === botId)
-      .map((bot): CompanionBot => {
-        const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
-        const mood = botMood(bot, summary, nowMs);
-        const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
-        return {
-          id: bot.id,
-          name: bot.name,
-          avatar: bot.avatar,
-          mood,
-          activity: offline
-            ? "Offline"
-            : speaking === bot.id
-              ? "Speaking"
-              : queued
-                ? "Thinking"
-                : undefined,
-          status: offline
-            ? gt("Offline")
-            : speaking === bot.id
-              ? gt("Speaking")
-              : botStatusLine(bot, summary, nowMs, messages),
-        };
-      }),
+        .filter((bot) => botId === null || bot.id === botId)
+        .map((bot): CompanionBot => {
+          const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+          const mood = botMood(bot, summary, nowMs);
+          const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
+          return {
+            id: bot.id,
+            name: bot.name,
+            avatar: bot.avatar,
+            mood,
+            activity: offline
+              ? "Offline"
+              : speaking === bot.id
+                ? "Speaking"
+                : queued
+                  ? "Thinking"
+                  : undefined,
+            status: offline
+              ? gt("Offline")
+              : speaking === bot.id
+                ? gt("Speaking")
+                : botStatusLine(bot, summary, nowMs, messages),
+          };
+        }),
     [botId, bots, summaries, nowMs, offline, speaking, messages, gt],
   );
 }

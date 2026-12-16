@@ -47,12 +47,14 @@ export function PetStage() {
     <main
       className="group relative flex h-dvh select-none flex-col items-center justify-end overflow-hidden pb-2 text-[#edf4ff]"
       onPointerDown={(event) => {
-        if (event.button === 0) press.current = { x: event.clientX, y: event.clientY, dragged: false };
+        if (event.button === 0)
+          press.current = { x: event.clientX, y: event.clientY, dragged: false };
       }}
       onPointerMove={(event) => {
         const start = press.current;
         if (!start || start.dragged || event.buttons !== 1) return;
-        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD_PX) return;
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD_PX)
+          return;
         start.dragged = true;
         void getCurrentWindow()
           .startDragging()
