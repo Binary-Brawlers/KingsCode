@@ -352,6 +352,12 @@ describe("eventTriggerDescription", () => {
     expect(eventTriggerDescription({ type: "pull_request_state", state: "closed" })).toBe(
       "When a pull request is closed without merging",
     );
+    expect(eventTriggerDescription({ type: "pull_request_state", state: "checks_failed" })).toBe(
+      "When a pull request's checks fail",
+    );
+    expect(eventTriggerDescription({ type: "pull_request_state", state: "checks_passed" })).toBe(
+      "When a pull request's checks pass",
+    );
     expect(eventTriggerDescription({ type: "scheduled_task_ran", taskId: null })).toBe(
       "When a scheduled task runs",
     );
@@ -422,6 +428,17 @@ describe("eventTriggerDraftToUpsertInput", () => {
 });
 
 describe("eventTriggerDraftFromRecord", () => {
+  it("keeps a checks filter instead of resetting it to merged", () => {
+    const draft = eventTriggerDraftFromRecord(
+      eventTrigger({ type: "pull_request_state", state: "checks_failed" }, []),
+    );
+    expect(draft.pullRequestState).toBe("checks_failed");
+    expect(eventTriggerDraftToUpsertInput("bot-1", draft).trigger).toEqual({
+      type: "pull_request_state",
+      state: "checks_failed",
+    });
+  });
+
   it("reads back the trigger, its filters and where the work goes", () => {
     const draft = eventTriggerDraftFromRecord(
       eventTrigger({ type: "pull_request_state", state: "closed" }, [

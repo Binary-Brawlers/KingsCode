@@ -750,8 +750,10 @@ fn validate_trigger(trigger: &kingscode_protocol::AutomationTrigger) -> Result<(
         },
         AutomationTrigger::PullRequestState { state } => match state.as_deref() {
             None | Some("merged") | Some("closed") | Some("open") | Some("any") => Ok(()),
+            Some("checks_failed") | Some("checks_passed") => Ok(()),
             Some(other) => Err(format!(
-                "A pull request is open, merged, or closed, not \"{other}\"."
+                "A pull request is open, merged, or closed, or its checks failed or passed \
+                 (checks_failed, checks_passed), not \"{other}\"."
             )),
         },
         AutomationTrigger::Manual | AutomationTrigger::ScheduledTaskRan { .. } => Ok(()),
@@ -1129,6 +1131,14 @@ mod tests {
     #[test]
     fn triggers_with_unknown_states_are_refused() {
         assert!(validate_trigger(&AutomationTrigger::PullRequestState { state: None }).is_ok());
+        for checks in ["checks_failed", "checks_passed"] {
+            assert!(
+                validate_trigger(&AutomationTrigger::PullRequestState {
+                    state: Some(checks.to_string())
+                })
+                .is_ok()
+            );
+        }
         assert!(
             validate_trigger(&AutomationTrigger::PullRequestState {
                 state: Some("reopened".to_string())

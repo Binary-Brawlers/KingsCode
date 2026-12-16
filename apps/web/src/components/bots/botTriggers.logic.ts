@@ -396,8 +396,14 @@ export type EventKind = "turn_ended" | "thread_settled" | "pull_request" | "sche
 /** Which turn result wakes the bot; empty means any. */
 export type TurnOutcome = "" | "completed" | "failed" | "interrupted";
 
-/** Which pull request change wakes the bot. */
-export type PullRequestState = "merged" | "closed" | "open" | "any";
+/** Which pull request change wakes the bot. `any` covers state changes, not checks. */
+export type PullRequestState =
+  | "merged"
+  | "closed"
+  | "open"
+  | "any"
+  | "checks_failed"
+  | "checks_passed";
 
 /** What the event trigger editor holds while the user edits a trigger. */
 export interface EventTriggerDraft {
@@ -434,7 +440,14 @@ function isTurnOutcome(value: string | null): value is Exclude<TurnOutcome, ""> 
 }
 
 function isPullRequestState(value: string | null): value is PullRequestState {
-  return value === "merged" || value === "closed" || value === "open" || value === "any";
+  return (
+    value === "merged" ||
+    value === "closed" ||
+    value === "open" ||
+    value === "any" ||
+    value === "checks_failed" ||
+    value === "checks_passed"
+  );
 }
 
 function conditionProjectId(conditions: ReadonlyArray<AutomationCondition>): string | null {
@@ -598,6 +611,10 @@ export function eventTriggerDescription(
           return resolve(msg("When a pull request is opened"));
         case "any":
           return resolve(msg("When a pull request changes"));
+        case "checks_failed":
+          return resolve(msg("When a pull request's checks fail"));
+        case "checks_passed":
+          return resolve(msg("When a pull request's checks pass"));
         default:
           return resolve(msg("When a pull request is merged"));
       }
@@ -683,6 +700,8 @@ export const PULL_REQUEST_STATE_OPTIONS: ReadonlyArray<{
   { value: "closed", label: msg("Is closed without merging") },
   { value: "open", label: msg("Is opened") },
   { value: "any", label: msg("Any change") },
+  { value: "checks_failed", label: msg("Its checks fail") },
+  { value: "checks_passed", label: msg("Its checks pass") },
 ];
 
 /** The label for an option value, falling back to the value itself. */
