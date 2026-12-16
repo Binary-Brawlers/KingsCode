@@ -523,6 +523,8 @@ function AutomationEditor({
     closed: gt("Is closed without merging"),
     open: gt("Is opened"),
     any: gt("Any change"),
+    checks_failed: gt("Its checks fail"),
+    checks_passed: gt("Its checks pass"),
   };
   const actionLabels: Record<DraftAction["type"], string> = {
     send_prompt: gt("Send a message to that chat"),
