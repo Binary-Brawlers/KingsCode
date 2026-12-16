@@ -170,6 +170,29 @@ pub fn normalize_workspace_path(path: &str) -> String {
     }
 }
 
+/// A key that two spellings of the same workspace folder share. On Windows, paths ignore case
+/// and take either slash: Claude Code records `process.cwd()`, which is `c:\...` in a VS Code
+/// terminal, while a project added in KingsCode is `C:\...`.
+pub fn workspace_key(path: &str) -> String {
+    workspace_key_on(path, cfg!(windows))
+}
+
+fn workspace_key_on(path: &str, windows: bool) -> String {
+    let normalized = normalize_workspace_path(path);
+    if !windows {
+        return normalized;
+    }
+    let backslashed = normalized.replace('/', "\\");
+    let plain = if let Some(share) = backslashed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else if let Some(local) = backslashed.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        backslashed
+    };
+    normalize_workspace_path(&plain).to_lowercase()
+}
+
 fn modified_ms(path: &Path) -> Option<i64> {
     let modified = match fs::metadata(path).and_then(|metadata| metadata.modified()) {
         Ok(modified) => modified,
@@ -906,8 +929,32 @@ mod tests {
 
     use super::{
         SessionRoots, SessionSource, discover_sessions, normalize_workspace_path,
-        parse_claude_records, parse_codex_records, parse_session, title_from,
+        parse_claude_records, parse_codex_records, parse_session, title_from, workspace_key_on,
     };
+
+    #[test]
+    fn windows_workspace_keys_ignore_case_slashes_and_long_path_prefixes() {
+        let key = |path: &str| workspace_key_on(path, true);
+        let expected = r"c:\users\me\app";
+        for spelling in [
+            r"C:\Users\me\app",
+            r"c:\users\ME\App\",
+            "C:/Users/me/app/",
+            r"\\?\C:\Users\me\app",
+        ] {
+            assert_eq!(key(spelling), expected, "{spelling}");
+        }
+        assert_eq!(key(r"\\?\UNC\server\share\app"), r"\\server\share\app");
+        assert_eq!(key(r"\\Server\Share\app"), r"\\server\share\app");
+        assert_ne!(key(r"C:\Users\me\app2"), expected);
+    }
+
+    #[test]
+    fn unix_workspace_keys_keep_case_and_only_trim_trailing_slashes() {
+        let key = |path: &str| workspace_key_on(path, false);
+        assert_eq!(key("/work/App/"), "/work/App");
+        assert_ne!(key("/work/App"), key("/work/app"));
+    }
 
     fn lines(records: &[Value]) -> String {
         records
