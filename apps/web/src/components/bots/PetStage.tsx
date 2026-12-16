@@ -26,14 +26,13 @@ export function PetStage() {
     };
     // Either window may load first. The main window answers with the current snapshot.
     pets.postMessage({ type: "ready" } satisfies PetRequest);
-    // The window opens hidden. Show it after the first paint, now that the page is see-through.
-    const frame = requestAnimationFrame(() => {
-      void getCurrentWindow()
-        .show()
-        .catch(() => undefined);
-    });
+    // The window opens hidden and is shown once the page has rendered and is see-through. Don't
+    // wait for requestAnimationFrame: WebKit on macOS never fires it in a window that has not
+    // been shown yet, so the pet would stay invisible.
+    void getCurrentWindow()
+      .show()
+      .catch(() => undefined);
     return () => {
-      cancelAnimationFrame(frame);
       channel.current = null;
       pets.close();
     };
