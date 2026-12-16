@@ -11,8 +11,9 @@ use tokio::process::Child;
 /// KingsCode dies in any way, because Windows closes a dead process's handles and the job's
 /// last handle closing ends everything in it.
 pub(crate) struct ProcessTreeGuard {
+    /// Held only to be dropped: closing the last handle ends the job's processes.
     #[cfg(windows)]
-    job: Option<win32job::Job>,
+    _job: Option<win32job::Job>,
 }
 
 impl ProcessTreeGuard {
@@ -23,7 +24,7 @@ impl ProcessTreeGuard {
     #[cfg(windows)]
     pub(crate) fn attach(child: &Child) -> Self {
         let Some(handle) = child.raw_handle() else {
-            return Self { job: None };
+            return Self { _job: None };
         };
         let mut info = win32job::ExtendedLimitInfo::new();
         info.limit_kill_on_job_close();
@@ -31,14 +32,14 @@ impl ProcessTreeGuard {
             Ok(job) => job,
             Err(err) => {
                 tracing::warn!(error = %err, "failed to create the Chromium job object");
-                return Self { job: None };
+                return Self { _job: None };
             }
         };
         match job.assign_process(handle as isize) {
-            Ok(()) => Self { job: Some(job) },
+            Ok(()) => Self { _job: Some(job) },
             Err(err) => {
                 tracing::warn!(error = %err, "failed to add Chromium to its job object");
-                Self { job: None }
+                Self { _job: None }
             }
         }
     }
@@ -51,7 +52,7 @@ impl ProcessTreeGuard {
     /// The ids of the processes in the job, for tests.
     #[cfg(all(windows, test))]
     fn process_ids(&self) -> Vec<usize> {
-        match self.job.as_ref().map(win32job::Job::query_process_id_list) {
+        match self._job.as_ref().map(win32job::Job::query_process_id_list) {
             Some(Ok(pids)) => pids,
             _ => Vec::new(),
         }
@@ -94,7 +95,7 @@ mod tests {
             Err(err) => panic!("spawn failed: {err}"),
         };
         let guard = ProcessTreeGuard::attach(&child);
-        assert!(guard.job.is_some(), "the child should join its job");
+        assert!(guard._job.is_some(), "the child should join its job");
 
         // Wait for `ping` to start inside the job.
         let mut grandchildren = Vec::new();
