@@ -1221,6 +1221,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "lingoql": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Used LingoQL {count} time} other {Used LingoQL {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to use LingoQL {count} time} other {Tried to use LingoQL {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "computer": {
       const count = selected.length;
       label = done

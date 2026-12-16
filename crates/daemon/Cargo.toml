@@ -29,6 +29,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+ignore.workspace = true
 jiff.workspace = true
 kingscode-agents = { path = "../agents" }
 kingscode-browser = { path = "../browser" }
@@ -56,6 +57,7 @@ url.workspace = true
 tower.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

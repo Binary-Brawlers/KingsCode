@@ -338,6 +338,10 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "system.env_health" => AuthScope::DiagnosticsRead,
         "system.background_status" => AuthScope::DiagnosticsRead,
         "system.host_resources" => AuthScope::DiagnosticsRead,
+        "lingoql.status" => AuthScope::OrchestrationRead,
+        "lingoql.connect" => AuthScope::SettingsWrite,
+        "lingoql.disconnect" => AuthScope::SettingsWrite,
+
         "computer.status" => AuthScope::DiagnosticsRead,
         // Shows a macOS permission prompt or opens System Settings on this computer.
         "computer.request_permission" => AuthScope::SettingsWrite,
@@ -514,6 +518,9 @@ mod tests {
             ("pty.attach", AuthScope::TerminalOperate),
             ("pty.detach", AuthScope::TerminalOperate),
             ("pty.write", AuthScope::TerminalOperate),
+            ("lingoql.status", AuthScope::OrchestrationRead),
+            ("lingoql.connect", AuthScope::SettingsWrite),
+            ("lingoql.disconnect", AuthScope::SettingsWrite),
             ("computer.status", AuthScope::DiagnosticsRead),
             ("computer.request_permission", AuthScope::SettingsWrite),
             ("computer.stop", AuthScope::OrchestrationOperate),

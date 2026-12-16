@@ -24,6 +24,7 @@ pub mod git_rpc;
 pub mod host_resources;
 pub mod http;
 pub mod keybindings_file;
+pub mod lingoql;
 pub mod local_servers;
 pub mod lock;
 pub mod mcp;
@@ -131,6 +132,8 @@ pub struct DaemonConfig {
     /// tools offered: the operating system grants screen and input permissions to that app, and
     /// someone is at this computer's screen. The headless `kingscode` daemon leaves it `false`.
     pub runs_in_desktop_app: bool,
+    /// LingoQL's MCP server, which deploys projects. Tests point it at a server of their own.
+    pub lingoql_endpoint: String,
 }
 
 impl DaemonConfig {
@@ -149,6 +152,7 @@ impl DaemonConfig {
             lan_port_override: None,
             web_dir: None,
             runs_in_desktop_app: false,
+            lingoql_endpoint: lingoql::DEFAULT_ENDPOINT.to_string(),
         }
     }
 }
@@ -198,6 +202,8 @@ pub struct DaemonState {
     pub mcp: mcp::McpHub,
     /// Computer use approvals and the agent using the computer.
     pub computer_use: computer_use::ComputerUse,
+    /// The user's LingoQL account, where projects are deployed.
+    pub lingoql: lingoql::Lingoql,
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
@@ -663,6 +669,7 @@ impl DaemonHandle {
             token,
             auth: auth::AuthRuntime::new(),
             exposure,
+            lingoql: lingoql::Lingoql::new(&config.data_dir, config.lingoql_endpoint),
             data_dir: config.data_dir,
             app_version: config.app_version,
             web_dir: config.web_dir.clone(),
