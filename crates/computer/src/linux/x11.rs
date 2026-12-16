@@ -593,7 +593,7 @@ impl Display {
         let shift = keyboard.find_anywhere(keysyms::SHIFT);
         for character in text.chars() {
             let keysym = keysyms::for_character(character);
-            let typed = match (keyboard.find_character(character), shift) {
+            let typed = match (keyboard.find_character(character, false), shift) {
                 (Some((keycode, false)), _) => self.press_together(&[keycode]),
                 (Some((keycode, true)), Some(shift)) => self.press_together(&[shift, keycode]),
                 _ => self.type_with_spare_key(&keyboard, keysym),
@@ -632,9 +632,10 @@ impl Display {
             Err(message) => return Err(message),
         };
         let mut held = keysyms::for_modifiers(press);
+        let is_shortcut = press.modifiers.control || press.modifiers.alt || press.modifiers.command;
         let keycode = match press.key {
             Key::Named(named) => keyboard.find_anywhere(keysyms::for_named_key(named)),
-            Key::Character(character) => match keyboard.find_character(character) {
+            Key::Character(character) => match keyboard.find_character(character, is_shortcut) {
                 Some((keycode, needs_shift)) => {
                     if needs_shift && !press.modifiers.shift {
                         held.push(keysyms::SHIFT);
@@ -679,15 +680,17 @@ impl Keyboard {
             .map(move |(index, row)| (self.first_keycode.saturating_add(index as u8), row))
     }
 
-    /// The key typing a character in the current layout, and whether it needs Shift.
-    fn find_character(&self, character: char) -> Option<(Keycode, bool)> {
+    /// The key typing a character in the current layout, and whether it needs Shift. Caps Lock
+    /// flips Shift for letters when typing, but not in a shortcut: with Caps Lock on, ctrl+a must
+    /// stay ctrl+a.
+    fn find_character(&self, character: char, is_shortcut: bool) -> Option<(Keycode, bool)> {
         let keysym = keysyms::for_character(character);
         for (column, with_shift) in [(self.layout * 2, false), (self.layout * 2 + 1, true)] {
             let found = self
                 .rows()
                 .find(|(_, row)| row.get(column) == Some(&keysym));
             if let Some((keycode, _)) = found {
-                let is_flipped = self.has_caps_lock && character.is_alphabetic();
+                let is_flipped = self.has_caps_lock && !is_shortcut && character.is_alphabetic();
                 return Some((keycode, with_shift != is_flipped));
             }
         }
@@ -731,19 +734,20 @@ mod tests {
     #[test]
     fn characters_use_the_current_layout_and_shift() {
         let latin = keyboard(0, false);
-        assert_eq!(latin.find_character('a'), Some((8, false)));
-        assert_eq!(latin.find_character('A'), Some((8, true)));
-        assert_eq!(latin.find_character('!'), Some((9, true)));
-        assert_eq!(latin.find_character('é'), None);
-        assert_eq!(keyboard(1, false).find_character('a'), None);
+        assert_eq!(latin.find_character('a', false), Some((8, false)));
+        assert_eq!(latin.find_character('A', false), Some((8, true)));
+        assert_eq!(latin.find_character('!', false), Some((9, true)));
+        assert_eq!(latin.find_character('é', false), None);
+        assert_eq!(keyboard(1, false).find_character('a', false), None);
         assert_eq!(latin.spare_keycode(), Some(10));
     }
 
     #[test]
-    fn caps_lock_flips_shift_for_letters_only() {
+    fn caps_lock_flips_shift_for_typed_letters_only() {
         let locked = keyboard(0, true);
-        assert_eq!(locked.find_character('a'), Some((8, true)));
-        assert_eq!(locked.find_character('A'), Some((8, false)));
-        assert_eq!(locked.find_character('1'), Some((9, false)));
+        assert_eq!(locked.find_character('a', false), Some((8, true)));
+        assert_eq!(locked.find_character('A', false), Some((8, false)));
+        assert_eq!(locked.find_character('1', false), Some((9, false)));
+        assert_eq!(locked.find_character('a', true), Some((8, false)));
     }
 }

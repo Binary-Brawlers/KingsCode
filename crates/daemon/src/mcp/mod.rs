@@ -426,10 +426,11 @@ pub async fn respond_secret_rpc(
     }
 }
 
-/// Ends a thread's open secret cards and its use of the computer when the thread stops running
-/// (turn finished, interrupted or failed), and deletes its secret files when the thread is deleted. Runs until the daemon's event
-/// bus closes.
+/// Ends a thread's open secret cards when the thread stops running (turn finished, interrupted
+/// or failed), ends its use of the computer when its turn ends, and deletes its secret files
+/// when the thread is deleted. Runs until the daemon's event bus closes.
 pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
+    spawn_computer_turn_end_watcher(Arc::clone(&state));
     let mut receiver = state.store.subscribe_global_threads();
     tokio::spawn(async move {
         loop {
@@ -457,11 +458,54 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         )
                     {
                         state.mcp.secrets.end_thread(&thread_id);
-                        state.computer_use.end_turn(&thread_id);
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {
                     debug!(skipped, "MCP turn-end watcher lagged");
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// Ends computer use tied to a turn when that exact turn ends. A thread's status says nothing
+/// about which turn stopped, and its Idle can arrive after the next turn was authorized. When
+/// events were missed, the store tells which of the tracked turns ended.
+fn spawn_computer_turn_end_watcher(state: Arc<DaemonState>) {
+    let mut turn_ends = state.store.subscribe_turn_ends();
+    tokio::spawn(async move {
+        loop {
+            match turn_ends.recv().await {
+                Ok(record) => match &record.event {
+                    kingscode_protocol::DurableEvent::TurnCompleted {
+                        thread_id, turn_id, ..
+                    }
+                    | kingscode_protocol::DurableEvent::TurnInterrupted {
+                        thread_id,
+                        turn_id,
+                        ..
+                    }
+                    | kingscode_protocol::DurableEvent::TurnFailed {
+                        thread_id, turn_id, ..
+                    } => state.computer_use.end_turn(thread_id, turn_id),
+                    _ => {}
+                },
+                Err(RecvError::Lagged(skipped)) => {
+                    debug!(skipped, "computer use turn-end watcher lagged");
+                    for (thread_id, turn_id) in state.computer_use.tracked_turns() {
+                        let has_ended = match state.store.get_turn(&turn_id).await {
+                            Ok(Some(turn)) => {
+                                turn.status != kingscode_protocol::TurnStatus::Running
+                            }
+                            // The thread was deleted with its turns.
+                            Ok(None) => true,
+                            Err(_) => false,
+                        };
+                        if has_ended {
+                            state.computer_use.end_turn(&thread_id, &turn_id);
+                        }
+                    }
                 }
                 Err(RecvError::Closed) => break,
             }

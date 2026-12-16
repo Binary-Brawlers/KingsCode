@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use kingscode_daemon::{DaemonHandle, DaemonState};
 use kingscode_protocol::ComputerUseActivity;
@@ -9,6 +10,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub(crate) const WINDOW_LABEL: &str = "computer-use-stop";
+/// How long to wait for the previous Stop bar to close before showing the next.
+const DISMISS_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_SHORTCUT: &str = if cfg!(target_os = "macos") {
     "CTRL+ALT+CMD+Period"
 } else {
@@ -27,11 +30,7 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
         {
             tracing::warn!(error = %err, "could not release computer use shortcut");
         }
-        if let Some(window) = app.get_webview_window(WINDOW_LABEL)
-            && let Err(err) = window.destroy()
-        {
-            tracing::warn!(error = %err, "could not dismiss computer use indicator");
-        }
+        dismiss_bar(&app).await;
         if let Some(current) = current {
             let settings = state.background.ui_settings(&state.store).await;
             let shortcut = settings
@@ -44,6 +43,34 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
                 tracing::error!(error = %err, "could not show computer use Stop bar");
             }
         }
+    }
+}
+
+/// Closes the Stop bar and waits until Tauri frees its label. `destroy` only queues the close,
+/// and building the next bar under the same label fails until the window is gone.
+async fn dismiss_bar(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return;
+    };
+    let (destroyed_sender, destroyed) = tokio::sync::oneshot::channel();
+    let destroyed_sender = parking_lot::Mutex::new(Some(destroyed_sender));
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed)
+            && let Some(sender) = destroyed_sender.lock().take()
+        {
+            // Nobody waits any more once the timeout below passed.
+            let _ = sender.send(());
+        }
+    });
+    if let Err(err) = window.destroy() {
+        tracing::warn!(error = %err, "could not dismiss computer use indicator");
+        return;
+    }
+    if tokio::time::timeout(DISMISS_TIMEOUT, destroyed)
+        .await
+        .is_err()
+    {
+        tracing::warn!("computer use indicator was not destroyed in time");
     }
 }
 

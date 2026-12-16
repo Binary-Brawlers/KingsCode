@@ -2080,7 +2080,7 @@ async fn only_callers_with_the_permission_can_approve_computer_use() {
         kingscode_daemon::mcp::respond_computer_use(h.state(), true, &answer(&card.id)).await;
     assert!(other.is_none());
 
-    let mut decision = h.state().computer_use.ask(&thread.id, &card.id);
+    let mut decision = h.state().computer_use.ask(&thread.id, "turn", &card.id);
     let refused =
         kingscode_daemon::mcp::respond_computer_use(h.state(), false, &answer(&card.id)).await;
     assert!(matches!(refused, Some(Err(err)) if err.code == "forbidden"));

@@ -227,6 +227,8 @@ struct ThreadAccess {
 
 struct PendingApproval {
     thread_id: String,
+    /// The turn that asked; the card closes when that turn ends.
+    turn_id: String,
     reply: oneshot::Sender<Decision>,
 }
 
@@ -336,6 +338,7 @@ impl ComputerUse {
         self.activity.subscribe()
     }
 
+    /// The agent using the computer and the app it uses, or `None` when no agent is.
     pub fn activity(&self) -> Option<ComputerUseActivity> {
         self.activity.borrow().clone()
     }
@@ -472,13 +475,19 @@ impl ComputerUse {
         self.stop_if_active(&mut inner, thread_id);
     }
 
-    /// Opens an approval card; the answer arrives on the returned channel.
-    pub fn ask(&self, thread_id: &str, request_id: &str) -> oneshot::Receiver<Decision> {
+    /// Opens an approval card for `turn_id`; the answer arrives on the returned channel.
+    pub fn ask(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        request_id: &str,
+    ) -> oneshot::Receiver<Decision> {
         let (reply, answer) = oneshot::channel();
         self.inner.lock().pending.insert(
             request_id.to_string(),
             PendingApproval {
                 thread_id: thread_id.to_string(),
+                turn_id: turn_id.to_string(),
                 reply,
             },
         );
@@ -591,7 +600,9 @@ impl ComputerUse {
 
     fn clear_active(&self, inner: &mut Inner) {
         inner.active = None;
-        kingscode_computer::release();
+        // Releasing can wait on a Wayland portal call for seconds. Callers hold `inner` on the
+        // async runtime, and the stop flag already halts the action, so release elsewhere.
+        std::thread::spawn(kingscode_computer::release);
         self.set_indicator_ready(false);
         self.activity
             .send_if_modified(|current| current.take().is_some());
@@ -624,12 +635,16 @@ impl ComputerUse {
         Some(thread_id)
     }
 
+    /// Keeps the latest snapshot of an app for the thread, which later actions refer to. It
+    /// lasts until the thread's turn ends or a new authorized turn starts.
     pub fn set_view(&self, thread_id: &str, app_id: &str, view: Arc<AppView>) {
         let mut inner = self.inner.lock();
         let thread = inner.threads.entry(thread_id.to_string()).or_default();
         thread.views.insert(app_id.to_string(), view);
     }
 
+    /// The thread's latest snapshot of an app, or `None` when it took none since its current
+    /// turn was authorized.
     pub fn view(&self, thread_id: &str, app_id: &str) -> Option<Arc<AppView>> {
         let inner = self.inner.lock();
         match inner.threads.get(thread_id) {
@@ -638,29 +653,73 @@ impl ComputerUse {
         }
     }
 
-    /// Ends everything tied to a thread's turn: open cards, one-turn approvals, snapshots and
-    /// the running action.
-    pub fn end_turn(&self, thread_id: &str) {
+    /// Ends everything tied to one turn of a thread: its open cards, one-turn approvals,
+    /// snapshots and running action. A later turn keeps its own, since the end of a turn can
+    /// arrive after the next one started.
+    pub fn end_turn(&self, thread_id: &str, turn_id: &str) {
         let mut inner = self.inner.lock();
         // Dropping a card's sender tells the waiting tool call.
         inner
             .pending
-            .retain(|_, pending| pending.thread_id != thread_id);
-        self.stop_if_active(&mut inner, thread_id);
+            .retain(|_, pending| pending.thread_id != thread_id || pending.turn_id != turn_id);
+        let is_active_turn = inner
+            .active
+            .as_ref()
+            .is_some_and(|active| active.turn_id == turn_id);
+        if is_active_turn {
+            self.stop_if_active(&mut inner, thread_id);
+        }
         let Some(thread) = inner.threads.get_mut(thread_id) else {
             return;
         };
-        thread.authorized_turn = None;
         thread
             .approvals
-            .retain(|_, approval| approval.turn_id.is_none());
-        thread.views.clear();
+            .retain(|_, approval| approval.turn_id.as_deref() != Some(turn_id));
+        if thread.authorized_turn.as_deref() == Some(turn_id) {
+            thread.authorized_turn = None;
+            thread.views.clear();
+        }
+    }
+
+    /// The turns that hold authorization, open cards or the computer, for checking which ended
+    /// when turn-end events were missed.
+    pub fn tracked_turns(&self) -> Vec<(String, String)> {
+        let inner = self.inner.lock();
+        let mut turns: Vec<(String, String)> = inner
+            .threads
+            .iter()
+            .filter_map(|(thread_id, thread)| {
+                thread
+                    .authorized_turn
+                    .clone()
+                    .map(|turn_id| (thread_id.clone(), turn_id))
+            })
+            .chain(
+                inner
+                    .pending
+                    .values()
+                    .map(|pending| (pending.thread_id.clone(), pending.turn_id.clone())),
+            )
+            .chain(
+                inner
+                    .active
+                    .as_ref()
+                    .map(|active| (active.thread_id.clone(), active.turn_id.clone())),
+            )
+            .collect();
+        turns.sort();
+        turns.dedup();
+        turns
     }
 
     /// Forgets a deleted thread.
     pub fn forget_thread(&self, thread_id: &str) {
-        self.end_turn(thread_id);
-        self.inner.lock().threads.remove(thread_id);
+        let mut inner = self.inner.lock();
+        inner
+            .pending
+            .retain(|_, pending| pending.thread_id != thread_id);
+        self.stop_if_active(&mut inner, thread_id);
+        inner.threads.remove(thread_id);
     }
 }
 
@@ -783,7 +842,7 @@ mod tests {
         assert_eq!(computer.access("a", "next", "mail"), ask);
         assert_eq!(computer.access("b", "turn", "notes"), ask);
 
-        computer.end_turn("a");
+        computer.end_turn("a", "turn");
         assert_eq!(computer.approvals().len(), 1);
         computer.revoke("a", "notes");
         assert_eq!(computer.access("a", "turn", "notes"), ask);
@@ -820,7 +879,7 @@ mod tests {
         computer.approve("b", "turn", "notes", "Notes", ApprovalLength::Thread);
         let refused = computer.begin("turn", "notes", activity("b"));
         assert!(matches!(refused, Err(message) if message.contains("Codex in another chat")));
-        computer.end_turn("a");
+        computer.end_turn("a", "turn");
         begin(&computer, "b");
         assert_eq!(computer.activity(), Some(activity("b")));
     }
@@ -872,16 +931,50 @@ mod tests {
     #[test]
     fn a_card_is_answered_once_and_ends_with_the_turn() {
         let computer = ComputerUse::default();
-        let mut answered = computer.ask("a", "card");
+        let mut answered = computer.ask("a", "turn", "card");
         assert!(computer.is_pending("a", "card"));
         assert!(!computer.is_pending("b", "card"));
         computer.answer("card", Decision::Deny);
         assert_eq!(answered.try_recv(), Ok(Decision::Deny));
         assert!(!computer.is_pending("a", "card"));
 
-        let mut ended = computer.ask("a", "other");
-        computer.end_turn("a");
+        let mut ended = computer.ask("a", "turn", "other");
+        computer.end_turn("a", "turn");
         assert_eq!(ended.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    }
+
+    #[test]
+    fn a_late_end_of_an_earlier_turn_leaves_the_next_turn_alone() {
+        let computer = ComputerUse::default();
+        computer.authorize_turn("a", "first");
+        computer.approve("a", "first", "mail", "Mail", ApprovalLength::Turn);
+        computer.authorize_turn("a", "second");
+        computer.approve("a", "second", "notes", "Notes", ApprovalLength::Turn);
+        let mut card = computer.ask("a", "second", "card");
+        let stop = match computer.begin("second", "notes", activity("a")) {
+            Ok(stop) => stop,
+            Err(message) => panic!("the second turn must get the computer: {message}"),
+        };
+
+        computer.end_turn("a", "first");
+        assert!(computer.is_authorized("a", Some("second")));
+        assert_eq!(computer.access("a", "second", "notes"), Access::Approved);
+        assert_eq!(
+            computer.access("a", "second", "mail"),
+            Access::Ask(ApprovalLength::Thread)
+        );
+        assert!(computer.is_pending("a", "card"));
+        assert!(!stop.load(Ordering::SeqCst));
+        assert_eq!(
+            computer.tracked_turns(),
+            vec![("a".to_string(), "second".to_string())]
+        );
+
+        computer.end_turn("a", "second");
+        assert!(!computer.is_authorized("a", Some("second")));
+        assert!(stop.load(Ordering::SeqCst));
+        assert_eq!(card.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+        assert!(computer.tracked_turns().is_empty());
     }
 
     #[test]

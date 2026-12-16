@@ -383,7 +383,7 @@ async fn allowed_app(
                 single_line(&app_id),
                 single_line(reason)
             );
-            match ask_user(ctx, &thread, &app_name, &question, longest).await {
+            match ask_user(ctx, &thread, &turn_id, &app_name, &question, longest).await {
                 Ok(length) => {
                     computer.approve(&thread.id, &turn_id, &app_id, &app_name, length);
                 }
@@ -499,6 +499,7 @@ pub(in crate::mcp) fn read_decision(content: Option<&Value>) -> Decision {
 async fn ask_user(
     ctx: &ToolContext,
     thread: &Thread,
+    turn_id: &str,
     app_name: &str,
     question: &str,
     longest: ApprovalLength,
@@ -510,7 +511,7 @@ async fn ask_user(
         thread,
         &format!("Use {app_name} on this computer?"),
         approval_schema(question, longest),
-        |request_id| answer = Some(computer.ask(&thread.id, request_id)),
+        |request_id| answer = Some(computer.ask(&thread.id, turn_id, request_id)),
     )
     .await;
     let card = match shown {
