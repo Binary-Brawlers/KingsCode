@@ -40,7 +40,8 @@ impl Caller<'_> {
 
     async fn call(&self, name: &str, arguments: Value) -> Option<ToolResult> {
         match self {
-            Self::Local(ctx) => tools::call(ctx, name, arguments).await,
+            // The local dispatcher can enter another RPC while it is running a tool.
+            Self::Local(ctx) => Box::pin(tools::call(ctx, name, arguments)).await,
             Self::Peer {
                 state,
                 principal,

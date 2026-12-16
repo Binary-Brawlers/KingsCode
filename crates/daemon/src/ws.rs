@@ -1290,9 +1290,10 @@ pub(crate) async fn dispatch_rpc(
     req_seq: u64,
 ) -> Result<Value, RpcError> {
     let owner = crate::auth::AuthContext::owner();
-    dispatch_rpc_inner(
+    // MCP calls this dispatcher inside another RPC, so keep its large future off that stack.
+    Box::pin(dispatch_rpc_inner(
         state, &owner, false, method, params, reply_tx, subs, req_seq, None,
-    )
+    ))
     .await
 }
 
