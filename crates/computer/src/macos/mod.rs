@@ -11,17 +11,18 @@ mod elements;
 mod input;
 
 use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSDictionary, NSNumber, NSProcessInfo, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSNumber, NSProcessInfo, NSString, NSURL};
 
-use crate::RunningApp;
+use crate::{InstalledApp, RunningApp};
 pub(crate) use capture::capture;
-pub(crate) use elements::{focus_element, locate_element, press_element};
+pub(crate) use elements::{ElementHandle, focus_element, locate_element, press_element};
 pub(crate) use input::{
     drag_pointer, has_focus, last_input_at, move_pointer, owns_point, pointer_button,
     prepare_input, press_key, scroll, type_text,
@@ -163,6 +164,115 @@ pub fn running_apps() -> Vec<RunningApp> {
         });
     }
     apps
+}
+
+/// Resolves the display name of an installed app bundle by bundle ID without launching it.
+pub fn resolve_installed_app(app_id: &str) -> Option<String> {
+    autoreleasepool(|_| {
+        let Some(url) = NSWorkspace::sharedWorkspace()
+            .URLForApplicationWithBundleIdentifier(&NSString::from_str(app_id))
+        else {
+            return None;
+        };
+        bundle_display_name(&url)
+    })
+}
+
+/// Scans standard macOS application directories for installed `.app` bundles.
+pub fn installed_apps() -> Vec<InstalledApp> {
+    autoreleasepool(|_| {
+        let mut dirs: Vec<PathBuf> = vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/System/Applications"),
+            PathBuf::from("/System/Applications/Utilities"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join("Applications"));
+        }
+        let mut apps = Vec::new();
+        for dir in dirs {
+            collect_app_bundles(&dir, 0, &mut apps);
+        }
+        apps
+    })
+}
+
+fn collect_app_bundles(dir: &Path, depth: usize, out: &mut Vec<InstalledApp>) {
+    // Cap recursion at 2 levels (e.g. `/Applications/Utilities/Terminal.app`).
+    if depth > 2 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_app = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+        if is_app {
+            if let Some(app) = read_app_bundle(&path) {
+                out.push(app);
+            }
+        } else if path.is_dir() && !path.is_symlink() {
+            collect_app_bundles(&path, depth + 1, out);
+        }
+    }
+}
+
+fn read_app_bundle(path: &Path) -> Option<InstalledApp> {
+    let Some(path_str) = path.to_str() else {
+        return None;
+    };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
+    let Some(bundle) = NSBundle::bundleWithURL(&url) else {
+        return None;
+    };
+    let Some(bundle_id) = bundle.bundleIdentifier() else {
+        return None;
+    };
+    let app_id = bundle_id.to_string();
+    let Some(name) = bundle_display_name(&url).or_else(|| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_string)
+    }) else {
+        return None;
+    };
+    Some(InstalledApp { name, app_id })
+}
+
+fn bundle_display_name(url: &NSURL) -> Option<String> {
+    if let Some(bundle) = NSBundle::bundleWithURL(url)
+        && let Some(info) = bundle.infoDictionary()
+    {
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let Some(value) = info.objectForKey(&NSString::from_str(key))
+                && let Ok(name) = value.downcast::<NSString>()
+            {
+                let text = name.to_string();
+                if !text.trim().is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    url.lastPathComponent().map(|component| {
+        let text = component.to_string();
+        text.strip_suffix(".app")
+            .map_or(text.clone(), str::to_string)
+    })
+}
+
+/// Launches an unopened app or sends a macOS reopen event (like clicking its Dock icon) so an
+/// app running with zero open windows creates or surfaces its default window.
+pub(crate) fn open_or_reopen_app(app_id: &str) -> Result<(), String> {
+    match Command::new("/usr/bin/open").arg("-b").arg(app_id).status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("Could not open app `{app_id}` ({status}).")),
+        Err(err) => Err(format!("Could not open app `{app_id}`: {err}")),
+    }
 }
 
 fn screen_recording_granted() -> bool {

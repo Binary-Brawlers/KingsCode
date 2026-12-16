@@ -150,7 +150,7 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "lingoql_tools" => lingoql::lingoql_tools(ctx, &args).await,
         "lingoql_call" => lingoql::lingoql_call(ctx, &args).await,
         "computer_status" => computer::computer_status(ctx).await,
-        "computer_apps" => computer::computer_apps(ctx).await,
+        "computer_apps" => computer::computer_apps(ctx, &args).await,
         "computer_snapshot" => computer::computer_snapshot(ctx, &args).await,
         "computer_act" => computer::computer_act(ctx, &args).await,
         "bot_notify" => bots::bot_notify(ctx, &args).await,

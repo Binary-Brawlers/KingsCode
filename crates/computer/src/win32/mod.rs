@@ -14,12 +14,15 @@ mod input;
 mod windows_list;
 
 use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
+use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
 
-use crate::RunningApp;
 use crate::image::join_windows;
-use crate::view::RawCapture;
+use crate::view::{CaptureOptions, RawCapture, ScreenRect, image_size};
+use crate::{InstalledApp, RunningApp};
 pub(crate) use elements::{focus_element, locate_element, press_element};
 pub(crate) use input::{
     drag_pointer, has_focus, last_input_at, move_pointer, owns_point, pointer_button,
@@ -78,8 +81,136 @@ pub fn running_apps() -> Vec<RunningApp> {
     apps
 }
 
-pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
+/// Resolves an installed Windows executable path when the app is not currently running.
+pub fn resolve_installed_app(app_id: &str) -> Option<String> {
+    let path = Path::new(app_id);
+    if !path.is_file() {
+        return None;
+    }
+    let is_exe = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return None;
+    }
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+}
+
+/// Installed apps discovery is currently scoped to explicit executable paths on Windows.
+pub fn installed_apps() -> Vec<InstalledApp> {
+    Vec::new()
+}
+
+/// Surfaces minimized windows or launches an unopened executable so `capture` works on apps that
+/// do not currently have a visible window on screen.
+fn ensure_windows(app_id: &str) -> Vec<windows::Win32::Foundation::HWND> {
     let windows = app_windows(app_id);
+    if !windows.is_empty() {
+        return windows;
+    }
+    let mut restored_or_launched = false;
+    for window in switchable_windows() {
+        if window_app(window).as_deref() == Some(app_id) && is_hidden(window) {
+            // SAFETY: valid top-level HWND enumerated above.
+            unsafe {
+                let _ = ShowWindow(window, SW_RESTORE);
+                let _ = SetForegroundWindow(window);
+            }
+            restored_or_launched = true;
+        }
+    }
+    if !restored_or_launched
+        && resolve_installed_app(app_id).is_some()
+        && Command::new(app_id).spawn().is_ok()
+    {
+        restored_or_launched = true;
+    }
+    if !restored_or_launched {
+        return Vec::new();
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(60));
+        let windows = app_windows(app_id);
+        if !windows.is_empty() {
+            return windows;
+        }
+    }
+    Vec::new()
+}
+
+pub(crate) fn capture(app_id: &str, options: CaptureOptions) -> Result<RawCapture, String> {
+    let windows = ensure_windows(app_id);
+    if windows.is_empty() {
+        return Err(
+            "The app has no window on screen. It may be minimized, on another desktop, or not running."
+                .to_string(),
+        );
+    }
+
+    let (shot_result, (elements, truncated)) = if options.screenshot && options.elements {
+        // `HWND` holds a raw pointer (`!Send`), so pass numeric handle values across the thread.
+        let handles: Vec<usize> = windows.iter().map(|window| window.0 as usize).collect();
+        std::thread::scope(|scope| {
+            let ax = scope.spawn(move || {
+                let hwnds: Vec<windows::Win32::Foundation::HWND> = handles
+                    .into_iter()
+                    .map(|raw| windows::Win32::Foundation::HWND(raw as *mut std::ffi::c_void))
+                    .collect();
+                elements::read(&hwnds)
+            });
+            let shot = capture_windows_screenshot(&windows, app_id);
+            let elements = match ax.join() {
+                Ok(result) => result,
+                Err(_) => (Vec::new(), true),
+            };
+            (shot, elements)
+        })
+    } else if options.screenshot {
+        (
+            capture_windows_screenshot(&windows, app_id),
+            (Vec::new(), false),
+        )
+    } else {
+        let elements = if options.elements {
+            elements::read(&windows)
+        } else {
+            (Vec::new(), false)
+        };
+        let area = match windows_union_rect(&windows) {
+            Some(area) => area,
+            None => ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+        };
+        let (width, height) = image_size(area.width, area.height, 1.0);
+        (Ok((area, Vec::new(), width, height)), elements)
+    };
+
+    let (area, image, image_width, image_height) = match shot_result {
+        Ok(result) => result,
+        Err(message) => return Err(message),
+    };
+    Ok(RawCapture {
+        image,
+        image_mime_type: "image/png",
+        image_width,
+        image_height,
+        area,
+        elements,
+        truncated,
+    })
+}
+
+fn capture_windows_screenshot(
+    windows: &[windows::Win32::Foundation::HWND],
+    app_id: &str,
+) -> Result<(ScreenRect, Vec<u8>, u32, u32), String> {
     // Windows are listed top to bottom and drawn bottom to top.
     let images: Vec<_> = windows
         .iter()
@@ -96,13 +227,18 @@ pub(crate) fn capture(app_id: &str) -> Result<RawCapture, String> {
         Ok(screenshot) => screenshot,
         Err(message) => return Err(message),
     };
-    let (elements, truncated) = elements::read(&windows);
-    Ok(RawCapture {
-        png: screenshot.png,
-        image_width: screenshot.width,
-        image_height: screenshot.height,
-        area,
-        elements,
-        truncated,
-    })
+    Ok((area, screenshot.png, screenshot.width, screenshot.height))
+}
+
+fn windows_union_rect(windows: &[windows::Win32::Foundation::HWND]) -> Option<ScreenRect> {
+    let mut area: Option<ScreenRect> = None;
+    for window in windows {
+        if let Some(frame) = windows_list::window_rect(*window) {
+            area = Some(match area {
+                Some(current) => current.union(&frame),
+                None => frame,
+            });
+        }
+    }
+    area
 }

@@ -13,11 +13,11 @@ use std::time::Instant;
 
 use kingscode_protocol::{ComputerUsePermission, ComputerUsePermissionState};
 
-use crate::RunningApp;
 use crate::act::MouseButton;
 use crate::image::Pixels;
 use crate::keys::KeyPress;
-use crate::view::{ElementRef, RawCapture, RawElement, ScreenRect};
+use crate::view::{CaptureOptions, RawCapture, RawElement, ScreenRect, image_size};
+use crate::{InstalledApp, RunningApp};
 use atspi::{AccessibilityBus, AppWindows};
 use x11::Display;
 
@@ -64,6 +64,14 @@ pub fn running_apps() -> Vec<RunningApp> {
     }
 }
 
+pub fn installed_apps() -> Vec<InstalledApp> {
+    Vec::new()
+}
+
+pub fn resolve_installed_app(_app_id: &str) -> Option<String> {
+    None
+}
+
 pub fn release() {
     if is_wayland() {
         wayland::release();
@@ -73,32 +81,76 @@ pub fn release() {
 pub(crate) fn capture(
     app_id: &str,
     session: &std::sync::Arc<crate::CaptureSession>,
+    options: CaptureOptions,
 ) -> Result<RawCapture, String> {
-    let captured: Result<(ScreenRect, Pixels), String> = if is_wayland() {
-        wayland::capture(app_id, session)
-    } else {
-        match Display::open() {
-            Ok(display) => display.capture(app_id),
-            Err(message) => Err(message),
-        }
-    };
-    let (area, pixels) = match captured {
-        Ok(captured) => captured,
-        Err(message) => return Err(message),
-    };
-    let screenshot = match pixels.to_screenshot() {
-        Ok(screenshot) => screenshot,
-        Err(message) => return Err(message),
-    };
-    // The screenshot alone is still useful without the accessibility service.
-    let (elements, truncated) = match with_elements(app_id, |bus, windows| Ok(bus.read(windows))) {
+    let read_elements = || match with_elements(app_id, |bus, windows| Ok(bus.read(windows))) {
         Ok(read) => read,
         Err(_) => (Vec::<RawElement>::new(), true),
     };
+    let take_shot = || -> Result<(ScreenRect, Vec<u8>, u32, u32), String> {
+        let captured: Result<(ScreenRect, Pixels), String> = if is_wayland() {
+            wayland::capture(app_id, session)
+        } else {
+            match Display::open() {
+                Ok(display) => match display.capture(app_id) {
+                    Ok(captured) => Ok(captured),
+                    // Surface minimized or other-workspace windows automatically on X11.
+                    Err(_) => {
+                        let _ = display.activate(app_id);
+                        display.capture(app_id)
+                    }
+                },
+                Err(message) => Err(message),
+            }
+        };
+        let (area, pixels) = match captured {
+            Ok(captured) => captured,
+            Err(message) => return Err(message),
+        };
+        let screenshot = match pixels.to_screenshot() {
+            Ok(screenshot) => screenshot,
+            Err(message) => return Err(message),
+        };
+        Ok((area, screenshot.png, screenshot.width, screenshot.height))
+    };
+
+    let (shot_result, (elements, truncated)) = if options.screenshot && options.elements {
+        std::thread::scope(|scope| {
+            let ax = scope.spawn(read_elements);
+            let shot = take_shot();
+            let elements = match ax.join() {
+                Ok(result) => result,
+                Err(_) => (Vec::new(), true),
+            };
+            (shot, elements)
+        })
+    } else if options.screenshot {
+        (take_shot(), (Vec::new(), false))
+    } else {
+        let elements = if options.elements {
+            read_elements()
+        } else {
+            (Vec::new(), false)
+        };
+        let area = ScreenRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        };
+        let (width, height) = image_size(area.width, area.height, 1.0);
+        (Ok((area, Vec::new(), width, height)), elements)
+    };
+
+    let (area, image, image_width, image_height) = match shot_result {
+        Ok(result) => result,
+        Err(message) => return Err(message),
+    };
     Ok(RawCapture {
-        png: screenshot.png,
-        image_width: screenshot.width,
-        image_height: screenshot.height,
+        image,
+        image_mime_type: "image/png",
+        image_width,
+        image_height,
         area,
         elements,
         truncated,
@@ -147,21 +199,18 @@ fn with_elements<T>(
     )
 }
 
-pub(crate) fn locate_element(
-    app_id: &str,
-    reference: &ElementRef,
-) -> Result<Option<ScreenRect>, String> {
-    with_elements(app_id, |bus, windows| bus.locate(windows, reference))
+pub(crate) fn locate_element(app_id: &str, raw: &RawElement) -> Result<Option<ScreenRect>, String> {
+    with_elements(app_id, |bus, windows| bus.locate(windows, &raw.reference))
 }
 
 /// Presses the element through the app itself. `false` when it offers no press.
-pub(crate) fn press_element(app_id: &str, reference: &ElementRef) -> Result<bool, String> {
-    with_elements(app_id, |bus, windows| bus.press(windows, reference))
+pub(crate) fn press_element(app_id: &str, raw: &RawElement) -> Result<bool, String> {
+    with_elements(app_id, |bus, windows| bus.press(windows, &raw.reference))
 }
 
 /// Moves the keyboard focus to the element. `false` when the app does not let it.
-pub(crate) fn focus_element(app_id: &str, reference: &ElementRef) -> Result<bool, String> {
-    with_elements(app_id, |bus, windows| bus.focus(windows, reference))
+pub(crate) fn focus_element(app_id: &str, raw: &RawElement) -> Result<bool, String> {
+    with_elements(app_id, |bus, windows| bus.focus(windows, &raw.reference))
 }
 
 /// Runs `on_x11` with a connection to the X server.

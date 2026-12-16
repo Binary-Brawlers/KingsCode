@@ -13,10 +13,11 @@ use zbus::message::Message;
 use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue, Value};
 
 use crate::view::{
-    ElementRef, MAX_DEPTH, MAX_ELEMENTS, MAX_TEXT_CHARS, RawElement, ScreenRect, clean_text,
+    ElementRef, MAX_DEPTH, MAX_ELEMENTS, MAX_TEXT_CHARS, MAX_VISITED_NODES, RawElement, ScreenRect,
+    clean_text,
 };
 
-const READ_TIME_LIMIT: Duration = Duration::from_secs(4);
+const READ_TIME_LIMIT: Duration = Duration::from_millis(1_200);
 /// A hung app must not hang every snapshot.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -260,6 +261,7 @@ impl AccessibilityBus {
             bus: self,
             deadline: Instant::now() + READ_TIME_LIMIT,
             elements: Vec::new(),
+            visited: 0,
             truncated: false,
         };
         for app in self.apps() {
@@ -385,6 +387,7 @@ struct Reader<'a> {
     bus: &'a AccessibilityBus,
     deadline: Instant,
     elements: Vec<RawElement>,
+    visited: usize,
     truncated: bool,
 }
 
@@ -392,11 +395,13 @@ impl Reader<'_> {
     fn read_element(&mut self, node: &Node, origin: Option<(f64, f64)>, path: &mut Vec<usize>) {
         if path.len() > MAX_DEPTH
             || self.elements.len() >= MAX_ELEMENTS
+            || self.visited >= MAX_VISITED_NODES
             || Instant::now() >= self.deadline
         {
             self.truncated = true;
             return;
         }
+        self.visited += 1;
         let states = self.bus.states(node);
         // Closed menus, other tabs and scrolled-away rows.
         if !states.has(STATE_SHOWING) && path.len() > 2 {

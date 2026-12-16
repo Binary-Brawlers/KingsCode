@@ -19,9 +19,11 @@ use windows::Win32::UI::Accessibility::{
 };
 
 use super::windows_list::app_windows;
-use crate::view::{ElementRef, MAX_DEPTH, MAX_ELEMENTS, RawElement, ScreenRect, clean_text};
+use crate::view::{
+    ElementRef, MAX_DEPTH, MAX_ELEMENTS, MAX_VISITED_NODES, RawElement, ScreenRect, clean_text,
+};
 
-const READ_TIME_LIMIT: Duration = Duration::from_secs(4);
+const READ_TIME_LIMIT: Duration = Duration::from_millis(1_200);
 
 /// Containers that say nothing by themselves. Their contents are still read.
 const LAYOUT_ROLES: &[&str] = &["pane", "group", "custom", ""];
@@ -149,6 +151,7 @@ pub(super) fn read(windows: &[HWND]) -> (Vec<RawElement>, bool) {
         automation: &automation,
         deadline: Instant::now() + READ_TIME_LIMIT,
         elements: Vec::new(),
+        visited: 0,
         truncated: false,
     };
     for window in windows {
@@ -163,6 +166,7 @@ struct Reader<'a> {
     automation: &'a Automation,
     deadline: Instant,
     elements: Vec<RawElement>,
+    visited: usize,
     truncated: bool,
 }
 
@@ -170,11 +174,13 @@ impl Reader<'_> {
     fn read_element(&mut self, element: &IUIAutomationElement, path: &mut Vec<usize>) {
         if path.len() > MAX_DEPTH
             || self.elements.len() >= MAX_ELEMENTS
+            || self.visited >= MAX_VISITED_NODES
             || Instant::now() >= self.deadline
         {
             self.truncated = true;
             return;
         }
+        self.visited += 1;
         // Scrolled-away list rows and the like.
         let is_offscreen = match unsafe { element.CurrentIsOffscreen() } {
             Ok(flag) => flag.as_bool(),
@@ -219,15 +225,12 @@ impl Reader<'_> {
     }
 }
 
-pub(crate) fn locate_element(
-    app_id: &str,
-    reference: &ElementRef,
-) -> Result<Option<ScreenRect>, String> {
+pub(crate) fn locate_element(app_id: &str, raw: &RawElement) -> Result<Option<ScreenRect>, String> {
     let automation = match Automation::start() {
         Ok(automation) => automation,
         Err(message) => return Err(message),
     };
-    match automation.find(app_id, reference) {
+    match automation.find(app_id, &raw.reference) {
         Ok(element) => Ok(frame(&element)),
         Err(message) => Err(message),
     }
@@ -235,12 +238,12 @@ pub(crate) fn locate_element(
 
 /// Presses the element through the app itself: invokes a button, flips a checkbox, selects a
 /// list item or opens a menu. `false` when it offers none of those.
-pub(crate) fn press_element(app_id: &str, reference: &ElementRef) -> Result<bool, String> {
+pub(crate) fn press_element(app_id: &str, raw: &RawElement) -> Result<bool, String> {
     let automation = match Automation::start() {
         Ok(automation) => automation,
         Err(message) => return Err(message),
     };
-    let element = match automation.find(app_id, reference) {
+    let element = match automation.find(app_id, &raw.reference) {
         Ok(element) => element,
         Err(message) => return Err(message),
     };
@@ -280,12 +283,12 @@ pub(crate) fn press_element(app_id: &str, reference: &ElementRef) -> Result<bool
 }
 
 /// Moves the keyboard focus to the element. `false` when the app does not let it.
-pub(crate) fn focus_element(app_id: &str, reference: &ElementRef) -> Result<bool, String> {
+pub(crate) fn focus_element(app_id: &str, raw: &RawElement) -> Result<bool, String> {
     let automation = match Automation::start() {
         Ok(automation) => automation,
         Err(message) => return Err(message),
     };
-    let element = match automation.find(app_id, reference) {
+    let element = match automation.find(app_id, &raw.reference) {
         Ok(element) => element,
         Err(message) => return Err(message),
     };

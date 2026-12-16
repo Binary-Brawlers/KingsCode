@@ -60,7 +60,7 @@ pub(crate) fn prepare_input(app_id: &str) -> Result<(), String> {
     }
     let deadline = Instant::now() + ACTIVATION_TIMEOUT;
     while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(15));
         if has_focus(app_id) == Ok(true) {
             return Ok(());
         }

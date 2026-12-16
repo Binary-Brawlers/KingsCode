@@ -136,6 +136,8 @@ fn encode_png(pixels: &Pixels) -> Result<Vec<u8>, png::EncodingError> {
     let mut encoder = png::Encoder::new(&mut bytes, pixels.width, pixels.height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    // `fdeflate`-backed fast compression cuts CPU encoding time 4-8x on large screenshots.
+    encoder.set_compression(png::Compression::Fast);
     let mut writer = match encoder.write_header() {
         Ok(writer) => writer,
         Err(err) => return Err(err),
@@ -245,10 +247,10 @@ mod tests {
         let shrunk = pixels.shrink_to(1, 1);
         assert_eq!(shrunk.rgba, vec![100, 100, 100, 127]);
 
-        let Ok(screenshot) = solid(3136, 10, [9, 9, 9, 255]).to_screenshot() else {
+        let Ok(screenshot) = solid(2560, 10, [9, 9, 9, 255]).to_screenshot() else {
             panic!("encoding must work");
         };
-        assert_eq!((screenshot.width, screenshot.height), (1568, 5));
+        assert_eq!((screenshot.width, screenshot.height), (1280, 5));
         assert!(screenshot.png.starts_with(b"\x89PNG"));
     }
 }

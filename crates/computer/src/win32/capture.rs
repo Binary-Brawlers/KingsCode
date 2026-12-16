@@ -122,7 +122,7 @@ fn capture_window(window: HWND) -> Option<Pixels> {
                 let _ = frame.Close();
                 break;
             }
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(Duration::from_millis(4));
         }
     }
     let _ = session.Close();

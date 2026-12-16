@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kingscode_daemon::{DaemonHandle, DaemonState};
@@ -19,10 +20,13 @@ const DEFAULT_SHORTCUT: &str = if cfg!(target_os = "macos") {
 };
 
 /// Reserve the shortcut only while the agent is using the computer.
+/// Keeps a single Stop bar WebView alive and hides/reuses it across calls so switching apps or
+/// starting a new action does not pay a full WKWebView teardown/rebuild (~500ms-1s).
 pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
     let state = daemon.state();
     let mut activity = state.computer_use.subscribe_activity();
     let mut registered = None;
+    let page_loaded = Arc::new(AtomicBool::new(false));
     while activity.changed().await.is_ok() {
         let current = activity.borrow_and_update().clone();
         if let Some(shortcut) = registered.take()
@@ -30,20 +34,84 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
         {
             tracing::warn!(error = %err, "could not release computer use shortcut");
         }
-        dismiss_bar(&app).await;
-        if let Some(current) = current {
-            let settings = state.background.ui_settings(&state.store).await;
-            let shortcut = settings
-                .value(kingscode_daemon::computer_use::STOP_SHORTCUT_KEY)
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            registered = register_shortcut(&app, state, shortcut);
-            if let Err(err) = show_bar(&app, state, &current, registered.is_some()) {
-                tracing::error!(error = %err, "could not show computer use Stop bar");
+        match current {
+            Some(current) => {
+                let settings = state.background.ui_settings(&state.store).await;
+                let shortcut = settings
+                    .value(kingscode_daemon::computer_use::STOP_SHORTCUT_KEY)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                registered = register_shortcut(&app, state, shortcut);
+                let reused = page_loaded.load(Ordering::SeqCst)
+                    && reuse_bar(&app, state, &current, registered.is_some());
+                if !reused {
+                    dismiss_bar(&app).await;
+                    page_loaded.store(false, Ordering::SeqCst);
+                    if let Err(err) = show_bar(
+                        &app,
+                        state,
+                        &current,
+                        registered.is_some(),
+                        Arc::clone(&page_loaded),
+                    ) {
+                        tracing::error!(error = %err, "could not show computer use Stop bar");
+                    }
+                }
+            }
+            None => {
+                if !page_loaded.load(Ordering::SeqCst) || !hide_bar(&app) {
+                    dismiss_bar(&app).await;
+                    page_loaded.store(false, Ordering::SeqCst);
+                }
             }
         }
     }
+}
+
+fn bar_label(activity: &ComputerUseActivity, has_shortcut: bool) -> String {
+    let warning = if has_shortcut {
+        ""
+    } else {
+        "Shortcut unavailable · "
+    };
+    format!(
+        "{warning}{} is using {}",
+        activity.agent_name, activity.app_name
+    )
+}
+
+/// Updates the existing Stop bar label and shows it without rebuilding the WebView.
+fn reuse_bar(
+    app: &tauri::AppHandle,
+    state: &Arc<DaemonState>,
+    activity: &ComputerUseActivity,
+    has_shortcut: bool,
+) -> bool {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return false;
+    };
+    let label = bar_label(activity, has_shortcut);
+    let script = format!(
+        r#"(() => {{ const el = document.getElementById("activity"); if (el) el.textContent = el.title = {}; }})()"#,
+        serde_json::Value::String(label)
+    );
+    if window.eval(&script).is_err() || window.show().is_err() {
+        return false;
+    }
+    let _ = window.set_always_on_top(true);
+    if state.computer_use.activity().as_ref() == Some(activity) {
+        state.computer_use.set_indicator_ready(true);
+    }
+    true
+}
+
+/// Hides the Stop bar while keeping its WebView warm for instant reuse.
+fn hide_bar(app: &tauri::AppHandle) -> bool {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return true;
+    };
+    window.hide().is_ok()
 }
 
 /// Closes the Stop bar and waits until Tauri frees its label. `destroy` only queues the close,
@@ -114,18 +182,11 @@ fn show_bar(
     state: &Arc<DaemonState>,
     activity: &ComputerUseActivity,
     has_shortcut: bool,
+    page_loaded: Arc<AtomicBool>,
 ) -> tauri::Result<()> {
     let state = Arc::clone(state);
     let activity = activity.clone();
-    let warning = if has_shortcut {
-        ""
-    } else {
-        "Shortcut unavailable · "
-    };
-    let label = format!(
-        "{warning}{} is using {}",
-        activity.agent_name, activity.app_name
-    );
+    let label = bar_label(&activity, has_shortcut);
     let script = format!(
         r#"
         window.addEventListener("DOMContentLoaded", () => {{
@@ -154,10 +215,11 @@ fn show_bar(
     .on_navigation(move |url| {
         match url.host_str() {
             Some("kingscode-stop.invalid") => stop(&state),
-            Some("kingscode-ready.invalid")
-                if state.computer_use.activity().as_ref() == Some(&activity) =>
-            {
-                state.computer_use.set_indicator_ready(true);
+            Some("kingscode-ready.invalid") => {
+                page_loaded.store(true, Ordering::SeqCst);
+                if state.computer_use.activity().as_ref() == Some(&activity) {
+                    state.computer_use.set_indicator_ready(true);
+                }
             }
             _ => {
                 return url.path() == "/computer-use.html"
