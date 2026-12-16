@@ -83,9 +83,11 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_the_guard_ends_the_child_and_what_it_started() {
-        // A parent that starts a long-running grandchild, like Chromium starting a renderer.
+        // A parent that starts a long-running grandchild, like Chromium starting a renderer. On a
+        // busy machine `cmd` can start its first command before `attach` runs, leaving that one
+        // outside the job, so the long-running `ping` starts only after a short one has finished.
         let mut child = match Command::new("cmd")
-            .args(["/C", "ping -n 60 127.0.0.1 >NUL"])
+            .args(["/C", "ping -n 2 127.0.0.1 >NUL & ping -n 60 127.0.0.1 >NUL"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -99,7 +101,7 @@ mod tests {
 
         // Wait for `ping` to start inside the job.
         let mut grandchildren = Vec::new();
-        for _ in 0..50 {
+        for _ in 0..100 {
             let parent = child.id().map(|id| id as usize);
             grandchildren = guard
                 .process_ids()
@@ -117,7 +119,10 @@ mod tests {
 
         // The parent exits...
         let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-        assert!(matches!(status, Ok(Ok(_))), "the parent outlived its job: {status:?}");
+        assert!(
+            matches!(status, Ok(Ok(_))),
+            "the parent outlived its job: {status:?}"
+        );
         // ...and so does the grandchild that killing the parent alone would have left behind.
         let mut gone = false;
         for _ in 0..50 {
