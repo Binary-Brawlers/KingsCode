@@ -4,16 +4,23 @@
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
 use parking_lot::Mutex;
 use serde::Serialize;
-use tokio::{io::AsyncWriteExt, process::Command, sync::oneshot};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, Command},
+    sync::oneshot,
+};
 
 use crate::pocket_pack;
+
+/// The longest one reply may take to synthesize.
+const SPEECH_TIME_LIMIT: Duration = Duration::from_secs(60);
 
 pub(crate) struct PocketVoice {
     dir: PathBuf,
@@ -156,13 +163,11 @@ pub(crate) async fn pocket_synthesize(
         }
         *active = Some((request_id.clone(), stop));
     }
+    // Held until the sidecar has exited, so `pocket_remove` never races its open files.
     let _access = state.access.lock().await;
-    let result = tokio::select! {
-        biased;
-        _ = stopped => Err("Speech cancelled.".into()),
-        _ = tokio::time::sleep(Duration::from_secs(60)) => Err("Speech timed out.".into()),
-        audio = synthesize(&state.dir, &text) => audio.map(tauri::ipc::Response::new),
-    };
+    let result = synthesize(&state.dir, &text, stopped)
+        .await
+        .map(tauri::ipc::Response::new);
     let mut active = state.speech.lock();
     if active.as_ref().is_some_and(|(id, _)| id == &request_id) {
         active.take();
@@ -170,7 +175,15 @@ pub(crate) async fn pocket_synthesize(
     result
 }
 
-async fn synthesize(dir: &Path, text: &str) -> Result<Vec<u8>, String> {
+async fn synthesize(
+    dir: &Path,
+    text: &str,
+    mut stop: oneshot::Receiver<()>,
+) -> Result<Vec<u8>, String> {
+    // Stopped while waiting for the previous reply or a removal to finish.
+    if !matches!(stop.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        return Err("Speech cancelled.".into());
+    }
     if !pocket_pack::ready(dir) {
         return Err("Download the Pocket TTS voice pack first.".into());
     }
@@ -179,7 +192,11 @@ async fn synthesize(dir: &Path, text: &str) -> Result<Vec<u8>, String> {
         Err(error) => return Err(error),
     };
     // Use a private config containing only relative local paths. The CLI defaults fetch remote weights.
-    let mut config = match tempfile::Builder::new().suffix(".yaml").tempfile_in(dir) {
+    let mut config = match tempfile::Builder::new()
+        .prefix(pocket_pack::CONFIG_PREFIX)
+        .suffix(".yaml")
+        .tempfile_in(dir)
+    {
         Ok(file) => file,
         Err(error) => return Err(error.to_string()),
     };
@@ -217,11 +234,71 @@ async fn synthesize(dir: &Path, text: &str) -> Result<Vec<u8>, String> {
         return Err(error.to_string());
     }
     drop(input);
-    match child.wait_with_output().await {
-        Ok(output) if output.status.success() => decode_audio(&output.stdout),
-        Ok(_) => Err("Pocket TTS couldn't read this reply.".into()),
-        Err(error) => Err(error.to_string()),
+    // The child is gone before `config` is dropped, so its temporary file can be deleted.
+    match run_to_end(&mut child, stop, SPEECH_TIME_LIMIT).await {
+        Ok(Run::Exited(status, wav)) if status.success() => decode_audio(&wav),
+        Ok(Run::Exited(..)) => Err("Pocket TTS couldn't read this reply.".into()),
+        Ok(Run::Stopped) => Err("Speech cancelled.".into()),
+        Ok(Run::TimedOut) => Err("Speech timed out.".into()),
+        Err(error) => Err(error),
     }
+}
+
+/// How a sidecar run ended.
+#[derive(Debug)]
+enum Run {
+    /// It exited by itself, with everything it wrote to stdout.
+    Exited(ExitStatus, Vec<u8>),
+    Stopped,
+    TimedOut,
+}
+
+/// Reads `child`'s stdout until it exits, `stop` fires (or its sender goes away) or `limit`
+/// passes. A stopped or late child is killed and waited for before this returns: until it has
+/// exited it keeps its files open, and Windows refuses to delete a file that is open.
+async fn run_to_end(
+    child: &mut Child,
+    stop: oneshot::Receiver<()>,
+    limit: Duration,
+) -> Result<Run, String> {
+    let Some(mut stdout) = child.stdout.take() else {
+        return Err("Couldn't read speech output.".into());
+    };
+    // The block ends the borrow of `child` that reading holds, so it can be killed below.
+    let ended = {
+        let exited = async {
+            let mut output = Vec::new();
+            match stdout.read_to_end(&mut output).await {
+                Ok(_) => child.wait().await.map(|status| Run::Exited(status, output)),
+                Err(error) => Err(error),
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = stop => Ok(Run::Stopped),
+            _ = tokio::time::sleep(limit) => Ok(Run::TimedOut),
+            exited = exited => exited,
+        }
+    };
+    match ended {
+        Ok(Run::Exited(status, output)) => Ok(Run::Exited(status, output)),
+        Ok(unfinished) => {
+            end_child(child).await;
+            Ok(unfinished)
+        }
+        Err(error) => {
+            end_child(child).await;
+            Err(error.to_string())
+        }
+    }
+}
+
+/// Kills `child` if it still runs and waits until it has exited.
+async fn end_child(child: &mut Child) {
+    // `kill` skips the wait when the kill itself fails, as it can for a child that exited on
+    // its own a moment ago, so wait separately.
+    let _ = child.start_kill();
+    let _ = child.wait().await;
 }
 
 /// The pinned CLI writes a fixed mono PCM16 WAV header with placeholder sizes on pipes.
@@ -259,5 +336,75 @@ mod tests {
         assert!(decode_audio(&data).is_err());
         data.push(128);
         assert_eq!(decode_audio(&data), Ok((-1.0_f32).to_le_bytes().to_vec()));
+    }
+
+    /// A process that runs for half a minute unless killed.
+    fn long_running() -> Command {
+        let mut command = if cfg!(windows) {
+            Command::new("ping")
+        } else {
+            Command::new("sleep")
+        };
+        if cfg!(windows) {
+            command.args(["-n", "30", "127.0.0.1"]);
+        } else {
+            command.arg("30");
+        }
+        command
+    }
+
+    fn spawn_piped(mut command: Command) -> Child {
+        match command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => panic!("spawn failed: {error}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_run_returns_only_after_the_process_exited() {
+        let mut child = spawn_piped(long_running());
+        let (stop, stopped) = oneshot::channel();
+        assert!(stop.send(()).is_ok());
+        let run = run_to_end(&mut child, stopped, Duration::from_secs(20)).await;
+        assert!(matches!(run, Ok(Run::Stopped)), "{run:?}");
+        // Exited and reaped: on Windows its files are closed and can be deleted.
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    #[tokio::test]
+    async fn a_late_run_is_killed_and_waited_for() {
+        let mut child = spawn_piped(long_running());
+        let (_stop, stopped) = oneshot::channel::<()>();
+        let run = run_to_end(&mut child, stopped, Duration::from_millis(300)).await;
+        assert!(matches!(run, Ok(Run::TimedOut)), "{run:?}");
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    #[tokio::test]
+    async fn a_finished_run_returns_its_output() {
+        let mut command = if cfg!(windows) {
+            Command::new("cmd")
+        } else {
+            Command::new("echo")
+        };
+        if cfg!(windows) {
+            command.args(["/C", "echo hi"]);
+        } else {
+            command.arg("hi");
+        }
+        let mut child = spawn_piped(command);
+        let (_stop, stopped) = oneshot::channel::<()>();
+        match run_to_end(&mut child, stopped, Duration::from_secs(20)).await {
+            Ok(Run::Exited(status, output)) => {
+                assert!(status.success());
+                assert!(output.starts_with(b"hi"), "{output:?}");
+            }
+            other => panic!("unexpected run: {other:?}"),
+        }
     }
 }

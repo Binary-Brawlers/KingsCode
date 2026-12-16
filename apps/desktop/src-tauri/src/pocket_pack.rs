@@ -159,15 +159,34 @@ pub(crate) fn clean_partial(dir: &Path) {
     }
 }
 
-/// Removes pack files and any interrupted downloads. Missing paths are harmless.
+/// Starts the name of the temporary config file each utterance writes next to the pack.
+pub(crate) const CONFIG_PREFIX: &str = ".pocket-config-";
+
+/// Whether `name` is a temporary utterance config: ours, or one from builds that used
+/// tempfile's default `.tmp` prefix. One outlives its utterance only if the app quits mid-reply.
+fn is_utterance_config(name: &str) -> bool {
+    (name.starts_with(CONFIG_PREFIX) || name.starts_with(".tmp")) && name.ends_with(".yaml")
+}
+
+/// Removes pack files, any interrupted downloads and leftover utterance configs. Missing paths
+/// are harmless.
 pub(crate) fn remove(dir: &Path) -> Result<(), String> {
-    for asset in &ASSETS {
-        for path in [dir.join(asset.name), asset.partial_path(dir)] {
-            if let Err(error) = fs::remove_file(&path)
-                && error.kind() != ErrorKind::NotFound
-            {
-                return Err(format!("Failed to remove {}: {error}", path.display()));
-            }
+    let leftovers: Vec<PathBuf> = match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_str().is_some_and(is_utterance_config))
+            .map(|entry| entry.path())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let pack = ASSETS
+        .iter()
+        .flat_map(|asset| [dir.join(asset.name), asset.partial_path(dir)]);
+    for path in pack.chain(leftovers) {
+        if let Err(error) = fs::remove_file(&path)
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(format!("Failed to remove {}: {error}", path.display()));
         }
     }
     Ok(())
@@ -215,7 +234,16 @@ mod tests {
         assert!(fs::write(dir.join(TOKENIZER.name), b"short").is_ok());
         assert!(!ready(dir));
         assert!(fs::write(ALBA.partial_path(dir), b"partial").is_ok());
+        let leftover = dir.join(format!("{CONFIG_PREFIX}a1B2c3.yaml"));
+        let legacy_leftover = dir.join(".tmpX9y8Z7.yaml");
+        let unrelated_yaml = dir.join("settings.yaml");
+        for path in [&leftover, &legacy_leftover, &unrelated_yaml] {
+            assert!(fs::write(path, b"config").is_ok());
+        }
         assert_eq!(remove(dir), Ok(()));
+        assert!(!leftover.exists());
+        assert!(!legacy_leftover.exists());
+        assert!(unrelated_yaml.is_file());
         assert_eq!(remove(dir), Ok(()));
         for asset in &ASSETS {
             assert!(!dir.join(asset.name).exists());
