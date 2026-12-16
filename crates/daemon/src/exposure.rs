@@ -1282,6 +1282,9 @@ pub fn find_tailscale_binary() -> Option<PathBuf> {
 
 async fn run_tailscale_command(binary: &Path, args: &[String]) -> Result<String, String> {
     let mut cmd = Command::new(binary);
+    // tailscale.exe is a console program. From the desktop app, which has no console, Windows
+    // would open a window for every status check.
+    kingscode_env::shell::hide_console_window(&mut cmd);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
