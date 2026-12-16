@@ -21,13 +21,24 @@ function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour")
   });
 }
 
+// The banner formats with the host locale, and ICU varies the day-period casing
+// (en-US "PM", en-GB "pm"), so derive the expected 12-hour text the same way.
+const timeIn12Hour = (date: Date) =>
+  new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+
 describe("usageLimitRecoveryBannerItem", () => {
+  const sameDayReset = new Date(2026, 9, 20, 17, 30);
+
   it.each([
-    ["12-hour", "Resets 5:30 PM"],
+    ["12-hour", `Resets ${timeIn12Hour(sameDayReset)}`],
     ["24-hour", "Resets 17:30"],
   ] as const)("formats a same-day reset with the %s setting", (timestampFormat, expected) => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
-    expect(bannerItem(new Date(2026, 9, 20, 17, 30), timestampFormat).description).toBe(expected);
+    expect(bannerItem(sameDayReset, timestampFormat).description).toBe(expected);
   });
 
   it("names the day when the reset is tomorrow", () => {
