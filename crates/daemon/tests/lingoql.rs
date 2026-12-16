@@ -306,7 +306,8 @@ async fn deploying_uploads_the_project_and_starts_the_deployment() {
     assert!(failed && text.contains("does not allow"), "{text}");
     assert!(h.called().is_empty() && h.fake.uploads.lock().is_empty());
 
-    let allowed = tokio::spawn(h.call("deploy_to_lingoql", new_app(".")));
+    let project_root = h.project_dir.path().to_string_lossy();
+    let allowed = tokio::spawn(h.call("deploy_to_lingoql", new_app(&project_root)));
     h.answer_card("allow").await;
     let (failed, text) = ok(allowed.await, "deployment");
     assert!(!failed, "{text}");
