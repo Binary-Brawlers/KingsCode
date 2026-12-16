@@ -480,13 +480,28 @@ mod tests {
 
     #[test]
     fn checks_events_fire_on_a_finished_result_that_changed() {
-        assert_eq!(checks_event(Some(Passed), Some(Failed)), Some(PR_CHECKS_FAILED));
-        assert_eq!(checks_event(Some(Pending), Some(Failed)), Some(PR_CHECKS_FAILED));
-        assert_eq!(checks_event(Some(Failed), Some(Passed)), Some(PR_CHECKS_PASSED));
-        assert_eq!(checks_event(Some(Pending), Some(Passed)), Some(PR_CHECKS_PASSED));
+        assert_eq!(
+            checks_event(Some(Passed), Some(Failed)),
+            Some(PR_CHECKS_FAILED)
+        );
+        assert_eq!(
+            checks_event(Some(Pending), Some(Failed)),
+            Some(PR_CHECKS_FAILED)
+        );
+        assert_eq!(
+            checks_event(Some(Failed), Some(Passed)),
+            Some(PR_CHECKS_PASSED)
+        );
+        assert_eq!(
+            checks_event(Some(Pending), Some(Passed)),
+            Some(PR_CHECKS_PASSED)
+        );
         // Fail, push, pending, fail again: the second failure fires too.
         assert_eq!(checks_event(Some(Failed), Some(Pending)), None);
-        assert_eq!(checks_event(Some(Pending), Some(Failed)), Some(PR_CHECKS_FAILED));
+        assert_eq!(
+            checks_event(Some(Pending), Some(Failed)),
+            Some(PR_CHECKS_FAILED)
+        );
     }
 
     #[test]

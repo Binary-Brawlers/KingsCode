@@ -248,9 +248,12 @@ impl Harness {
                     action: UserInputAction::Accept,
                     content: Some(json!({ "decision": decision })),
                 };
+                // The card's row is stored a moment before its call starts waiting for the
+                // answer, so `None` here just means "not yet": look again.
                 match respond_lingoql(self.handle.state(), &params).await {
                     Some(Ok(_)) => return,
-                    other => panic!("card not answered: {other:?}"),
+                    Some(Err(err)) => panic!("card not answered: {err:?}"),
+                    None => {}
                 }
             }
             tokio::time::sleep(Duration::from_millis(25)).await;

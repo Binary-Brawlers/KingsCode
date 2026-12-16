@@ -715,6 +715,16 @@ async fn pending_secret_id(h: &Harness, thread_id: &str) -> Option<String> {
     }
 }
 
+/// Whether the thread's events announce the card `request_id`. The card's row is stored before
+/// the call that shows it can clean it up, so tests that hang up wait for this instead.
+async fn is_card_announced(h: &Harness, thread_id: &str, request_id: &str) -> bool {
+    match h.state().store.subscribe_thread(thread_id, 0).await {
+        Ok(subscription) => serde_json::to_string(&subscription.initial.events)
+            .is_ok_and(|events| events.contains(request_id)),
+        Err(_) => false,
+    }
+}
+
 #[tokio::test]
 async fn request_secret_stores_the_value_in_a_private_file_and_never_in_events() {
     let h = Harness::start().await;
@@ -973,6 +983,10 @@ async fn request_secret_decline_cancel_and_hangup_close_the_card() {
     })
     .await;
     let second_id = some_or_panic(pending_secret_id(&h, &thread.id).await, "second id");
+    wait_until("second card announced", || async {
+        is_card_announced(&h, &thread.id, &second_id).await
+    })
+    .await;
     hung_up.abort();
     wait_until("hang-up cleanup", || async {
         match h.state().store.get_user_input(&second_id).await {
