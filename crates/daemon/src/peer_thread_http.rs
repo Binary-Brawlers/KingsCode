@@ -13,7 +13,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use kingscode_core::{CoreError, ThreadBroadcastItem, ThreadSubscription};
 use kingscode_protocol::{
-    Thread, ThreadEventRecord, ThreadSubscribeResult, ThreadToolOutputResult, Turn,
+    EphemeralDelta, Thread, ThreadEventRecord, ThreadSubscribeResult, ThreadToolOutputResult, Turn,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ use crate::peer_access::{
     PeerAccess, PeerAuthError, PeerConnection, PeerPrincipal, PeerWorkspace, authenticate_peer,
     recheck_peer_thread, register_peer_connection, require_peer_thread,
 };
+use crate::ws::merge_stream_delta;
 
 const HISTORY_TURNS: u32 = 20;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -236,6 +237,8 @@ struct StreamQuery {
 struct PeerStream {
     connection: PeerConnection,
     live: broadcast::Receiver<ThreadBroadcastItem>,
+    /// One item peeked while coalescing deltas that did not merge; handled on the next pass.
+    pending: Option<Result<ThreadBroadcastItem, broadcast::error::RecvError>>,
     snapshot: Option<Event>,
     last_seq: i64,
 }
@@ -244,6 +247,29 @@ fn stream_error(error: PeerHttpError) -> Event {
     Event::default()
         .event("error")
         .data(error.payload().1.to_string())
+}
+
+fn drain_queued_deltas(
+    live: &mut broadcast::Receiver<ThreadBroadcastItem>,
+    delta: &mut EphemeralDelta,
+) -> Option<Result<ThreadBroadcastItem, broadcast::error::RecvError>> {
+    loop {
+        match live.try_recv() {
+            Ok(ThreadBroadcastItem::Delta(next)) => {
+                if let Some(unmerged) = merge_stream_delta(delta, next) {
+                    return Some(Ok(ThreadBroadcastItem::Delta(unmerged)));
+                }
+            }
+            Ok(other) => return Some(Ok(other)),
+            Err(broadcast::error::TryRecvError::Empty) => return None,
+            Err(broadcast::error::TryRecvError::Lagged(skipped)) => {
+                return Some(Err(broadcast::error::RecvError::Lagged(skipped)));
+            }
+            Err(broadcast::error::TryRecvError::Closed) => {
+                return Some(Err(broadcast::error::RecvError::Closed));
+            }
+        }
+    }
 }
 
 impl PeerStream {
@@ -256,12 +282,21 @@ impl PeerStream {
             };
         }
         loop {
-            let item = tokio::select! {
-                biased;
-                _ = self.connection.cancelled() => {
-                    return (stream_error(PeerAuthError::Unauthorized.into()), true);
-                }
-                item = self.live.recv() => item,
+            let item = match self.pending.take() {
+                Some(item) => tokio::select! {
+                    biased;
+                    _ = self.connection.cancelled() => {
+                        return (stream_error(PeerAuthError::Unauthorized.into()), true);
+                    }
+                    () = std::future::ready(()) => item,
+                },
+                None => tokio::select! {
+                    biased;
+                    _ = self.connection.cancelled() => {
+                        return (stream_error(PeerAuthError::Unauthorized.into()), true);
+                    }
+                    item = self.live.recv() => item,
+                },
             };
             match item {
                 Ok(ThreadBroadcastItem::Durable(record)) if record.seq > self.last_seq => {
@@ -278,7 +313,10 @@ impl PeerStream {
                     };
                 }
                 Ok(ThreadBroadcastItem::Durable(_)) => {}
-                Ok(ThreadBroadcastItem::Delta(delta)) => {
+                Ok(ThreadBroadcastItem::Delta(mut delta)) => {
+                    // Join deltas already queued behind this one without waiting for more,
+                    // keeping any non-mergeable item or error in `pending` so nothing is dropped.
+                    self.pending = drain_queued_deltas(&mut self.live, &mut delta);
                     return match peer_payload(delta) {
                         Ok(payload) => (
                             Event::default().event("delta").data(payload.to_string()),
@@ -347,6 +385,7 @@ pub async fn stream(State(state): State<Arc<DaemonState>>, request: Request) -> 
             connection,
             last_seq,
             live,
+            pending: None,
             snapshot: Some(
                 Event::default()
                     .event("snapshot")
@@ -473,15 +512,29 @@ pub async fn item(State(state): State<Arc<DaemonState>>, request: Request) -> Re
         if let Err(error) = require_peer_thread(&state, &principal, &params.thread_id).await {
             return Err(error.into());
         }
-        let snapshot = match state.store.subscribe_thread(&params.thread_id, 0).await {
-            Ok(subscription) => subscription.initial,
-            Err(error) => return Err(error.into()),
-        };
-        let tool_output = if let Some(call_id) = params
+        let call_id = params
             .item_id
             .strip_prefix("item-tool-")
-            .filter(|id| !id.is_empty())
-        {
+            .filter(|id| !id.is_empty());
+        let snapshot = match call_id {
+            Some(call_id) => match state
+                .store
+                .read_thread_tool_item_snapshot(&params.thread_id, call_id)
+                .await
+            {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => match state.store.subscribe_thread(&params.thread_id, 0).await {
+                    Ok(subscription) => subscription.initial,
+                    Err(error) => return Err(error.into()),
+                },
+                Err(error) => return Err(error.into()),
+            },
+            None => match state.store.subscribe_thread(&params.thread_id, 0).await {
+                Ok(subscription) => subscription.initial,
+                Err(error) => return Err(error.into()),
+            },
+        };
+        let tool_output = if let Some(call_id) = call_id {
             match state
                 .store
                 .read_tool_output(&params.thread_id, call_id)
@@ -596,5 +649,110 @@ pub async fn client_pairing(State(state): State<Arc<DaemonState>>, request: Requ
     match result {
         Ok(payload) => no_store(Json(payload)),
         Err(error) => error.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingscode_protocol::DurableEvent;
+
+    fn text_delta(message_id: &str, text: &str) -> EphemeralDelta {
+        EphemeralDelta::TextDelta {
+            thread_id: "t1".to_string(),
+            turn_id: "turn1".to_string(),
+            message_id: message_id.to_string(),
+            content_index: 0,
+            offset: 0,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn coalesces_compatible_deltas_and_preserves_following_durable_event() {
+        let (tx, mut rx) = broadcast::channel::<ThreadBroadcastItem>(16);
+        let durable = ThreadEventRecord {
+            thread_id: "t1".to_string(),
+            seq: 5,
+            turn_id: Some("turn1".to_string()),
+            event: DurableEvent::TurnStarted {
+                thread_id: "t1".to_string(),
+                turn_id: "turn1".to_string(),
+                turn_index: 1,
+                started_at_ms: 100,
+            },
+            created_at_ms: 100,
+        };
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "hel")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "lo ")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "world")));
+        let _ = tx.send(ThreadBroadcastItem::Durable(Box::new(durable)));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "!")));
+
+        let mut first = match rx.try_recv() {
+            Ok(ThreadBroadcastItem::Delta(delta)) => delta,
+            _ => panic!("expected first delta"),
+        };
+        let pending = drain_queued_deltas(&mut rx, &mut first);
+        match first {
+            EphemeralDelta::TextDelta { text, .. } => assert_eq!(text, "hello world"),
+            other => panic!("unexpected delta: {other:?}"),
+        }
+        match pending {
+            Some(Ok(ThreadBroadcastItem::Durable(record))) => assert_eq!(record.seq, 5),
+            _ => panic!("expected durable event preserved in pending"),
+        }
+        match rx.try_recv() {
+            Ok(ThreadBroadcastItem::Delta(EphemeralDelta::TextDelta { text, .. })) => {
+                assert_eq!(text, "!");
+            }
+            _ => panic!("expected trailing delta preserved in channel"),
+        }
+    }
+
+    #[test]
+    fn keeps_incompatible_delta_and_closed_error_in_pending() {
+        let (tx, mut rx) = broadcast::channel::<ThreadBroadcastItem>(16);
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "a")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m2", "b")));
+        drop(tx);
+
+        let mut first = match rx.try_recv() {
+            Ok(ThreadBroadcastItem::Delta(delta)) => delta,
+            _ => panic!("expected first delta"),
+        };
+        let pending = drain_queued_deltas(&mut rx, &mut first);
+        match pending {
+            Some(Ok(ThreadBroadcastItem::Delta(EphemeralDelta::TextDelta {
+                message_id,
+                text,
+                ..
+            }))) => {
+                assert_eq!(message_id, "m2");
+                assert_eq!(text, "b");
+                let next_pending = drain_queued_deltas(&mut rx, &mut text_delta("m2", "b"));
+                assert!(matches!(
+                    next_pending,
+                    Some(Err(broadcast::error::RecvError::Closed))
+                ));
+            }
+            _ => panic!("expected unmerged delta in pending"),
+        }
+    }
+
+    #[test]
+    fn preserves_lagged_error_when_draining_deltas() {
+        let (tx, mut rx) = broadcast::channel::<ThreadBroadcastItem>(2);
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "0")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "1")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "2")));
+        let _ = tx.send(ThreadBroadcastItem::Delta(text_delta("m1", "3")));
+
+        let mut delta = text_delta("m1", "seed");
+        let pending = drain_queued_deltas(&mut rx, &mut delta);
+        assert!(matches!(
+            pending,
+            Some(Err(broadcast::error::RecvError::Lagged(_)))
+        ));
     }
 }

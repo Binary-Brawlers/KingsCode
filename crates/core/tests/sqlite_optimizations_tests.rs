@@ -1441,3 +1441,455 @@ async fn background_queries_select_the_latest_turn_and_keep_update_order() {
     let organization = some_or_panic(limited.organization.as_deref(), "snooze");
     assert_eq!(organization.snoozed_until_ms, Some(400));
 }
+
+#[tokio::test]
+async fn bounded_thread_window_and_history_queries_use_indexes_without_full_thread_scan() {
+    const TURN_CONTENT_KINDS: &str = "('turn_started', 'user_message', 'message_completed', \
+         'thinking_completed', 'tool_call_started', 'tool_call_updated', 'tool_call_finished', \
+         'permission_requested', 'permission_resolved', 'user_input_requested', 'user_input_resolved', \
+         'plan_updated', 'proposed_plan', 'context_usage', 'turn_completed', 'turn_interrupted', \
+         'turn_failed', 'provider_retry_updated', 'checkpoint_captured', 'agent_handed_off')";
+
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let store = CoreStore::new(ok_or_panic(CoreDb::open(data_dir.path()).await, "open db"));
+    let pool = store.db().writer();
+
+    // Seed enough turns and events that a naive planner with ANALYZE stats sees a large thread.
+    ok_or_panic(
+        sqlx::raw_sql(
+            "INSERT INTO projects (id, name, root_path, default_branch, created_at_ms, updated_at_ms)
+             VALUES ('p-plan', 'p', '/fixture-plan', 'main', 0, 0);
+             INSERT INTO threads (id, project_id, title, provider, provider_agent_id, workspace_mode,
+                                  status, archived, created_at_ms, updated_at_ms)
+             VALUES ('t-plan', 'p-plan', 'plan', 'opencode', 'opencode', 'local', 'idle', 0, 0, 0);
+             WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100)
+             INSERT INTO turns (id, thread_id, turn_index, status, started_at_ms)
+             SELECT 'turn-' || x, 't-plan', x, 'completed', x FROM cnt;
+             WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 2000)
+             INSERT INTO thread_events (thread_id, seq, turn_id, kind, payload_json, created_at_ms)
+             SELECT 't-plan', x,
+                    CASE WHEN x % 50 = 0 THEN NULL ELSE 'turn-' || (((x - 1) / 20) + 1) END,
+                    CASE WHEN x % 25 = 0 THEN 'mode_changed' ELSE 'message_completed' END,
+                    '{}', x
+             FROM cnt;",
+        )
+        .execute(pool)
+        .await,
+        "seed query plan fixture",
+    );
+
+    let subscribe_sql = format!(
+        "EXPLAIN QUERY PLAN \
+         SELECT thread_id, seq, turn_id, payload_json, created_at_ms \
+         FROM thread_events \
+         WHERE thread_id = ?1 AND seq > ?2 \
+           AND (turn_id IS NULL OR kind NOT IN {TURN_CONTENT_KINDS}) \
+         UNION ALL \
+         SELECT te.thread_id, te.seq, te.turn_id, te.payload_json, te.created_at_ms \
+         FROM turns AS tu \
+         CROSS JOIN thread_events AS te ON te.turn_id = tu.id \
+         WHERE tu.thread_id = ?1 AND tu.turn_index >= ?3 \
+           AND +te.thread_id = ?1 AND +te.seq > ?2 \
+           AND te.kind IN {TURN_CONTENT_KINDS} \
+         ORDER BY seq ASC"
+    );
+    let history_sql = format!(
+        "EXPLAIN QUERY PLAN \
+         SELECT te.thread_id, te.seq, te.turn_id, te.payload_json, te.created_at_ms \
+         FROM turns AS tu \
+         CROSS JOIN thread_events AS te ON te.turn_id = tu.id \
+         WHERE tu.thread_id = ?1 AND tu.turn_index >= ?2 AND tu.turn_index < ?3 \
+           AND +te.thread_id = ?1 \
+           AND te.kind IN {TURN_CONTENT_KINDS} \
+         ORDER BY te.seq ASC"
+    );
+
+    for phase in ["before_analyze", "after_analyze"] {
+        if phase == "after_analyze" {
+            ok_or_panic(sqlx::query("ANALYZE").execute(pool).await, "run ANALYZE");
+        }
+
+        let subscribe_rows = ok_or_panic(
+            sqlx::query(sqlx::AssertSqlSafe(subscribe_sql.clone()))
+                .bind("t-plan")
+                .bind(0_i64)
+                .bind(98_i64)
+                .fetch_all(store.db().reader())
+                .await,
+            &format!("explain subscribe_thread_window ({phase})"),
+        );
+        let subscribe_details: Vec<String> = subscribe_rows
+            .iter()
+            .map(|row| ok_or_panic(row.try_get::<String, _>("detail"), "subscribe detail"))
+            .collect();
+        assert!(
+            subscribe_details
+                .iter()
+                .any(|d| d.contains("idx_thread_events_thread_state")),
+            "expected subscribe_thread_window ({phase}) to use idx_thread_events_thread_state, got: {subscribe_details:?}"
+        );
+        assert!(
+            subscribe_details
+                .iter()
+                .any(|d| d.contains("idx_turns_thread")),
+            "expected subscribe_thread_window ({phase}) to drive from idx_turns_thread, got: {subscribe_details:?}"
+        );
+        assert!(
+            subscribe_details
+                .iter()
+                .any(|d| d.contains("idx_thread_events_turn_id")),
+            "expected subscribe_thread_window ({phase}) to use idx_thread_events_turn_id, got: {subscribe_details:?}"
+        );
+        assert!(
+            !subscribe_details
+                .iter()
+                .any(|d| d.contains("sqlite_autoindex_thread_events_1")),
+            "subscribe_thread_window ({phase}) must not scan sqlite_autoindex_thread_events_1, got: {subscribe_details:?}"
+        );
+
+        let history_rows = ok_or_panic(
+            sqlx::query(sqlx::AssertSqlSafe(history_sql.clone()))
+                .bind("t-plan")
+                .bind(50_i64)
+                .bind(60_i64)
+                .fetch_all(store.db().reader())
+                .await,
+            &format!("explain read_thread_history_page ({phase})"),
+        );
+        let history_details: Vec<String> = history_rows
+            .iter()
+            .map(|row| ok_or_panic(row.try_get::<String, _>("detail"), "history detail"))
+            .collect();
+        assert!(
+            history_details
+                .iter()
+                .any(|d| d.contains("idx_turns_thread")),
+            "expected read_thread_history_page ({phase}) to drive from idx_turns_thread, got: {history_details:?}"
+        );
+        assert!(
+            history_details
+                .iter()
+                .any(|d| d.contains("idx_thread_events_turn_id")),
+            "expected read_thread_history_page ({phase}) to use idx_thread_events_turn_id, got: {history_details:?}"
+        );
+        assert!(
+            !history_details
+                .iter()
+                .any(|d| d.contains("sqlite_autoindex_thread_events_1")),
+            "read_thread_history_page ({phase}) must not scan sqlite_autoindex_thread_events_1, got: {history_details:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounded_thread_window_and_history_match_legacy_queries() {
+    const TURN_CONTENT_KINDS: &str = "('turn_started', 'user_message', 'message_completed', \
+         'thinking_completed', 'tool_call_started', 'tool_call_updated', 'tool_call_finished', \
+         'permission_requested', 'permission_resolved', 'user_input_requested', 'user_input_resolved', \
+         'plan_updated', 'proposed_plan', 'context_usage', 'turn_completed', 'turn_interrupted', \
+         'turn_failed', 'provider_retry_updated', 'checkpoint_captured', 'agent_handed_off')";
+
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let project_dir = ok_or_panic(tempfile::tempdir(), "project tempdir");
+    let store = CoreStore::new(ok_or_panic(CoreDb::open(data_dir.path()).await, "open db"));
+
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: project_dir.path().to_string_lossy().into_owned(),
+                name: Some("Parity".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let make_thread = |title: &str| ThreadCreateParams {
+        id: None,
+        project_id: project.id.clone(),
+        title: Some(title.to_string()),
+        provider: None,
+        provider_agent_id: None,
+        model: None,
+        workspace_mode: None,
+        runtime_mode: None,
+        interaction_mode: None,
+        branch: None,
+        base_ref: None,
+        worktree_path: None,
+        start_from_origin: None,
+        initial_message: None,
+        worktree_submodules: None,
+    };
+    let thread = ok_or_panic(
+        store.create_thread(make_thread("main"), "opencode").await,
+        "create main thread",
+    );
+    let other_thread = ok_or_panic(
+        store.create_thread(make_thread("other"), "opencode").await,
+        "create other thread",
+    );
+
+    // Thread-state event with `turn_id IS NULL`.
+    ok_or_panic(
+        store
+            .append_durable_event(
+                &thread.id,
+                None,
+                DurableEvent::QueueUpdated {
+                    thread_id: thread.id.clone(),
+                    queued: Vec::new(),
+                },
+            )
+            .await,
+        "append queue_updated",
+    );
+
+    let mut turns = Vec::new();
+    for index in 0..6_i64 {
+        let turn = ok_or_panic(store.create_turn(&thread.id).await, "create turn");
+        ok_or_panic(
+            store
+                .append_durable_event(
+                    &thread.id,
+                    Some(&turn.id),
+                    DurableEvent::UserMessage {
+                        thread_id: thread.id.clone(),
+                        turn_id: turn.id.clone(),
+                        message_id: format!("msg-{index}"),
+                        text: format!("message {index}"),
+                        attachments: Vec::new(),
+                        context_json: None,
+                    },
+                )
+                .await,
+            "append user message",
+        );
+        if index == 0 {
+            // Non-content state event attached to an old turn outside the tail window.
+            ok_or_panic(
+                store
+                    .append_durable_event(
+                        &thread.id,
+                        Some(&turn.id),
+                        DurableEvent::ModeChanged {
+                            thread_id: thread.id.clone(),
+                            mode_id: "plan".to_string(),
+                        },
+                    )
+                    .await,
+                "append mode_changed on turn 0",
+            );
+        }
+        if index == 2 {
+            // Content event with `turn_id IS NULL` must appear in Branch 1 once and never in history pages.
+            ok_or_panic(
+                store
+                    .append_durable_event(
+                        &thread.id,
+                        None,
+                        DurableEvent::UserMessage {
+                            thread_id: thread.id.clone(),
+                            turn_id: turn.id.clone(),
+                            message_id: "msg-null-turn".to_string(),
+                            text: "orphan content".to_string(),
+                            attachments: Vec::new(),
+                            context_json: None,
+                        },
+                    )
+                    .await,
+                "append content event with null turn_id",
+            );
+        }
+        turns.push(turn);
+    }
+
+    // Add noise on another thread and a cross-thread turn_id reference to verify `+te.thread_id = ?1`.
+    let other_turn = ok_or_panic(
+        store.create_turn(&other_thread.id).await,
+        "create other turn",
+    );
+    ok_or_panic(
+        store
+            .append_durable_event(
+                &other_thread.id,
+                Some(&other_turn.id),
+                DurableEvent::UserMessage {
+                    thread_id: other_thread.id.clone(),
+                    turn_id: other_turn.id.clone(),
+                    message_id: "other-msg".to_string(),
+                    text: "other thread".to_string(),
+                    attachments: Vec::new(),
+                    context_json: None,
+                },
+            )
+            .await,
+        "append other thread event",
+    );
+    let last_main_turn = some_or_panic(turns.last(), "last main turn");
+    ok_or_panic(
+        store
+            .append_durable_event(
+                &other_thread.id,
+                Some(&last_main_turn.id),
+                DurableEvent::UserMessage {
+                    thread_id: other_thread.id.clone(),
+                    turn_id: last_main_turn.id.clone(),
+                    message_id: "cross-thread-leak".to_string(),
+                    text: "must not leak into main thread".to_string(),
+                    attachments: Vec::new(),
+                    context_json: None,
+                },
+            )
+            .await,
+        "append cross-thread turn_id event",
+    );
+
+    // Roll back turns after index 3 so superseded turns are present inside the window.
+    let turn_at = |idx: usize| -> i64 { some_or_panic(turns.get(idx), "turn at idx").turn_index };
+    ok_or_panic(
+        store.supersede_turns_after(&thread.id, turn_at(3)).await,
+        "supersede turns after 3",
+    );
+
+    let assert_strictly_ascending_unique = |seqs: &[i64], label: &str| {
+        for pair in seqs.windows(2) {
+            match (pair.first(), pair.get(1)) {
+                (Some(prev), Some(next)) => {
+                    assert!(
+                        prev < next,
+                        "{label}: expected strict ascending seq, got {seqs:?}"
+                    );
+                }
+                _ => panic!("{label}: unexpected window size"),
+            }
+        }
+    };
+
+    // Compare subscribe_thread_window against legacy single-scan query.
+    let windowed = ok_or_panic(
+        store.subscribe_thread_window(&thread.id, 0, Some(2)).await,
+        "subscribe_thread_window",
+    );
+    let start_turn = some_or_panic(
+        windowed.initial.history_start_turn_index,
+        "window start turn index",
+    );
+    let legacy_subscribe_rows = ok_or_panic(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT seq, turn_id \
+             FROM thread_events WHERE thread_id = ?1 AND seq > ?2 \
+               AND (turn_id IS NULL OR kind NOT IN {TURN_CONTENT_KINDS} \
+                 OR turn_id IN (SELECT id FROM turns WHERE thread_id = ?1 AND turn_index >= ?3)) \
+             ORDER BY seq ASC"
+        )))
+        .bind(&thread.id)
+        .bind(0_i64)
+        .bind(start_turn)
+        .fetch_all(store.db().reader())
+        .await,
+        "legacy subscribe query",
+    );
+    let legacy_subscribe_pairs: Vec<(i64, Option<String>)> = legacy_subscribe_rows
+        .iter()
+        .map(|row| {
+            (
+                ok_or_panic(row.try_get::<i64, _>("seq"), "legacy seq"),
+                ok_or_panic(
+                    row.try_get::<Option<String>, _>("turn_id"),
+                    "legacy turn_id",
+                ),
+            )
+        })
+        .collect();
+    let actual_subscribe_pairs: Vec<(i64, Option<String>)> = windowed
+        .initial
+        .events
+        .iter()
+        .map(|ev| (ev.seq, ev.turn_id.clone()))
+        .collect();
+    assert_eq!(actual_subscribe_pairs, legacy_subscribe_pairs);
+    let subscribe_seqs: Vec<i64> = actual_subscribe_pairs.iter().map(|(s, _)| *s).collect();
+    assert_strictly_ascending_unique(&subscribe_seqs, "subscribe_thread_window");
+    assert!(
+        windowed
+            .initial
+            .events
+            .iter()
+            .any(|ev| matches!(&ev.event, DurableEvent::QueueUpdated { .. })),
+        "expected turn_id IS NULL state event"
+    );
+    assert!(
+        windowed
+            .initial
+            .events
+            .iter()
+            .any(|ev| matches!(&ev.event, DurableEvent::ModeChanged { .. })),
+        "expected old-turn non-content state event"
+    );
+    assert!(
+        windowed.initial.events.iter().any(|ev| matches!(
+            &ev.event,
+            DurableEvent::UserMessage { message_id, .. } if message_id == "msg-null-turn"
+        )),
+        "expected content event with turn_id IS NULL"
+    );
+    assert!(
+        !windowed.initial.events.iter().any(|ev| matches!(
+            &ev.event,
+            DurableEvent::UserMessage { message_id, .. } if message_id == "cross-thread-leak"
+        )),
+        "must not include event belonging to another thread"
+    );
+
+    // Compare read_thread_history_page (bounded and unbounded) against legacy subquery SQL.
+    for (label, before_turn, count) in [
+        ("bounded", start_turn, Some(2)),
+        ("unbounded", start_turn, None),
+    ] {
+        let page = ok_or_panic(
+            store
+                .read_thread_history_page(&thread.id, before_turn, count)
+                .await,
+            &format!("read_thread_history_page ({label})"),
+        );
+        let legacy_history_rows = ok_or_panic(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT seq, turn_id \
+                 FROM thread_events WHERE thread_id = ?1 AND kind IN {TURN_CONTENT_KINDS} \
+                   AND turn_id IN (SELECT id FROM turns WHERE thread_id = ?1 \
+                     AND turn_index >= ?2 AND turn_index < ?3) \
+                 ORDER BY seq ASC"
+            )))
+            .bind(&thread.id)
+            .bind(match page.history_start_turn_index {
+                Some(start) => start,
+                None => i64::MIN,
+            })
+            .bind(before_turn)
+            .fetch_all(store.db().reader())
+            .await,
+            &format!("legacy history query ({label})"),
+        );
+        let legacy_history_pairs: Vec<(i64, Option<String>)> = legacy_history_rows
+            .iter()
+            .map(|row| {
+                (
+                    ok_or_panic(row.try_get::<i64, _>("seq"), "legacy history seq"),
+                    ok_or_panic(
+                        row.try_get::<Option<String>, _>("turn_id"),
+                        "legacy history turn_id",
+                    ),
+                )
+            })
+            .collect();
+        let actual_history_pairs: Vec<(i64, Option<String>)> = page
+            .events
+            .iter()
+            .map(|ev| (ev.seq, ev.turn_id.clone()))
+            .collect();
+        assert_eq!(actual_history_pairs, legacy_history_pairs, "{label} page");
+        let history_seqs: Vec<i64> = actual_history_pairs.iter().map(|(s, _)| *s).collect();
+        assert_strictly_ascending_unique(&history_seqs, label);
+    }
+}

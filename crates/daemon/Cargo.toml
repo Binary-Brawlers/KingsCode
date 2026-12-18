@@ -24,6 +24,7 @@ path = "src/bin/kingscode/main.rs"
 [dependencies]
 axum.workspace = true
 base64.workspace = true
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 fs4.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

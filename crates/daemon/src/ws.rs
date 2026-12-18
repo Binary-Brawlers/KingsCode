@@ -172,13 +172,41 @@ fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
     }
 }
 
-fn serialize_result<T: Serialize>(value: T) -> Result<Value, RpcError> {
-    match serde_json::to_value(value) {
-        Ok(val) => Ok(val),
+/// Pre-serialized valid JSON text for an RPC response `result` field.
+///
+/// Always constructed via [`serialize_result`] or [`RawRpcResponseJson::from_static`] so
+/// splicing it into the `ServerFrame::Res` envelope avoids an intermediate `serde_json::Value` DOM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawRpcResponseJson(String);
+
+impl RawRpcResponseJson {
+    /// Wraps a compile-time JSON literal without allocating through `serde_json::Value`.
+    pub(crate) fn from_static(json: &'static str) -> Self {
+        Self(json.to_string())
+    }
+
+    /// Returns the underlying pre-serialized JSON string.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub(crate) fn serialize_result<T: Serialize>(value: T) -> Result<RawRpcResponseJson, RpcError> {
+    match serde_json::to_string(&value) {
+        Ok(json) => Ok(RawRpcResponseJson(json)),
         Err(err) => Err(RpcError {
             code: "internal_error".to_string(),
             message: format!("Failed to serialize RPC result: {err}"),
         }),
+    }
+}
+
+fn serialize_value_result(
+    response: Result<Value, RpcError>,
+) -> Result<RawRpcResponseJson, RpcError> {
+    match response {
+        Ok(value) => serialize_result(value),
+        Err(err) => Err(err),
     }
 }
 
@@ -273,27 +301,51 @@ fn decode_pty_binary_frame(bytes: &[u8]) -> Option<(&str, &[u8])> {
     Some((pty_id, payload))
 }
 
-fn response_frame(id: String, response: Result<Value, RpcError>) -> ServerFrame {
+/// Encodes an RPC response frame with exact byte-for-byte wire parity with `ServerFrame::Res`.
+///
+/// Splices the pre-serialized `RawRpcResponseJson` directly so large responses never construct an
+/// intermediate `serde_json::Value` DOM, while `serde_json::to_string(id)` handles JSON escaping.
+fn encode_response_frame(
+    id: &str,
+    response: Result<RawRpcResponseJson, RpcError>,
+) -> Result<String, serde_json::Error> {
     match response {
-        Ok(result) => ServerFrame::Res {
-            id,
-            ok: true,
-            result: Some(result),
-            error: None,
-        },
-        Err(error) => ServerFrame::Res {
-            id,
+        Ok(result_json) => {
+            let encoded_id = match serde_json::to_string(id) {
+                Ok(encoded) => encoded,
+                Err(err) => return Err(err),
+            };
+            const PREFIX: &str = r#"{"type":"res","id":"#;
+            const MID: &str = r#","ok":true,"result":"#;
+            const SUFFIX: &str = r#","error":null}"#;
+            let mut frame = String::with_capacity(
+                PREFIX
+                    .len()
+                    .saturating_add(encoded_id.len())
+                    .saturating_add(MID.len())
+                    .saturating_add(result_json.as_str().len())
+                    .saturating_add(SUFFIX.len()),
+            );
+            frame.push_str(PREFIX);
+            frame.push_str(&encoded_id);
+            frame.push_str(MID);
+            frame.push_str(result_json.as_str());
+            frame.push_str(SUFFIX);
+            Ok(frame)
+        }
+        Err(error) => serde_json::to_string(&ServerFrame::Res {
+            id: id.to_string(),
             ok: false,
             result: None,
             error: Some(error),
-        },
+        }),
     }
 }
 
 /// Appends `incoming` to `existing` when both stream into the same block (same kind, turn,
 /// message or call, and content index), the way the client's delta batcher joins them.
 /// Returns `incoming` untouched when they don't belong together.
-fn merge_stream_delta(
+pub(crate) fn merge_stream_delta(
     existing: &mut EphemeralDelta,
     incoming: EphemeralDelta,
 ) -> Option<EphemeralDelta> {
@@ -1209,9 +1261,7 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
                             if let Some(tx) = reply_tx.upgrade() {
                                 // Serialize here, in parallel with other requests, not on the
                                 // writer. A frame that fails to serialize is dropped, as before.
-                                if let Ok(json) =
-                                    serde_json::to_string(&response_frame(id, response))
-                                {
+                                if let Ok(json) = encode_response_frame(&id, response) {
                                     let _ = tx.send(WsOutbound::Json(json)).await;
                                 }
                             }
@@ -1291,10 +1341,21 @@ pub(crate) async fn dispatch_rpc(
 ) -> Result<Value, RpcError> {
     let owner = crate::auth::AuthContext::owner();
     // MCP calls this dispatcher inside another RPC, so keep its large future off that stack.
-    Box::pin(dispatch_rpc_inner(
+    let raw = match Box::pin(dispatch_rpc_inner(
         state, &owner, false, method, params, reply_tx, subs, req_seq, None,
     ))
     .await
+    {
+        Ok(raw) => raw,
+        Err(err) => return Err(err),
+    };
+    match serde_json::from_str(raw.as_str()) {
+        Ok(value) => Ok(value),
+        Err(err) => Err(RpcError {
+            code: "internal_error".to_string(),
+            message: format!("Failed to decode RPC result: {err}"),
+        }),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1308,7 +1369,7 @@ async fn dispatch_rpc_inner(
     subs: &ConnectionSubscriptions,
     req_seq: u64,
     start_after: Option<tokio::sync::oneshot::Receiver<()>>,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     if state.shutting_down.load(Ordering::SeqCst) {
         return Err(RpcError {
             code: "shutting_down".to_string(),
@@ -1330,9 +1391,9 @@ async fn dispatch_rpc_inner(
     }
 
     match method {
-        "peerLinks.subscribeThread" => {
-            crate::peer_links::subscribe(state, params, reply_tx, subs, req_seq, start_after).await
-        }
+        "peerLinks.subscribeThread" => serialize_value_result(
+            crate::peer_links::subscribe(state, params, reply_tx, subs, req_seq, start_after).await,
+        ),
         "peerLinks.list"
         | "peerLinks.names"
         | "peerLinks.link"
@@ -1342,25 +1403,25 @@ async fn dispatch_rpc_inner(
         | "peerLinks.threadItem"
         | "peerLinks.pairClient"
         | "peerLinks.pairLink"
-        | "peerLinks.unsubscribeThread" => {
-            crate::peer_links::dispatch(state, auth, method, params, subs, req_seq).await
-        }
-        other if crate::automation_rpc::handles(other) => {
-            crate::automation_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await
-        }
-        other if crate::notifications::handles(other) => {
-            crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await
-        }
-        other if crate::bot_rpc::handles(other) => {
-            crate::bot_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await
-        }
+        | "peerLinks.unsubscribeThread" => serialize_value_result(
+            crate::peer_links::dispatch(state, auth, method, params, subs, req_seq).await,
+        ),
+        other if crate::automation_rpc::handles(other) => serialize_value_result(
+            crate::automation_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
+        ),
+        other if crate::notifications::handles(other) => serialize_value_result(
+            crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await,
+        ),
+        other if crate::bot_rpc::handles(other) => serialize_value_result(
+            crate::bot_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
+        ),
         other if crate::exposure::handles(other) => {
-            crate::exposure::dispatch(state, other, params).await
+            serialize_value_result(crate::exposure::dispatch(state, other, params).await)
         }
         "system.info" => serialize_result(state.system_info()),
         // Cheap liveness check for the client's heartbeat. Browsers cannot send WebSocket
         // ping frames, so the client asks for a frame back and treats silence as a dead socket.
-        "system.ping" => Ok(serde_json::json!({ "ok": true })),
+        "system.ping" => Ok(RawRpcResponseJson::from_static(r#"{"ok":true}"#)),
         "usage.summary" => {
             let parsed: UsageSummaryParams = match parse_params(params) {
                 Ok(p) => p,
@@ -2526,7 +2587,9 @@ async fn dispatch_rpc_inner(
                 already_resolved: res.already_resolved,
             })
         }
-        "secret_request.respond" => crate::mcp::respond_secret_rpc(state, params).await,
+        "secret_request.respond" => {
+            serialize_value_result(crate::mcp::respond_secret_rpc(state, params).await)
+        }
         "user_input.respond" => {
             let parsed: UserInputRespondParams = match parse_params(params) {
                 Ok(p) => p,
@@ -2543,10 +2606,10 @@ async fn dispatch_rpc_inner(
             if let Some(result) =
                 crate::mcp::respond_computer_use(state, can_approve, &parsed).await
             {
-                return result;
+                return serialize_value_result(result);
             }
             if let Some(result) = crate::mcp::respond_lingoql(state, &parsed).await {
-                return result;
+                return serialize_value_result(result);
             }
             let res = match state
                 .agent_manager
@@ -2968,27 +3031,31 @@ async fn dispatch_rpc_inner(
         }
         "local_servers.unsubscribe" => {
             subs.remove_local_servers_task(req_seq);
-            Ok(serde_json::json!({ "unsubscribed": true }))
+            Ok(RawRpcResponseJson::from_static(r#"{"unsubscribed":true}"#))
         }
         "gh.run" | "thread.set_links" => {
             crate::pr_rpc::dispatch_pr_rpc(state, method, params).await
         }
         other if crate::agent_sessions::handles(other) => {
-            crate::agent_sessions::dispatch(state, other, params).await
+            serialize_value_result(crate::agent_sessions::dispatch(state, other, params).await)
         }
-        other if other.starts_with("pty.") => {
-            crate::pty_rpc::dispatch_pty_rpc(state, other, params, reply_tx, subs, req_seq).await
-        }
-        other if other.starts_with("preview.") => {
+        other if other.starts_with("pty.") => serialize_value_result(
+            crate::pty_rpc::dispatch_pty_rpc(state, other, params, reply_tx, subs, req_seq).await,
+        ),
+        other if other.starts_with("preview.") => serialize_value_result(
             crate::preview_rpc::dispatch_preview_rpc(state, other, params, reply_tx, subs, req_seq)
-                .await
-        }
+                .await,
+        ),
         "auth.access_subscribe" => {
             subscribe_auth_access(state, auth, reply_tx, subs, req_seq, start_after).await
         }
         "auth.access_unsubscribe" => {
             let unsubscribed = subs.remove_topic_task("auth.access", req_seq);
-            Ok(serde_json::json!({ "unsubscribed": unsubscribed }))
+            Ok(if unsubscribed {
+                RawRpcResponseJson::from_static(r#"{"unsubscribed":true}"#)
+            } else {
+                RawRpcResponseJson::from_static(r#"{"unsubscribed":false}"#)
+            })
         }
         "filesystem.browse" => crate::filesystem_rpc::dispatch(params).await,
         other
@@ -3036,7 +3103,7 @@ async fn subscribe_auth_access(
     subs: &ConnectionSubscriptions,
     req_seq: u64,
     start_after: Option<tokio::sync::oneshot::Receiver<()>>,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     // Subscribe before loading the snapshot so concurrent mutations cannot fall between the two.
     let mut rx = state.auth.subscribe_access_changes();
     let snapshot_revision = state.auth.current_access_revision();
@@ -3126,13 +3193,13 @@ async fn subscribe_auth_access(
         subs.set_topic_task("auth.access", handle, req_seq);
     }
 
-    Ok(serde_json::json!({ "subscribed": true }))
+    Ok(RawRpcResponseJson::from_static(r#"{"subscribed":true}"#))
 }
 
 async fn create_new_project(
     state: &Arc<DaemonState>,
     params: ProjectCreateNewParams,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     let folder_name = match kingscode_git::validate_single_folder_segment(&params.name) {
         Ok(name) => name,
         Err(err) => {
@@ -3608,7 +3675,7 @@ fn unknown_method(method: &str) -> RpcError {
 async fn dispatch_thread_generate_title(
     state: &Arc<DaemonState>,
     params: Value,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     let parsed: ThreadGenerateTitleParams = match parse_params(params) {
         Ok(p) => p,
         Err(e) => return Err(e),
@@ -3706,7 +3773,7 @@ async fn dispatch_thread_generate_title(
 async fn dispatch_thread_suggest_prompt(
     state: &Arc<DaemonState>,
     params: Value,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     let parsed: ThreadSuggestPromptParams = match parse_params(params) {
         Ok(p) => p,
         Err(e) => return Err(e),
@@ -3789,7 +3856,7 @@ fn is_temporary_thread_branch(branch: &str, thread_id: &str) -> bool {
 async fn dispatch_thread_generate_branch_name(
     state: &Arc<DaemonState>,
     params: Value,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     let parsed: ThreadGenerateBranchNameParams = match parse_params(params) {
         Ok(p) => p,
         Err(e) => return Err(e),
@@ -3952,7 +4019,7 @@ async fn dispatch_agent_rpc(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     if state.shutting_down.load(Ordering::SeqCst) {
         return Err(RpcError {
             code: "shutting_down".to_string(),
@@ -4654,5 +4721,177 @@ mod ws_writer_tests {
             settings.outbound_notifications.webhook_url,
             "https://ntfy.example/private-topic"
         );
+    }
+}
+
+#[cfg(test)]
+mod response_encoding_tests {
+    use kingscode_protocol::{RpcError, ServerFrame};
+    use serde::Serialize;
+    use serde_json::{Value, json};
+
+    use super::{RawRpcResponseJson, encode_response_frame, serialize_result};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct NestedPayload {
+        count: u64,
+        optional_none: Option<String>,
+        optional_some: Option<String>,
+        flags: Vec<bool>,
+        inner: InnerPayload,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct InnerPayload {
+        label: String,
+        quote_text: String,
+    }
+
+    fn assert_matches_server_frame(id: &str, value: Value) {
+        let raw = match serialize_result(&value) {
+            Ok(raw) => raw,
+            Err(err) => panic!("serialize_result failed: {}", err.message),
+        };
+        let encoded = match encode_response_frame(id, Ok(raw)) {
+            Ok(encoded) => encoded,
+            Err(err) => panic!("encode_response_frame failed: {err}"),
+        };
+        let expected = match serde_json::to_string(&ServerFrame::Res {
+            id: id.to_string(),
+            ok: true,
+            result: Some(value),
+            error: None,
+        }) {
+            Ok(expected) => expected,
+            Err(err) => panic!("ServerFrame::Res serialization failed: {err}"),
+        };
+        assert_eq!(encoded, expected);
+    }
+
+    #[test]
+    fn ok_nested_struct_and_special_ids_match_server_frame_wire_bytes() {
+        let payload = NestedPayload {
+            count: 42,
+            optional_none: None,
+            optional_some: Some("line1\nline2\t\"quoted\"\\slash".to_string()),
+            flags: vec![true, false],
+            inner: InnerPayload {
+                label: "héllo 🌍 日本語".to_string(),
+                quote_text: "a\"b\\c\u{0008}".to_string(),
+            },
+        };
+        let raw = match serialize_result(&payload) {
+            Ok(raw) => raw,
+            Err(err) => panic!("serialize_result failed: {}", err.message),
+        };
+        let value = match serde_json::to_value(&payload) {
+            Ok(value) => value,
+            Err(err) => panic!("to_value failed: {err}"),
+        };
+        let special_ids = [
+            "simple-1",
+            "id\"with\"quotes",
+            "id\\with\\backslashes",
+            "unicode-🚀-é-\n\t\r",
+            "",
+        ];
+        for id in special_ids {
+            let encoded = match encode_response_frame(id, Ok(raw.clone())) {
+                Ok(encoded) => encoded,
+                Err(err) => panic!("encode_response_frame failed: {err}"),
+            };
+            // Direct struct serialization preserves declaration order instead of BTreeMap-sorted
+            // Value order; assert the envelope matches byte-for-byte and parses to the exact frame.
+            let encoded_id = match serde_json::to_string(id) {
+                Ok(encoded_id) => encoded_id,
+                Err(err) => panic!("id serialization failed: {err}"),
+            };
+            let direct_payload = match serde_json::to_string(&payload) {
+                Ok(direct_payload) => direct_payload,
+                Err(err) => panic!("payload serialization failed: {err}"),
+            };
+            assert_eq!(
+                encoded,
+                format!(
+                    r#"{{"type":"res","id":{encoded_id},"ok":true,"result":{direct_payload},"error":null}}"#
+                )
+            );
+            let parsed: ServerFrame = match serde_json::from_str(&encoded) {
+                Ok(parsed) => parsed,
+                Err(err) => panic!("encoded frame failed to parse as ServerFrame: {err}"),
+            };
+            assert_eq!(
+                parsed,
+                ServerFrame::Res {
+                    id: id.to_string(),
+                    ok: true,
+                    result: Some(value.clone()),
+                    error: None,
+                }
+            );
+            // When given a Value (same BTreeMap key ordering as ServerFrame::Res), output is
+            // byte-for-byte identical to serde_json::to_string(&ServerFrame::Res { ... }).
+            assert_matches_server_frame(id, value.clone());
+        }
+    }
+
+    #[test]
+    fn ok_null_matches_server_frame_wire_bytes() {
+        assert_matches_server_frame("null-id", Value::Null);
+    }
+
+    #[test]
+    fn static_literals_match_server_frame_wire_bytes() {
+        let cases = [
+            (r#"{"ok":true}"#, json!({ "ok": true })),
+            (r#"{"subscribed":true}"#, json!({ "subscribed": true })),
+            (r#"{"unsubscribed":true}"#, json!({ "unsubscribed": true })),
+            (
+                r#"{"unsubscribed":false}"#,
+                json!({ "unsubscribed": false }),
+            ),
+            ("{}", json!({})),
+        ];
+        for (literal, value) in cases {
+            let encoded =
+                match encode_response_frame("lit", Ok(RawRpcResponseJson::from_static(literal))) {
+                    Ok(encoded) => encoded,
+                    Err(err) => panic!("encode_response_frame failed: {err}"),
+                };
+            let expected = match serde_json::to_string(&ServerFrame::Res {
+                id: "lit".to_string(),
+                ok: true,
+                result: Some(value),
+                error: None,
+            }) {
+                Ok(expected) => expected,
+                Err(err) => panic!("ServerFrame::Res serialization failed: {err}"),
+            };
+            assert_eq!(encoded, expected);
+        }
+    }
+
+    #[test]
+    fn err_frame_matches_server_frame_wire_bytes() {
+        let error = RpcError {
+            code: "invalid_params".to_string(),
+            message: "bad \"input\" \\ café\n".to_string(),
+        };
+        let encoded = match encode_response_frame("err\"\\1", Err(error.clone())) {
+            Ok(encoded) => encoded,
+            Err(err) => panic!("encode_response_frame failed: {err}"),
+        };
+        let expected = match serde_json::to_string(&ServerFrame::Res {
+            id: "err\"\\1".to_string(),
+            ok: false,
+            result: None,
+            error: Some(error),
+        }) {
+            Ok(expected) => expected,
+            Err(err) => panic!("ServerFrame::Res serialization failed: {err}"),
+        };
+        assert_eq!(encoded, expected);
     }
 }

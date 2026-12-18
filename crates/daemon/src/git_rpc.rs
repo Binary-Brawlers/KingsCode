@@ -45,9 +45,8 @@ use kingscode_protocol::{
     WorktreeSetupThreadParams, WorktreeSubmodulesMode,
 };
 use parking_lot::Mutex;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::warn;
 use uuid::Uuid;
@@ -365,15 +364,7 @@ fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
     }
 }
 
-fn serialize_result<T: Serialize>(value: T) -> Result<Value, RpcError> {
-    match serde_json::to_value(value) {
-        Ok(val) => Ok(val),
-        Err(err) => Err(RpcError {
-            code: "internal_error".to_string(),
-            message: format!("Failed to serialize RPC result: {err}"),
-        }),
-    }
-}
+use crate::ws::{RawRpcResponseJson, serialize_result};
 
 /// The workspace snapshot "after turn N" within a thread (N = 0: before its first turn).
 pub(crate) struct TurnBoundary {
@@ -956,7 +947,7 @@ pub(crate) async fn dispatch_workspace_or_git_rpc(
     reply_tx: &mpsc::WeakSender<WsOutbound>,
     subs: &ConnectionSubscriptions,
     req_seq: u64,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     match method {
         "thread.worktree_occupants" => {
             let parsed: ThreadWorktreeOccupantsParams = match parse_params(params) {
@@ -1350,7 +1341,7 @@ pub(crate) async fn dispatch_workspace_or_git_rpc(
                 return Err(map_git_error(err));
             }
             state.git_status_hub.invalidate_async(&parsed.cwd).await;
-            Ok(json!({}))
+            Ok(RawRpcResponseJson::from_static("{}"))
         }
         "git.pull" => {
             let parsed: GitCwdParams = match parse_params(params) {
@@ -1599,7 +1590,7 @@ pub(crate) async fn dispatch_workspace_or_git_rpc(
                 return Err(map_git_error(err));
             }
             state.git_status_hub.invalidate_async(&parsed.cwd).await;
-            Ok(json!({}))
+            Ok(RawRpcResponseJson::from_static("{}"))
         }
         "git.discard_file" => {
             let parsed: GitDiscardFileParams = match parse_params(params) {
@@ -1618,7 +1609,7 @@ pub(crate) async fn dispatch_workspace_or_git_rpc(
                 return Err(map_git_error(err));
             }
             state.git_status_hub.invalidate_async(&parsed.cwd).await;
-            Ok(json!({}))
+            Ok(RawRpcResponseJson::from_static("{}"))
         }
         "git.run_stacked_action" => {
             let parsed: GitRunStackedActionParams = match parse_params(params) {
@@ -1928,7 +1919,7 @@ pub(crate) async fn dispatch_workspace_or_git_rpc(
                 Err(e) => return Err(e),
             };
             subs.remove_git_task(state, &parsed.cwd, req_seq);
-            Ok(json!({ "unsubscribed": true }))
+            Ok(RawRpcResponseJson::from_static(r#"{"unsubscribed":true}"#))
         }
         "worktree.setup_subscribe" => {
             let parsed: WorktreeSetupThreadParams = match parse_params(params) {
@@ -2253,7 +2244,7 @@ fn repository_metadata_to_protocol(info: GitRepositoryMetadata) -> GitRepository
 async fn clone_repository(
     state: &Arc<DaemonState>,
     params: GitCloneParams,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     let validated_source = match validate_clone_url(&params.url) {
         Ok(source) => source,
         Err(err) => return Err(map_git_error(err)),
@@ -2402,7 +2393,10 @@ async fn clone_repository(
 
 /// `git.turn_diff`: unified diff between the checkpoints after `from_turn_index` and after
 /// `to_turn_index` (0 = before the first turn), over the thread's non-superseded turns.
-async fn turn_diff(state: &Arc<DaemonState>, params: GitTurnDiffParams) -> Result<Value, RpcError> {
+async fn turn_diff(
+    state: &Arc<DaemonState>,
+    params: GitTurnDiffParams,
+) -> Result<RawRpcResponseJson, RpcError> {
     let invalid = |message: String| RpcError {
         code: "invalid_params".to_string(),
         message,

@@ -131,7 +131,7 @@ fn rpc_error(code: &str, message: impl Into<String>) -> RpcError {
 }
 
 /// Parses and runs `filesystem.browse`, keeping blocking host IO off the async runtime.
-pub(crate) async fn dispatch(params: Value) -> Result<Value, RpcError> {
+pub(crate) async fn dispatch(params: Value) -> Result<crate::ws::RawRpcResponseJson, RpcError> {
     let parsed: FilesystemBrowseParams = match serde_json::from_value(params) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -154,13 +154,7 @@ pub(crate) async fn dispatch(params: Value) -> Result<Value, RpcError> {
         }
     };
     match result {
-        Ok(result) => match serde_json::to_value(result) {
-            Ok(value) => Ok(value),
-            Err(error) => Err(rpc_error(
-                "internal_error",
-                format!("Failed to serialize RPC result: {error}"),
-            )),
-        },
+        Ok(result) => crate::ws::serialize_result(result),
         Err(error) => Err(rpc_error("internal_error", error)),
     }
 }

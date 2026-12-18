@@ -21,6 +21,7 @@ pub mod diagnostics;
 pub mod exposure;
 pub mod filesystem_rpc;
 pub mod git_rpc;
+mod gzip;
 pub mod host_resources;
 pub mod http;
 pub mod keybindings_file;
@@ -478,11 +479,12 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         }
     }
 
-    app.layer(axum_middleware::from_fn_with_state(
-        Arc::clone(&state),
-        host_and_origin_guard,
-    ))
-    .with_state(state)
+    app.layer(axum_middleware::from_fn(gzip::gzip_response_middleware))
+        .layer(axum_middleware::from_fn_with_state(
+            Arc::clone(&state),
+            host_and_origin_guard,
+        ))
+        .with_state(state)
 }
 
 /// Handle to a running KingsCode daemon supporting deterministic graceful shutdown.
