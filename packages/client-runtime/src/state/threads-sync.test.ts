@@ -2776,4 +2776,67 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
   );
+
+  it.effect("reuses the history object reference on bounded snapshots with identical fields", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ completionMarker: true });
+      const makeSnapshot = (
+        snapshotSequence: number,
+        title: string,
+      ): OrchestrationV2ThreadStreamItem => ({
+        kind: "snapshot",
+        snapshotSequence,
+        historyCursor: "turns-before:2",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 5,
+        projection: {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title },
+        },
+      });
+
+      yield* Queue.offerAll(harness.inputs, [makeSnapshot(1, "Stream 1"), synchronized()]);
+      const first = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.isSome(value.data) && value.data.value.thread.title === "Stream 1",
+      );
+      expect(first.history).toEqual({
+        historyCursor: "turns-before:2",
+        hasMoreHistory: true,
+        loading: false,
+        error: null,
+        expanded: false,
+        latestLocalTurnOrdinal: 5,
+      });
+
+      yield* Queue.offer(harness.inputs, makeSnapshot(2, "Stream 2"));
+      const second = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.isSome(value.data) && value.data.value.thread.title === "Stream 2",
+      );
+      expect(second.history).toBe(first.history);
+
+      // Changing any history field produces a new reference with the updated value.
+      yield* Queue.offer(harness.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 3,
+        historyCursor: "turns-before:1",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 5,
+        projection: {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Stream 3" },
+        },
+      });
+      const third = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.isSome(value.data) && value.data.value.thread.title === "Stream 3",
+      );
+      expect(third.history).not.toBe(second.history);
+      expect(third.history.historyCursor).toBe("turns-before:1");
+    }),
+  );
 });

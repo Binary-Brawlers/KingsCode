@@ -48,10 +48,15 @@ import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
+const THREAD_UPDATED_INDEX_NAME = "environment-updated";
+const THREAD_CACHE_MAX_ROWS = 64;
+const THREAD_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+// Avoid rewriting large thread payloads on rapid re-reads while keeping LRU recency fresh.
+const THREAD_TOUCH_INTERVAL_MS = 60_000;
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const QUERY_STORE_NAME = "query";
@@ -86,6 +91,15 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const isStoredQuery = Schema.is(
   Schema.Struct({ environmentId: Schema.String, payload: Schema.String, updatedAt: Schema.Number }),
 );
+const isStoredThread = Schema.is(
+  Schema.Struct({
+    environmentId: Schema.String,
+    payload: Schema.String,
+    updatedAt: Schema.Number,
+    bytes: Schema.Number,
+  }),
+);
+const textEncoder = new TextEncoder();
 const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schema.Number }));
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
@@ -165,8 +179,15 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         if (!request.result.objectStoreNames.contains(SHELL_STORE_NAME)) {
           request.result.createObjectStore(SHELL_STORE_NAME);
         }
-        if (!request.result.objectStoreNames.contains(THREAD_STORE_NAME)) {
-          request.result.createObjectStore(THREAD_STORE_NAME);
+        const threadStore = request.result.objectStoreNames.contains(THREAD_STORE_NAME)
+          ? request.transaction?.objectStore(THREAD_STORE_NAME)
+          : request.result.createObjectStore(THREAD_STORE_NAME);
+        if (threadStore && !threadStore.indexNames.contains(THREAD_UPDATED_INDEX_NAME)) {
+          threadStore.createIndex(THREAD_UPDATED_INDEX_NAME, [
+            "environmentId",
+            "updatedAt",
+            "bytes",
+          ]);
         }
         if (!request.result.objectStoreNames.contains(SERVER_CONFIG_STORE_NAME)) {
           request.result.createObjectStore(SERVER_CONFIG_STORE_NAME);
@@ -376,6 +397,112 @@ function removeDatabaseValuesInRangeOnConnection(
       resume(Effect.fail(catalogError("remove", cause)));
     }
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
+}
+
+function pruneThreadsInTransaction(store: IDBObjectStore, environmentId: EnvironmentId) {
+  const request = store
+    .index(THREAD_UPDATED_INDEX_NAME)
+    .openKeyCursor(IDBKeyRange.bound([environmentId], [environmentId, []]), "prev");
+  let kept = 0;
+  let totalBytes = 0;
+  request.addEventListener("success", () => {
+    const cursor = request.result;
+    if (cursor === null) return;
+    const [, , rowBytes] = cursor.key as [string, number, number];
+    kept += 1;
+    totalBytes += rowBytes;
+    if (kept > THREAD_CACHE_MAX_ROWS || (kept > 1 && totalBytes > THREAD_CACHE_MAX_BYTES)) {
+      store.delete(cursor.primaryKey);
+    }
+    cursor.continue();
+  });
+}
+
+// Bounds cached thread snapshots per environment using strict MRU prefix eviction.
+function saveThreadOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  key: IDBValidKey,
+  payload: string,
+  updatedAt: number,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const bytes = textEncoder.encode(payload).length;
+      const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      store.put({ environmentId, payload, updatedAt, bytes }, key);
+      pruneThreadsInTransaction(store, environmentId);
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.saveThread"));
+}
+
+function touchThreadOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  key: IDBValidKey,
+  updatedAt: number,
+  legacyPayload?: string,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      // Re-read inside the write transaction so a concurrent delete or newer save is never clobbered.
+      const request = store.get(key);
+      request.addEventListener("success", () => {
+        const current: unknown = request.result;
+        if (typeof current === "string") {
+          if (legacyPayload === undefined || current !== legacyPayload) {
+            return;
+          }
+          store.put(
+            {
+              environmentId,
+              payload: current,
+              updatedAt,
+              bytes: textEncoder.encode(current).length,
+            },
+            key,
+          );
+          pruneThreadsInTransaction(store, environmentId);
+          return;
+        }
+        if (
+          !isStoredThread(current) ||
+          current.environmentId !== environmentId ||
+          updatedAt <= current.updatedAt
+        ) {
+          return;
+        }
+        store.put({ ...current, updatedAt }, key);
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.touchThread"));
 }
 
 // Mirrors mobile's pull-request cache bounds, per environment.
@@ -954,29 +1081,47 @@ export const layer = Layer.effectContext(
       ),
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
-          return readDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(
+          const key = threadCacheKey(environmentId, threadId);
+          return readDatabaseValue(database, THREAD_STORE_NAME, key).pipe(
             Effect.flatMap((raw) => {
-              if (typeof raw !== "string") {
+              const record =
+                isStoredThread(raw) && raw.environmentId === environmentId ? raw : null;
+              const legacyPayload = typeof raw === "string" ? raw : null;
+              const payload = record?.payload ?? legacyPayload;
+              if (payload === null) {
                 return Effect.succeedNone;
               }
               return decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
+                decodeStoredThreadSnapshot(payload).pipe(
                   Effect.mapError((cause) => persistenceError("load-thread", cause)),
                   Effect.map((stored) =>
                     stored.environmentId === environmentId && stored.threadId === threadId
                       ? Option.some(stored.snapshot)
                       : Option.none(),
                   ),
+                  Effect.tap((decoded) =>
+                    Option.isSome(decoded)
+                      ? Clock.currentTimeMillis.pipe(
+                          Effect.flatMap((now) =>
+                            record !== null && now - record.updatedAt < THREAD_TOUCH_INTERVAL_MS
+                              ? Effect.void
+                              : withDatabase(database, (opened) =>
+                                  touchThreadOnConnection(
+                                    opened,
+                                    environmentId,
+                                    key,
+                                    now,
+                                    legacyPayload ?? undefined,
+                                  ),
+                                ),
+                          ),
+                          // LRU metadata refresh is best-effort and must not fail thread loads.
+                          Effect.ignore,
+                        )
+                      : Effect.void,
+                  ),
                 ),
-                removeDatabaseValue(
-                  database,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
+                removeDatabaseValue(database, THREAD_STORE_NAME, key),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
@@ -996,7 +1141,14 @@ export const layer = Layer.effectContext(
           // An older copy of a thread now too large to keep would paint stale on reopen.
           yield* Option.match(encoded, {
             onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-            onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+            onSome: (payload) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  withDatabase(database, (opened) =>
+                    saveThreadOnConnection(opened, environmentId, key, payload, now),
+                  ),
+                ),
+              ),
           });
         },
         Effect.mapError((cause) =>

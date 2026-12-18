@@ -460,6 +460,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+function sameThreadHistoryMeta(left: ThreadHistoryMeta, right: ThreadHistoryMeta): boolean {
+  return (
+    left === right ||
+    (left.historyCursor === right.historyCursor &&
+      left.hasMoreHistory === right.hasMoreHistory &&
+      left.loading === right.loading &&
+      left.error === right.error &&
+      left.expanded === right.expanded &&
+      left.latestLocalTurnOrdinal === right.latestLocalTurnOrdinal)
+  );
+}
+
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -473,12 +485,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
-      const history =
+      const nextHistory =
         options?.history !== undefined
           ? options.history
           : options?.resetHistory === true
             ? EMPTY_THREAD_HISTORY_META
             : previous.history;
+      const history = sameThreadHistoryMeta(previous.history, nextHistory)
+        ? previous.history
+        : nextHistory;
       return {
         ...previous,
         data: Option.some(thread),
