@@ -16,7 +16,9 @@ pub(crate) const MIN_GZIP_BYTES: usize = 1024;
 const MAX_GZIP_BYTES: usize = 32 * 1024 * 1024;
 
 /// Returns `true` when `Accept-Encoding` advertises `gzip` (or `*`) with a non-zero quality value.
+/// An explicit `gzip` entry wins over `*`, which only covers encodings not listed by name.
 pub(crate) fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut wildcard_allowed = false;
     for value in headers.get_all(header::ACCEPT_ENCODING) {
         let Ok(raw) = value.to_str() else {
             continue;
@@ -43,12 +45,14 @@ pub(crate) fn accepts_gzip(headers: &HeaderMap) -> bool {
                     }
                 }
             }
-            if allowed {
-                return true;
+            if encoding == "*" {
+                wildcard_allowed = wildcard_allowed || allowed;
+            } else {
+                return allowed;
             }
         }
     }
-    false
+    wildcard_allowed
 }
 
 /// Returns `true` for JSON/text media types that benefit from gzip, explicitly excluding SSE.
@@ -122,19 +126,14 @@ pub(crate) async fn gzip_response_middleware(request: Request, next: Next) -> Re
     {
         return response;
     }
-    // Only compress known-length bodies within our bound so chunked/SSE streams are never buffered.
-    // Axum's `Json` sets `size_hint().exact()` rather than a `Content-Length` header before Hyper runs.
-    let content_length = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .or_else(|| {
-            response
-                .body()
-                .size_hint()
-                .exact()
-                .and_then(|len| usize::try_from(len).ok())
-        });
+    // Only compress bodies that are already in memory (exact size hint), within our bound. A
+    // `Content-Length` header alone isn't enough: file handlers set it on streamed bodies, which
+    // would otherwise be buffered whole before the first byte goes out.
+    let content_length = response
+        .body()
+        .size_hint()
+        .exact()
+        .and_then(|len| usize::try_from(len).ok());
     let Some(content_length) = content_length else {
         return response;
     };
@@ -158,6 +157,8 @@ pub(crate) async fn gzip_response_middleware(request: Request, next: Next) -> Re
     parts
         .headers
         .insert(header::CONTENT_LENGTH, HeaderValue::from(compressed.len()));
+    // Ranges would address the uncompressed bytes, so a resumed download would be corrupt.
+    parts.headers.remove(header::ACCEPT_RANGES);
     append_vary_accept_encoding(&mut parts.headers);
     Response::from_parts(parts, Body::from(compressed))
 }
@@ -217,6 +218,20 @@ mod tests {
                     }
                 }),
             )
+            .route(
+                "/ranged-text",
+                get(|| async {
+                    match Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/plain")
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .body(Body::from("a".repeat(2048)))
+                    {
+                        Ok(response) => response,
+                        Err(err) => panic!("build ranged response: {err}"),
+                    }
+                }),
+            )
             .layer(middleware::from_fn(gzip_response_middleware))
     }
 
@@ -258,6 +273,19 @@ mod tests {
         }
         assert!(decoded.contains("entry-99-repeated-payload"));
         assert!(compressed.len() < decoded.len());
+
+        let wildcard = call(test_app(), "/large-json", Some("*")).await;
+        assert_eq!(
+            wildcard.headers().get(header::CONTENT_ENCODING),
+            Some(&HeaderValue::from_static("gzip"))
+        );
+
+        let ranged = call(test_app(), "/ranged-text", Some("gzip")).await;
+        assert_eq!(
+            ranged.headers().get(header::CONTENT_ENCODING),
+            Some(&HeaderValue::from_static("gzip"))
+        );
+        assert!(ranged.headers().get(header::ACCEPT_RANGES).is_none());
     }
 
     #[tokio::test]
@@ -270,6 +298,14 @@ mod tests {
 
         let rejected_q = call(test_app(), "/large-json", Some("gzip;q=0")).await;
         assert!(rejected_q.headers().get(header::CONTENT_ENCODING).is_none());
+
+        let rejected_despite_wildcard = call(test_app(), "/large-json", Some("gzip;q=0, *")).await;
+        assert!(
+            rejected_despite_wildcard
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .is_none()
+        );
 
         let sse = call(test_app(), "/sse", Some("gzip")).await;
         assert!(sse.headers().get(header::CONTENT_ENCODING).is_none());
