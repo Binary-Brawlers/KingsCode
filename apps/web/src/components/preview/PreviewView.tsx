@@ -982,12 +982,13 @@ export function PreviewView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets Escape in the host window cancel an active element pick if focus stays outside the preview webview
   useEffect(() => {
-    if (!pickActive || !previewBridge || !runtimeTabId) return;
+    const bridge = previewBridge;
+    if (!pickActive || !bridge || !runtimeTabId) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !pickActiveRef.current) return;
       event.preventDefault();
       pickActiveRef.current.cancelled = true;
-      void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
+      void bridge.cancelPickElement(runtimeTabId).catch(() => undefined);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);

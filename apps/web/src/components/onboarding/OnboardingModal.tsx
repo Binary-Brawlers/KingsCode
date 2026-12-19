@@ -400,7 +400,7 @@ export function OnboardingModal({
   };
 
   const handlePopupKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.isComposing || isFinishing) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || isFinishing) return;
     const target = event.target;
     if (
       target instanceof HTMLElement &&

@@ -102,14 +102,12 @@ describe("createTauriPreviewBridge", () => {
       }
       return undefined;
     });
-    const listen = vi.fn(
-      async <T>(event: string, handler: (e: { readonly payload: T }) => void) => {
-        handlers.set(event, handler as (e: { readonly payload: unknown }) => void);
-        return () => {
-          handlers.delete(event);
-        };
-      },
-    );
+    const listen = async <T>(event: string, handler: (e: { readonly payload: T }) => void) => {
+      handlers.set(event, handler as (e: { readonly payload: unknown }) => void);
+      return () => {
+        handlers.delete(event);
+      };
+    };
 
     const bridge = createTauriPreviewBridge({
       invoke: invoke as <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>,

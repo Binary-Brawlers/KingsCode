@@ -13,6 +13,8 @@ import {
   PreviewSessionLookupError,
   PreviewTabId,
   type PreviewEvent,
+  type PreviewOpenInput,
+  type PreviewListResult,
   type PreviewReportProfilesInput,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
@@ -151,132 +153,130 @@ export function createKingsCodePreviewRegistry(
   const withForwardLock = <A, E>(effect: Effect.Effect<A, E>) =>
     openForward ? forwardLock.withPermits(1)(Effect.uninterruptible(effect)) : effect;
 
-  const close = (threadId: string, tabId?: PreviewTabId) =>
-    Effect.gen(function* () {
-      const threadSessions = sessionsByThread.get(threadId);
-      if (!threadSessions || (tabId !== undefined && !threadSessions.has(tabId))) return;
-      const tabIds = tabId === undefined ? [...threadSessions.keys()] : [tabId];
-      const createdAt = now();
-      const cleanup: Effect.Effect<void>[] = [];
-      for (const id of tabIds) {
-        threadSessions.delete(id);
-        const forward = forwardsByTab.get(id);
-        if (forward) {
-          forwardsByTab.delete(id);
-          forward.tabs -= 1;
-          if (forward.tabs === 0) {
-            forwardsByTarget.delete(forward.key);
-            cleanup.push(forward.close);
-          }
+  const close = Effect.fn("preview.close")(function* (threadId: string, tabId?: PreviewTabId) {
+    const threadSessions = sessionsByThread.get(threadId);
+    if (!threadSessions || (tabId !== undefined && !threadSessions.has(tabId))) return;
+    const tabIds = tabId === undefined ? [...threadSessions.keys()] : [tabId];
+    const createdAt = now();
+    const cleanup: Effect.Effect<void>[] = [];
+    for (const id of tabIds) {
+      threadSessions.delete(id);
+      const forward = forwardsByTab.get(id);
+      if (forward) {
+        forwardsByTab.delete(id);
+        forward.tabs -= 1;
+        if (forward.tabs === 0) {
+          forwardsByTarget.delete(forward.key);
+          cleanup.push(forward.close);
         }
-        emit({
-          type: "closed",
-          threadId,
-          tabId: PreviewTabId.make(id),
-          createdAt,
-          serverEpoch,
-          revision: nextRevision(),
-        });
       }
-      if (threadSessions.size === 0) sessionsByThread.delete(threadId);
-      yield* Effect.all(cleanup, { concurrency: "unbounded", discard: true });
-    });
+      emit({
+        type: "closed",
+        threadId,
+        tabId: PreviewTabId.make(id),
+        createdAt,
+        serverEpoch,
+        revision: nextRevision(),
+      });
+    }
+    if (threadSessions.size === 0) sessionsByThread.delete(threadId);
+    yield* Effect.all(cleanup, { concurrency: "unbounded", discard: true });
+  });
 
   return {
     serverEpoch,
 
-    open: (input) =>
-      Effect.gen(function* () {
-        if (disposed) {
-          return yield* new PreviewForwardError({
-            inputLength: input.url?.length ?? 0,
-            reason: "unexpected",
-            cause: "The preview connection has closed.",
-          });
-        }
-        let normalizedUrl: string | undefined;
-        let originalBaseUrl: string | undefined;
-        let forward: ActivePreviewForward | undefined;
-        if (input.url !== undefined) {
-          try {
-            normalizedUrl = normalizePreviewUrl(input.url);
-          } catch (cause) {
-            return yield* toInvalidUrlError(input.url, cause);
-          }
-          if (openForward) {
-            const url = new URL(normalizedUrl);
-            const target = previewLoopbackTarget(url);
-            if (target) {
-              const key = `${target.host ?? defaultForwardHost ?? "localhost"}:${target.port}`;
-              forward = forwardsByTarget.get(key);
-              if (!forward) {
-                const inputLength = input.url.length;
-                const opened = yield* openForward(target).pipe(
-                  Effect.mapError(
-                    () =>
-                      new PreviewForwardError({
-                        inputLength,
-                        reason: "unexpected",
-                        cause: `Could not forward remote preview port ${target.port}. Check that the environment is connected and the dev server appears in Servers.`,
-                      }),
-                  ),
-                );
-                forward = { ...opened, key, tabs: 0 };
-                forwardsByTarget.set(key, forward);
-              }
-              originalBaseUrl = `${url.origin}/`;
-              normalizedUrl = `${forward.baseUrl}${url.pathname.slice(1)}${url.search}${url.hash}`;
-            }
-          }
-        }
-
-        const tabId = PreviewTabId.make(createTabId());
-        const updatedAt = now();
-        const snapshot: KingsCodePreviewSnapshot = {
-          threadId: input.threadId,
-          tabId,
-          navStatus:
-            normalizedUrl !== undefined
-              ? { _tag: "Loading", url: normalizedUrl, title: "" }
-              : { _tag: "Idle" },
-          canGoBack: false,
-          canGoForward: false,
-          viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
-          ...(input.colorScheme !== undefined ? { colorScheme: input.colorScheme } : {}),
-          ...(input.zoomFactor !== undefined ? { zoomFactor: input.zoomFactor } : {}),
-          ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
-          runtime: "desktop",
-          ...(input.reveal !== undefined ? { reveal: input.reveal } : {}),
-          ...(forward && originalBaseUrl !== undefined
-            ? { [forwardedUrl]: { originalBaseUrl, forwardedBaseUrl: forward.baseUrl } }
-            : {}),
-          updatedAt,
-        };
-
-        let threadSessions = sessionsByThread.get(input.threadId);
-        if (!threadSessions) {
-          threadSessions = new Map();
-          sessionsByThread.set(input.threadId, threadSessions);
-        }
-        threadSessions.set(tabId, snapshot);
-        if (forward) {
-          forward.tabs += 1;
-          forwardsByTab.set(tabId, forward);
-        }
-
-        emit({
-          type: "opened",
-          threadId: input.threadId,
-          tabId,
-          createdAt: updatedAt,
-          serverEpoch,
-          revision: nextRevision(),
-          snapshot,
+    open: Effect.fn("preview.open")(function* (input: PreviewOpenInput) {
+      if (disposed) {
+        return yield* new PreviewForwardError({
+          inputLength: input.url?.length ?? 0,
+          reason: "unexpected",
+          cause: "The preview connection has closed.",
         });
-        trackTelemetryEvent({ event: "preview_opened" });
+      }
+      let normalizedUrl: string | undefined;
+      let originalBaseUrl: string | undefined;
+      let forward: ActivePreviewForward | undefined;
+      if (input.url !== undefined) {
+        const rawUrl = input.url;
+        normalizedUrl = yield* Effect.try({
+          try: () => normalizePreviewUrl(rawUrl),
+          catch: (cause) => toInvalidUrlError(rawUrl, cause),
+        });
+        if (openForward) {
+          const url = new URL(normalizedUrl);
+          const target = previewLoopbackTarget(url);
+          if (target) {
+            const key = `${target.host ?? defaultForwardHost ?? "localhost"}:${target.port}`;
+            forward = forwardsByTarget.get(key);
+            if (!forward) {
+              const inputLength = input.url.length;
+              const opened = yield* openForward(target).pipe(
+                Effect.mapError(
+                  () =>
+                    new PreviewForwardError({
+                      inputLength,
+                      reason: "unexpected",
+                      cause: `Could not forward remote preview port ${target.port}. Check that the environment is connected and the dev server appears in Servers.`,
+                    }),
+                ),
+              );
+              forward = { ...opened, key, tabs: 0 };
+              forwardsByTarget.set(key, forward);
+            }
+            originalBaseUrl = `${url.origin}/`;
+            normalizedUrl = `${forward.baseUrl}${url.pathname.slice(1)}${url.search}${url.hash}`;
+          }
+        }
+      }
 
-        return snapshot;
-      }).pipe(withForwardLock),
+      const tabId = PreviewTabId.make(createTabId());
+      const updatedAt = now();
+      const snapshot: KingsCodePreviewSnapshot = {
+        threadId: input.threadId,
+        tabId,
+        navStatus:
+          normalizedUrl !== undefined
+            ? { _tag: "Loading", url: normalizedUrl, title: "" }
+            : { _tag: "Idle" },
+        canGoBack: false,
+        canGoForward: false,
+        viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
+        ...(input.colorScheme !== undefined ? { colorScheme: input.colorScheme } : {}),
+        ...(input.zoomFactor !== undefined ? { zoomFactor: input.zoomFactor } : {}),
+        ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
+        runtime: "desktop",
+        ...(input.reveal !== undefined ? { reveal: input.reveal } : {}),
+        ...(forward && originalBaseUrl !== undefined
+          ? { [forwardedUrl]: { originalBaseUrl, forwardedBaseUrl: forward.baseUrl } }
+          : {}),
+        updatedAt,
+      };
+
+      let threadSessions = sessionsByThread.get(input.threadId);
+      if (!threadSessions) {
+        threadSessions = new Map();
+        sessionsByThread.set(input.threadId, threadSessions);
+      }
+      threadSessions.set(tabId, snapshot);
+      if (forward) {
+        forward.tabs += 1;
+        forwardsByTab.set(tabId, forward);
+      }
+
+      emit({
+        type: "opened",
+        threadId: input.threadId,
+        tabId,
+        createdAt: updatedAt,
+        serverEpoch,
+        revision: nextRevision(),
+        snapshot,
+      });
+      trackTelemetryEvent({ event: "preview_opened" });
+
+      return snapshot;
+    }, withForwardLock),
 
     resize: (input) =>
       Effect.suspend(() => {

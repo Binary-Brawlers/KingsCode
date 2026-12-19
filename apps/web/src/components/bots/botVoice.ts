@@ -1,3 +1,4 @@
+import { randomUUID } from "../../lib/utils";
 // System speech and offline Pocket TTS share one playback queue across bots.
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -44,7 +45,7 @@ interface SpeechPart extends BotVoice {
 
 /** Keep at most one request ahead of playback. Stop invalidates both parts together. */
 async function preparePocket(part: SpeechPart) {
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
   part.cancel = () => {
     void invoke("pocket_stop", { requestId }).catch(() => {});
   };

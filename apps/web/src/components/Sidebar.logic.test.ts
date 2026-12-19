@@ -2052,7 +2052,6 @@ describe("filterThreadsNeedingAttention", () => {
       id: ThreadId.make("t-unread"),
       projectId: projectC,
       latestRun: makeLatestRun(),
-      lastVisitedAt: undefined,
     });
     const runningThread = makeThread({
       id: ThreadId.make("t-running"),

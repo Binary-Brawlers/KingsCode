@@ -137,7 +137,10 @@ function setupModalState(initialTelemetry: TelemetryStatusResult) {
   state.onClose.mockClear();
   state.onCompleted.mockClear();
 
-  state.sessions.set(primaryId, Atom.make(AsyncResult.success(makeSession())));
+  state.sessions.set(
+    primaryId,
+    Atom.make<AsyncResult.AsyncResult<AuthSessionState, Error>>(AsyncResult.success(makeSession())),
+  );
   state.providers = Atom.make([readyClaude]);
   state.config = Atom.make({
     settings: { providerInstances: {} },

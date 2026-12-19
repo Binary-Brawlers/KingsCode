@@ -60,11 +60,11 @@ function formatTimeOfDay(
 /** Uses the app language for weekday names and the system language for clocks. */
 export interface ScheduleLabelOptions {
   readonly timestampFormat?: TimestampFormat;
-  readonly timeZone?: string;
+  readonly timeZone?: string | undefined;
   readonly runAt?: string | null;
   readonly resolve?: MFunctionType;
   readonly locale?: string;
-  readonly timestampLocale?: string;
+  readonly timestampLocale?: string | undefined;
 }
 
 /** A localized summary of a scheduled task, including the server zone for fixed-time schedules. */

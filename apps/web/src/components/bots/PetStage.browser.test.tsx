@@ -57,6 +57,45 @@ it("speaks up only when the bot needs you, and asks the main window to open or h
   }
 });
 
+it("keeps failed drafts and blocks sending to a changed chat", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const thread = { key: "project/1", title: "Release", mood: "idle", status: "Ready" } as const;
+  const state = { ...snapshot(atlas), canSend: true, thread };
+  const requests: PetRequest[] = [];
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+    if (data.type === "send") {
+      requests.push(data);
+      channel.postMessage({
+        type: "result",
+        requestId: data.requestId,
+        error: requests.length === 1 ? "Try later" : null,
+      });
+    }
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await userEvent.click(screen.getByRole("button", { name: "Message bot" }));
+    const field = screen.getByRole("textbox");
+    const send = screen.getByRole("button", { name: "Send" });
+    await userEvent.fill(field, "Publish notes");
+    await userEvent.click(send);
+    await expect.element(screen.getByText(/Try later/)).toBeVisible();
+    await expect.element(field).toHaveValue("Publish notes");
+    expect(requests[0]).toMatchObject({ id: atlas.id, threadKey: null, text: "Publish notes" });
+    await userEvent.selectOptions(screen.getByRole("combobox"), thread.key);
+    await userEvent.click(send);
+    await expect.element(field).toHaveValue("");
+    expect(requests[1]).toMatchObject({ threadKey: thread.key, text: "Publish notes" });
+    await userEvent.fill(field, "Review");
+    channel.postMessage({ ...state, thread: { ...thread, key: "project/2" } });
+    await expect.element(send).toBeDisabled();
+    await expect.element(field).toHaveValue("Review");
+  } finally {
+    channel.close();
+  }
+});
+
 it("answers the bot's question from the bubble without opening KingsCode", async () => {
   const channel = new BroadcastChannel(PET_CHANNEL);
   const requests: PetRequest[] = [];

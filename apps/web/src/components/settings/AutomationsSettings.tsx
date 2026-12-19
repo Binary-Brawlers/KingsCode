@@ -433,7 +433,7 @@ function AutomationCard({
             ? gt("Never ran")
             : gt("Ran {count} times · last {when}", {
                 count: automation.runCount,
-                when: lastRun ? formatRelativeTime(lastRun.startedAt) : "",
+                when: lastRun ? (formatRelativeTime(lastRun.startedAt)?.label ?? "") : "",
               })}
         </button>
       </div>
@@ -454,7 +454,9 @@ function AutomationCard({
               >
                 {runStatusText(run.status, gt)}
               </span>
-              <span className="text-muted-foreground">{formatRelativeTime(run.startedAt)}</span>
+              <span className="text-muted-foreground">
+                {formatRelativeTime(run.startedAt)?.label ?? ""}
+              </span>
               {run.detail ? <span className="min-w-0 break-words">{run.detail}</span> : null}
             </li>
           ))}

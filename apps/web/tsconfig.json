@@ -35,6 +35,7 @@
     "gt.config.json",
     "test",
     "scripts/verify-built-boot.ts",
-    "scripts/warm-dep-cache.ts"
+    "scripts/warm-dep-cache.ts",
+    "../../scripts/lib/third-party-licenses.ts"
   ]
 }

@@ -60,7 +60,10 @@ fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
 /// Opens the pet in the bottom-right corner of the main window's screen. An open pet keeps the
 /// place it was dragged to.
 #[tauri::command]
-pub(crate) async fn open_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+    if channel.len() != 36 || !channel.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("Invalid pet channel".into());
+    }
     if let Some(window) = app.get_webview_window(BOT_PET_LABEL) {
         return match window.show() {
             Ok(()) => Ok(()),
@@ -73,6 +76,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
         WebviewUrl::App(PathBuf::from("index.html")),
     )
     .title("KingsCode Pet")
+    .initialization_script(format!("window.__KINGS_PET__ = '{channel}'"))
     .inner_size(PET_SIZE.0, PET_SIZE.1)
     .decorations(false)
     .resizable(false)

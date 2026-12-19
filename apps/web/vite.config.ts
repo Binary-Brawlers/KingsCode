@@ -260,6 +260,7 @@ function bootstrapTitlePlugin(): Plugin {
     transformIndexHtml(html) {
       const stageLabel = resolveWebAppStageLabel({
         hostedAppChannel: configuredHostedAppChannel,
+        appVersion: process.env.APP_VERSION?.trim() || pkg.version,
         development,
       });
       const title = formatAppDisplayName({ baseName: "KingsCode", stageLabel });

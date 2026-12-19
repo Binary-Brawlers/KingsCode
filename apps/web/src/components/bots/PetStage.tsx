@@ -2,38 +2,74 @@
 // only shows what the main window broadcasts, and asks the main window to act for it.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { MessageCircleIcon, XIcon } from "lucide-react";
+import { randomUUID } from "../../lib/utils";
 import { useEffect, useRef, useState } from "react";
 
 import { BotAvatar } from "./BotAvatar";
 import {
   isPetSnapshot,
   PET_CHANNEL,
-  type PetQuestion,
   type PetRequest,
+  type PetSnapshot,
   petSpeaks,
 } from "./botPet.logic";
-import type { CompanionBot } from "./companion";
 
 /** How far the pointer moves before a press becomes a drag instead of a click. */
 const DRAG_THRESHOLD_PX = 4;
 
 export function PetStage() {
   const gt = useGT();
-  const [bot, setBot] = useState<CompanionBot | null>(null);
-  const [question, setQuestion] = useState<PetQuestion | null>(null);
+  const [snapshot, setSnapshot] = useState<PetSnapshot | null>(null);
+  const bot = snapshot?.bot;
+  const question = snapshot?.question;
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [destination, setDestination] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<string | null>(null);
+  const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
+  const stale = destination !== null && !thread;
+  const available = destination === null ? snapshot?.canSend : !!thread;
+  const sent = gt("Sent to KingsCode");
   // The item answered from the pet, so its buttons stay off until the bot takes the answer.
   const [answered, setAnswered] = useState<string | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
 
   useEffect(() => {
-    const pets = new BroadcastChannel(PET_CHANNEL);
+    const key = (window as Window & { __KINGS_PET__?: string }).__KINGS_PET__;
+    const pets = new BroadcastChannel(key ?? PET_CHANNEL);
+    let previous: string | undefined;
     channel.current = pets;
     pets.onmessage = (event: MessageEvent<unknown>) => {
-      if (!isPetSnapshot(event.data)) return;
-      setBot(event.data.bot);
-      setQuestion(event.data.question);
+      const data = event.data;
+      if (isPetSnapshot(data)) {
+        if (previous && previous !== data.bot?.id) {
+          setDraft("");
+          setDestination(null);
+          setFeedback("");
+          pending.current = null;
+          setBusy(false);
+        }
+        previous = data.bot?.id;
+        setSnapshot(data);
+      } else if (
+        data &&
+        typeof data === "object" &&
+        "type" in data &&
+        data.type === "result" &&
+        pending.current &&
+        "requestId" in data &&
+        data.requestId === pending.current &&
+        "error" in data
+      ) {
+        pending.current = null;
+        setBusy(false);
+        if (data.error === null) setDraft("");
+        setFeedback(data.error === null ? sent : String(data.error));
+      }
     };
     // Either window may load first. The main window answers with the current snapshot.
     pets.postMessage({ type: "ready" } satisfies PetRequest);
@@ -47,7 +83,7 @@ export function PetStage() {
       channel.current = null;
       pets.close();
     };
-  }, []);
+  }, [sent]);
 
   function send(request: PetRequest) {
     channel.current?.postMessage(request);
@@ -77,6 +113,21 @@ export function PetStage() {
       }}
       title={bot ? gt("Open {name} in KingsCode", { name: bot.name }) : undefined}
     >
+      {bot && (
+        <button
+          type="button"
+          aria-label={gt("Message bot")}
+          aria-expanded={expanded}
+          className="absolute top-1 left-1 z-10 grid size-7 place-items-center rounded-full bg-black/70 hover:bg-slate-700"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            setExpanded(!expanded);
+          }}
+        >
+          <MessageCircleIcon size={16} />
+        </button>
+      )}
       <button
         type="button"
         aria-label={gt("Hide desktop pet")}
@@ -91,7 +142,90 @@ export function PetStage() {
       </button>
       {bot ? (
         <>
-          {question ? (
+          {expanded ? (
+            <form
+              className="mb-1 flex w-[96%] flex-col gap-1.5 rounded-2xl bg-[#10192a]/95 p-3 text-xs"
+              title={bot.name}
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setExpanded(false);
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!available || !draft.trim() || pending.current) return;
+                const requestId = randomUUID();
+                pending.current = requestId;
+                setBusy(true);
+                setFeedback("");
+                send({
+                  type: "send",
+                  id: bot.id,
+                  threadKey: destination,
+                  text: draft.trim(),
+                  requestId,
+                });
+              }}
+            >
+              <select
+                aria-label={gt("Send to")}
+                className="truncate rounded-lg bg-slate-800 p-1.5"
+                disabled={busy}
+                value={destination ?? ""}
+                onChange={(event) => {
+                  setDestination(event.target.value || null);
+                  setFeedback("");
+                }}
+              >
+                <option value="">{gt("New task for {name}", { name: bot.name })}</option>
+                {stale && (
+                  <option disabled value={destination ?? ""}>
+                    {gt("Choose a destination")}
+                  </option>
+                )}
+                {snapshot?.thread && (
+                  <option value={snapshot.thread.key}>
+                    {gt("Chat · {title}", { title: snapshot.thread.title })}
+                  </option>
+                )}
+              </select>
+              <p
+                role="status"
+                className="max-h-10 overflow-auto text-slate-300 [overflow-wrap:anywhere]"
+              >
+                {stale
+                  ? gt("Chat changed. Choose a destination.")
+                  : [feedback, thread?.status ?? bot.status, thread ? null : snapshot?.detail]
+                      .filter(Boolean)
+                      .join(" · ")}
+              </p>
+              <textarea
+                autoFocus
+                rows={2}
+                aria-label={gt("Message")}
+                placeholder={gt("Write a message")}
+                readOnly={busy}
+                className="resize-none rounded-lg bg-white/10 p-2"
+                value={draft}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setFeedback("");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+              <button
+                className="rounded-full bg-[#7ee2ca] py-1 font-medium text-[#10192a] disabled:opacity-40"
+                disabled={busy || !draft.trim() || !available}
+              >
+                {busy ? gt("Sending…") : gt("Send")}
+              </button>
+            </form>
+          ) : question ? (
             <section
               aria-label={gt("{name} asks", { name: bot.name })}
               className="mb-1 max-w-[94%] rounded-2xl bg-[#10192a]/95 px-3 py-2 text-center text-xs leading-snug shadow-lg"
@@ -133,15 +267,15 @@ export function PetStage() {
               </p>
             )
           )}
-          <div className="relative aspect-square w-[60%]">
+          <div className={expanded ? "relative size-16" : "relative aspect-square w-[60%]"}>
             <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/30 blur-sm" />
             <BotAvatar
               avatar={bot.avatar}
               avatarKey={bot.id}
               className="absolute inset-0 size-full"
-              mood={bot.mood}
+              mood={thread?.mood ?? bot.mood}
               reaction="none"
-              activity={bot.activity}
+              activity={thread ? undefined : bot.activity}
             />
           </div>
         </>

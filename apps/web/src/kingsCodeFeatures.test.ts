@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import paletteText from "./components/CommandPalette.tsx?raw";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { isKeybindingCommandOffered } from "./components/settings/KeybindingsSettings.logic";
@@ -245,10 +245,7 @@ describe("KingsCode feature gating", () => {
     // Command Palette gates "Use KingsCode in another app (MCP)" on cloudRelay (off) while
     // keeping "Connect an environment" available under remoteAccess (on).
     // Normalize CRLF so the multi-line expectations below match on Windows checkouts too.
-    const paletteSource = readFileSync(
-      new URL("./components/CommandPalette.tsx", import.meta.url),
-      "utf8",
-    ).replaceAll("\r\n", "\n");
+    const paletteSource = paletteText.replaceAll("\r\n", "\n");
     expect(paletteSource).toContain(
       'if (KINGSCODE_SUPPORTS.cloudRelay) {\n    actionItems.push({\n      kind: "action",\n      value: "action:use-in-another-app"',
     );

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { ChatAttachment, MessageContextRecord, MessageId, RunId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@t3tools/contracts";
 
 import { planSendAllQueuedRuns, type BatchableQueuedRun } from "./queuedRunsBatch.logic";
 
@@ -54,8 +54,8 @@ describe("planSendAllQueuedRuns", () => {
       mimeType: "image/png",
       sizeBytes: 240,
     } as ChatAttachment;
-    const recordA = { contextId: "ctx-1" } as unknown as MessageContextRecord;
-    const recordB = { contextId: "ctx-2" } as unknown as MessageContextRecord;
+    const recordA = { contextId: "ctx-1" } as unknown as ComposerContextRecord;
+    const recordB = { contextId: "ctx-2" } as unknown as ComposerContextRecord;
 
     const plan = planSendAllQueuedRuns([
       makeRun("r1", "  Fix the header alignment. ", {

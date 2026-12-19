@@ -8,6 +8,7 @@ import type {
   PreviewOpenTunnelParams,
   PreviewOpenTunnelResult,
 } from "@kingscode/protocol";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -15,6 +16,18 @@ import { isTauriRuntime } from "../bridge/tauriNative";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { createKingsCodePreviewRegistry, type PreviewLoopbackTarget } from "./kingsCodePreview";
+
+class PreviewRequestError extends Schema.TaggedError<PreviewRequestError>()("PreviewRequestError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Unknown),
+}) {}
+
+function previewRequest<A>(request: () => Promise<A>) {
+  return Effect.tryPromise({
+    try: request,
+    catch: (cause) => new PreviewRequestError({ message: "Preview request failed", cause }),
+  });
+}
 
 export function createWebPreviewRegistry({
   connection,
@@ -30,9 +43,7 @@ export function createWebPreviewRegistry({
     const target = connection.target;
     if (desktopBridge && target._tag === "SshConnectionTarget") {
       // The catalog depends on this adapter's runtime, and is ready by the first preview.
-      const { environmentCatalog } = yield* Effect.tryPromise(
-        () => import("../connection/catalog"),
-      );
+      const { environmentCatalog } = yield* previewRequest(() => import("../connection/catalog"));
       const entry = appAtomRegistry
         .get(environmentCatalog.catalogValueAtom)
         .entries.get(connection.environmentId);
@@ -45,23 +56,27 @@ export function createWebPreviewRegistry({
         );
       const profile = route && Option.getOrUndefined(route.profile);
       if (profile?._tag !== "SshConnectionProfile") {
-        return yield* Effect.fail(new Error("The SSH preview target is unavailable."));
+        return yield* new PreviewRequestError({
+          message: "The SSH preview target is unavailable.",
+        });
       }
       const sshTarget = profile.target;
-      const { localPort } = yield* Effect.tryPromise(() =>
+      const { localPort } = yield* previewRequest(() =>
         desktopBridge.openSshPreviewForward(sshTarget, port, host),
       );
       return {
         baseUrl: `http://127.0.0.1:${localPort}/`,
         close: Effect.ignore(
-          Effect.tryPromise(() => desktopBridge.closeSshPreviewForward(sshTarget, localPort)),
+          previewRequest(() => desktopBridge.closeSshPreviewForward(sshTarget, localPort)),
         ),
       };
     }
 
     const auth = connection.httpAuthorization;
     if (!isBrowserDaemonActive && (!desktopBridge || auth?._tag !== "Bearer")) {
-      return yield* Effect.fail(new Error("Preview forwarding is unavailable on this connection."));
+      return yield* new PreviewRequestError({
+        message: "Preview forwarding is unavailable on this connection.",
+      });
     }
 
     const request: PreviewOpenTunnelParams = {
@@ -77,7 +92,7 @@ export function createWebPreviewRegistry({
       runDaemonRpc<PreviewCloseTunnelResult>("preview.close_tunnel", closeRequest),
     );
     if (desktopBridge && auth?._tag === "Bearer") {
-      const { localPort } = yield* Effect.tryPromise(() =>
+      const { localPort } = yield* previewRequest(() =>
         desktopBridge.openPreviewTunnelProxy({
           httpBaseUrl: connection.httpBaseUrl,
           bearerToken: auth.token,
@@ -87,7 +102,7 @@ export function createWebPreviewRegistry({
       return {
         baseUrl: `http://127.0.0.1:${localPort}/`,
         close: Effect.ignore(
-          Effect.tryPromise(() => desktopBridge.closePreviewTunnelProxy(localPort)),
+          previewRequest(() => desktopBridge.closePreviewTunnelProxy(localPort)),
         ).pipe(Effect.andThen(closeTunnel)),
       };
     }

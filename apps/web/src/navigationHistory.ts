@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { AnyRouter } from "@tanstack/react-router";
+import type { RouterHistory } from "@tanstack/react-router";
 
 export type HistoryDirection = "back" | "forward";
 
@@ -15,7 +15,7 @@ let lastIndex = 0;
 const listeners = new Set<() => void>();
 
 /** Tracks the router's history position for runtimes without the Navigation API. */
-export function startNavigationHistoryTracking(router: AnyRouter): () => void {
+export function startNavigationHistoryTracking(router: { history: RouterHistory }): () => void {
   if (readNavigationApi() !== undefined) return () => {};
   currentIndex = router.history.location.state.__TSR_index ?? 0;
   lastIndex = currentIndex;
