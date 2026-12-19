@@ -27,6 +27,7 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
     let mut activity = state.computer_use.subscribe_activity();
     let mut step_label = state.computer_use.subscribe_step_label();
     let mut registered = None;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let mut double_esc: Option<kingscode_computer::DoubleEscGuard> = None;
     let mut active_activity: Option<ComputerUseActivity> = None;
     let page_loaded = Arc::new(AtomicBool::new(false));
@@ -53,6 +54,7 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
                             .map(str::trim)
                             .filter(|value| !value.is_empty());
                         registered = register_shortcut(&app, state, shortcut);
+                        #[cfg(any(target_os = "macos", target_os = "windows"))]
                         if double_esc.is_none() {
                             let stop_state = Arc::clone(state);
                             if let Ok(guard) = tauri::async_runtime::spawn_blocking(move || {
@@ -90,6 +92,7 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
                         }
                     }
                     None => {
+                        #[cfg(any(target_os = "macos", target_os = "windows"))]
                         if let Some(guard) = double_esc.take() {
                             tauri::async_runtime::spawn_blocking(move || drop(guard));
                         }
@@ -111,6 +114,7 @@ pub(crate) async fn start(app: tauri::AppHandle, daemon: Arc<DaemonHandle>) {
             }
         }
     }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(guard) = double_esc.take() {
         let _ = tauri::async_runtime::spawn_blocking(move || drop(guard)).await;
     }

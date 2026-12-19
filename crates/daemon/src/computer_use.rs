@@ -254,6 +254,27 @@ struct Inner {
     calls: u64,
 }
 
+/// Ownership token returned by [`ComputerUse::begin`] for one active tool call.
+/// Prevents a stopped or unwinding call from clearing a later chat's step label, cursor, or
+/// active computer-use session.
+#[derive(Clone)]
+pub struct ComputerUseLease {
+    call: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl ComputerUseLease {
+    /// Monotonic call generation that uniquely identifies this active lease.
+    pub fn call(&self) -> u64 {
+        self.call
+    }
+
+    /// Flag that flips to `true` when this call must stop immediately.
+    pub fn stop(&self) -> &Arc<AtomicBool> {
+        &self.stop
+    }
+}
+
 /// Latest visual cursor position and action emitted by an active computer-use agent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputerUseCursor {
@@ -385,8 +406,21 @@ impl ComputerUse {
         self.step_label.borrow().clone()
     }
 
-    /// Updates the current sanitized step summary displayed on the Stop bar.
-    pub fn set_step_label(&self, label: Option<String>) {
+    /// Updates the current sanitized step summary displayed on the Stop bar only if `call` still
+    /// owns the active computer-use session.
+    pub fn set_step_label_for(&self, call: u64, label: Option<String>) {
+        let inner = self.inner.lock();
+        if !inner
+            .active
+            .as_ref()
+            .is_some_and(|active| active.call == call)
+        {
+            return;
+        }
+        self.set_step_label_unchecked(label);
+    }
+
+    fn set_step_label_unchecked(&self, label: Option<String>) {
         self.step_label.send_if_modified(|current| {
             if *current == label {
                 false
@@ -402,10 +436,18 @@ impl ComputerUse {
         self.cursor.subscribe()
     }
 
-    /// Publishes a live screen-space cursor cue while an agent is active, without disturbing
-    /// `activity`. Ignores late cues after `clear_active`.
-    pub fn set_cursor(&self, event: CursorEvent, agent_name: &str) {
-        if !event.x.is_finite() || !event.y.is_finite() || self.activity.borrow().is_none() {
+    /// Publishes a live screen-space cursor cue only if `call` still owns the active session,
+    /// without disturbing `activity`. Ignores late cues after `clear_active` or chat takeover.
+    pub fn set_cursor_for(&self, call: u64, event: CursorEvent, agent_name: &str) {
+        if !event.x.is_finite() || !event.y.is_finite() {
+            return;
+        }
+        let inner = self.inner.lock();
+        if !inner
+            .active
+            .as_ref()
+            .is_some_and(|active| active.call == call)
+        {
             return;
         }
         let seq = self.cursor_seq.fetch_add(1, Ordering::Relaxed) + 1;
@@ -416,7 +458,7 @@ impl ComputerUse {
             kind: event.kind,
             agent_name: agent_name.to_string(),
         };
-        let _ = self.cursor.send(Some(next));
+        self.cursor.send_replace(Some(next));
     }
 
     /// Hides the visual cursor overlay.
@@ -610,8 +652,8 @@ impl ComputerUse {
         self.inner.lock().pending.remove(request_id);
     }
 
-    /// Makes a thread the one using the computer. The returned flag turns true when its action
-    /// must stop.
+    /// Makes a thread the one using the computer. The returned lease holds the call generation
+    /// and a stop flag that turns true when its action must stop.
     ///
     /// # Errors
     /// When another thread is using the computer. The message names it, for the agent to read.
@@ -620,7 +662,7 @@ impl ComputerUse {
         turn_id: &str,
         app_id: &str,
         activity: ComputerUseActivity,
-    ) -> Result<Arc<AtomicBool>, String> {
+    ) -> Result<ComputerUseLease, String> {
         let mut inner = self.inner.lock();
         // Check and claim under the same lock so a simultaneous Stop or revoke wins.
         let authorized = inner
@@ -671,12 +713,7 @@ impl ComputerUse {
             *current = Some(activity);
             is_new
         });
-        Ok(stop)
-    }
-
-    /// The latest tool call, for [`Self::release_after`].
-    fn latest_call(&self) -> Option<u64> {
-        self.inner.lock().active.as_ref().map(|active| active.call)
+        Ok(ComputerUseLease { call, stop })
     }
 
     /// Lets go of the computer unless something happened after `call`.
@@ -692,12 +729,16 @@ impl ComputerUse {
     }
 
     fn clear_active(&self, inner: &mut Inner) {
-        inner.active = None;
+        // Always signal the outgoing session's stop flag so no background action can continue
+        // after losing its visible Stop bar and exclusive ownership.
+        if let Some(active) = inner.active.take() {
+            active.stop.store(true, Ordering::SeqCst);
+        }
         // Releasing can wait on a Wayland portal call for seconds. Callers hold `inner` on the
         // async runtime, and the stop flag already halts the action, so release elsewhere.
         std::thread::spawn(kingscode_computer::release);
         self.set_indicator_ready(false);
-        self.set_step_label(None);
+        self.set_step_label_unchecked(None);
         self.clear_cursor();
         self.activity
             .send_if_modified(|current| current.take().is_some());
@@ -706,7 +747,6 @@ impl ComputerUse {
     fn stop_if_active(&self, inner: &mut Inner, thread_id: &str) -> bool {
         match &inner.active {
             Some(active) if active.thread_id == thread_id => {
-                active.stop.store(true, Ordering::SeqCst);
                 self.clear_active(inner);
                 true
             }
@@ -873,12 +913,10 @@ impl ComputerUse {
     }
 }
 
-/// Lets go of the computer a while after the last tool call, so the Stop bar goes away and
-/// other chats can use it although the turn goes on with other work.
-pub fn release_when_idle(state: &Arc<DaemonState>) {
-    let Some(call) = state.computer_use.latest_call() else {
-        return;
-    };
+/// Lets go of the computer a while after `call` completed, unless another call started since.
+/// Passing the completing call's exact generation prevents a stopped call from scheduling an idle
+/// release against a different chat that took over meanwhile.
+pub fn release_when_idle_for(state: &Arc<DaemonState>, call: u64) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
         tokio::time::sleep(IDLE_RELEASE).await;
@@ -914,11 +952,11 @@ mod tests {
         }
     }
 
-    fn begin(computer: &ComputerUse, thread_id: &str) -> Arc<AtomicBool> {
+    fn begin(computer: &ComputerUse, thread_id: &str) -> ComputerUseLease {
         computer.authorize_turn(thread_id, "turn");
         computer.approve(thread_id, "turn", "notes", "Notes", ApprovalLength::Thread);
         match computer.begin("turn", "notes", activity(thread_id)) {
-            Ok(stop) => stop,
+            Ok(lease) => lease,
             Err(message) => panic!("{thread_id} must get the computer: {message}"),
         }
     }
@@ -973,9 +1011,9 @@ mod tests {
         assert!(computer.is_authorized("a", Some("turn")));
         assert!(!computer.is_authorized("a", Some("next")));
         assert!(!computer.is_authorized("b", Some("turn")));
-        let stop = begin(&computer, "a");
+        let lease = begin(&computer, "a");
         computer.note_untrusted_message("a");
-        assert!(stop.load(Ordering::SeqCst));
+        assert!(lease.stop().load(Ordering::SeqCst));
         assert!(!computer.is_authorized("a", Some("turn")));
     }
 
@@ -1037,15 +1075,14 @@ mod tests {
     #[test]
     fn the_computer_is_let_go_only_when_nothing_happened_since() {
         let computer = ComputerUse::default();
-        begin(&computer, "a");
-        let Some(first) = computer.latest_call() else {
-            panic!("a call was made");
-        };
-        begin(&computer, "a");
-        computer.release_after(first);
+        let first = begin(&computer, "a");
+        let second = begin(&computer, "a");
+        computer.release_after(first.call());
         assert!(computer.activity().is_some());
-        computer.release_after(first + 1);
+        assert!(!second.stop().load(Ordering::SeqCst));
+        computer.release_after(second.call());
         assert_eq!(computer.activity(), None);
+        assert!(second.stop().load(Ordering::SeqCst));
     }
 
     #[test]
@@ -1055,9 +1092,9 @@ mod tests {
             json!({"computerUseEnabled":true,"computerUseBlockedApps":["notes"]}),
         ] {
             let computer = ComputerUse::default();
-            let stop = begin(&computer, "a");
+            let lease = begin(&computer, "a");
             computer.apply_settings(&settings);
-            assert!(stop.load(Ordering::SeqCst));
+            assert!(lease.stop().load(Ordering::SeqCst));
             assert!(computer.begin("turn", "notes", activity("a")).is_err());
         }
     }
@@ -1067,9 +1104,9 @@ mod tests {
         let computer = ComputerUse::default();
         assert_eq!(computer.stop_active(), None);
         computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
-        let stop = begin(&computer, "a");
+        let lease = begin(&computer, "a");
         assert_eq!(computer.stop_active(), Some("a".to_string()));
-        assert!(stop.load(Ordering::SeqCst));
+        assert!(lease.stop().load(Ordering::SeqCst));
         assert_eq!(computer.activity(), None);
         assert_eq!(computer.access("a", "turn", "notes"), Access::Stopped);
         assert_eq!(
@@ -1101,8 +1138,8 @@ mod tests {
         computer.authorize_turn("a", "second");
         computer.approve("a", "second", "notes", "Notes", ApprovalLength::Turn);
         let mut card = computer.ask("a", "second", "card");
-        let stop = match computer.begin("second", "notes", activity("a")) {
-            Ok(stop) => stop,
+        let lease = match computer.begin("second", "notes", activity("a")) {
+            Ok(lease) => lease,
             Err(message) => panic!("the second turn must get the computer: {message}"),
         };
 
@@ -1114,7 +1151,7 @@ mod tests {
             Access::Ask(ApprovalLength::Thread)
         );
         assert!(computer.is_pending("a", "card"));
-        assert!(!stop.load(Ordering::SeqCst));
+        assert!(!lease.stop().load(Ordering::SeqCst));
         assert_eq!(
             computer.tracked_turns(),
             vec![("a".to_string(), "second".to_string())]
@@ -1122,7 +1159,7 @@ mod tests {
 
         computer.end_turn("a", "second");
         assert!(!computer.is_authorized("a", Some("second")));
-        assert!(stop.load(Ordering::SeqCst));
+        assert!(lease.stop().load(Ordering::SeqCst));
         assert_eq!(card.try_recv(), Err(oneshot::error::TryRecvError::Closed));
         assert!(computer.tracked_turns().is_empty());
     }
@@ -1149,14 +1186,14 @@ mod tests {
     #[test]
     fn step_label_updates_without_disturbing_activity_or_readiness_and_clears_on_stop() {
         let computer = ComputerUse::default();
-        let _stop = begin(&computer, "a");
+        let lease = begin(&computer, "a");
         computer.set_indicator_ready(true);
         let mut activity_rx = computer.subscribe_activity();
         let mut step_rx = computer.subscribe_step_label();
         let _ = activity_rx.borrow_and_update();
         let _ = step_rx.borrow_and_update();
 
-        computer.set_step_label(Some("Clicking \"Save\"".to_string()));
+        computer.set_step_label_for(lease.call(), Some("Clicking \"Save\"".to_string()));
         assert!(!matches!(activity_rx.has_changed(), Ok(true)));
         assert!(matches!(step_rx.has_changed(), Ok(true)));
         assert_eq!(
@@ -1167,7 +1204,8 @@ mod tests {
         let mut pending_card = computer.ask("a", "turn", "confirm-card");
         let mut cursor_rx = computer.subscribe_cursor();
         let _ = cursor_rx.borrow_and_update();
-        computer.set_cursor(
+        computer.set_cursor_for(
+            lease.call(),
             CursorEvent {
                 x: 120.0,
                 y: 240.0,
@@ -1187,5 +1225,47 @@ mod tests {
             pending_card.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
         );
+    }
+
+    #[test]
+    fn unwinding_stopped_chat_cannot_clear_or_release_another_chats_active_session() {
+        let computer = ComputerUse::default();
+        let lease_a = begin(&computer, "a");
+        assert_eq!(computer.stop_active(), Some("a".to_string()));
+
+        // Chat B acquires computer use before Chat A finishes unwinding its confirmation card.
+        let lease_b = begin(&computer, "b");
+        computer.set_step_label_for(lease_b.call(), Some("Clicking \"Export\"".to_string()));
+        computer.set_cursor_for(
+            lease_b.call(),
+            CursorEvent {
+                x: 50.0,
+                y: 60.0,
+                kind: CursorActionKind::Click,
+            },
+            "Codex",
+        );
+
+        // Chat A unwinds using its own call generation: none of its cleanup may disturb Chat B.
+        computer.set_step_label_for(lease_a.call(), None);
+        computer.set_cursor_for(
+            lease_a.call(),
+            CursorEvent {
+                x: 999.0,
+                y: 999.0,
+                kind: CursorActionKind::Click,
+            },
+            "Stale",
+        );
+        computer.release_after(lease_a.call());
+
+        assert_eq!(computer.activity(), Some(activity("b")));
+        assert_eq!(
+            computer.step_label().as_deref(),
+            Some("Clicking \"Export\"")
+        );
+        let cursor = computer.subscribe_cursor().borrow().clone();
+        assert_eq!(cursor.as_ref().map(|c| c.x), Some(50.0));
+        assert!(!lease_b.stop().load(Ordering::SeqCst));
     }
 }

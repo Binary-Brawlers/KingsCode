@@ -342,18 +342,30 @@ struct AllowedApp {
     agent_name: String,
     turn_id: String,
     thread: Thread,
-    /// Turns true when the running action must stop.
-    stop: Arc<AtomicBool>,
+    /// Ownership lease holding the call generation and stop flag.
+    lease: computer_use::ComputerUseLease,
 }
 
-/// Clears the Stop bar's live step label automatically when a tool call finishes.
+impl AllowedApp {
+    fn call(&self) -> u64 {
+        self.lease.call()
+    }
+
+    fn stop(&self) -> &Arc<AtomicBool> {
+        self.lease.stop()
+    }
+}
+
+/// Clears the Stop bar's live step label automatically when a tool call finishes, scoped to its
+/// own call generation so an unwinding stopped call cannot wipe another chat's label.
 struct StepLabelGuard<'a> {
     computer: &'a crate::computer_use::ComputerUse,
+    call: u64,
 }
 
 impl Drop for StepLabelGuard<'_> {
     fn drop(&mut self) {
-        self.computer.set_step_label(None);
+        self.computer.set_step_label_for(self.call, None);
     }
 }
 
@@ -382,14 +394,15 @@ pub(super) async fn computer_snapshot(ctx: &ToolContext, args: &Value) -> ToolRe
     };
     let _step_guard = StepLabelGuard {
         computer: &ctx.state.computer_use,
+        call: app.call(),
     };
     ctx.state
         .computer_use
-        .set_step_label(Some("Capturing snapshot".to_string()));
+        .set_step_label_for(app.call(), Some("Capturing snapshot".to_string()));
     let capture_started = Instant::now();
     let captured = capture(ctx, &app, options).await;
     let capture_ms = capture_started.elapsed().as_millis();
-    computer_use::release_when_idle(&ctx.state);
+    computer_use::release_when_idle_for(&ctx.state, app.call());
     match captured {
         Ok(view) => {
             debug!(
@@ -430,9 +443,10 @@ pub(super) async fn computer_act(ctx: &ToolContext, args: &Value) -> ToolResult 
     };
     let _step_guard = StepLabelGuard {
         computer: &ctx.state.computer_use,
+        call: app.call(),
     };
     let result = act(ctx, &app, actions, mode, elements_mode).await;
-    computer_use::release_when_idle(&ctx.state);
+    computer_use::release_when_idle_for(&ctx.state, app.call());
     result
 }
 
@@ -477,11 +491,11 @@ async fn act(
         let summary = risky_descriptions.join(", ");
         ctx.state
             .computer_use
-            .set_step_label(Some("Waiting for confirmation".to_string()));
+            .set_step_label_for(app.call(), Some("Waiting for confirmation".to_string()));
         if let Err(message) = ask_action_confirmation(ctx, app, &summary).await {
             return ToolResult::Err(message);
         }
-        if app.stop.load(std::sync::atomic::Ordering::SeqCst)
+        if app.stop().load(std::sync::atomic::Ordering::SeqCst)
             || !ctx
                 .state
                 .computer_use
@@ -499,13 +513,15 @@ async fn act(
     }
 
     let total_steps = actions.len();
-    ctx.state
-        .computer_use
-        .set_step_label(Some(step_label_for_actions(&actions, &starting_view)));
+    ctx.state.computer_use.set_step_label_for(
+        app.call(),
+        Some(step_label_for_actions(&actions, &starting_view)),
+    );
     let act_started = Instant::now();
-    let (app_id, stop, view_ref, actions_for_thread, state_for_cursor, agent_for_cursor) = (
+    let (app_id, stop, call_id, view_ref, actions_for_thread, state_for_cursor, agent_for_cursor) = (
         app.app_id.clone(),
-        Arc::clone(&app.stop),
+        Arc::clone(app.stop()),
+        app.call(),
         Arc::clone(&starting_view),
         actions.clone(),
         Arc::clone(&ctx.state),
@@ -515,7 +531,7 @@ async fn act(
         let on_cursor = |event| {
             state_for_cursor
                 .computer_use
-                .set_cursor(event, &agent_for_cursor);
+                .set_cursor_for(call_id, event, &agent_for_cursor);
         };
         kingscode_computer::act_sequence(
             &app_id,
@@ -616,7 +632,7 @@ async fn capture(
     app: &AllowedApp,
     options: CaptureOptions,
 ) -> Result<Arc<AppView>, String> {
-    if app.stop.load(std::sync::atomic::Ordering::SeqCst) {
+    if app.stop().load(std::sync::atomic::Ordering::SeqCst) {
         return Err("Computer use stopped.".to_string());
     }
     let app_id = app.app_id.clone();
@@ -652,7 +668,7 @@ async fn capture(
         Err(err) => return Err(format!("The snapshot failed: {err}")),
     };
     // Stopped or revoked while the snapshot was being taken.
-    if app.stop.load(std::sync::atomic::Ordering::SeqCst) {
+    if app.stop().load(std::sync::atomic::Ordering::SeqCst) {
         return Err("The user stopped computer use.".to_string());
     }
     ctx.state.computer_use.set_view_with_next_id(
@@ -846,9 +862,9 @@ async fn allowed_app(
         app_name: app_name.clone(),
     };
     match computer.begin(&turn_id, &app_id, activity) {
-        Ok(stop) => {
+        Ok(lease) => {
             if !computer.wait_for_indicator().await
-                || stop.load(std::sync::atomic::Ordering::SeqCst)
+                || lease.stop().load(std::sync::atomic::Ordering::SeqCst)
             {
                 computer.revoke(&ctx.session.thread_id, &app_id);
                 return Err("Computer use stopped or the Stop bar could not be shown.".to_string());
@@ -859,7 +875,7 @@ async fn allowed_app(
                 agent_name,
                 turn_id,
                 thread,
-                stop,
+                lease,
             })
         }
         Err(message) => Err(message),
@@ -1147,18 +1163,31 @@ fn step_label_for_actions(actions: &[Action], view: &AppView) -> String {
     }
 }
 
-/// Collects every statically identifiable risky click in `actions` so the daemon can confirm them
-/// in one card before the batch runs, returning both human-readable descriptions and the set of
-/// lowercased labels allowed during live query resolution inside `act_sequence`.
+/// Collects every statically identifiable risky click in `actions` (by element ID, live query,
+/// or snapshot element bounds containing a coordinate point) so the daemon can confirm them in
+/// one card before the batch runs, including repeat counts and returning the exact lowercased
+/// labels allowed during live query resolution inside `act_sequence`.
 fn collect_risky_clicks(actions: &[Action], view: &AppView) -> (Vec<String>, HashSet<String>) {
-    let mut descriptions = Vec::new();
+    collect_risky_clicks_from_lookup(
+        actions,
+        |id| view.element_info(id),
+        |x, y| view.elements_at_point(x, y),
+    )
+}
+
+fn collect_risky_clicks_from_lookup<'a>(
+    actions: &'a [Action],
+    by_id: impl Fn(usize) -> Option<&'a kingscode_computer::Element>,
+    at_point: impl Fn(f64, f64) -> Vec<&'a kingscode_computer::Element>,
+) -> (Vec<String>, HashSet<String>) {
+    let mut counts: Vec<(String, usize)> = Vec::new();
     let mut confirmed_labels = HashSet::new();
     for action in actions {
         let Action::Click { target, .. } = action else {
             continue;
         };
         let found: Option<&str> = match target {
-            Target::Element(id) => match view.element_info(*id) {
+            Target::Element(id) => match by_id(*id) {
                 Some(element) => match element.name.as_deref() {
                     Some(name) if is_risky_click_target(&element.role, name) => Some(name),
                     _ => None,
@@ -1179,16 +1208,33 @@ fn collect_risky_clicks(actions: &[Action], view: &AppView) -> (Vec<String>, Has
                     None
                 }
             }
-            Target::Point { .. } => None,
+            Target::Point { x, y } => at_point(*x, *y).into_iter().find_map(|el| {
+                match el.name.as_deref() {
+                    Some(name) if is_risky_click_target(&el.role, name) => Some(name),
+                    _ => None,
+                }
+            }),
         };
         if let Some(name) = found {
             let desc = format!("click {}", sanitize_app_label(name));
-            if !descriptions.contains(&desc) {
-                descriptions.push(desc);
+            if let Some((_, existing)) = counts.iter_mut().find(|(label, _)| *label == desc) {
+                *existing += 1;
+            } else {
+                counts.push((desc, 1));
             }
             confirmed_labels.insert(name.to_lowercase());
         }
     }
+    let descriptions = counts
+        .into_iter()
+        .map(|(desc, count)| {
+            if count > 1 {
+                format!("{desc} (×{count})")
+            } else {
+                desc
+            }
+        })
+        .collect();
     (descriptions, confirmed_labels)
 }
 
@@ -1670,6 +1716,69 @@ mod tests {
         assert!(!is_actionable_click_role("AXTextField"));
         assert!(!is_actionable_click_role("AXStaticText"));
         assert!(!is_actionable_click_role("AXGroup"));
+    }
+
+    #[test]
+    fn collect_risky_clicks_catches_coordinate_clicks_and_reports_repeat_counts() {
+        let send_btn = kingscode_computer::Element {
+            id: 1,
+            role: "AXButton".to_string(),
+            name: Some("Send".to_string()),
+            value: None,
+            enabled: true,
+            focused: false,
+            bounds: Some([100, 50, 80, 30]),
+        };
+        let delete_btn = kingscode_computer::Element {
+            id: 2,
+            role: "AXButton".to_string(),
+            name: Some("Delete".to_string()),
+            value: None,
+            enabled: true,
+            focused: false,
+            bounds: Some([200, 50, 80, 30]),
+        };
+        let actions = vec![
+            Action::Click {
+                target: Target::Element(1),
+                button: MouseButton::Left,
+                count: 1,
+            },
+            Action::Click {
+                target: Target::Point { x: 220.0, y: 60.0 },
+                button: MouseButton::Left,
+                count: 1,
+            },
+            Action::Click {
+                target: Target::Query(ElementQuery {
+                    name: Some("Send".to_string()),
+                    role: None,
+                }),
+                button: MouseButton::Left,
+                count: 1,
+            },
+        ];
+        let (descriptions, confirmed) = collect_risky_clicks_from_lookup(
+            &actions,
+            |id| match id {
+                1 => Some(&send_btn),
+                2 => Some(&delete_btn),
+                _ => None,
+            },
+            |x, y| {
+                if (200.0..280.0).contains(&x) && (50.0..80.0).contains(&y) {
+                    vec![&delete_btn]
+                } else {
+                    Vec::new()
+                }
+            },
+        );
+        assert_eq!(
+            descriptions,
+            vec!["click \"Send\" (×2)".to_string(), "click \"Delete\"".to_string()]
+        );
+        assert!(confirmed.contains("send"));
+        assert!(confirmed.contains("delete"));
     }
 
     #[test]

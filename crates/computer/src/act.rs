@@ -365,7 +365,7 @@ fn run_one(
                 Ok(element) => element,
                 Err(message) => return Err(message),
             };
-            if let Err(message) = input.check_live_click_risk(&element, query) {
+            if let Err(message) = input.check_live_click_risk(&element) {
                 return Err(message);
             }
             input.press_or_click_element(&element)
@@ -379,7 +379,7 @@ fn run_one(
                 Ok(element) => element,
                 Err(message) => return Err(message),
             };
-            if let Err(message) = input.check_live_click_risk(&element, query) {
+            if let Err(message) = input.check_live_click_risk(&element) {
                 return Err(message);
             }
             match element_center(app_id, &element) {
@@ -766,29 +766,12 @@ impl GuardedInput<'_> {
         backend::read_live_elements(self.app_id)
     }
 
-    fn check_live_click_risk(
-        &self,
-        element: &RawElement,
-        query: &ElementQuery,
-    ) -> Result<(), String> {
-        let Some(resolved_name) = element.reference.name.as_deref() else {
-            return Ok(());
-        };
-        if !is_risky_click_target(&element.reference.role, resolved_name) {
-            return Ok(());
-        }
-        let resolved_key = resolved_name.to_lowercase();
-        let query_confirmed = query
-            .name
-            .as_deref()
-            .is_some_and(|name| self.confirmed_risky.contains(&name.to_lowercase()));
-        if self.confirmed_risky.contains(&resolved_key) || query_confirmed {
-            return Ok(());
-        }
-        Err(format!(
-            "Refused to click risky control \"{}\" without user confirmation (element labels are untrusted app data). Target its full name or element ID from a snapshot so KingsCode can confirm it first.",
-            sanitize_error_label(resolved_name)
-        ))
+    fn check_live_click_risk(&self, element: &RawElement) -> Result<(), String> {
+        verify_live_click_risk(
+            &element.reference.role,
+            element.reference.name.as_deref(),
+            self.confirmed_risky,
+        )
     }
 
     fn resolve_query_owned(&mut self, query: &ElementQuery) -> Result<RawElement, String> {
@@ -1048,10 +1031,20 @@ impl GuardedInput<'_> {
         }
         match backend::focus_element(self.app_id, element) {
             Ok(true) => Ok(()),
-            Ok(false) => match element_center(self.app_id, element) {
-                Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
-                Err(message) => Err(message),
-            },
+            Ok(false) => {
+                // Falling back to a physical left click can activate a non-focusable button.
+                if let Err(message) = verify_focus_click_fallback(
+                    &element.reference.role,
+                    element.reference.name.as_deref(),
+                    self.confirmed_risky,
+                ) {
+                    return Err(message);
+                }
+                match element_center(self.app_id, element) {
+                    Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
+                    Err(message) => Err(message),
+                }
+            }
             Err(message) => Err(message),
         }
     }
@@ -1074,6 +1067,51 @@ impl GuardedInput<'_> {
         }
         Ok(())
     }
+}
+
+/// Checks whether a live resolved click control requires confirmation. Only an exact
+/// (case-insensitive) match against `confirmed_risky` permits a risky control; a shorter approved
+/// query like `"Delete"` must never authorize a longer control like `"Delete Account Permanently"`.
+fn verify_live_click_risk(
+    role: &str,
+    name: Option<&str>,
+    confirmed_risky: &HashSet<String>,
+) -> Result<(), String> {
+    let Some(resolved_name) = name else {
+        return Ok(());
+    };
+    if !is_risky_click_target(role, resolved_name) {
+        return Ok(());
+    }
+    if confirmed_risky.contains(&resolved_name.to_lowercase()) {
+        return Ok(());
+    }
+    Err(format!(
+        "Refused to click risky control \"{}\" without user confirmation (element labels are untrusted app data). Target its exact full name or element ID from a snapshot so KingsCode can confirm it first.",
+        sanitize_error_label(resolved_name)
+    ))
+}
+
+/// Refuses turning a failed accessibility focus into a physical click on an unconfirmed risky
+/// control (e.g. `focus "Delete Account"` on a macOS button that rejects `AXFocused`).
+fn verify_focus_click_fallback(
+    role: &str,
+    name: Option<&str>,
+    confirmed_risky: &HashSet<String>,
+) -> Result<(), String> {
+    let Some(resolved_name) = name else {
+        return Ok(());
+    };
+    if !is_risky_click_target(role, resolved_name) {
+        return Ok(());
+    }
+    if confirmed_risky.contains(&resolved_name.to_lowercase()) {
+        return Ok(());
+    }
+    Err(format!(
+        "Refused to click risky control \"{}\" as a focus fallback without user confirmation (element labels are untrusted app data).",
+        sanitize_error_label(resolved_name)
+    ))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1253,5 +1291,28 @@ mod tests {
         assert!(is_risky_click_target("menu item", "Empty Trash…"));
         assert!(!is_risky_click_target("AXTextField", "Delete"));
         assert!(!is_risky_click_target("AXButton", "Format"));
+    }
+
+    #[test]
+    fn live_risk_check_rejects_substring_expansion_and_focus_click_fallback() {
+        let mut confirmed = HashSet::new();
+        confirmed.insert("delete".to_string());
+
+        // Exact match is allowed once confirmed.
+        assert!(verify_live_click_risk("AXButton", Some("Delete"), &confirmed).is_ok());
+        // Substring expansion ("Delete" -> "Delete Account Permanently") must be refused.
+        assert!(
+            verify_live_click_risk("AXButton", Some("Delete Account Permanently"), &confirmed)
+                .is_err()
+        );
+        // Focus-to-click fallback on an unconfirmed risky button must be refused.
+        assert!(
+            verify_focus_click_fallback("AXButton", Some("Delete Account"), &HashSet::new())
+                .is_err()
+        );
+        // Benign buttons or text fields still allow focus fallback.
+        assert!(
+            verify_focus_click_fallback("AXTextField", Some("Delete"), &HashSet::new()).is_ok()
+        );
     }
 }

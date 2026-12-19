@@ -291,6 +291,37 @@ impl AppView {
             .and_then(|index| self.elements.get(*index))
     }
 
+    /// Snapshot elements whose image-pixel `bounds` contain `(x, y)`, ordered from smallest area
+    /// to largest so specific controls come before enclosing containers.
+    pub fn elements_at_point(&self, x: f64, y: f64) -> Vec<&Element> {
+        if !x.is_finite() || !y.is_finite() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(&Element, i64)> = self
+            .elements
+            .iter()
+            .filter_map(|element| {
+                let Some([bx, by, bw, bh]) = element.bounds else {
+                    return None;
+                };
+                if bw <= 0 || bh <= 0 {
+                    return None;
+                }
+                let left = bx as f64;
+                let top = by as f64;
+                let right = (bx.saturating_add(bw)) as f64;
+                let bottom = (by.saturating_add(bh)) as f64;
+                if x >= left && x < right && y >= top && y < bottom {
+                    Some((element, bw.saturating_mul(bh)))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        hits.sort_by_key(|(_, area)| *area);
+        hits.into_iter().map(|(element, _)| element).collect()
+    }
+
     fn to_image_bounds(&self, frame: &ScreenRect) -> [i64; 4] {
         let horizontal = f64::from(self.width) / self.area.width;
         let vertical = f64::from(self.height) / self.area.height;
@@ -592,5 +623,40 @@ pub(crate) mod tests {
         assert_eq!(diff.updated.first().map(|el| el.id), Some(1));
         assert_eq!(diff.removed, vec![0]);
         assert_eq!(diff.unchanged_count, 0);
+    }
+
+    #[test]
+    fn elements_at_point_orders_specific_controls_before_enclosing_containers() {
+        let dialog = element(
+            "AXGroup",
+            "Dialog",
+            Some(ScreenRect {
+                x: 100.0,
+                y: 50.0,
+                width: 200.0,
+                height: 100.0,
+            }),
+        );
+        let delete_btn = element(
+            "AXButton",
+            "Delete",
+            Some(ScreenRect {
+                x: 150.0,
+                y: 75.0,
+                width: 50.0,
+                height: 20.0,
+            }),
+        );
+        let v = view(vec![dialog, delete_btn]);
+        // `delete_btn` maps to image bounds [100, 50, 100, 40].
+        let hits = v.elements_at_point(120.0, 60.0);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(
+            hits.first().and_then(|el| el.name.as_deref()),
+            Some("Delete")
+        );
+        assert_eq!(hits.get(1).and_then(|el| el.name.as_deref()), Some("Dialog"));
+        // Point outside both elements yields nothing.
+        assert!(v.elements_at_point(750.0, 350.0).is_empty());
     }
 }
