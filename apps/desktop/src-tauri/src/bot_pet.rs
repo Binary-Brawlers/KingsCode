@@ -85,11 +85,9 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
     .focused(false)
     .visible(false)
     .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
+    // See-through on macOS relies on `macOSPrivateApi` in tauri.conf.json.
+    .transparent(true)
     .on_new_window(|_url, _features| NewWindowResponse::Deny);
-    // macOS needs the private-API feature for see-through windows, so the pet keeps its
-    // backdrop there.
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.transparent(true);
     let window = match builder.build() {
         Ok(window) => window,
         Err(err) => return Err(format!("Failed to open the desktop pet: {err}")),
