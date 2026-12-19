@@ -2774,7 +2774,6 @@ mod tests {
         write_bytes("match_b.txt", b"beta\n");
         write_bytes("filter_ok.crlf", b"hello\r\n");
         write_bytes("mismatch.txt", b"changed\n");
-        write_bytes("\"leading_quote.txt", b"quoted\n");
         if let Err(err) = fs::create_dir(root.join("now_a_dir")) {
             panic!("mkdir: {err}");
         }
@@ -2799,10 +2798,9 @@ mod tests {
         let sha_b = hash_raw(&runner, root, b"beta\n").await;
         let sha_crlf_raw = hash_raw(&runner, root, b"hello\r\n").await;
         let sha_old = hash_raw(&runner, root, b"original\n").await;
-        let sha_quoted = hash_raw(&runner, root, b"quoted\n").await;
 
         // Built with `extend` rather than `vec![]` so non-unix targets, which
-        // skip the symlink pushes below, don't trip unused_mut/useless_vec.
+        // skip the unix-only pushes below, don't trip unused_mut/useless_vec.
         let mut candidates: Vec<TrashCandidate> = Vec::new();
         candidates.extend([
             TrashCandidate {
@@ -2822,10 +2820,6 @@ mod tests {
                 expected_sha: Some(sha_old.clone()),
             },
             TrashCandidate {
-                path: b"\"leading_quote.txt".to_vec(),
-                expected_sha: Some(sha_quoted),
-            },
-            TrashCandidate {
                 path: b"mismatch.txt".to_vec(),
                 expected_sha: Some(sha_old.clone()),
             },
@@ -2835,8 +2829,15 @@ mod tests {
             },
         ]);
 
+        // Windows forbids `"` in file names, so the leading-quote path is unix-only.
         #[cfg(unix)]
         {
+            write_bytes("\"leading_quote.txt", b"quoted\n");
+            let sha_quoted = hash_raw(&runner, root, b"quoted\n").await;
+            candidates.push(TrashCandidate {
+                path: b"\"leading_quote.txt".to_vec(),
+                expected_sha: Some(sha_quoted),
+            });
             let link_path = root.join("link_to_a");
             if let Err(err) = std::os::unix::fs::symlink("match_a.txt", &link_path) {
                 panic!("create symlink: {err}");
@@ -2863,15 +2864,15 @@ mod tests {
         assert!(matches!(results.get(1), Some(Ok(Some(true)))));
         assert!(matches!(results.get(2), Some(Ok(Some(true)))));
         assert!(matches!(results.get(3), Some(Ok(None))));
-        assert!(matches!(results.get(4), Some(Ok(Some(true)))));
-        // Preserves mismatch at index 5 even though index 6 has a type-change error.
-        assert!(matches!(results.get(5), Some(Ok(Some(false)))));
+        // Preserves mismatch at index 4 even though index 5 has a type-change error.
+        assert!(matches!(results.get(4), Some(Ok(Some(false)))));
         assert!(matches!(
-            results.get(6),
+            results.get(5),
             Some(Err(GitError::CommandFailed(_)))
         ));
         #[cfg(unix)]
         {
+            assert!(matches!(results.get(6), Some(Ok(Some(true)))));
             assert!(matches!(results.get(7), Some(Ok(Some(true)))));
             // Must hash link target bytes, never the target file's content.
             assert!(matches!(results.get(8), Some(Ok(Some(false)))));
