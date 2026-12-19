@@ -10897,14 +10897,10 @@ export function createKingsCodeRpcSessionLayer(
                         event,
                         createdAtMs: Date.now(),
                       });
-                      const previousStatus = liveMeta.currentThread?.status;
                       applyDurableEventToLiveMetadata(event, liveMeta);
-                      // Like the peer path: don't let the throttle delay the idle/completed state.
-                      if (
-                        isTerminalDurableEvent(event) ||
-                        (previousStatus === "running" &&
-                          liveMeta.currentThread?.status !== "running")
-                      ) {
+                      // Don't let the throttle delay a turn's completed/failed state; emitting
+                      // also folds in anything still waiting on the scheduled snapshot.
+                      if (isTerminalDurableEvent(event)) {
                         emitProjectionSnapshot(false);
                       } else {
                         scheduleProjectionSnapshot();
