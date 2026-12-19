@@ -855,8 +855,32 @@ const MAX_FULL_TURN_ITEM_OUTPUT_BYTES = 4 * 1024 * 1024;
 const COMMAND_OUTPUT_TAIL_MAX_BYTES = 1024 * 1024;
 /** Live thread projections wait this many times their last build time before rebuilding again… */
 const PROJECTION_REBUILD_GAP_PER_BUILD_MS = 3;
-/** …but never longer than this, so updates keep flowing on very long threads. */
+/** …but never longer than this per active stream, so updates keep flowing on very long threads. */
 const MAX_PROJECTION_REBUILD_GAP_MS = 250;
+/** Cap concurrency scaling so simultaneous streaming threads share the main thread fairly. */
+const MAX_CONCURRENT_STREAM_SCALE = 4;
+/** Ceiling when the document is hidden in a background tab. */
+const HIDDEN_PROJECTION_REBUILD_GAP_MS = 1_000;
+
+/**
+ * Computes the adaptive rebuild gap for live local and peer thread projections.
+ * Scales linearly with concurrently streaming threads (capped at `MAX_CONCURRENT_STREAM_SCALE`)
+ * and slows cadence when the tab is hidden.
+ */
+export function computeProjectionRebuildGapMs(
+  lastBuildDurationMs: number,
+  activeStreamingCount: number,
+): number {
+  const isHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  const concurrencyScale = Math.max(1, Math.min(MAX_CONCURRENT_STREAM_SCALE, activeStreamingCount));
+  const maxGapMs = isHidden
+    ? HIDDEN_PROJECTION_REBUILD_GAP_MS
+    : MAX_PROJECTION_REBUILD_GAP_MS * concurrencyScale;
+  const scaledGap = lastBuildDurationMs * PROJECTION_REBUILD_GAP_PER_BUILD_MS * concurrencyScale;
+  return isHidden
+    ? Math.max(MAX_PROJECTION_REBUILD_GAP_MS, Math.min(maxGapMs, scaledGap))
+    : Math.min(maxGapMs, scaledGap);
+}
 /**
  * Slow fallback poll interval for native subagent streams only when no push source covers the
  * transcript (e.g. Antigravity on-disk child work via `thread.native_child_work`).
@@ -3830,6 +3854,162 @@ function mergeEventsBySeq(
   return Array.from(bySeq.values()).sort((left, right) => left.seq - right.seq);
 }
 
+const EMPTY_ATTEMPTS: ReadonlyArray<OrchestrationV2ThreadProjection["attempts"][number]> =
+  Object.freeze([]);
+const EMPTY_NODES: ReadonlyArray<OrchestrationV2ThreadProjection["nodes"][number]> = Object.freeze(
+  [],
+);
+const EMPTY_CONTEXT_HANDOFFS: ReadonlyArray<
+  OrchestrationV2ThreadProjection["contextHandoffs"][number]
+> = Object.freeze([]);
+const EMPTY_CONTEXT_TRANSFERS: ReadonlyArray<
+  OrchestrationV2ThreadProjection["contextTransfers"][number]
+> = Object.freeze([]);
+const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = Object.freeze([]);
+const EMPTY_PROVIDER_SESSIONS: ReadonlyArray<OrchestrationV2ProviderSession> = Object.freeze([]);
+const EMPTY_PROVIDER_THREADS: ReadonlyArray<OrchestrationV2ProviderThread> = Object.freeze([]);
+const EMPTY_PROVIDER_TURNS: ReadonlyArray<
+  OrchestrationV2ThreadProjection["providerTurns"][number]
+> = Object.freeze([]);
+const EMPTY_RUNTIME_REQUESTS: ReadonlyArray<OrchestrationV2RuntimeRequest> = Object.freeze([]);
+const EMPTY_PLANS: ReadonlyArray<OrchestrationV2PlanArtifact> = Object.freeze([]);
+const EMPTY_CHECKPOINT_SCOPES: ReadonlyArray<OrchestrationV2CheckpointScope> = Object.freeze([]);
+const EMPTY_CHECKPOINTS: ReadonlyArray<OrchestrationV2Checkpoint> = Object.freeze([]);
+const EMPTY_CHECKPOINT_FILES: ReadonlyArray<OrchestrationV2CheckpointFileSummary> = Object.freeze(
+  [],
+);
+const EMPTY_RUNS: ReadonlyArray<OrchestrationV2Run> = Object.freeze([]);
+const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
+const EMPTY_BACKGROUND_TASKS: NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]> =
+  Object.freeze([]);
+const EMPTY_DAEMON_THREADS: ReadonlyArray<DaemonThread> = Object.freeze([]);
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function sameProjectionValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+    return false;
+  }
+  if (DateTime.isDateTime(left) && DateTime.isDateTime(right)) {
+    return DateTime.toEpochMillis(left) === DateTime.toEpochMillis(right);
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameProjectionValue(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+    if (!Object.prototype.hasOwnProperty.call(rightRecord, key)) return false;
+    if (!sameProjectionValue(leftRecord[key], rightRecord[key])) return false;
+  }
+  return true;
+}
+
+function reuseArrayIfUnchanged<T>(
+  previous: ReadonlyArray<T>,
+  next: ReadonlyArray<T>,
+  empty: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  if (next.length === 0) return empty;
+  if (previous.length !== next.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    if (!sameProjectionValue(previous[i], next[i])) return next;
+  }
+  return previous;
+}
+
+function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+function sameTurnsForCheckpoints(
+  left: ReadonlyArray<DaemonTurn>,
+  right: ReadonlyArray<DaemonTurn>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.turnIndex !== b.turnIndex ||
+      a.status !== b.status ||
+      a.preTurnRef !== b.preTurnRef ||
+      a.preTurnCommitSha !== b.preTurnCommitSha ||
+      a.postTurnRef !== b.postTurnRef ||
+      a.postTurnCommitSha !== b.postTurnCommitSha ||
+      a.checkpointStatus !== b.checkpointStatus ||
+      a.checkpointFiles !== b.checkpointFiles ||
+      a.startedAtMs !== b.startedAtMs ||
+      a.finishedAtMs !== b.finishedAtMs
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameTurnsForRuns(
+  left: ReadonlyArray<DaemonTurn>,
+  right: ReadonlyArray<DaemonTurn>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.turnIndex !== b.turnIndex ||
+      a.status !== b.status ||
+      a.startedAtMs !== b.startedAtMs ||
+      a.finishedAtMs !== b.finishedAtMs ||
+      a.inputTokens !== b.inputTokens ||
+      a.outputTokens !== b.outputTokens ||
+      a.contextUsedTokens !== b.contextUsedTokens ||
+      a.contextWindowTokens !== b.contextWindowTokens ||
+      a.costUsd !== b.costUsd
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameStringArray(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function isTerminalDurableEvent(event: DurableEvent): boolean {
+  return (
+    event.kind === "turn_completed" ||
+    event.kind === "turn_interrupted" ||
+    event.kind === "turn_failed"
+  );
+}
+
 /**
  * Incrementally folds durable `ThreadEventRecord`s into per-thread projection state so live
  * event appends and streaming delta updates avoid O(events) sorting and full event-log replays.
@@ -3867,6 +4047,94 @@ export class IncrementalThreadProjection {
   private readonly contextUsageByTurnId = new Map<string, DaemonContextUsage>();
   private latestQueue: ReadonlyArray<DaemonQueuedMessage> = [];
   private setupFailure: { readonly message: string; readonly atMs: number } | null = null;
+
+  // Structural sharing caches so streaming deltas reuse unchanged array/object references.
+  private readonly checkpointFilesCache = new WeakMap<
+    ReadonlyArray<DaemonCheckpointFileSummary>,
+    ReadonlyArray<OrchestrationV2CheckpointFileSummary>
+  >();
+  private plansCache: ReadonlyArray<OrchestrationV2PlanArtifact> = EMPTY_PLANS;
+  private plansCacheDirty = true;
+  private userMessageByTurnVersion = 0;
+  private contextUsageVersion = 0;
+  private runtimeRequestsVersion = 0;
+  private baseRuntimeRequestsVersion = -1;
+  private baseRuntimeRequestsCache: ReadonlyArray<OrchestrationV2RuntimeRequest> =
+    EMPTY_RUNTIME_REQUESTS;
+  private lastRuntimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> =
+    EMPTY_RUNTIME_REQUESTS;
+  private lastSubagents: ReadonlyArray<OrchestrationV2Subagent> = EMPTY_SUBAGENTS;
+  private lastVisibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> =
+    EMPTY_VISIBLE_TURN_ITEMS;
+  private lastCheckpointCache: {
+    readonly threadId: string;
+    readonly scopeCwd: string;
+    readonly hasWorkspacePath: boolean;
+    readonly resolvedProviderThreadId: ProviderThreadId | null;
+    readonly createdAtMs: number;
+    readonly turns: ReadonlyArray<DaemonTurn>;
+    readonly checkpointScopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
+    readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
+    readonly checkpointIdByRunId: Map<RunId, CheckpointId>;
+  } | null = null;
+  private lastBaseRunsCache: {
+    readonly threadId: ThreadId;
+    readonly instanceId: ProviderInstanceId;
+    readonly model: string;
+    readonly resolvedProviderThreadId: ProviderThreadId | null;
+    readonly userMessageByTurnVersion: number;
+    readonly checkpointIdByRunId: Map<RunId, CheckpointId>;
+    readonly turns: ReadonlyArray<DaemonTurn>;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  } | null = null;
+  private lastPresentedRunsCache: {
+    readonly threadId: ThreadId;
+    readonly threadStatus: DaemonThread["status"];
+    readonly worktreePath: string | null;
+    readonly instanceId: ProviderInstanceId;
+    readonly model: string;
+    readonly resolvedProviderThreadId: ProviderThreadId | null;
+    readonly userMessageByTurnVersion: number;
+    readonly contextUsageVersion: number;
+    readonly checkpointIdByRunId: Map<RunId, CheckpointId>;
+    readonly setupFailure: { readonly message: string; readonly atMs: number } | null;
+    readonly latestQueue: ReadonlyArray<DaemonQueuedMessage>;
+    readonly queuedStartedIds: ReadonlyArray<string>;
+    readonly turns: ReadonlyArray<DaemonTurn>;
+    readonly answeringRunIds: ReadonlySet<string>;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly providerTurns: ReadonlyArray<OrchestrationV2ThreadProjection["providerTurns"][number]>;
+    readonly isConnecting: boolean;
+  } | null = null;
+  private lastProviderThreadsCache: {
+    readonly resolvedProviderThreadId: ProviderThreadId | null;
+    readonly driver: ProviderDriverKind;
+    readonly instanceId: ProviderInstanceId;
+    readonly providerSessionId: string;
+    readonly threadId: ThreadId;
+    readonly status: OrchestrationV2ProviderThread["status"];
+    readonly firstRunOrdinal: number | null;
+    readonly lastRunOrdinal: number | null;
+    readonly createdAtMs: number;
+    readonly updatedAtMs: number;
+    readonly rawBackgroundTasks: InFlightSnapshot["backgroundTasks"];
+    readonly pendingBackgroundTasks: NonNullable<
+      OrchestrationV2ProviderThread["pendingBackgroundTasks"]
+    >;
+    readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+  } | null = null;
+  private lastProviderSessionsCache: {
+    readonly sessionId: string;
+    readonly driver: ProviderDriverKind;
+    readonly instanceId: ProviderInstanceId;
+    readonly status: OrchestrationV2ProviderSession["status"];
+    readonly cwd: string;
+    readonly model: string;
+    readonly isConnecting: boolean;
+    readonly createdAtMs: number;
+    readonly updatedAtMs: number;
+    readonly providerSessions: ReadonlyArray<OrchestrationV2ProviderSession>;
+  } | null = null;
 
   constructor(clipToolOutputs = true) {
     this.clipToolOutputs = clipToolOutputs;
@@ -3958,10 +4226,30 @@ export class IncrementalThreadProjection {
     this.foldContext = null;
     this.lastAppliedSeq = null;
     this.needsFullRebuild = true;
+    this.lastRuntimeRequests = EMPTY_RUNTIME_REQUESTS;
+    this.lastSubagents = EMPTY_SUBAGENTS;
+    this.lastVisibleTurnItems = EMPTY_VISIBLE_TURN_ITEMS;
+    this.lastCheckpointCache = null;
+    this.lastBaseRunsCache = null;
+    this.lastPresentedRunsCache = null;
+    this.lastProviderThreadsCache = null;
+    this.lastProviderSessionsCache = null;
+  }
+
+  private mapCheckpointFilesCached(
+    files: ReadonlyArray<DaemonCheckpointFileSummary> | undefined,
+  ): ReadonlyArray<OrchestrationV2CheckpointFileSummary> {
+    if (!files || files.length === 0) return EMPTY_CHECKPOINT_FILES;
+    const cached = this.checkpointFilesCache.get(files);
+    if (cached !== undefined) return cached;
+    const mapped = mapCheckpointFiles(files);
+    this.checkpointFilesCache.set(files, mapped);
+    return mapped;
   }
 
   private clearFoldedState(): void {
     this.userMessageByTurn.clear();
+    this.userMessageByTurnVersion += 1;
     this.completedTextKeys.clear();
     this.completedThinkingKeys.clear();
     this.messages.length = 0;
@@ -3969,6 +4257,7 @@ export class IncrementalThreadProjection {
     this.rawItemIndexById.clear();
     this.rawItemsIndexedCount = 0;
     this.plansById.clear();
+    this.plansCacheDirty = true;
     this.toolAccumulators.clear();
     this.nativeSubagentInfoByCallId.clear();
     this.nativeConversationIdByCallId.clear();
@@ -3976,11 +4265,13 @@ export class IncrementalThreadProjection {
     this.webFetchAgentCallIds.clear();
     this.planToolCallIds.clear();
     this.runtimeRequestsById.clear();
+    this.runtimeRequestsVersion += 1;
     this.approvalItemIndexById.clear();
     this.userInputItemIndexById.clear();
     this.providerRetryItemIndexByTurnId.clear();
     this.userInputSpecsById.clear();
     this.contextUsageByTurnId.clear();
+    this.contextUsageVersion += 1;
     this.latestQueue = [];
     this.setupFailure = null;
   }
@@ -4064,7 +4355,9 @@ export class IncrementalThreadProjection {
       status: mapPlanStepStatus(entry.status),
     }));
     if (steps.length === 0) {
-      this.plansById.delete(planId);
+      if (this.plansById.delete(planId)) {
+        this.plansCacheDirty = true;
+      }
       return;
     }
     const allDone = steps.every((s) => s.status === "completed");
@@ -4077,6 +4370,7 @@ export class IncrementalThreadProjection {
       kind: "todo_list",
       steps,
     });
+    this.plansCacheDirty = true;
     const itemId = TurnItemId.make(`item-plan-${turnId}`);
     const existingIdx = this.findRawItemIndex(itemId);
     const existingItem = existingIdx === -1 ? undefined : this.rawItems[existingIdx];
@@ -4116,6 +4410,7 @@ export class IncrementalThreadProjection {
       case "user_message": {
         const messageId = MessageId.make(evt.message_id);
         this.userMessageByTurn.set(evt.turn_id, messageId);
+        this.userMessageByTurnVersion += 1;
         const runId = toRunId(evt.turn_id);
         const nodeId = NodeId.make(`node-user-${evt.message_id}`);
         const mappedAttachments = mapDaemonAttachmentsToChat(evt.attachments);
@@ -4510,6 +4805,7 @@ export class IncrementalThreadProjection {
           kind: "proposed_plan",
           markdown: evt.markdown,
         });
+        this.plansCacheDirty = true;
         this.rawItems.push({
           id: TurnItemId.make(`item-proposed-plan-${evt.plan_id}`),
           threadId,
@@ -4553,6 +4849,7 @@ export class IncrementalThreadProjection {
           createdAt: evtTimestamp,
           resolvedAt: null,
         });
+        this.runtimeRequestsVersion += 1;
         const idx = this.rawItems.length;
         this.approvalItemIndexById.set(evt.approval_id, idx);
         const rawInput = extractUnredactedRawInput(evt.payload);
@@ -4613,6 +4910,7 @@ export class IncrementalThreadProjection {
             resolvedAt: evtTimestamp,
             ...(decision !== undefined ? { decision } : {}),
           });
+          this.runtimeRequestsVersion += 1;
         }
         const itemIdx = this.approvalItemIndexById.get(evt.approval_id);
         if (itemIdx !== undefined) {
@@ -4712,6 +5010,7 @@ export class IncrementalThreadProjection {
           createdAt: evtTimestamp,
           resolvedAt: null,
         });
+        this.runtimeRequestsVersion += 1;
         const idx = this.rawItems.length;
         this.userInputItemIndexById.set(evt.request_id, idx);
         this.rawItems.push({
@@ -4798,6 +5097,7 @@ export class IncrementalThreadProjection {
             resolvedAt: evtTimestamp,
             ...(resolvedAnswers !== undefined ? { answers: resolvedAnswers } : {}),
           });
+          this.runtimeRequestsVersion += 1;
         }
         const itemIdx = this.userInputItemIndexById.get(evt.request_id);
         if (itemIdx !== undefined) {
@@ -4969,6 +5269,7 @@ export class IncrementalThreadProjection {
           breakdown: evt.breakdown ?? null,
           updatedAt: evtTimestamp,
         });
+        this.contextUsageVersion += 1;
         break;
       }
 
@@ -5092,107 +5393,173 @@ export class IncrementalThreadProjection {
         ? Math.max(1, turn.turnIndex + 1, idx + 1)
         : Math.max(1, turn.turnIndex, idx + 1);
 
-    const checkpointScopes: Array<OrchestrationV2CheckpointScope> = [];
-    const checkpoints: Array<OrchestrationV2Checkpoint> = [];
-    const checkpointIdByRunId = new Map<RunId, CheckpointId>();
+    const scopeCwd = thread.worktreePath?.trim() || projectRootPath?.trim() || "/";
     const hasWorkspacePath = Boolean(thread.worktreePath?.trim() || projectRootPath?.trim());
+    let checkpointScopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
+    let checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
+    let checkpointIdByRunId: Map<RunId, CheckpointId>;
+    const prevCheckpoints = this.lastCheckpointCache;
+    if (
+      prevCheckpoints !== null &&
+      prevCheckpoints.threadId === thread.id &&
+      prevCheckpoints.scopeCwd === scopeCwd &&
+      prevCheckpoints.hasWorkspacePath === hasWorkspacePath &&
+      prevCheckpoints.resolvedProviderThreadId === resolvedProviderThreadId &&
+      prevCheckpoints.createdAtMs === thread.createdAtMs &&
+      sameTurnsForCheckpoints(prevCheckpoints.turns, turns)
+    ) {
+      checkpointScopes = prevCheckpoints.checkpointScopes;
+      checkpoints = prevCheckpoints.checkpoints;
+      checkpointIdByRunId = prevCheckpoints.checkpointIdByRunId;
+    } else {
+      const nextCheckpointScopes: Array<OrchestrationV2CheckpointScope> = [];
+      const nextCheckpoints: Array<OrchestrationV2Checkpoint> = [];
+      checkpointIdByRunId = new Map<RunId, CheckpointId>();
 
-    if (turns.length > 0 || hasWorkspacePath) {
-      const rootScopeId = CheckpointScopeId.make(`scope:${thread.id}`);
-      const scopeCwd = thread.worktreePath?.trim() || projectRootPath?.trim() || "/";
-      checkpointScopes.push({
-        id: rootScopeId,
-        threadId,
-        runId: null,
-        nodeId: NodeId.make(`scope-node-${thread.id}`),
-        parentScopeId: null,
-        providerThreadId: resolvedProviderThreadId,
-        kind: "root_run",
-        ordinalWithinParent: 0,
-        advancesAppRunCount: true,
-        cwd: scopeCwd,
-        createdAt,
-      });
-
-      if (turns.length > 0) {
-        const firstTurn = turns[0]!;
-        const baselineCheckpointId = CheckpointId.make(`cp:${thread.id}:0`);
-        checkpoints.push({
-          id: baselineCheckpointId,
+      if (turns.length > 0 || hasWorkspacePath) {
+        const rootScopeId = CheckpointScopeId.make(`scope:${thread.id}`);
+        nextCheckpointScopes.push({
+          id: rootScopeId,
           threadId,
-          scopeId: rootScopeId,
           runId: null,
-          nodeId: NodeId.make(`cp-node-${thread.id}-0`),
-          parentCheckpointId: null,
-          ordinalWithinScope: 0,
-          appRunOrdinal: null,
-          ref: CheckpointRef.make(
-            firstTurn.preTurnRef?.trim() || `refs/kingscode/checkpoints/${thread.id}/baseline`,
-          ),
-          status: firstTurn.preTurnCommitSha ? "ready" : "missing",
-          files: [],
-          capturedAt: utcFromMs(firstTurn.startedAtMs),
+          nodeId: NodeId.make(`scope-node-${thread.id}`),
+          parentScopeId: null,
+          providerThreadId: resolvedProviderThreadId,
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: scopeCwd,
+          createdAt,
         });
 
-        let previousCheckpointId: CheckpointId = baselineCheckpointId;
-        for (const turn of turns) {
-          if (turn.status === "superseded" || turn.turnIndex < 1) continue;
-          const cpId = CheckpointId.make(`cp:${thread.id}:${turn.turnIndex}`);
-          const runId = RunId.make(turn.id);
-          const cpStatus: OrchestrationV2Checkpoint["status"] =
-            turn.postTurnCommitSha || turn.preTurnCommitSha
-              ? "ready"
-              : turn.checkpointStatus === "error" ||
-                  turn.checkpointStatus === "aborted" ||
-                  turn.checkpointStatus === "failed"
-                ? "error"
-                : "missing";
-          checkpoints.push({
-            id: cpId,
+        if (turns.length > 0) {
+          const firstTurn = turns[0]!;
+          const baselineCheckpointId = CheckpointId.make(`cp:${thread.id}:0`);
+          nextCheckpoints.push({
+            id: baselineCheckpointId,
             threadId,
             scopeId: rootScopeId,
-            runId,
-            nodeId: NodeId.make(`root-${turn.id}`),
-            parentCheckpointId: previousCheckpointId,
-            ordinalWithinScope: turn.turnIndex,
-            appRunOrdinal: turn.turnIndex,
+            runId: null,
+            nodeId: NodeId.make(`cp-node-${thread.id}-0`),
+            parentCheckpointId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: null,
             ref: CheckpointRef.make(
-              turn.postTurnRef?.trim() ||
-                turn.preTurnRef?.trim() ||
-                `refs/kingscode/checkpoints/${thread.id}/${turn.id}`,
+              firstTurn.preTurnRef?.trim() || `refs/kingscode/checkpoints/${thread.id}/baseline`,
             ),
-            status: cpStatus,
-            files: mapCheckpointFiles(turn.checkpointFiles),
-            capturedAt: utcFromMs(turn.finishedAtMs ?? turn.startedAtMs),
+            status: firstTurn.preTurnCommitSha ? "ready" : "missing",
+            files: EMPTY_CHECKPOINT_FILES,
+            capturedAt: utcFromMs(firstTurn.startedAtMs),
           });
-          previousCheckpointId = cpId;
-          checkpointIdByRunId.set(runId, cpId);
+
+          let previousCheckpointId: CheckpointId = baselineCheckpointId;
+          for (const turn of turns) {
+            if (turn.status === "superseded" || turn.turnIndex < 1) continue;
+            const cpId = CheckpointId.make(`cp:${thread.id}:${turn.turnIndex}`);
+            const runId = RunId.make(turn.id);
+            const cpStatus: OrchestrationV2Checkpoint["status"] =
+              turn.postTurnCommitSha || turn.preTurnCommitSha
+                ? "ready"
+                : turn.checkpointStatus === "error" ||
+                    turn.checkpointStatus === "aborted" ||
+                    turn.checkpointStatus === "failed"
+                  ? "error"
+                  : "missing";
+            nextCheckpoints.push({
+              id: cpId,
+              threadId,
+              scopeId: rootScopeId,
+              runId,
+              nodeId: NodeId.make(`root-${turn.id}`),
+              parentCheckpointId: previousCheckpointId,
+              ordinalWithinScope: turn.turnIndex,
+              appRunOrdinal: turn.turnIndex,
+              ref: CheckpointRef.make(
+                turn.postTurnRef?.trim() ||
+                  turn.preTurnRef?.trim() ||
+                  `refs/kingscode/checkpoints/${thread.id}/${turn.id}`,
+              ),
+              status: cpStatus,
+              files: this.mapCheckpointFilesCached(turn.checkpointFiles),
+              capturedAt: utcFromMs(turn.finishedAtMs ?? turn.startedAtMs),
+            });
+            previousCheckpointId = cpId;
+            checkpointIdByRunId.set(runId, cpId);
+          }
         }
       }
+
+      checkpointScopes =
+        nextCheckpointScopes.length === 0 ? EMPTY_CHECKPOINT_SCOPES : nextCheckpointScopes;
+      checkpoints = nextCheckpoints.length === 0 ? EMPTY_CHECKPOINTS : nextCheckpoints;
+      this.lastCheckpointCache = {
+        threadId: thread.id,
+        scopeCwd,
+        hasWorkspacePath,
+        resolvedProviderThreadId,
+        createdAtMs: thread.createdAtMs,
+        turns,
+        checkpointScopes,
+        checkpoints,
+        checkpointIdByRunId,
+      };
     }
 
-    const runs: OrchestrationV2Run[] = turns.map((turn, idx) => {
-      const runId = RunId.make(turn.id);
-      return {
-        id: runId,
+    let baseRuns: ReadonlyArray<OrchestrationV2Run>;
+    const prevBaseRuns = this.lastBaseRunsCache;
+    if (
+      prevBaseRuns !== null &&
+      prevBaseRuns.threadId === threadId &&
+      prevBaseRuns.instanceId === instanceId &&
+      prevBaseRuns.model === modelSelection.model &&
+      prevBaseRuns.resolvedProviderThreadId === resolvedProviderThreadId &&
+      prevBaseRuns.userMessageByTurnVersion === this.userMessageByTurnVersion &&
+      prevBaseRuns.checkpointIdByRunId === checkpointIdByRunId &&
+      sameTurnsForRuns(prevBaseRuns.turns, turns)
+    ) {
+      baseRuns = prevBaseRuns.runs;
+    } else {
+      baseRuns =
+        turns.length === 0
+          ? EMPTY_RUNS
+          : turns.map((turn, idx) => {
+              const runId = RunId.make(turn.id);
+              return {
+                id: runId,
+                threadId,
+                ordinal: turnOrdinalFor(turn, idx),
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId: appThread.activeProviderThreadId,
+                userMessageId:
+                  this.userMessageByTurn.get(turn.id) ?? MessageId.make(`user-${turn.id}`),
+                rootNodeId: NodeId.make(`root-${turn.id}`),
+                activeAttemptId: null,
+                status: mapTurnStatusToRunStatus(turn.status),
+                requestedAt: utcFromMs(turn.startedAtMs),
+                startedAt: utcFromMs(turn.startedAtMs),
+                completedAt: turn.finishedAtMs !== null ? utcFromMs(turn.finishedAtMs) : null,
+                checkpointId: checkpointIdByRunId.get(runId) ?? null,
+                contextHandoffId: null,
+              };
+            });
+      this.lastBaseRunsCache = {
         threadId,
-        ordinal: turnOrdinalFor(turn, idx),
-        providerInstanceId: instanceId,
-        modelSelection,
-        providerThreadId: appThread.activeProviderThreadId,
-        userMessageId: this.userMessageByTurn.get(turn.id) ?? MessageId.make(`user-${turn.id}`),
-        rootNodeId: NodeId.make(`root-${turn.id}`),
-        activeAttemptId: null,
-        status: mapTurnStatusToRunStatus(turn.status),
-        requestedAt: utcFromMs(turn.startedAtMs),
-        startedAt: utcFromMs(turn.startedAtMs),
-        completedAt: turn.finishedAtMs !== null ? utcFromMs(turn.finishedAtMs) : null,
-        checkpointId: checkpointIdByRunId.get(runId) ?? null,
-        contextHandoffId: null,
+        instanceId,
+        model: modelSelection.model,
+        resolvedProviderThreadId,
+        userMessageByTurnVersion: this.userMessageByTurnVersion,
+        checkpointIdByRunId,
+        turns,
+        runs: baseRuns,
       };
-    });
+    }
 
-    const turnById = new Map<string, DaemonTurn>(turns.map((t) => [t.id, t]));
+    const extraRuns: OrchestrationV2Run[] = [];
+    const needsTurnById = subagentChildren.length > 0;
+    const turnByIdForSubagents = needsTurnById
+      ? new Map<string, DaemonTurn>(turns.map((t) => [t.id, t]))
+      : undefined;
     const toRunId = (turnId: string | null): RunId | null => (turnId ? RunId.make(turnId) : null);
 
     // Clone the folded arrays before applying ephemeral/presentation transforms so durable state
@@ -5217,7 +5584,7 @@ export class IncrementalThreadProjection {
     // and durable `subagent` timeline items (which `withoutSubagentDelegationRows` pairs with the
     // `delegate_task` tool row in the same run).
     if (subagentChildren.length > 0) {
-      const fallbackRunId = runs.at(-1)?.id ?? null;
+      const fallbackRunId = baseRuns.at(-1)?.id ?? null;
       const earliestLoadedTurnStartedAtMs =
         historyStartTurnIndex !== null
           ? turns.reduce<number | null>(
@@ -5245,7 +5612,7 @@ export class IncrementalThreadProjection {
         // timeline cards until earlier history pages bring their owning turn into the window.
         if (historyStartTurnIndex !== null) {
           const parentTurn = child.subagent.parentTurnId
-            ? turnById.get(child.subagent.parentTurnId)
+            ? turnByIdForSubagents?.get(child.subagent.parentTurnId)
             : undefined;
           const isBeforeLoadedHistory =
             parentTurn !== undefined
@@ -5260,7 +5627,7 @@ export class IncrementalThreadProjection {
           workingRawItems,
           child.subagent.taskId,
           built.item.runId,
-          turnById,
+          turnByIdForSubagents!,
         );
         if (insertAt !== -1) {
           workingRawItems.splice(insertAt, 0, built.item);
@@ -5270,15 +5637,24 @@ export class IncrementalThreadProjection {
       }
     }
 
+    const subagents = reuseArrayIfUnchanged(
+      this.lastSubagents,
+      projectedSubagents,
+      EMPTY_SUBAGENTS,
+    );
+    this.lastSubagents = subagents;
+
     // The daemon records a failed setup on the thread, not a run; the UI offers "Retry" on a
     // failed run that prepared a workspace, which `prepared-run.retry` maps to `thread.retry_setup`.
+    let nextExtraOrdinal = baseRuns.reduce((max, run) => Math.max(max, run.ordinal), 0);
     if (thread.status === "setup_failed" && this.setupFailure !== null && thread.worktreePath) {
       const runId = setupRetryRunId(thread.id);
       const failedAt = utcFromMs(this.setupFailure.atMs);
-      runs.push({
+      nextExtraOrdinal += 1;
+      extraRuns.push({
         id: runId,
         threadId,
-        ordinal: runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1,
+        ordinal: nextExtraOrdinal,
         providerInstanceId: instanceId,
         modelSelection,
         providerThreadId: appThread.activeProviderThreadId,
@@ -5322,22 +5698,25 @@ export class IncrementalThreadProjection {
     // The queue only waits on its own while a turn runs; otherwise it is paused (held) until the
     // user resumes it. A message whose turn already started is skipped until the queue update
     // that removes it arrives.
+    const queuedStartedIds: string[] = [];
     if (this.latestQueue.length > 0) {
       const isTurnActive = thread.status === "running" || thread.status === "waiting_approval";
       const startedMessageIds = new Set<string>(workingMessages.map((message) => message.id));
-      let queuedOrdinal = runs.reduce((max, run) => Math.max(max, run.ordinal), 0);
       let queuePosition = 0;
       for (const queued of this.latestQueue) {
         const messageId = MessageId.make(queued.messageId ?? `queued-${queued.id}`);
-        if (startedMessageIds.has(messageId)) continue;
+        if (startedMessageIds.has(messageId)) {
+          queuedStartedIds.push(queued.id);
+          continue;
+        }
         const runId = RunId.make(queued.id);
         const queuedAt = utcFromMs(queued.createdAtMs);
-        queuedOrdinal += 1;
+        nextExtraOrdinal += 1;
         queuePosition += 1;
-        runs.push({
+        extraRuns.push({
           id: runId,
           threadId,
-          ordinal: queuedOrdinal,
+          ordinal: nextExtraOrdinal,
           providerInstanceId: instanceId,
           modelSelection,
           providerThreadId: appThread.activeProviderThreadId,
@@ -5369,6 +5748,9 @@ export class IncrementalThreadProjection {
         });
       }
     }
+
+    const runs: ReadonlyArray<OrchestrationV2Run> =
+      extraRuns.length === 0 ? baseRuns : [...baseRuns, ...extraRuns];
 
     // Merge in-flight buffers and live deltas for unfinalized messages/thinking/tools.
     const inFlightBufferMap = new Map<
@@ -5516,9 +5898,14 @@ export class IncrementalThreadProjection {
       }
     }
 
-    const runtimeRequests: OrchestrationV2RuntimeRequest[] = Array.from(
-      this.runtimeRequestsById.values(),
-    );
+    if (this.baseRuntimeRequestsVersion !== this.runtimeRequestsVersion) {
+      this.baseRuntimeRequestsCache =
+        this.runtimeRequestsById.size === 0
+          ? EMPTY_RUNTIME_REQUESTS
+          : Array.from(this.runtimeRequestsById.values());
+      this.baseRuntimeRequestsVersion = this.runtimeRequestsVersion;
+    }
+    const extraRuntimeRequests: OrchestrationV2RuntimeRequest[] = [];
     const extraRuntimeRequestIds = new Set<string>();
 
     // Ensure any unresolved pending approvals from InFlightSnapshot are also represented.
@@ -5535,7 +5922,7 @@ export class IncrementalThreadProjection {
       const runId = toRunId(pending.turnId);
       const nodeId = NodeId.make(`node-approval-${pending.id}`);
       const reqTs = utcFromMs(pending.createdAtMs);
-      runtimeRequests.push({
+      extraRuntimeRequests.push({
         id: requestId,
         nodeId,
         providerTurnId: null,
@@ -5624,7 +6011,7 @@ export class IncrementalThreadProjection {
         continue;
       }
       const spec = buildUserInputPromptSpec(pending.requestedSchema, pending.message);
-      runtimeRequests.push({
+      extraRuntimeRequests.push({
         id: requestId,
         nodeId,
         providerTurnId: null,
@@ -5650,129 +6037,323 @@ export class IncrementalThreadProjection {
       });
     }
 
+    const runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> =
+      extraRuntimeRequests.length === 0
+        ? this.baseRuntimeRequestsCache
+        : reuseArrayIfUnchanged(
+            this.lastRuntimeRequests,
+            [...this.baseRuntimeRequestsCache, ...extraRuntimeRequests],
+            EMPTY_RUNTIME_REQUESTS,
+          );
+    this.lastRuntimeRequests = runtimeRequests;
+
     const normalizedItems: OrchestrationV2TurnItem[] = workingRawItems.map((item, ordinal) =>
       item.ordinal === ordinal ? item : { ...item, ordinal },
     );
 
-    const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = normalizedItems.map(
-      (item, position) => ({
-        position,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: item.id,
-        item,
-      }),
+    const prevVisible = this.lastVisibleTurnItems;
+    let allVisibleWrappersReused = prevVisible.length === normalizedItems.length;
+    const nextVisibleTurnItems: OrchestrationV2ProjectedTurnItem[] = normalizedItems.map(
+      (item, position) => {
+        const prev = prevVisible[position];
+        if (
+          prev !== undefined &&
+          prev.position === position &&
+          prev.visibility === "local" &&
+          prev.sourceThreadId === threadId &&
+          prev.sourceItemId === item.id &&
+          prev.item === item
+        ) {
+          return prev;
+        }
+        allVisibleWrappersReused = false;
+        return {
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        };
+      },
     );
+    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> =
+      nextVisibleTurnItems.length === 0
+        ? EMPTY_VISIBLE_TURN_ITEMS
+        : allVisibleWrappersReused
+          ? prevVisible
+          : nextVisibleTurnItems;
+    this.lastVisibleTurnItems = visibleTurnItems;
 
     // The client labels a running run "Starting <provider>" until it has a running provider turn.
     // The daemon records none, so a run gets one once the agent has produced output.
     // Settled runs also receive a providerTurn + activeAttemptId so `deriveAvailableRevertTurnCounts`
     // allows rewinding to any completed/interrupted/failed turn.
-    const answeringRunIds = new Set<RunId>(
-      normalizedItems.flatMap((item) =>
-        item.runId !== null && item.type !== "user_message" ? [item.runId] : [],
-      ),
-    );
-    const providerTurns: Array<OrchestrationV2ThreadProjection["providerTurns"][number]> = [];
-    const providerThreadIdForTurns =
-      resolvedProviderThreadId ?? ProviderThreadId.make(`session-${thread.id}`);
-    const presentedRuns = runs.map((run) => {
-      const isAnsweredRunning =
-        run.status === "running" &&
-        (answeringRunIds.has(run.id) || this.contextUsageByTurnId.has(run.id));
-      const isSettled =
-        run.status === "completed" || run.status === "interrupted" || run.status === "failed";
-      if (!isAnsweredRunning && !isSettled) return run;
-      const activeAttemptId = RunAttemptId.make(`attempt-${run.id}`);
-      const tokenUsage = buildProviderTurnTokenUsage(
-        this.contextUsageByTurnId.get(run.id),
-        turnById.get(run.id),
-      );
-      providerTurns.push({
-        id: ProviderTurnId.make(`provider-turn-${run.id}`),
-        providerThreadId: providerThreadIdForTurns,
-        nodeId: NodeId.make(`root-${run.id}`),
-        runAttemptId: activeAttemptId,
-        nativeTurnRef: null,
-        ordinal: run.ordinal,
-        status: run.status,
-        startedAt: run.startedAt,
-        completedAt: run.completedAt,
-        ...(tokenUsage !== undefined ? { tokenUsage } : {}),
-      });
-      return { ...run, activeAttemptId };
-    });
+    let answeringRunIds: ReadonlySet<RunId> = EMPTY_STRING_SET as ReadonlySet<RunId>;
+    let mutableAnsweringRunIds: Set<RunId> | null = null;
+    for (let i = 0; i < normalizedItems.length; i += 1) {
+      const item = normalizedItems[i]!;
+      if (item.runId !== null && item.type !== "user_message") {
+        if (mutableAnsweringRunIds === null) {
+          mutableAnsweringRunIds = new Set<RunId>();
+          answeringRunIds = mutableAnsweringRunIds;
+        }
+        mutableAnsweringRunIds.add(item.runId);
+      }
+    }
 
-    const activeTurnOrdinals = turns.flatMap((turn, idx) =>
-      turn.status === "superseded" ? [] : [turnOrdinalFor(turn, idx)],
-    );
-    const providerThreads: Array<OrchestrationV2ProviderThread> =
-      resolvedProviderThreadId === null
-        ? []
-        : [
-            {
-              id: resolvedProviderThreadId,
-              driver: driverForAgentId(thread.providerAgentId),
-              providerInstanceId: instanceId,
-              providerSessionId: ProviderSessionId.make(
-                thread.providerSessionId || `session-${thread.id}`,
-              ),
-              appThreadId: threadId,
-              ownerNodeId: null,
-              nativeThreadRef: null,
-              nativeConversationHeadRef: null,
-              status:
-                thread.status === "running" || thread.status === "waiting_approval"
-                  ? "active"
-                  : thread.status === "error"
-                    ? "error"
-                    : "idle",
-              firstRunOrdinal:
-                activeTurnOrdinals.length > 0 ? Math.min(...activeTurnOrdinals) : null,
-              lastRunOrdinal:
-                activeTurnOrdinals.length > 0 ? Math.max(...activeTurnOrdinals) : null,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt,
-              updatedAt,
-              pendingBackgroundTasks: pendingBackgroundTasksFromAgent(inFlight?.backgroundTasks),
-            },
-          ];
-
-    const isConnecting =
-      thread.status === "running" &&
-      runs.some(
-        (run) =>
+    let presentedRuns: ReadonlyArray<OrchestrationV2Run>;
+    let providerTurns: ReadonlyArray<OrchestrationV2ThreadProjection["providerTurns"][number]>;
+    let isConnecting: boolean;
+    const prevPresented = this.lastPresentedRunsCache;
+    if (
+      prevPresented !== null &&
+      prevPresented.threadId === threadId &&
+      prevPresented.threadStatus === thread.status &&
+      prevPresented.worktreePath === (thread.worktreePath ?? null) &&
+      prevPresented.instanceId === instanceId &&
+      prevPresented.model === modelSelection.model &&
+      prevPresented.resolvedProviderThreadId === resolvedProviderThreadId &&
+      prevPresented.userMessageByTurnVersion === this.userMessageByTurnVersion &&
+      prevPresented.contextUsageVersion === this.contextUsageVersion &&
+      prevPresented.checkpointIdByRunId === checkpointIdByRunId &&
+      prevPresented.setupFailure === this.setupFailure &&
+      prevPresented.latestQueue === this.latestQueue &&
+      sameStringArray(prevPresented.queuedStartedIds, queuedStartedIds) &&
+      sameTurnsForRuns(prevPresented.turns, turns) &&
+      sameStringSet(prevPresented.answeringRunIds, answeringRunIds)
+    ) {
+      presentedRuns = prevPresented.runs;
+      providerTurns = prevPresented.providerTurns;
+      isConnecting = prevPresented.isConnecting;
+    } else {
+      const turnById =
+        turnByIdForSubagents ?? new Map<string, DaemonTurn>(turns.map((t) => [t.id, t]));
+      const nextProviderTurns: Array<OrchestrationV2ThreadProjection["providerTurns"][number]> = [];
+      const providerThreadIdForTurns =
+        resolvedProviderThreadId ?? ProviderThreadId.make(`session-${thread.id}`);
+      let runsModified = false;
+      const nextPresentedRuns = runs.map((run) => {
+        const isAnsweredRunning =
           run.status === "running" &&
-          !answeringRunIds.has(run.id) &&
-          !this.contextUsageByTurnId.has(run.id),
-      );
+          (answeringRunIds.has(run.id) || this.contextUsageByTurnId.has(run.id));
+        const isSettled =
+          run.status === "completed" || run.status === "interrupted" || run.status === "failed";
+        if (!isAnsweredRunning && !isSettled) return run;
+        runsModified = true;
+        const activeAttemptId = RunAttemptId.make(`attempt-${run.id}`);
+        const tokenUsage = buildProviderTurnTokenUsage(
+          this.contextUsageByTurnId.get(run.id),
+          turnById.get(run.id),
+        );
+        nextProviderTurns.push({
+          id: ProviderTurnId.make(`provider-turn-${run.id}`),
+          providerThreadId: providerThreadIdForTurns,
+          nodeId: NodeId.make(`root-${run.id}`),
+          runAttemptId: activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: run.ordinal,
+          status: run.status,
+          startedAt: run.startedAt,
+          completedAt: run.completedAt,
+          ...(tokenUsage !== undefined ? { tokenUsage } : {}),
+        });
+        return { ...run, activeAttemptId };
+      });
+      presentedRuns =
+        nextPresentedRuns.length === 0 ? EMPTY_RUNS : runsModified ? nextPresentedRuns : runs;
+      providerTurns = nextProviderTurns.length === 0 ? EMPTY_PROVIDER_TURNS : nextProviderTurns;
+      isConnecting =
+        thread.status === "running" &&
+        runs.some(
+          (run) =>
+            run.status === "running" &&
+            !answeringRunIds.has(run.id) &&
+            !this.contextUsageByTurnId.has(run.id),
+        );
+      this.lastPresentedRunsCache = {
+        threadId,
+        threadStatus: thread.status,
+        worktreePath: thread.worktreePath ?? null,
+        instanceId,
+        model: modelSelection.model,
+        resolvedProviderThreadId,
+        userMessageByTurnVersion: this.userMessageByTurnVersion,
+        contextUsageVersion: this.contextUsageVersion,
+        checkpointIdByRunId,
+        setupFailure: this.setupFailure,
+        latestQueue: this.latestQueue,
+        queuedStartedIds,
+        turns,
+        answeringRunIds,
+        runs: presentedRuns,
+        providerTurns,
+        isConnecting,
+      };
+    }
 
-    return {
-      thread: appThread,
-      runs: presentedRuns,
-      attempts: [],
-      nodes: [],
-      subagents: projectedSubagents,
-      providerSessions: kingsCodeProviderSessions(
+    let firstRunOrdinal: number | null = null;
+    let lastRunOrdinal: number | null = null;
+    for (let i = 0; i < turns.length; i += 1) {
+      const turn = turns[i]!;
+      if (turn.status === "superseded") continue;
+      const ordinal = turnOrdinalFor(turn, i);
+      if (firstRunOrdinal === null || ordinal < firstRunOrdinal) firstRunOrdinal = ordinal;
+      if (lastRunOrdinal === null || ordinal > lastRunOrdinal) lastRunOrdinal = ordinal;
+    }
+
+    const driver = driverForAgentId(thread.providerAgentId);
+    const providerThreadSessionId = thread.providerSessionId || `session-${thread.id}`;
+    const providerThreadStatus: OrchestrationV2ProviderThread["status"] =
+      thread.status === "running" || thread.status === "waiting_approval"
+        ? "active"
+        : thread.status === "error"
+          ? "error"
+          : "idle";
+    const rawBackgroundTasks = inFlight?.backgroundTasks;
+    const prevProviderThreads = this.lastProviderThreadsCache;
+    let pendingBackgroundTasks: NonNullable<
+      OrchestrationV2ProviderThread["pendingBackgroundTasks"]
+    >;
+    if (!rawBackgroundTasks || rawBackgroundTasks.length === 0) {
+      pendingBackgroundTasks = EMPTY_BACKGROUND_TASKS;
+    } else if (
+      prevProviderThreads !== null &&
+      (prevProviderThreads.rawBackgroundTasks === rawBackgroundTasks ||
+        sameProjectionValue(prevProviderThreads.rawBackgroundTasks, rawBackgroundTasks))
+    ) {
+      pendingBackgroundTasks = prevProviderThreads.pendingBackgroundTasks;
+    } else {
+      const mapped = pendingBackgroundTasksFromAgent(rawBackgroundTasks);
+      pendingBackgroundTasks = mapped.length === 0 ? EMPTY_BACKGROUND_TASKS : mapped;
+    }
+
+    let providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+    if (resolvedProviderThreadId === null) {
+      providerThreads = EMPTY_PROVIDER_THREADS;
+    } else if (
+      prevProviderThreads !== null &&
+      prevProviderThreads.resolvedProviderThreadId === resolvedProviderThreadId &&
+      prevProviderThreads.driver === driver &&
+      prevProviderThreads.instanceId === instanceId &&
+      prevProviderThreads.providerSessionId === providerThreadSessionId &&
+      prevProviderThreads.threadId === threadId &&
+      prevProviderThreads.status === providerThreadStatus &&
+      prevProviderThreads.firstRunOrdinal === firstRunOrdinal &&
+      prevProviderThreads.lastRunOrdinal === lastRunOrdinal &&
+      prevProviderThreads.createdAtMs === thread.createdAtMs &&
+      prevProviderThreads.updatedAtMs === thread.updatedAtMs &&
+      prevProviderThreads.pendingBackgroundTasks === pendingBackgroundTasks
+    ) {
+      providerThreads = prevProviderThreads.providerThreads;
+    } else {
+      providerThreads = [
+        {
+          id: resolvedProviderThreadId,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: ProviderSessionId.make(providerThreadSessionId),
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: providerThreadStatus,
+          firstRunOrdinal,
+          lastRunOrdinal,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt,
+          updatedAt,
+          pendingBackgroundTasks,
+        },
+      ];
+      this.lastProviderThreadsCache = {
+        resolvedProviderThreadId,
+        driver,
+        instanceId,
+        providerSessionId: providerThreadSessionId,
+        threadId,
+        status: providerThreadStatus,
+        firstRunOrdinal,
+        lastRunOrdinal,
+        createdAtMs: thread.createdAtMs,
+        updatedAtMs: thread.updatedAtMs,
+        rawBackgroundTasks,
+        pendingBackgroundTasks,
+        providerThreads,
+      };
+    }
+
+    const sessionId = thread.providerSessionId?.trim() ?? "";
+    const providerSessionStatus: OrchestrationV2ProviderSession["status"] =
+      thread.status === "running"
+        ? "running"
+        : thread.status === "waiting_approval"
+          ? "waiting"
+          : "ready";
+    const prevProviderSessions = this.lastProviderSessionsCache;
+    let providerSessions: ReadonlyArray<OrchestrationV2ProviderSession>;
+    if (!sessionId) {
+      providerSessions = EMPTY_PROVIDER_SESSIONS;
+    } else if (
+      prevProviderSessions !== null &&
+      prevProviderSessions.sessionId === sessionId &&
+      prevProviderSessions.driver === driver &&
+      prevProviderSessions.instanceId === instanceId &&
+      prevProviderSessions.status === providerSessionStatus &&
+      prevProviderSessions.cwd === scopeCwd &&
+      prevProviderSessions.model === modelSelection.model &&
+      prevProviderSessions.isConnecting === isConnecting &&
+      prevProviderSessions.createdAtMs === thread.createdAtMs &&
+      prevProviderSessions.updatedAtMs === thread.updatedAtMs
+    ) {
+      providerSessions = prevProviderSessions.providerSessions;
+    } else {
+      providerSessions = kingsCodeProviderSessions(
         thread,
         instanceId,
-        thread.worktreePath?.trim() || projectRootPath?.trim() || "/",
+        scopeCwd,
         modelSelection.model,
         createdAt,
         updatedAt,
         isConnecting,
-      ),
+      );
+      this.lastProviderSessionsCache = {
+        sessionId,
+        driver,
+        instanceId,
+        status: providerSessionStatus,
+        cwd: scopeCwd,
+        model: modelSelection.model,
+        isConnecting,
+        createdAtMs: thread.createdAtMs,
+        updatedAtMs: thread.updatedAtMs,
+        providerSessions,
+      };
+    }
+
+    if (this.plansCacheDirty) {
+      this.plansCache =
+        this.plansById.size === 0 ? EMPTY_PLANS : Array.from(this.plansById.values());
+      this.plansCacheDirty = false;
+    }
+
+    return {
+      thread: appThread,
+      runs: presentedRuns,
+      attempts: EMPTY_ATTEMPTS,
+      nodes: EMPTY_NODES,
+      subagents,
+      providerSessions,
       providerThreads,
       providerTurns,
       runtimeRequests,
       messages: workingMessages,
-      plans: Array.from(this.plansById.values()),
+      plans: this.plansCache,
       turnItems: normalizedItems,
       checkpointScopes,
       checkpoints,
-      contextHandoffs: [],
-      contextTransfers: [],
+      contextHandoffs: EMPTY_CONTEXT_HANDOFFS,
+      contextTransfers: EMPTY_CONTEXT_TRANSFERS,
       visibleTurnItems,
       updatedAt,
     };
@@ -7252,19 +7833,50 @@ export function createKingsCodeRpcSessionLayer(
           }
         >();
         const cachedDaemonThreadsById = new Map<string, DaemonThread>();
+        const childrenByParentId = new Map<string, Map<string, DaemonThread>>();
+        const sortedChildrenByParentId = new Map<string, ReadonlyArray<DaemonThread>>();
         // Parent thread streams watching updates to their persisted `app_owned` subagent children.
         const childSubagentWatchers = new Map<string, Set<() => void>>();
         // Synthetic `provider_native` child streams watching snapshots from their parent thread.
         const nativeChildWatchers = new Map<string, Set<() => void>>();
 
-        const subagentChildrenFor = (parentThreadId: string): DaemonThread[] => {
-          const children: DaemonThread[] = [];
-          for (const candidate of cachedDaemonThreadsById.values()) {
-            if (candidate.subagent?.parentThreadId === parentThreadId) {
-              children.push(candidate);
+        const indexDaemonThreadChild = (
+          previous: DaemonThread | undefined,
+          next: DaemonThread | undefined,
+        ) => {
+          if (previous === next) return;
+          const prevParentId = previous?.subagent?.parentThreadId;
+          const nextParentId = next?.subagent?.parentThreadId;
+          if (prevParentId && (prevParentId !== nextParentId || next === undefined)) {
+            const bucket = childrenByParentId.get(prevParentId);
+            if (bucket && previous) {
+              bucket.delete(previous.id);
+              if (bucket.size === 0) {
+                childrenByParentId.delete(prevParentId);
+              }
+              sortedChildrenByParentId.delete(prevParentId);
             }
           }
-          children.sort((a, b) => a.createdAtMs - b.createdAtMs);
+          if (nextParentId && next) {
+            let bucket = childrenByParentId.get(nextParentId);
+            if (!bucket) {
+              bucket = new Map();
+              childrenByParentId.set(nextParentId, bucket);
+            }
+            bucket.set(next.id, next);
+            sortedChildrenByParentId.delete(nextParentId);
+          }
+        };
+
+        const subagentChildrenFor = (parentThreadId: string): ReadonlyArray<DaemonThread> => {
+          const cached = sortedChildrenByParentId.get(parentThreadId);
+          if (cached) return cached;
+          const bucket = childrenByParentId.get(parentThreadId);
+          if (!bucket || bucket.size === 0) return EMPTY_DAEMON_THREADS;
+          const children = Array.from(bucket.values()).sort(
+            (a, b) => a.createdAtMs - b.createdAtMs,
+          );
+          sortedChildrenByParentId.set(parentThreadId, children);
           return children;
         };
 
@@ -7302,7 +7914,9 @@ export function createKingsCodeRpcSessionLayer(
           });
           if ("createdAtMs" in thread && typeof thread.createdAtMs === "number") {
             const fullThread = thread as DaemonThread;
+            const previousThread = cachedDaemonThreadsById.get(thread.id);
             cachedDaemonThreadsById.set(thread.id, fullThread);
+            indexDaemonThreadChild(previousThread, fullThread);
             notifyParentOfChildSubagent(thread.subagent?.parentThreadId);
             notifyPromptSuggestionListeners(fullThread);
           }
@@ -8858,6 +9472,8 @@ export function createKingsCodeRpcSessionLayer(
         };
 
         const liveThreadStreamCounts = new Map<string, number>();
+        // Unique keys for streams whose thread is actively running, used to scale rebuild gaps.
+        const activeStreamingStreams = new Set<string>();
         const liveUserInputPrompts = new Map<
           string,
           Map<string, { readonly message: string; readonly requestedSchema: JsonValue }>
@@ -9503,6 +10119,7 @@ export function createKingsCodeRpcSessionLayer(
                       const deletedThread = cachedDaemonThreadsById.get(event.thread_id);
                       cachedThreadsById.delete(event.thread_id);
                       cachedDaemonThreadsById.delete(event.thread_id);
+                      indexDaemonThreadChild(deletedThread, undefined);
                       notifyParentOfChildSubagent(deletedThread?.subagent?.parentThreadId);
                       Queue.offerUnsafe(queue, {
                         kind: "thread.removed",
@@ -9579,28 +10196,33 @@ export function createKingsCodeRpcSessionLayer(
           } else if (event.kind === "turn_started") {
             const existingTurn = state.currentTurns.find((t) => t.id === event.turn_id);
             if (!existingTurn) {
-              state.currentTurns.push({
-                id: event.turn_id,
-                threadId: event.thread_id,
-                turnIndex: event.turn_index,
-                status: "running",
-                headSha: null,
-                preTurnCommitSha: null,
-                preTurnIndexSha: null,
-                preTurnRef: null,
-                postTurnCommitSha: null,
-                postTurnRef: null,
-                inputTokens: null,
-                outputTokens: null,
-                contextUsedTokens: null,
-                contextWindowTokens: null,
-                costUsd: null,
-                startedAtMs: event.started_at_ms,
-                finishedAtMs: null,
-                checkpointStatus: null,
-                checkpointWarning: null,
-                checkpointFiles: [],
-              });
+              // Replace rather than push: the projection caches compare `turns` by identity,
+              // so an in-place push would hide the new turn from the next build.
+              state.currentTurns = [
+                ...state.currentTurns,
+                {
+                  id: event.turn_id,
+                  threadId: event.thread_id,
+                  turnIndex: event.turn_index,
+                  status: "running",
+                  headSha: null,
+                  preTurnCommitSha: null,
+                  preTurnIndexSha: null,
+                  preTurnRef: null,
+                  postTurnCommitSha: null,
+                  postTurnRef: null,
+                  inputTokens: null,
+                  outputTokens: null,
+                  contextUsedTokens: null,
+                  contextWindowTokens: null,
+                  costUsd: null,
+                  startedAtMs: event.started_at_ms,
+                  finishedAtMs: null,
+                  checkpointStatus: null,
+                  checkpointWarning: null,
+                  checkpointFiles: [],
+                },
+              ];
             }
             if (state.currentThread !== null) {
               state.currentThread = {
@@ -10052,18 +10674,27 @@ export function createKingsCodeRpcSessionLayer(
                 };
 
                 // Coalesce bursts of events and streamed frames, spaced by a multiple of the last
-                // build time so long threads stay responsive while an agent streams.
+                // build time (scaled by concurrent active streams) so long threads stay responsive.
+                const localStreamKey = `local:${platform.createSubscriptionId()}`;
+                const syncLocalStreamingState = () => {
+                  if (liveMeta.currentThread?.status === "running") {
+                    activeStreamingStreams.add(localStreamKey);
+                  } else {
+                    activeStreamingStreams.delete(localStreamKey);
+                  }
+                };
                 let pendingSnapshotTimer: ReturnType<typeof setTimeout> | null = null;
                 let lastBuildFinishedAtMs = 0;
                 let lastBuildDurationMs = 0;
                 const scheduleProjectionSnapshot = () => {
                   recordLiveState();
+                  syncLocalStreamingState();
                   if (pendingSnapshotTimer !== null) {
                     return;
                   }
-                  const minGapMs = Math.min(
-                    MAX_PROJECTION_REBUILD_GAP_MS,
-                    lastBuildDurationMs * PROJECTION_REBUILD_GAP_PER_BUILD_MS,
+                  const minGapMs = computeProjectionRebuildGapMs(
+                    lastBuildDurationMs,
+                    activeStreamingStreams.size,
                   );
                   const delayMs = Math.max(0, lastBuildFinishedAtMs + minGapMs - performance.now());
                   pendingSnapshotTimer = setTimeout(() => {
@@ -10083,6 +10714,7 @@ export function createKingsCodeRpcSessionLayer(
                     return;
                   }
                   cancelScheduledSnapshot();
+                  syncLocalStreamingState();
                   recordLiveState();
                   const buildStartedAtMs = performance.now();
                   const projection = incrementalProjection.build({
@@ -10266,7 +10898,13 @@ export function createKingsCodeRpcSessionLayer(
                         createdAtMs: Date.now(),
                       });
                       applyDurableEventToLiveMetadata(event, liveMeta);
-                      scheduleProjectionSnapshot();
+                      // Don't let the throttle delay a turn's completed/failed state; emitting
+                      // also folds in anything still waiting on the scheduled snapshot.
+                      if (isTerminalDurableEvent(event)) {
+                        emitProjectionSnapshot(false);
+                      } else {
+                        scheduleProjectionSnapshot();
+                      }
                     },
                     onDeltas: (deltas: ReadonlyArray<EphemeralDelta>) => {
                       if (deltas.length === 0) {
@@ -10296,6 +10934,7 @@ export function createKingsCodeRpcSessionLayer(
                 );
                 return () => {
                   cancelScheduledSnapshot();
+                  activeStreamingStreams.delete(localStreamKey);
                   unregisterHistoryLoader();
                   const existingWatchers = childSubagentWatchers.get(threadId);
                   existingWatchers?.delete(onChildSubagentChanged);
@@ -10454,13 +11093,39 @@ export function createKingsCodeRpcSessionLayer(
                 let snapshotSequence = 0;
                 let lastSeenSequence = 0;
                 const deltaIndex = new Map<string, number>();
+                const peerStreamKey = `peer:${subscriptionId}`;
                 let timer: ReturnType<typeof setTimeout> | undefined;
+                let lastBuildFinishedAtMs = 0;
+                let lastBuildDurationMs = 0;
                 let closed = false;
                 let disconnected = false;
+                const cancelTimer = () => {
+                  if (timer !== undefined) {
+                    clearTimeout(timer);
+                    timer = undefined;
+                  }
+                };
+                const syncPeerStreamingState = () => {
+                  if (!closed && live?.currentThread?.status === "running") {
+                    activeStreamingStreams.add(peerStreamKey);
+                  } else {
+                    activeStreamingStreams.delete(peerStreamKey);
+                  }
+                };
                 const emit = () => {
-                  clearTimeout(timer);
-                  timer = undefined;
+                  cancelTimer();
                   if (closed || !live?.currentThread) return;
+                  const buildStartedAtMs = performance.now();
+                  const projection = fold.build({
+                    thread: live.currentThread,
+                    turns: live.currentTurns,
+                    inFlight: live.currentInFlight,
+                    liveDeltas: live.currentLiveDeltas,
+                    historyStartTurnIndex,
+                  });
+                  lastBuildFinishedAtMs = performance.now();
+                  lastBuildDurationMs = lastBuildFinishedAtMs - buildStartedAtMs;
+                  syncPeerStreamingState();
                   Queue.offerUnsafe(queue, {
                     kind: "snapshot",
                     // A bounded window keeps the same revision while its live contents change.
@@ -10468,14 +11133,21 @@ export function createKingsCodeRpcSessionLayer(
                     snapshotSequence,
                     historyCursor: threadHistoryCursor(historyStartTurnIndex),
                     hasMoreHistory: historyStartTurnIndex !== null,
-                    projection: fold.build({
-                      thread: live.currentThread,
-                      turns: live.currentTurns,
-                      inFlight: live.currentInFlight,
-                      liveDeltas: live.currentLiveDeltas,
-                      historyStartTurnIndex,
-                    }),
+                    projection,
                   });
+                };
+                const scheduleEmit = () => {
+                  syncPeerStreamingState();
+                  if (timer !== undefined) return;
+                  const minGapMs = computeProjectionRebuildGapMs(
+                    lastBuildDurationMs,
+                    activeStreamingStreams.size,
+                  );
+                  const delayMs = Math.max(0, lastBuildFinishedAtMs + minGapMs - performance.now());
+                  timer = setTimeout(() => {
+                    timer = undefined;
+                    emit();
+                  }, delayMs);
                 };
                 const seed = (snapshot: ThreadSubscribeResult) => {
                   const isInitial = live === null;
@@ -10503,7 +11175,8 @@ export function createKingsCodeRpcSessionLayer(
                 const fail = (error: Error) => {
                   if (closed) return;
                   closed = true;
-                  clearTimeout(timer);
+                  cancelTimer();
+                  activeStreamingStreams.delete(peerStreamKey);
                   Queue.failCauseUnsafe(queue, Cause.fail(error));
                 };
                 const apply = (event: PeerThreadTopicEvent) => {
@@ -10524,11 +11197,16 @@ export function createKingsCodeRpcSessionLayer(
                     return;
                   }
                   if (!live) return;
+                  let flushImmediately = false;
                   if (event.kind === "durable") {
                     if (event.record.seq <= lastSeenSequence) return;
                     lastSeenSequence = event.record.seq;
+                    const previousStatus = live.currentThread?.status;
                     fold.appendEvent(event.record);
                     applyDurableEventToLiveMetadata(event.record.event, live);
+                    flushImmediately =
+                      isTerminalDurableEvent(event.record.event) ||
+                      (previousStatus === "running" && live.currentThread?.status !== "running");
                   } else if (event.kind === "delta") {
                     if (event.delta.kind === "background_tasks_changed") {
                       live.currentInFlight = {
@@ -10539,7 +11217,11 @@ export function createKingsCodeRpcSessionLayer(
                       appendCoalescedLiveDelta(live.currentLiveDeltas, deltaIndex, event.delta);
                     }
                   }
-                  timer ??= setTimeout(emit, 0);
+                  if (flushImmediately) {
+                    emit();
+                  } else {
+                    scheduleEmit();
+                  }
                 };
                 // Topic pushes can land in the same socket tick as the response.
                 const buffered: PeerThreadTopicEvent[] = [];
@@ -10575,7 +11257,8 @@ export function createKingsCodeRpcSessionLayer(
                   });
                 return () => {
                   closed = true;
-                  clearTimeout(timer);
+                  cancelTimer();
+                  activeStreamingStreams.delete(peerStreamKey);
                   buffered.length = 0;
                   unlisten();
                   unlistenState?.();

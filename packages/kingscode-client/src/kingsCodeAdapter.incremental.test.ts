@@ -9,6 +9,8 @@ import type {
 import {
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  WS_METHODS,
   type OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts";
 import {
@@ -23,10 +25,12 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { KingsCodeDaemonClient, ThreadSubscriptionCallbacks } from "./daemonClient.ts";
 import {
+  computeProjectionRebuildGapMs,
   createKingsCodeRpcSessionLayer,
   buildThreadProjection,
   createIncrementalThreadProjection,
 } from "./kingsCodeAdapter.ts";
+import { sameThreadStructure } from "../../client-runtime/src/state/threadDetail.ts";
 import { testKingsCodePlatform } from "./kingsCodeAdapter.testkit.ts";
 import { makeNativeSubagentThreadId } from "./kingsCodeSubagents.ts";
 
@@ -1136,5 +1140,538 @@ describe("native subagent push subscription", () => {
     if (secondOutputItem?.item.type === "command_execution") {
       expect(secondOutputItem.item.output).toBe("line-1\nline-2\nline-3\n");
     }
+  });
+});
+
+describe("IncrementalThreadProjection structural sharing", () => {
+  it("reuses unchanged array and wrapper references across pure streaming text deltas", () => {
+    const checkpointFiles = [
+      { path: "src/app.ts", kind: "modified", additions: 10, deletions: 2 },
+    ];
+    const turns: DaemonTurn[] = [
+      sampleTurn({
+        id: "turn-1",
+        turnIndex: 1,
+        status: "running",
+        checkpointFiles,
+      }),
+    ];
+    const events: ThreadEventRecord[] = [
+      {
+        threadId: "thread-inc-1",
+        seq: 1,
+        turnId: "turn-1",
+        createdAtMs: 1_100,
+        event: {
+          kind: "user_message",
+          thread_id: "thread-inc-1",
+          turn_id: "turn-1",
+          message_id: "msg-user-1",
+          text: "Stream some text",
+          attachments: [],
+        },
+      },
+      {
+        threadId: "thread-inc-1",
+        seq: 2,
+        turnId: "turn-1",
+        createdAtMs: 1_200,
+        event: {
+          kind: "plan_updated",
+          thread_id: "thread-inc-1",
+          turn_id: "turn-1",
+          entries: [{ content: "Draft reply", status: "in_progress", priority: "high" }],
+        },
+      },
+    ];
+    const thread = sampleThread();
+    const incremental = createIncrementalThreadProjection();
+    incremental.reset(events);
+
+    const inFlightBase: InFlightSnapshot = {
+      messages: [
+        {
+          turnId: "turn-1",
+          messageId: "msg-a1",
+          kind: "text",
+          contentIndex: 0,
+          text: "Hello",
+        },
+      ],
+      pendingApprovals: [],
+    };
+    const first = incremental.build({
+      thread,
+      turns,
+      inFlight: inFlightBase,
+      liveDeltas: [
+        {
+          kind: "text_delta",
+          thread_id: "thread-inc-1",
+          turn_id: "turn-1",
+          message_id: "msg-a1",
+          content_index: 0,
+          offset: 5,
+          text: " world",
+        },
+      ],
+      projectRootPath: "/repo",
+    });
+
+    const second = incremental.build({
+      thread,
+      turns,
+      inFlight: inFlightBase,
+      liveDeltas: [
+        {
+          kind: "text_delta",
+          thread_id: "thread-inc-1",
+          turn_id: "turn-1",
+          message_id: "msg-a1",
+          content_index: 0,
+          offset: 5,
+          text: " world!",
+        },
+      ],
+      projectRootPath: "/repo",
+    });
+
+    expect(second.runs).toBe(first.runs);
+    expect(second.checkpoints).toBe(first.checkpoints);
+    expect(second.checkpointScopes).toBe(first.checkpointScopes);
+    expect(second.providerTurns).toBe(first.providerTurns);
+    expect(second.providerThreads).toBe(first.providerThreads);
+    expect(second.providerSessions).toBe(first.providerSessions);
+    expect(second.plans).toBe(first.plans);
+    expect(second.runtimeRequests).toBe(first.runtimeRequests);
+    expect(second.subagents).toBe(first.subagents);
+    expect(second.attempts).toBe(first.attempts);
+    expect(second.nodes).toBe(first.nodes);
+    expect(second.contextHandoffs).toBe(first.contextHandoffs);
+    expect(second.contextTransfers).toBe(first.contextTransfers);
+    expect(second.visibleTurnItems[0]).toBe(first.visibleTurnItems[0]);
+    expect(second.visibleTurnItems[1]).toBe(first.visibleTurnItems[1]);
+    expect(second.visibleTurnItems[2]).not.toBe(first.visibleTurnItems[2]);
+    expect(sameThreadStructure(first, second)).toBe(true);
+
+    // A new turn invalidates runs/checkpoints/providerTurns and updates references accurately.
+    const nextTurns = [
+      sampleTurn({
+        id: "turn-1",
+        turnIndex: 1,
+        status: "completed",
+        finishedAtMs: 2_500,
+        postTurnCommitSha: "def456",
+        checkpointFiles,
+      }),
+      sampleTurn({ id: "turn-2", turnIndex: 2, status: "running", startedAtMs: 2_600 }),
+    ];
+    const withNewTurn = incremental.build({
+      thread,
+      turns: nextTurns,
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+    });
+    expect(withNewTurn.runs).not.toBe(second.runs);
+    expect(withNewTurn.checkpoints).not.toBe(second.checkpoints);
+    expect(withNewTurn.providerTurns).not.toBe(second.providerTurns);
+    // Unchanged turn 1 checkpoint files still reuse their cached mapped array.
+    expect(withNewTurn.checkpoints[1]?.files).toBe(second.checkpoints[1]?.files);
+
+    // Checkpoint update on turn 1 updates checkpoints accurately.
+    const updatedCheckpointFiles = [
+      { path: "src/app.ts", kind: "modified", additions: 12, deletions: 3 },
+    ];
+    const withUpdatedCheckpoint = incremental.build({
+      thread,
+      turns: [
+        sampleTurn({
+          id: "turn-1",
+          turnIndex: 1,
+          status: "completed",
+          finishedAtMs: 2_500,
+          postTurnCommitSha: "def456",
+          checkpointFiles: updatedCheckpointFiles,
+        }),
+        nextTurns[1]!,
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+    });
+    expect(withUpdatedCheckpoint.checkpoints).not.toBe(withNewTurn.checkpoints);
+    expect(withUpdatedCheckpoint.checkpoints[1]?.files).not.toBe(
+      withNewTurn.checkpoints[1]?.files,
+    );
+    expect(withUpdatedCheckpoint.checkpoints[1]?.files[0]?.additions).toBe(12);
+
+    // Plan update invalidates plans.
+    incremental.appendEvent({
+      threadId: "thread-inc-1",
+      seq: 3,
+      turnId: "turn-1",
+      createdAtMs: 2_700,
+      event: {
+        kind: "plan_updated",
+        thread_id: "thread-inc-1",
+        turn_id: "turn-1",
+        entries: [{ content: "Draft reply", status: "completed", priority: "high" }],
+      },
+    });
+    const withUpdatedPlan = incremental.build({
+      thread,
+      turns: [
+        sampleTurn({
+          id: "turn-1",
+          turnIndex: 1,
+          status: "completed",
+          finishedAtMs: 2_500,
+          postTurnCommitSha: "def456",
+          checkpointFiles: updatedCheckpointFiles,
+        }),
+        nextTurns[1]!,
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+    });
+    expect(withUpdatedPlan.plans).not.toBe(withUpdatedCheckpoint.plans);
+    expect(withUpdatedPlan.plans[0]?.status).toBe("completed");
+
+    // Approval event invalidates runtimeRequests.
+    incremental.appendEvent({
+      threadId: "thread-inc-1",
+      seq: 4,
+      turnId: "turn-2",
+      createdAtMs: 2_800,
+      event: {
+        kind: "permission_requested",
+        thread_id: "thread-inc-1",
+        turn_id: "turn-2",
+        approval_id: "appr-share-1",
+        tool_name: "bash",
+        summary: "Run tests?",
+        payload: { command: "pnpm test" },
+        rule_candidate: null,
+      },
+    });
+    const withApproval = incremental.build({
+      thread,
+      turns: [
+        sampleTurn({
+          id: "turn-1",
+          turnIndex: 1,
+          status: "completed",
+          finishedAtMs: 2_500,
+          postTurnCommitSha: "def456",
+          checkpointFiles: updatedCheckpointFiles,
+        }),
+        nextTurns[1]!,
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+    });
+    expect(withApproval.runtimeRequests).not.toBe(withUpdatedPlan.runtimeRequests);
+    expect(withApproval.runtimeRequests).toHaveLength(1);
+
+    // Subagent child change updates subagents accurately.
+    const childThread = sampleThread({
+      id: "child-share-1",
+      title: "Child Worker",
+      subagent: {
+        taskId: "task-share-1",
+        parentThreadId: "thread-inc-1",
+        parentTurnId: "turn-2",
+        prompt: "Check logs",
+      },
+    });
+    const withSubagent = incremental.build({
+      thread,
+      turns: [
+        sampleTurn({
+          id: "turn-1",
+          turnIndex: 1,
+          status: "completed",
+          finishedAtMs: 2_500,
+          postTurnCommitSha: "def456",
+          checkpointFiles: updatedCheckpointFiles,
+        }),
+        nextTurns[1]!,
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+      subagentChildren: [childThread],
+    });
+    expect(withSubagent.subagents).not.toBe(withApproval.subagents);
+    expect(withSubagent.subagents).toHaveLength(1);
+    expect(withSubagent.subagents[0]?.childThreadId).toBe("child-share-1");
+
+    // Repeated build with identical subagent input reuses the subagents array reference.
+    const withSameSubagent = incremental.build({
+      thread,
+      turns: [
+        sampleTurn({
+          id: "turn-1",
+          turnIndex: 1,
+          status: "completed",
+          finishedAtMs: 2_500,
+          postTurnCommitSha: "def456",
+          checkpointFiles: updatedCheckpointFiles,
+        }),
+        nextTurns[1]!,
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      liveDeltas: [],
+      projectRootPath: "/repo",
+      subagentChildren: [childThread],
+    });
+    expect(withSameSubagent.subagents).toBe(withSubagent.subagents);
+  });
+});
+
+describe("projection rebuild throttling", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("scales rebuild gap with concurrent active streams and slows when document is hidden", () => {
+    expect(computeProjectionRebuildGapMs(20, 1)).toBe(60);
+    expect(computeProjectionRebuildGapMs(20, 2)).toBe(120);
+    expect(computeProjectionRebuildGapMs(20, 4)).toBe(240);
+    // Concurrency scaling caps at 4x.
+    expect(computeProjectionRebuildGapMs(20, 10)).toBe(240);
+    // Very long builds cap at 250ms per active stream.
+    expect(computeProjectionRebuildGapMs(200, 1)).toBe(250);
+    expect(computeProjectionRebuildGapMs(200, 4)).toBe(1000);
+
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { visibilityState: "hidden" },
+    });
+    try {
+      expect(computeProjectionRebuildGapMs(10, 1)).toBe(250);
+      expect(computeProjectionRebuildGapMs(100, 4)).toBe(1000);
+    } finally {
+      if (originalDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          configurable: true,
+          value: originalDocument,
+        });
+      }
+    }
+  });
+
+  it("coalesces bursts of peer thread deltas and flushes immediately on terminal events", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    let nowMs = 1_000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => {
+      const current = nowMs;
+      // Simulate each projection build taking 20ms so adaptive gap is 60ms.
+      nowMs += 10;
+      return current;
+    });
+
+    const topics = new Map<string, (payload: unknown) => void>();
+    const thread = sampleThread({ id: "peer-thread-1", status: "running" });
+    const snapshot: ThreadSubscribeResult = {
+      thread,
+      turns: [sampleTurn({ id: "turn-1", threadId: thread.id, turnIndex: 1, status: "running" })],
+      events: [
+        {
+          threadId: thread.id,
+          seq: 1,
+          turnId: "turn-1",
+          createdAtMs: 1_000,
+          event: {
+            kind: "user_message",
+            thread_id: thread.id,
+            turn_id: "turn-1",
+            message_id: "msg-u1",
+            text: "Hi peer",
+            attachments: [],
+          },
+        },
+      ],
+      inFlight: { messages: [], pendingApprovals: [] },
+      lastReplayedSeq: 1,
+      historyStartTurnIndex: null,
+    };
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: vi.fn(async (method: string) => {
+        if (method === "system.info") {
+          return {
+            version: "0.1.0",
+            os: "macos",
+            arch: "arm64",
+            cwd: "/repo",
+            hostname: "test",
+            daemonPort: 4100,
+            dataDir: "/tmp/kc",
+          };
+        }
+        if (method === "system.env_health") {
+          return {
+            git: {
+              name: "git",
+              command: "git",
+              found: true,
+              path: "/usr/bin/git",
+              version: "2.45",
+              meetsMinimum: true,
+              error: null,
+            },
+            node: {
+              name: "node",
+              command: "node",
+              found: true,
+              path: "/usr/bin/node",
+              version: "22.0",
+              meetsMinimum: true,
+              error: null,
+            },
+            acpAgents: [],
+            configuredAgents: [],
+          };
+        }
+        if (method === "system.settings_get") {
+          return { settings: { defaultAgentId: "claude-code", acpAgents: [] } };
+        }
+        if (method === "system.ui_settings_get") {
+          return { settings: {} };
+        }
+        if (method === "system.keybindings_get") {
+          return { rules: [] };
+        }
+        if (method === "peerLinks.subscribeThread") return { snapshot };
+        if (method === "peerLinks.unsubscribeThread") return { unsubscribed: true };
+        throw new Error(`Unexpected RPC: ${method}`);
+      }),
+      subscribeGlobalThreads: () => () => undefined,
+      subscribeTopic: vi.fn((topic: string, listener: (payload: unknown) => void) => {
+        topics.set(topic, listener);
+        return () => topics.delete(topic);
+      }),
+      onConnectionStateChange: vi.fn((listener: (state: string) => void) => {
+        listener("connected");
+        return () => undefined;
+      }),
+      dispose: () => undefined,
+    } as unknown as KingsCodeDaemonClient;
+
+    const connection: PreparedConnection = {
+      environmentId: TEST_ENVIRONMENT_ID,
+      label: "KingsCode Peer Test",
+      httpBaseUrl: "http://127.0.0.1:4100",
+      socketUrl: "ws://127.0.0.1:4100/ws",
+      httpAuthorization: null,
+      target: new PrimaryConnectionTarget({
+        environmentId: TEST_ENVIRONMENT_ID,
+        label: "KingsCode Peer Test",
+        httpBaseUrl: "http://127.0.0.1:4100",
+        wsBaseUrl: "ws://127.0.0.1:4100/ws",
+      }),
+      descriptor: {
+        environmentId: TEST_ENVIRONMENT_ID,
+        label: "KingsCode Peer Test",
+        platform: { os: "darwin", arch: "arm64", machine: "laptop" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true, kingsCodePeerLinkProtocol: 1 },
+      },
+    };
+
+    const received: OrchestrationV2ThreadStreamItem[] = [];
+    const snapshotCount = () => received.filter((item) => item.kind === "snapshot").length;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* (yield* RpcSessionFactory).connect(connection);
+          const fiber = yield* client[WS_METHODS.peerLinksSubscribeThread]({
+            environmentId: TEST_ENVIRONMENT_ID,
+            threadId: ThreadId.make(thread.id),
+          }).pipe(
+            Stream.runForEach((item) =>
+              Effect.sync(() => {
+                received.push(item);
+              }),
+            ),
+            Effect.forkChild,
+          );
+          // Let the forked fiber subscribe and the opening RPC promise resolve.
+          yield* Effect.yieldNow;
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+          yield* Effect.yieldNow;
+          expect(snapshotCount()).toBe(1);
+          expect(received.some((item) => item.kind === "synchronized")).toBe(true);
+
+          const push = [...topics.values()][0]!;
+          push({
+            kind: "delta",
+            delta: {
+              kind: "text_delta",
+              thread_id: thread.id,
+              turn_id: "turn-1",
+              message_id: "msg-a1",
+              content_index: 0,
+              offset: 0,
+              text: "Hel",
+            },
+          });
+          push({
+            kind: "delta",
+            delta: {
+              kind: "text_delta",
+              thread_id: thread.id,
+              turn_id: "turn-1",
+              message_id: "msg-a1",
+              content_index: 0,
+              offset: 3,
+              text: "lo",
+            },
+          });
+          // Throttled: does not rebuild immediately on timer 0ms.
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5));
+          yield* Effect.yieldNow;
+          expect(snapshotCount()).toBe(1);
+
+          // After adaptive gap elapses, coalesced deltas flush in one snapshot.
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60));
+          yield* Effect.yieldNow;
+          expect(snapshotCount()).toBe(2);
+
+          // Terminal durable event flushes immediately without waiting for the throttle window.
+          push({
+            kind: "durable",
+            record: {
+              threadId: thread.id,
+              seq: 2,
+              turnId: "turn-1",
+              createdAtMs: 2_000,
+              event: {
+                kind: "turn_completed",
+                thread_id: thread.id,
+                turn_id: "turn-1",
+                finished_at_ms: 2_000,
+              },
+            },
+          });
+          yield* Effect.yieldNow;
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+          expect(snapshotCount()).toBe(3);
+
+          yield* Fiber.interrupt(fiber);
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+
+    perfSpy.mockRestore();
   });
 });
