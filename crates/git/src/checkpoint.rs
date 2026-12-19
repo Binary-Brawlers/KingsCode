@@ -7,7 +7,7 @@
 //! deciding what to delete (so ignored files such as `.env` survive), moves deletions into a
 //! trash directory instead of unlinking them, and restores everything else via `git restore`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -1211,66 +1211,250 @@ fn check_restore_collisions(
     Ok(())
 }
 
+/// Returns whether `raw` can be passed verbatim to `git hash-object --stdin-paths`.
+/// That mode has no `-z` flag: it splits lines on `\n`/`\r` and treats a leading `"` as
+/// C-style quoted input.
+fn can_batch_stdin_path(raw: &[u8]) -> bool {
+    !raw.is_empty() && !raw.starts_with(b"\"") && !raw.iter().any(|b| *b == b'\n' || *b == b'\r')
+}
+
+enum WorktreeEntryKind {
+    Missing,
+    /// Regular file whose path is safe for `git hash-object --stdin-paths`.
+    BatchableFile,
+    /// Symlink (must hash raw target bytes without following) or regular file whose path
+    /// cannot be passed safely via `--stdin-paths`.
+    Inline {
+        content: Vec<u8>,
+        path_arg: Option<PathBuf>,
+    },
+}
+
+fn classify_worktree_entry(work_root: &Path, raw: &[u8]) -> Result<WorktreeEntryKind, GitError> {
+    let rel = match safe_relative_path(raw) {
+        Ok(rel) => rel,
+        Err(err) => return Err(err),
+    };
+    let abs = work_root.join(&rel);
+    let meta = match fs::symlink_metadata(&abs) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WorktreeEntryKind::Missing);
+        }
+        Err(err) => return Err(GitError::Io(format!("stat '{}': {err}", lossy(raw)))),
+    };
+    if meta.file_type().is_symlink() {
+        match fs::read_link(&abs) {
+            Ok(target) => Ok(WorktreeEntryKind::Inline {
+                content: os_str_bytes(target.as_os_str()),
+                path_arg: None,
+            }),
+            Err(err) => Err(GitError::Io(format!(
+                "read symlink '{}': {err}",
+                lossy(raw)
+            ))),
+        }
+    } else if meta.is_file() {
+        if can_batch_stdin_path(raw) {
+            Ok(WorktreeEntryKind::BatchableFile)
+        } else {
+            match fs::read(&abs) {
+                Ok(bytes) => Ok(WorktreeEntryKind::Inline {
+                    content: bytes,
+                    path_arg: Some(rel),
+                }),
+                Err(err) => Err(GitError::Io(format!("read '{}': {err}", lossy(raw)))),
+            }
+        }
+    } else {
+        Err(GitError::CommandFailed(format!(
+            "'{}' changed type since the safety snapshot; refusing to remove it",
+            lossy(raw)
+        )))
+    }
+}
+
+async fn classify_worktree_entries(
+    work_root: PathBuf,
+    raw_paths: Vec<Vec<u8>>,
+) -> Result<Vec<Result<WorktreeEntryKind, GitError>>, GitError> {
+    match tokio::task::spawn_blocking(move || {
+        raw_paths
+            .iter()
+            .map(|raw| classify_worktree_entry(&work_root, raw))
+            .collect()
+    })
+    .await
+    {
+        Ok(entries) => Ok(entries),
+        Err(err) => Err(GitError::Io(format!("inspect worktree entries: {err}"))),
+    }
+}
+
+async fn hash_inline_entry(
+    runner: &GitRunner,
+    work_root: &Path,
+    content: &[u8],
+    path_arg: Option<&Path>,
+    no_filters: bool,
+) -> Result<String, GitError> {
+    let mut args: Vec<std::ffi::OsString> = vec!["hash-object".into(), "--stdin".into()];
+    match path_arg {
+        Some(rel) if !no_filters => {
+            let mut flag = std::ffi::OsString::from("--path=");
+            flag.push(rel.as_os_str());
+            args.push(flag);
+        }
+        Some(_) => args.push("--no-filters".into()),
+        None => {}
+    }
+    let out = match git_ok(runner, work_root, &args, Some(content), &[], true).await {
+        Ok(out) => out,
+        Err(err) => return Err(err),
+    };
+    Ok(trimmed_text(&out))
+}
+
+async fn hash_batch_files(
+    runner: &GitRunner,
+    work_root: &Path,
+    paths: &[&[u8]],
+    no_filters: bool,
+) -> Result<Vec<String>, GitError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stdin = Vec::with_capacity(paths.iter().map(|p| p.len().saturating_add(1)).sum());
+    for raw in paths {
+        stdin.extend_from_slice(raw);
+        stdin.push(b'\n');
+    }
+    let args: &[&str] = if no_filters {
+        &["hash-object", "--no-filters", "--stdin-paths"]
+    } else {
+        &["hash-object", "--stdin-paths"]
+    };
+    let out = match git_ok(runner, work_root, args, Some(&stdin), &[], true).await {
+        Ok(out) => out,
+        Err(err) => return Err(err),
+    };
+    let hashes: Vec<String> = lossy(&out)
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    if hashes.len() != paths.len() {
+        return Err(GitError::CommandFailed(format!(
+            "git hash-object --stdin-paths returned {} hashes for {} paths",
+            hashes.len(),
+            paths.len()
+        )));
+    }
+    Ok(hashes)
+}
+
+async fn hash_classified_entries(
+    runner: &GitRunner,
+    work_root: &Path,
+    raw_paths: &[&[u8]],
+    classified: &[Result<WorktreeEntryKind, GitError>],
+    indices: &[usize],
+    no_filters: bool,
+) -> HashMap<usize, Result<Option<String>, GitError>> {
+    let mut results: HashMap<usize, Result<Option<String>, GitError>> =
+        HashMap::with_capacity(indices.len());
+    let mut batch_indices: Vec<usize> = Vec::new();
+    let mut batch_paths: Vec<&[u8]> = Vec::new();
+
+    for &idx in indices {
+        let Some(entry) = classified.get(idx) else {
+            continue;
+        };
+        match entry {
+            Err(err) => {
+                results.insert(idx, Err(err.clone()));
+            }
+            Ok(WorktreeEntryKind::Missing) => {
+                results.insert(idx, Ok(None));
+            }
+            Ok(WorktreeEntryKind::BatchableFile) => {
+                if let Some(raw) = raw_paths.get(idx) {
+                    batch_indices.push(idx);
+                    batch_paths.push(raw);
+                }
+            }
+            Ok(WorktreeEntryKind::Inline { content, path_arg }) => {
+                let hashed =
+                    hash_inline_entry(runner, work_root, content, path_arg.as_deref(), no_filters)
+                        .await;
+                results.insert(idx, hashed.map(Some));
+            }
+        }
+    }
+
+    if !batch_paths.is_empty() {
+        match hash_batch_files(runner, work_root, &batch_paths, no_filters).await {
+            Ok(hashes) => {
+                for (idx, hash) in batch_indices.into_iter().zip(hashes) {
+                    results.insert(idx, Ok(Some(hash)));
+                }
+            }
+            Err(err) => {
+                for idx in batch_indices {
+                    results.insert(idx, Err(err.clone()));
+                }
+            }
+        }
+    }
+
+    results
+}
+
 /// Hashes worktree entries as Git would store them. Symlinks hash their raw target bytes
 /// (never followed); regular files hash content with the path's filters (or none when
-/// `no_filters`). Returns `None` for entries missing on disk.
+/// `no_filters`) via a single batched `git hash-object --stdin-paths` call when paths are
+/// safe for line-delimited input. Returns `None` for entries missing on disk.
 async fn hash_worktree_entries(
     runner: &GitRunner,
     ctx: &RepoContext,
     paths: &[&[u8]],
     no_filters: bool,
 ) -> Result<Vec<Option<String>>, GitError> {
-    let mut hashes: Vec<Option<String>> = Vec::with_capacity(paths.len());
-    for raw in paths {
-        let rel = match safe_relative_path(raw) {
-            Ok(rel) => rel,
-            Err(err) => return Err(err),
-        };
-        let abs = ctx.work_root.join(&rel);
-        let meta = match fs::symlink_metadata(&abs) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                hashes.push(None);
-                continue;
-            }
-            Err(err) => return Err(GitError::Io(format!("stat '{}': {err}", lossy(raw)))),
-        };
-        let (content, path_arg) = if meta.file_type().is_symlink() {
-            match fs::read_link(&abs) {
-                Ok(target) => (os_str_bytes(target.as_os_str()), None),
-                Err(err) => {
-                    return Err(GitError::Io(format!(
-                        "read symlink '{}': {err}",
-                        lossy(raw)
-                    )));
-                }
-            }
-        } else if meta.is_file() {
-            match fs::read(&abs) {
-                Ok(bytes) => (bytes, Some(rel)),
-                Err(err) => return Err(GitError::Io(format!("read '{}': {err}", lossy(raw)))),
-            }
-        } else {
-            return Err(GitError::CommandFailed(format!(
-                "'{}' changed type since the safety snapshot; refusing to remove it",
-                lossy(raw)
-            )));
-        };
-        let mut args: Vec<std::ffi::OsString> = vec!["hash-object".into(), "--stdin".into()];
-        match path_arg {
-            Some(rel) if !no_filters => {
-                let mut flag = std::ffi::OsString::from("--path=");
-                flag.push(rel.as_os_str());
-                args.push(flag);
-            }
-            Some(_) => args.push("--no-filters".into()),
-            None => {}
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owned: Vec<Vec<u8>> = paths.iter().map(|path| path.to_vec()).collect();
+    let classified = match classify_worktree_entries(ctx.work_root.clone(), owned).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    // Preserve sequential first-error ordering when called directly.
+    for entry in &classified {
+        if let Err(err) = entry {
+            return Err(err.clone());
         }
-        let out = match git_ok(runner, &ctx.work_root, &args, Some(&content), &[], true).await {
-            Ok(out) => out,
-            Err(err) => return Err(err),
-        };
-        hashes.push(Some(trimmed_text(&out)));
+    }
+    let indices: Vec<usize> = (0..paths.len()).collect();
+    let mut hashed = hash_classified_entries(
+        runner,
+        &ctx.work_root,
+        paths,
+        &classified,
+        &indices,
+        no_filters,
+    )
+    .await;
+    let mut hashes: Vec<Option<String>> = Vec::with_capacity(paths.len());
+    for idx in 0..paths.len() {
+        match hashed.remove(&idx) {
+            Some(Ok(hash)) => hashes.push(hash),
+            Some(Err(err)) => return Err(err),
+            None => {
+                return Err(GitError::Io(
+                    "missing hash result for worktree entry".to_string(),
+                ));
+            }
+        }
     }
     Ok(hashes)
 }
@@ -1462,31 +1646,111 @@ fn unstash_entry(root: &Path, entry: &StashedEntry) -> Result<(), GitError> {
     }
 }
 
-/// Returns whether the entry at `path` still matches the safety snapshot blob `expected`,
+/// Checks whether each candidate still matches its safety snapshot blob `expected_sha`,
 /// accepting the unfiltered hash too (restored attributes can change clean filters).
-/// `Ok(None)` when the entry is missing.
-async fn entry_matches_snapshot(
+/// Regular files safe for line-delimited input use at most two batched
+/// `git hash-object --stdin-paths` invocations (filtered, then `--no-filters` only for
+/// mismatches). Returns one result per candidate in input order so callers preserve
+/// first-mismatch / first-error ordering.
+async fn entries_match_snapshot(
     runner: &GitRunner,
     ctx: &RepoContext,
-    path: &[u8],
-    expected: Option<&String>,
-) -> Result<Option<bool>, GitError> {
-    let filtered = match hash_worktree_entries(runner, ctx, &[path], false).await {
-        Ok(hashes) => hashes.into_iter().flatten().next(),
+    candidates: &[&TrashCandidate],
+) -> Result<Vec<Result<Option<bool>, GitError>>, GitError> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let raw_paths: Vec<&[u8]> = candidates
+        .iter()
+        .map(|candidate| candidate.path.as_slice())
+        .collect();
+    let owned: Vec<Vec<u8>> = raw_paths.iter().map(|path| path.to_vec()).collect();
+    let classified = match classify_worktree_entries(ctx.work_root.clone(), owned).await {
+        Ok(entries) => entries,
         Err(err) => return Err(err),
     };
-    let Some(actual) = filtered else {
-        return Ok(None);
-    };
-    if Some(&actual) == expected {
-        return Ok(Some(true));
+    let all_indices: Vec<usize> = (0..candidates.len()).collect();
+    let mut filtered = hash_classified_entries(
+        runner,
+        &ctx.work_root,
+        &raw_paths,
+        &classified,
+        &all_indices,
+        false,
+    )
+    .await;
+
+    let mut outcomes: Vec<Option<Result<Option<bool>, GitError>>> =
+        (0..candidates.len()).map(|_| None).collect();
+    let mut retry_indices: Vec<usize> = Vec::new();
+    for (idx, candidate) in candidates.iter().enumerate() {
+        let Some(slot) = outcomes.get_mut(idx) else {
+            continue;
+        };
+        match filtered.remove(&idx) {
+            Some(Ok(None)) => *slot = Some(Ok(None)),
+            Some(Ok(Some(actual))) if Some(&actual) == candidate.expected_sha.as_ref() => {
+                *slot = Some(Ok(Some(true)));
+            }
+            Some(Ok(Some(_))) => {
+                // Symlink hashes are identical with or without `--no-filters`, so only retry
+                // regular files.
+                let should_retry = matches!(
+                    classified.get(idx),
+                    Some(Ok(WorktreeEntryKind::BatchableFile))
+                        | Some(Ok(WorktreeEntryKind::Inline {
+                            path_arg: Some(_),
+                            ..
+                        }))
+                );
+                if should_retry {
+                    retry_indices.push(idx);
+                } else {
+                    *slot = Some(Ok(Some(false)));
+                }
+            }
+            Some(Err(err)) => *slot = Some(Err(err)),
+            None => {
+                *slot = Some(Err(GitError::Io(
+                    "missing hash result for worktree entry".to_string(),
+                )));
+            }
+        }
     }
-    match hash_worktree_entries(runner, ctx, &[path], true).await {
-        Ok(hashes) => Ok(Some(
-            hashes.into_iter().flatten().next().as_ref() == expected,
-        )),
-        Err(err) => Err(err),
+
+    if !retry_indices.is_empty() {
+        let mut unfiltered = hash_classified_entries(
+            runner,
+            &ctx.work_root,
+            &raw_paths,
+            &classified,
+            &retry_indices,
+            true,
+        )
+        .await;
+        for idx in retry_indices {
+            let expected = candidates.get(idx).and_then(|c| c.expected_sha.as_ref());
+            if let Some(slot) = outcomes.get_mut(idx) {
+                *slot = Some(match unfiltered.remove(&idx) {
+                    Some(Ok(hash)) => Ok(Some(hash.as_ref() == expected)),
+                    Some(Err(err)) => Err(err),
+                    None => Err(GitError::Io(
+                        "missing unfiltered hash result for worktree entry".to_string(),
+                    )),
+                });
+            }
+        }
     }
+
+    Ok(outcomes
+        .into_iter()
+        .map(|slot| match slot {
+            Some(result) => result,
+            None => Err(GitError::Io(
+                "missing snapshot comparison result".to_string(),
+            )),
+        })
+        .collect())
 }
 
 /// Returns `true` when Git could only write ignore file `path` by unlinking something: a
@@ -1936,18 +2200,16 @@ async fn rollback_locked(
             });
         }
     }
-    for candidate in &stash_candidates {
-        if candidate.expected_sha.is_none() {
-            continue;
-        }
-        match entry_matches_snapshot(
-            runner,
-            ctx,
-            &candidate.path,
-            candidate.expected_sha.as_ref(),
-        )
-        .await
-        {
+    let checked_stash: Vec<&TrashCandidate> = stash_candidates
+        .iter()
+        .filter(|candidate| candidate.expected_sha.is_some())
+        .collect();
+    let stash_matches = match entries_match_snapshot(runner, ctx, &checked_stash).await {
+        Ok(matches) => matches,
+        Err(err) => return Err(err),
+    };
+    for (candidate, matched) in checked_stash.iter().zip(stash_matches) {
+        match matched {
             Ok(Some(false)) => {
                 return Err(GitError::CommandFailed(format!(
                     "'{}' was modified after the rollback safety snapshot was taken; nothing was changed. Retry the rollback.",
@@ -2075,15 +2337,23 @@ async fn rollback_locked(
         .filter(|candidate| !stashed_paths.contains(candidate.path.as_slice()))
         .collect();
     let mut on_disk: Vec<&TrashCandidate> = Vec::new();
-    for candidate in verified {
-        match entry_matches_snapshot(
-            runner,
-            ctx,
-            &candidate.path,
-            candidate.expected_sha.as_ref(),
-        )
-        .await
-        {
+    let verified_matches = match entries_match_snapshot(runner, ctx, &verified).await {
+        Ok(matches) => matches,
+        Err(err) => {
+            return revert_then_fail(
+                runner,
+                ctx,
+                &current_tree,
+                &backup,
+                &absent_now,
+                trash_dirs,
+                err,
+            )
+            .await;
+        }
+    };
+    for (candidate, matched) in verified.into_iter().zip(verified_matches) {
+        match matched {
             Ok(None) => {}
             Ok(Some(true)) => on_disk.push(candidate),
             Ok(Some(false)) => {
@@ -2464,5 +2734,158 @@ mod tests {
         assert!(is_ignore_rule_file(b"sub/.gitignore"));
         assert!(is_ignore_rule_file(b".gitattributes"));
         assert!(!is_ignore_rule_file(b"x.gitignore"));
+    }
+
+    #[test]
+    fn batch_stdin_path_rejects_line_delimiters_and_leading_quote() {
+        assert!(can_batch_stdin_path(b"src/main.rs"));
+        assert!(can_batch_stdin_path(b"a b/mid\"quote.txt"));
+        assert!(can_batch_stdin_path(b"--dash.txt"));
+        assert!(!can_batch_stdin_path(b""));
+        assert!(!can_batch_stdin_path(b"\"quoted.txt"));
+        assert!(!can_batch_stdin_path(b"line\nbreak.txt"));
+        assert!(!can_batch_stdin_path(b"line\rbreak.txt"));
+    }
+
+    #[tokio::test]
+    async fn entries_match_snapshot_handles_batch_filters_missing_special_and_symlinks() {
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("create tempdir: {err}"),
+        };
+        let root = dir.path();
+        let runner = GitRunner::new();
+        if let Err(err) = git_ok(&runner, root, &["init", "-q"], None, &[], false).await {
+            panic!("git init: {err:?}");
+        }
+        let ctx = match resolve_repo_context(&runner, root).await {
+            Ok(Some(ctx)) => ctx,
+            Ok(None) => panic!("resolve_repo_context returned None"),
+            Err(err) => panic!("resolve_repo_context failed: {err:?}"),
+        };
+
+        let write_bytes = |name: &str, data: &[u8]| {
+            if let Err(err) = fs::write(root.join(name), data) {
+                panic!("write {name}: {err}");
+            }
+        };
+        write_bytes(".gitattributes", b"*.crlf text eol=lf\n");
+        write_bytes("match_a.txt", b"alpha\n");
+        write_bytes("match_b.txt", b"beta\n");
+        write_bytes("filter_ok.crlf", b"hello\r\n");
+        write_bytes("mismatch.txt", b"changed\n");
+        if let Err(err) = fs::create_dir(root.join("now_a_dir")) {
+            panic!("mkdir: {err}");
+        }
+
+        async fn hash_raw(runner: &GitRunner, root: &Path, bytes: &[u8]) -> String {
+            match git_ok(
+                runner,
+                root,
+                &["hash-object", "--stdin"],
+                Some(bytes),
+                &[],
+                true,
+            )
+            .await
+            {
+                Ok(out) => trimmed_text(&out),
+                Err(err) => panic!("hash-object: {err:?}"),
+            }
+        }
+
+        let sha_a = hash_raw(&runner, root, b"alpha\n").await;
+        let sha_b = hash_raw(&runner, root, b"beta\n").await;
+        let sha_crlf_raw = hash_raw(&runner, root, b"hello\r\n").await;
+        let sha_old = hash_raw(&runner, root, b"original\n").await;
+
+        // Built with `extend` rather than `vec![]` so non-unix targets, which
+        // skip the unix-only pushes below, don't trip unused_mut/useless_vec.
+        let mut candidates: Vec<TrashCandidate> = Vec::new();
+        candidates.extend([
+            TrashCandidate {
+                path: b"match_a.txt".to_vec(),
+                expected_sha: Some(sha_a),
+            },
+            TrashCandidate {
+                path: b"match_b.txt".to_vec(),
+                expected_sha: Some(sha_b),
+            },
+            TrashCandidate {
+                path: b"filter_ok.crlf".to_vec(),
+                expected_sha: Some(sha_crlf_raw),
+            },
+            TrashCandidate {
+                path: b"missing.txt".to_vec(),
+                expected_sha: Some(sha_old.clone()),
+            },
+            TrashCandidate {
+                path: b"mismatch.txt".to_vec(),
+                expected_sha: Some(sha_old.clone()),
+            },
+            TrashCandidate {
+                path: b"now_a_dir".to_vec(),
+                expected_sha: Some(sha_old.clone()),
+            },
+        ]);
+
+        // Windows forbids `"` in file names, so the leading-quote path is unix-only.
+        #[cfg(unix)]
+        {
+            write_bytes("\"leading_quote.txt", b"quoted\n");
+            let sha_quoted = hash_raw(&runner, root, b"quoted\n").await;
+            candidates.push(TrashCandidate {
+                path: b"\"leading_quote.txt".to_vec(),
+                expected_sha: Some(sha_quoted),
+            });
+            let link_path = root.join("link_to_a");
+            if let Err(err) = std::os::unix::fs::symlink("match_a.txt", &link_path) {
+                panic!("create symlink: {err}");
+            }
+            let sha_link_target = hash_raw(&runner, root, b"match_a.txt").await;
+            let sha_link_file_content = hash_raw(&runner, root, b"alpha\n").await;
+            candidates.push(TrashCandidate {
+                path: b"link_to_a".to_vec(),
+                expected_sha: Some(sha_link_target),
+            });
+            candidates.push(TrashCandidate {
+                path: b"link_to_a".to_vec(),
+                expected_sha: Some(sha_link_file_content),
+            });
+        }
+
+        let refs: Vec<&TrashCandidate> = candidates.iter().collect();
+        let results = match entries_match_snapshot(&runner, &ctx, &refs).await {
+            Ok(results) => results,
+            Err(err) => panic!("entries_match_snapshot failed: {err:?}"),
+        };
+        assert_eq!(results.len(), refs.len());
+        assert!(matches!(results.first(), Some(Ok(Some(true)))));
+        assert!(matches!(results.get(1), Some(Ok(Some(true)))));
+        assert!(matches!(results.get(2), Some(Ok(Some(true)))));
+        assert!(matches!(results.get(3), Some(Ok(None))));
+        // Preserves mismatch at index 4 even though index 5 has a type-change error.
+        assert!(matches!(results.get(4), Some(Ok(Some(false)))));
+        assert!(matches!(
+            results.get(5),
+            Some(Err(GitError::CommandFailed(_)))
+        ));
+        #[cfg(unix)]
+        {
+            assert!(matches!(results.get(6), Some(Ok(Some(true)))));
+            assert!(matches!(results.get(7), Some(Ok(Some(true)))));
+            // Must hash link target bytes, never the target file's content.
+            assert!(matches!(results.get(8), Some(Ok(Some(false)))));
+        }
+
+        // Verify direct `hash_worktree_entries` still stops on classification error.
+        let direct_err = hash_worktree_entries(
+            &runner,
+            &ctx,
+            &[b"match_a.txt".as_slice(), b"now_a_dir".as_slice()],
+            false,
+        )
+        .await;
+        assert!(matches!(direct_err, Err(GitError::CommandFailed(_))));
     }
 }

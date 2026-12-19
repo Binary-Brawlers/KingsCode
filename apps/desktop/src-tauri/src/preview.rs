@@ -268,7 +268,9 @@ struct SweeperWakeState {
 pub struct PreviewManager {
     /// Strictly outer to `tabs`: serializes webview rebuilds and `app.get_webview` lookups so
     /// concurrent IPC calls never observe a newly rebuilt label before `spawn_child_webview`
-    /// finishes mounting it. Never acquire while holding `tabs` or inside webview callbacks.
+    /// finishes mounting it. Never acquire while holding `tabs`, inside webview callbacks, or
+    /// on a background/async worker thread where `spawn_child_webview` waits on the main thread
+    /// (deadlocks against synchronous main-thread commands waiting on `rebuild_lock`).
     rebuild_lock: Mutex<()>,
     tabs: Mutex<HashMap<String, PreviewTabRecord>>,
     /// The idle sweep thread was started (on the first tab).
@@ -501,6 +503,9 @@ fn emit_tab_state(app: &tauri::AppHandle, tab_id: &str, payload: PreviewTabState
 }
 
 /// The tab's webview, rebuilt first if idle eviction destroyed it.
+///
+/// Must run on the main thread so `rebuild_lock` is never held across a cross-thread
+/// `spawn_child_webview` dispatch back to the main thread.
 fn lookup_webview(
     app: &tauri::AppHandle,
     manager: &PreviewManager,
@@ -2648,9 +2653,28 @@ pub async fn preview_pick_element(
     manager: tauri::State<'_, PreviewManager>,
     tab_id: String,
 ) -> Result<Option<PreviewPickedElementPayload>, String> {
-    let (label, webview) = match lookup_webview(&app, &manager, &tab_id) {
-        Ok(found) => found,
-        Err(err) => return Err(err),
+    // Dispatch `lookup_webview` onto the main thread instead of calling it directly from this
+    // async Tokio worker: holding `rebuild_lock` on a worker while `spawn_child_webview`
+    // waits for the main thread deadlocks against synchronous main-thread commands waiting on
+    // `rebuild_lock`.
+    let (lookup_tx, lookup_rx) = oneshot::channel();
+    let app_for_lookup = app.clone();
+    let tab_id_for_lookup = tab_id.clone();
+    if let Err(err) = app.run_on_main_thread(move || {
+        let result = match app_for_lookup.try_state::<PreviewManager>() {
+            Some(state) => lookup_webview(&app_for_lookup, &state, &tab_id_for_lookup),
+            None => Err("Preview manager state is not available".to_string()),
+        };
+        let _ = lookup_tx.send(result);
+    }) {
+        return Err(format!(
+            "Failed to dispatch preview webview lookup to main thread: {err}"
+        ));
+    }
+    let (label, webview) = match lookup_rx.await {
+        Ok(Ok(found)) => found,
+        Ok(Err(err)) => return Err(err),
+        Err(_) => return Err("Preview webview lookup was cancelled".to_string()),
     };
 
     let nonce = match generate_pick_nonce() {
