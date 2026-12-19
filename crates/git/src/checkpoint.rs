@@ -2801,7 +2801,10 @@ mod tests {
         let sha_old = hash_raw(&runner, root, b"original\n").await;
         let sha_quoted = hash_raw(&runner, root, b"quoted\n").await;
 
-        let mut candidates = vec![
+        // Built with `extend` rather than `vec![]` so non-unix targets, which
+        // skip the symlink pushes below, don't trip unused_mut/useless_vec.
+        let mut candidates: Vec<TrashCandidate> = Vec::new();
+        candidates.extend([
             TrashCandidate {
                 path: b"match_a.txt".to_vec(),
                 expected_sha: Some(sha_a),
@@ -2830,7 +2833,7 @@ mod tests {
                 path: b"now_a_dir".to_vec(),
                 expected_sha: Some(sha_old.clone()),
             },
-        ];
+        ]);
 
         #[cfg(unix)]
         {
