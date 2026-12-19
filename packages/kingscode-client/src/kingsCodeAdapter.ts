@@ -872,10 +872,7 @@ export function computeProjectionRebuildGapMs(
   activeStreamingCount: number,
 ): number {
   const isHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-  const concurrencyScale = Math.max(
-    1,
-    Math.min(MAX_CONCURRENT_STREAM_SCALE, activeStreamingCount),
-  );
+  const concurrencyScale = Math.max(1, Math.min(MAX_CONCURRENT_STREAM_SCALE, activeStreamingCount));
   const maxGapMs = isHidden
     ? HIDDEN_PROJECTION_REBUILD_GAP_MS
     : MAX_PROJECTION_REBUILD_GAP_MS * concurrencyScale;
@@ -3859,8 +3856,9 @@ function mergeEventsBySeq(
 
 const EMPTY_ATTEMPTS: ReadonlyArray<OrchestrationV2ThreadProjection["attempts"][number]> =
   Object.freeze([]);
-const EMPTY_NODES: ReadonlyArray<OrchestrationV2ThreadProjection["nodes"][number]> =
-  Object.freeze([]);
+const EMPTY_NODES: ReadonlyArray<OrchestrationV2ThreadProjection["nodes"][number]> = Object.freeze(
+  [],
+);
 const EMPTY_CONTEXT_HANDOFFS: ReadonlyArray<
   OrchestrationV2ThreadProjection["contextHandoffs"][number]
 > = Object.freeze([]);
@@ -3870,14 +3868,16 @@ const EMPTY_CONTEXT_TRANSFERS: ReadonlyArray<
 const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = Object.freeze([]);
 const EMPTY_PROVIDER_SESSIONS: ReadonlyArray<OrchestrationV2ProviderSession> = Object.freeze([]);
 const EMPTY_PROVIDER_THREADS: ReadonlyArray<OrchestrationV2ProviderThread> = Object.freeze([]);
-const EMPTY_PROVIDER_TURNS: ReadonlyArray<OrchestrationV2ThreadProjection["providerTurns"][number]> =
-  Object.freeze([]);
+const EMPTY_PROVIDER_TURNS: ReadonlyArray<
+  OrchestrationV2ThreadProjection["providerTurns"][number]
+> = Object.freeze([]);
 const EMPTY_RUNTIME_REQUESTS: ReadonlyArray<OrchestrationV2RuntimeRequest> = Object.freeze([]);
 const EMPTY_PLANS: ReadonlyArray<OrchestrationV2PlanArtifact> = Object.freeze([]);
 const EMPTY_CHECKPOINT_SCOPES: ReadonlyArray<OrchestrationV2CheckpointScope> = Object.freeze([]);
 const EMPTY_CHECKPOINTS: ReadonlyArray<OrchestrationV2Checkpoint> = Object.freeze([]);
-const EMPTY_CHECKPOINT_FILES: ReadonlyArray<OrchestrationV2CheckpointFileSummary> =
-  Object.freeze([]);
+const EMPTY_CHECKPOINT_FILES: ReadonlyArray<OrchestrationV2CheckpointFileSummary> = Object.freeze(
+  [],
+);
 const EMPTY_RUNS: ReadonlyArray<OrchestrationV2Run> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
 const EMPTY_BACKGROUND_TASKS: NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]> =
@@ -4061,7 +4061,8 @@ export class IncrementalThreadProjection {
   private baseRuntimeRequestsVersion = -1;
   private baseRuntimeRequestsCache: ReadonlyArray<OrchestrationV2RuntimeRequest> =
     EMPTY_RUNTIME_REQUESTS;
-  private lastRuntimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = EMPTY_RUNTIME_REQUESTS;
+  private lastRuntimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> =
+    EMPTY_RUNTIME_REQUESTS;
   private lastSubagents: ReadonlyArray<OrchestrationV2Subagent> = EMPTY_SUBAGENTS;
   private lastVisibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> =
     EMPTY_VISIBLE_TURN_ITEMS;
@@ -6159,11 +6160,7 @@ export class IncrementalThreadProjection {
         return { ...run, activeAttemptId };
       });
       presentedRuns =
-        nextPresentedRuns.length === 0
-          ? EMPTY_RUNS
-          : runsModified
-            ? nextPresentedRuns
-            : runs;
+        nextPresentedRuns.length === 0 ? EMPTY_RUNS : runsModified ? nextPresentedRuns : runs;
       providerTurns = nextProviderTurns.length === 0 ? EMPTY_PROVIDER_TURNS : nextProviderTurns;
       isConnecting =
         thread.status === "running" &&
@@ -7876,7 +7873,9 @@ export function createKingsCodeRpcSessionLayer(
           if (cached) return cached;
           const bucket = childrenByParentId.get(parentThreadId);
           if (!bucket || bucket.size === 0) return EMPTY_DAEMON_THREADS;
-          const children = Array.from(bucket.values()).sort((a, b) => a.createdAtMs - b.createdAtMs);
+          const children = Array.from(bucket.values()).sort(
+            (a, b) => a.createdAtMs - b.createdAtMs,
+          );
           sortedChildrenByParentId.set(parentThreadId, children);
           return children;
         };
@@ -10197,28 +10196,33 @@ export function createKingsCodeRpcSessionLayer(
           } else if (event.kind === "turn_started") {
             const existingTurn = state.currentTurns.find((t) => t.id === event.turn_id);
             if (!existingTurn) {
-              state.currentTurns.push({
-                id: event.turn_id,
-                threadId: event.thread_id,
-                turnIndex: event.turn_index,
-                status: "running",
-                headSha: null,
-                preTurnCommitSha: null,
-                preTurnIndexSha: null,
-                preTurnRef: null,
-                postTurnCommitSha: null,
-                postTurnRef: null,
-                inputTokens: null,
-                outputTokens: null,
-                contextUsedTokens: null,
-                contextWindowTokens: null,
-                costUsd: null,
-                startedAtMs: event.started_at_ms,
-                finishedAtMs: null,
-                checkpointStatus: null,
-                checkpointWarning: null,
-                checkpointFiles: [],
-              });
+              // Replace rather than push: the projection caches compare `turns` by identity,
+              // so an in-place push would hide the new turn from the next build.
+              state.currentTurns = [
+                ...state.currentTurns,
+                {
+                  id: event.turn_id,
+                  threadId: event.thread_id,
+                  turnIndex: event.turn_index,
+                  status: "running",
+                  headSha: null,
+                  preTurnCommitSha: null,
+                  preTurnIndexSha: null,
+                  preTurnRef: null,
+                  postTurnCommitSha: null,
+                  postTurnRef: null,
+                  inputTokens: null,
+                  outputTokens: null,
+                  contextUsedTokens: null,
+                  contextWindowTokens: null,
+                  costUsd: null,
+                  startedAtMs: event.started_at_ms,
+                  finishedAtMs: null,
+                  checkpointStatus: null,
+                  checkpointWarning: null,
+                  checkpointFiles: [],
+                },
+              ];
             }
             if (state.currentThread !== null) {
               state.currentThread = {
@@ -10893,8 +10897,18 @@ export function createKingsCodeRpcSessionLayer(
                         event,
                         createdAtMs: Date.now(),
                       });
+                      const previousStatus = liveMeta.currentThread?.status;
                       applyDurableEventToLiveMetadata(event, liveMeta);
-                      scheduleProjectionSnapshot();
+                      // Like the peer path: don't let the throttle delay the idle/completed state.
+                      if (
+                        isTerminalDurableEvent(event) ||
+                        (previousStatus === "running" &&
+                          liveMeta.currentThread?.status !== "running")
+                      ) {
+                        emitProjectionSnapshot(false);
+                      } else {
+                        scheduleProjectionSnapshot();
+                      }
                     },
                     onDeltas: (deltas: ReadonlyArray<EphemeralDelta>) => {
                       if (deltas.length === 0) {
