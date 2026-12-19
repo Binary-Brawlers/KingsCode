@@ -38,12 +38,12 @@ it("speaks up only when the bot needs you, and asks the main window to open or h
     await using screen = await render(<PetStage />, { router: false });
     await expect.element(screen.getByTitle("Open Atlas in KingsCode")).toBeInTheDocument();
     // Working quietly: no bubble.
-    await expect.element(screen.getByText("Coding")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Atlas · Coding")).not.toBeInTheDocument();
 
     channel.postMessage(
       snapshot({ ...atlas, mood: "needs-you", status: "Waiting for your approval" }),
     );
-    await expect.element(screen.getByText("Waiting for your approval")).toBeVisible();
+    await expect.element(screen.getByText("Atlas · Waiting for your approval")).toBeVisible();
 
     await userEvent.click(screen.getByTitle("Open Atlas in KingsCode"));
     await vi.waitFor(() => expect(requests).toContainEqual({ type: "open" }));
@@ -113,7 +113,7 @@ it("answers the bot's question from the bubble without opening KingsCode", async
   };
   try {
     await using screen = await render(<PetStage />, { router: false });
-    await expect.element(screen.getByText("Merge the dependency update?")).toBeVisible();
+    await expect.element(screen.getByText("Atlas · Merge the dependency update?")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Not yet" }));
     await vi.waitFor(() =>
