@@ -146,6 +146,32 @@ pub enum MouseButton {
     Middle,
 }
 
+/// Kind of visual cursor cue emitted while an agent operates an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorActionKind {
+    Click,
+    DoubleClick,
+    RightClick,
+    DragStart,
+    DragMove,
+    DragEnd,
+    Scroll,
+    Focus,
+    Type,
+}
+
+/// Screen-space visual cue emitted by [`act_sequence`] so the desktop shell can animate a
+/// dedicated agent cursor even when accessibility actions (`AXPress` / `AXFocused`) do not move
+/// the operating system's pointer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorEvent {
+    /// Global screen X coordinate (logical points on macOS, physical pixels on Windows/X11).
+    pub x: f64,
+    /// Global screen Y coordinate.
+    pub y: f64,
+    pub kind: CursorActionKind,
+}
+
 /// Live accessibility query to find an element mid-batch without a new LLM round-trip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementQuery {
@@ -243,7 +269,14 @@ pub fn act(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let empty = HashSet::new();
-    match act_sequence(app_id, view, std::slice::from_ref(action), stop, &empty) {
+    match act_sequence(
+        app_id,
+        view,
+        std::slice::from_ref(action),
+        stop,
+        &empty,
+        None,
+    ) {
         Ok(()) => Ok(()),
         Err(err) => Err(err.message),
     }
@@ -256,6 +289,7 @@ pub fn act(
 /// [`ElementQuery`] targets and [`Action::WaitFor`] steps query the current accessibility tree.
 /// Live clicks resolved via [`Target::Query`] that turn out to target a risky control are refused
 /// unless their lowercase query or element name is present in `confirmed_risky`.
+/// When `on_cursor` is given, emits screen-space [`CursorEvent`] cues before each visual action.
 ///
 /// # Errors
 /// Returns [`SequenceError`] with the number of completed steps and the reason it stopped.
@@ -265,6 +299,7 @@ pub fn act_sequence(
     actions: &[Action],
     stop: &AtomicBool,
     confirmed_risky: &HashSet<String>,
+    on_cursor: Option<&dyn Fn(CursorEvent)>,
 ) -> Result<(), SequenceError> {
     if actions.is_empty() {
         return Ok(());
@@ -287,6 +322,7 @@ pub fn act_sequence(
         app_id,
         stop,
         confirmed_risky,
+        on_cursor,
         known_input: backend::last_input_at(),
         remaining_wait: Duration::from_millis(MAX_BATCH_WAIT_MS),
         live_elements: None,
@@ -365,10 +401,10 @@ fn run_one(
             }
             Err(message) => Err(message),
         },
-        Action::Focus { target } => input.focus_target(view, target),
+        Action::Focus { target } => input.focus_target(view, target, CursorActionKind::Focus),
         Action::Type { target, text } => {
             if let Some(target) = target
-                && let Err(message) = input.focus_target(view, target)
+                && let Err(message) = input.focus_target(view, target, CursorActionKind::Type)
             {
                 return Err(message);
             }
@@ -392,6 +428,7 @@ fn run_one(
             if let Err(message) = input.move_to(x, y) {
                 return Err(message);
             }
+            input.emit_cursor(x, y, CursorActionKind::Scroll);
             input.send(|| backend::scroll(x, y, *lines_down, *lines_right))
         }
         Action::Drag { from, to } => {
@@ -669,6 +706,8 @@ struct GuardedInput<'a> {
     stop: &'a AtomicBool,
     /// Lowercased query/element labels already confirmed by the user before this batch ran.
     confirmed_risky: &'a HashSet<String>,
+    /// Optional visual cursor callback invoked before screen-space actions.
+    on_cursor: Option<&'a dyn Fn(CursorEvent)>,
     /// When the last input we know of happened: ours, or the user's before the action began.
     known_input: Option<Instant>,
     /// Remaining shared wait budget across all `Wait` and `WaitFor` steps in this batch.
@@ -679,6 +718,14 @@ struct GuardedInput<'a> {
 }
 
 impl GuardedInput<'_> {
+    fn emit_cursor(&self, x: f64, y: f64, kind: CursorActionKind) {
+        if let Some(callback) = self.on_cursor
+            && x.is_finite()
+            && y.is_finite()
+        {
+            callback(CursorEvent { x, y, kind });
+        }
+    }
     fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(STOPPED.to_string());
@@ -831,10 +878,16 @@ impl GuardedInput<'_> {
             return Err(message);
         }
         self.live_elements = None;
+        let mut emitted = false;
+        if let Some(frame) = element.frame {
+            let (x, y) = frame.center();
+            self.emit_cursor(x, y, CursorActionKind::Click);
+            emitted = true;
+        }
         match backend::press_element(self.app_id, element) {
             Ok(true) => Ok(()),
             Ok(false) => match element_center(self.app_id, element) {
-                Ok(point) => self.click(point, MouseButton::Left, 1),
+                Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
                 Err(message) => Err(message),
             },
             Err(message) => Err(message),
@@ -866,9 +919,27 @@ impl GuardedInput<'_> {
         }
     }
 
-    fn click(&mut self, (x, y): (f64, f64), button: MouseButton, count: u8) -> Result<(), String> {
+    fn click(&mut self, point: (f64, f64), button: MouseButton, count: u8) -> Result<(), String> {
+        self.click_inner(point, button, count, true)
+    }
+
+    fn click_inner(
+        &mut self,
+        (x, y): (f64, f64),
+        button: MouseButton,
+        count: u8,
+        emit: bool,
+    ) -> Result<(), String> {
         if let Err(message) = self.move_to(x, y) {
             return Err(message);
+        }
+        if emit {
+            let kind = match (button, count) {
+                (MouseButton::Right, _) => CursorActionKind::RightClick,
+                (_, 2..) => CursorActionKind::DoubleClick,
+                _ => CursorActionKind::Click,
+            };
+            self.emit_cursor(x, y, kind);
         }
         for click in 1..=count {
             // A click can open another window under the cursor before a double click ends.
@@ -903,6 +974,7 @@ impl GuardedInput<'_> {
         if let Err(message) = self.move_to(from.0, from.1) {
             return Err(message);
         }
+        self.emit_cursor(from.0, from.1, CursorActionKind::DragStart);
         let pressed =
             self.send(|| backend::pointer_button(from.0, from.1, MouseButton::Left, true, 1));
         let mut dragged = pressed;
@@ -920,6 +992,7 @@ impl GuardedInput<'_> {
                 dragged = Err("The drag would cross another app.".to_string());
                 break;
             }
+            self.emit_cursor(next.0, next.1, CursorActionKind::DragMove);
             dragged = self.send(|| backend::drag_pointer(next.0, next.1));
             if dragged.is_ok() {
                 position = next;
@@ -929,38 +1002,54 @@ impl GuardedInput<'_> {
         }
         // The button is let go however the drag ended.
         let released = backend::pointer_button(position.0, position.1, MouseButton::Left, false, 1);
+        self.emit_cursor(position.0, position.1, CursorActionKind::DragEnd);
         self.note_own_input();
         dragged.and(released)
     }
 
-    fn focus_target(&mut self, view: &AppView, target: &ElementTarget) -> Result<(), String> {
+    fn focus_target(
+        &mut self,
+        view: &AppView,
+        target: &ElementTarget,
+        cursor_kind: CursorActionKind,
+    ) -> Result<(), String> {
         match target {
             ElementTarget::Id(id) => {
                 let element = match view.element(*id) {
                     Ok(element) => element,
                     Err(message) => return Err(message),
                 };
-                self.focus_raw_element(element)
+                self.focus_raw_element(element, cursor_kind)
             }
             ElementTarget::Query(query) => {
                 let element = match self.resolve_query_owned(query) {
                     Ok(element) => element,
                     Err(message) => return Err(message),
                 };
-                self.focus_raw_element(&element)
+                self.focus_raw_element(&element, cursor_kind)
             }
         }
     }
 
-    fn focus_raw_element(&mut self, element: &RawElement) -> Result<(), String> {
+    fn focus_raw_element(
+        &mut self,
+        element: &RawElement,
+        cursor_kind: CursorActionKind,
+    ) -> Result<(), String> {
         if let Err(message) = self.check() {
             return Err(message);
         }
         self.live_elements = None;
+        let mut emitted = false;
+        if let Some(frame) = element.frame {
+            let (x, y) = frame.center();
+            self.emit_cursor(x, y, cursor_kind);
+            emitted = true;
+        }
         match backend::focus_element(self.app_id, element) {
             Ok(true) => Ok(()),
             Ok(false) => match element_center(self.app_id, element) {
-                Ok(point) => self.click(point, MouseButton::Left, 1),
+                Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
                 Err(message) => Err(message),
             },
             Err(message) => Err(message),

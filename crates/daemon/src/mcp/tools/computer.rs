@@ -503,19 +503,27 @@ async fn act(
         .computer_use
         .set_step_label(Some(step_label_for_actions(&actions, &starting_view)));
     let act_started = Instant::now();
-    let (app_id, stop, view_ref, actions_for_thread) = (
+    let (app_id, stop, view_ref, actions_for_thread, state_for_cursor, agent_for_cursor) = (
         app.app_id.clone(),
         Arc::clone(&app.stop),
         Arc::clone(&starting_view),
         actions.clone(),
+        Arc::clone(&ctx.state),
+        app.agent_name.clone(),
     );
     let acted = tokio::task::spawn_blocking(move || {
+        let on_cursor = |event| {
+            state_for_cursor
+                .computer_use
+                .set_cursor(event, &agent_for_cursor);
+        };
         kingscode_computer::act_sequence(
             &app_id,
             &view_ref,
             &actions_for_thread,
             &stop,
             &confirmed_risky,
+            Some(&on_cursor),
         )
     })
     .await;

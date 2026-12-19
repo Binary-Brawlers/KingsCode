@@ -34,9 +34,9 @@ use win32 as backend;
 mod image;
 
 pub use act::{
-    Action, ElementQuery, ElementTarget, MAX_BATCH_WAIT_MS, MouseButton, SequenceError, Target,
-    act, act_sequence, has_risky_label, is_actionable_click_role, is_risky_click_target,
-    normalize_role_token,
+    Action, CursorActionKind, CursorEvent, ElementQuery, ElementTarget, MAX_BATCH_WAIT_MS,
+    MouseButton, SequenceError, Target, act, act_sequence, has_risky_label,
+    is_actionable_click_role, is_risky_click_target, normalize_role_token,
 };
 pub use blocked::blocked_reason;
 pub use double_esc::{DoubleEscGuard, start_double_esc_monitor};

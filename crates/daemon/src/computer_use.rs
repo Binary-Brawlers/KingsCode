@@ -12,10 +12,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use kingscode_computer::AppView;
+use kingscode_computer::{AppView, CursorActionKind, CursorEvent};
 use kingscode_protocol::{
     ComputerUseActivity, ComputerUseApproval, ComputerUseStatus, InteractionMode,
 };
@@ -254,6 +254,18 @@ struct Inner {
     calls: u64,
 }
 
+/// Latest visual cursor position and action emitted by an active computer-use agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComputerUseCursor {
+    /// Monotonic counter so consecutive actions at the exact same coordinates still trigger a new
+    /// click animation in the desktop overlay.
+    pub seq: u64,
+    pub x: f64,
+    pub y: f64,
+    pub kind: CursorActionKind,
+    pub agent_name: String,
+}
+
 /// The approvals, open approval cards, and the one agent using the computer.
 pub struct ComputerUse {
     inner: Mutex<Inner>,
@@ -261,6 +273,10 @@ pub struct ComputerUse {
     /// Live step description for the Stop bar, kept separate from `activity` so updating it never
     /// triggers the Stop bar readiness handshake or re-registers the global shortcut.
     step_label: watch::Sender<Option<String>>,
+    /// Live screen-space cursor cue for the desktop visual cursor overlay, kept separate from
+    /// `activity` so pointer motion never disrupts the Stop bar or global shortcut.
+    cursor: watch::Sender<Option<ComputerUseCursor>>,
+    cursor_seq: AtomicU64,
     indicator_ready: watch::Sender<bool>,
 }
 
@@ -270,6 +286,8 @@ impl Default for ComputerUse {
             inner: Mutex::new(Inner::default()),
             activity: watch::Sender::new(None),
             step_label: watch::Sender::new(None),
+            cursor: watch::Sender::new(None),
+            cursor_seq: AtomicU64::new(0),
             indicator_ready: watch::Sender::new(false),
         }
     }
@@ -377,6 +395,33 @@ impl ComputerUse {
                 true
             }
         });
+    }
+
+    /// Follows live visual cursor cues emitted while an agent operates an app.
+    pub fn subscribe_cursor(&self) -> watch::Receiver<Option<ComputerUseCursor>> {
+        self.cursor.subscribe()
+    }
+
+    /// Publishes a live screen-space cursor cue while an agent is active, without disturbing
+    /// `activity`. Ignores late cues after `clear_active`.
+    pub fn set_cursor(&self, event: CursorEvent, agent_name: &str) {
+        if !event.x.is_finite() || !event.y.is_finite() || self.activity.borrow().is_none() {
+            return;
+        }
+        let seq = self.cursor_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let next = ComputerUseCursor {
+            seq,
+            x: event.x,
+            y: event.y,
+            kind: event.kind,
+            agent_name: agent_name.to_string(),
+        };
+        let _ = self.cursor.send(Some(next));
+    }
+
+    /// Hides the visual cursor overlay.
+    pub fn clear_cursor(&self) {
+        self.cursor.send_if_modified(|current| current.take().is_some());
     }
 
     /// The lock that puts one thread's tool calls in order.
@@ -653,6 +698,7 @@ impl ComputerUse {
         std::thread::spawn(kingscode_computer::release);
         self.set_indicator_ready(false);
         self.set_step_label(None);
+        self.clear_cursor();
         self.activity
             .send_if_modified(|current| current.take().is_some());
     }
@@ -1119,8 +1165,24 @@ mod tests {
         );
 
         let mut pending_card = computer.ask("a", "turn", "confirm-card");
+        let mut cursor_rx = computer.subscribe_cursor();
+        let _ = cursor_rx.borrow_and_update();
+        computer.set_cursor(
+            CursorEvent {
+                x: 120.0,
+                y: 240.0,
+                kind: CursorActionKind::Click,
+            },
+            "Codex",
+        );
+        assert!(!matches!(activity_rx.has_changed(), Ok(true)));
+        assert!(matches!(cursor_rx.has_changed(), Ok(true)));
+        let first_seq = cursor_rx.borrow_and_update().as_ref().map(|c| c.seq);
+        assert_eq!(first_seq, Some(1));
+
         assert_eq!(computer.stop_active(), Some("a".to_string()));
         assert_eq!(step_rx.borrow_and_update().as_deref(), None);
+        assert_eq!(cursor_rx.borrow_and_update().as_ref(), None);
         assert_eq!(
             pending_card.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
