@@ -215,6 +215,12 @@ struct ThreadAccess {
     approvals: HashMap<String, Approval>,
     /// The last snapshot of each app. Actions name elements and points of it.
     views: HashMap<String, Arc<AppView>>,
+    /// The most recent snapshot that actually captured accessibility elements, kept across
+    /// `screenshot`-only captures so stable element IDs do not renumber.
+    last_element_views: HashMap<String, Arc<AppView>>,
+    /// Next monotonic element ID per app so stale IDs from older snapshots never collide with new
+    /// elements across snapshots in this thread.
+    next_element_ids: HashMap<String, usize>,
     /// A message reached the thread that nobody allowed to approve computer use wrote: from a
     /// paired device without the permission, another agent, or an automation. Approvals then
     /// last one turn, so such a message cannot make use of one given before.
@@ -252,6 +258,9 @@ struct Inner {
 pub struct ComputerUse {
     inner: Mutex<Inner>,
     activity: watch::Sender<Option<ComputerUseActivity>>,
+    /// Live step description for the Stop bar, kept separate from `activity` so updating it never
+    /// triggers the Stop bar readiness handshake or re-registers the global shortcut.
+    step_label: watch::Sender<Option<String>>,
     indicator_ready: watch::Sender<bool>,
 }
 
@@ -260,6 +269,7 @@ impl Default for ComputerUse {
         Self {
             inner: Mutex::new(Inner::default()),
             activity: watch::Sender::new(None),
+            step_label: watch::Sender::new(None),
             indicator_ready: watch::Sender::new(false),
         }
     }
@@ -273,6 +283,7 @@ impl ComputerUse {
         let thread = inner.threads.entry(thread_id.to_owned()).or_default();
         thread.authorized_turn = Some(turn_id.to_owned());
         thread.views.clear();
+        thread.last_element_views.clear();
     }
 
     /// An absent caller or stale turn is never authorized.
@@ -321,6 +332,9 @@ impl ComputerUse {
             thread
                 .views
                 .retain(|app, _| thread.approvals.contains_key(app));
+            thread
+                .last_element_views
+                .retain(|app, _| thread.approvals.contains_key(app));
             if active.as_ref() == Some(id) && previous != thread.approvals.len() {
                 stop = true;
             }
@@ -341,6 +355,28 @@ impl ComputerUse {
     /// The agent using the computer and the app it uses, or `None` when no agent is.
     pub fn activity(&self) -> Option<ComputerUseActivity> {
         self.activity.borrow().clone()
+    }
+
+    /// Follows the current sanitized step summary for the Stop bar without altering `activity`.
+    pub fn subscribe_step_label(&self) -> watch::Receiver<Option<String>> {
+        self.step_label.subscribe()
+    }
+
+    /// Returns the current sanitized step summary displayed on the Stop bar.
+    pub fn step_label(&self) -> Option<String> {
+        self.step_label.borrow().clone()
+    }
+
+    /// Updates the current sanitized step summary displayed on the Stop bar.
+    pub fn set_step_label(&self, label: Option<String>) {
+        self.step_label.send_if_modified(|current| {
+            if *current == label {
+                false
+            } else {
+                *current = label;
+                true
+            }
+        });
     }
 
     /// The lock that puts one thread's tool calls in order.
@@ -441,6 +477,7 @@ impl ComputerUse {
         if let Some(thread) = inner.threads.get_mut(thread_id) {
             thread.approvals.remove(app_id);
             thread.views.remove(app_id);
+            thread.last_element_views.remove(app_id);
         }
         self.stop_if_active(&mut inner, thread_id);
     }
@@ -479,6 +516,7 @@ impl ComputerUse {
         thread.authorized_turn = None;
         thread.approvals.clear();
         thread.views.clear();
+        thread.last_element_views.clear();
         inner
             .pending
             .retain(|_, pending| pending.thread_id != thread_id);
@@ -614,6 +652,7 @@ impl ComputerUse {
         // async runtime, and the stop flag already halts the action, so release elsewhere.
         std::thread::spawn(kingscode_computer::release);
         self.set_indicator_ready(false);
+        self.set_step_label(None);
         self.activity
             .send_if_modified(|current| current.take().is_some());
     }
@@ -638,11 +677,65 @@ impl ComputerUse {
             None => return None,
         };
         self.stop_if_active(&mut inner, &thread_id);
+        // Close any open approval or action-confirmation cards for this thread immediately so
+        // pressing Stop never leaves a card waiting until APPROVAL_TIMEOUT.
+        inner
+            .pending
+            .retain(|_, pending| pending.thread_id != thread_id);
         let thread = inner.threads.entry(thread_id.clone()).or_default();
         thread.approvals.clear();
         thread.views.clear();
+        thread.last_element_views.clear();
         thread.stopped_turn_id = Some(turn_id);
         Some(thread_id)
+    }
+
+    /// Keeps the latest snapshot of an app for the thread and advances its stable element ID
+    /// counter. The view lasts until the thread's turn ends or a new authorized turn starts.
+    pub fn set_view_with_next_id(
+        &self,
+        thread_id: &str,
+        app_id: &str,
+        view: Arc<AppView>,
+        next_id: usize,
+    ) {
+        let mut inner = self.inner.lock();
+        let thread = inner.threads.entry(thread_id.to_string()).or_default();
+        if view.elements_captured {
+            thread
+                .last_element_views
+                .insert(app_id.to_string(), Arc::clone(&view));
+        }
+        thread.views.insert(app_id.to_string(), view);
+        let entry = thread
+            .next_element_ids
+            .entry(app_id.to_string())
+            .or_insert(0);
+        if next_id > *entry {
+            *entry = next_id;
+        }
+    }
+
+    /// The thread's most recent snapshot of `app_id` that captured accessibility elements.
+    pub fn last_element_view(&self, thread_id: &str, app_id: &str) -> Option<Arc<AppView>> {
+        let inner = self.inner.lock();
+        match inner.threads.get(thread_id) {
+            Some(thread) => thread.last_element_views.get(app_id).cloned(),
+            None => None,
+        }
+    }
+
+    /// Next monotonic element ID to allocate for `app_id` in `thread_id`.
+    pub fn next_element_id(&self, thread_id: &str, app_id: &str) -> usize {
+        let inner = self.inner.lock();
+        match inner
+            .threads
+            .get(thread_id)
+            .and_then(|thread| thread.next_element_ids.get(app_id))
+        {
+            Some(next_id) => *next_id,
+            None => 0,
+        }
     }
 
     /// Keeps the latest snapshot of an app for the thread, which later actions refer to. It
@@ -688,6 +781,7 @@ impl ComputerUse {
         if thread.authorized_turn.as_deref() == Some(turn_id) {
             thread.authorized_turn = None;
             thread.views.clear();
+            thread.last_element_views.clear();
         }
     }
 
@@ -1003,6 +1097,33 @@ mod tests {
                 "computerUseEnabled": true,
                 "computerUseBlockedApps": ["mail"],
             })
+        );
+    }
+
+    #[test]
+    fn step_label_updates_without_disturbing_activity_or_readiness_and_clears_on_stop() {
+        let computer = ComputerUse::default();
+        let _stop = begin(&computer, "a");
+        computer.set_indicator_ready(true);
+        let mut activity_rx = computer.subscribe_activity();
+        let mut step_rx = computer.subscribe_step_label();
+        let _ = activity_rx.borrow_and_update();
+        let _ = step_rx.borrow_and_update();
+
+        computer.set_step_label(Some("Clicking \"Save\"".to_string()));
+        assert!(!matches!(activity_rx.has_changed(), Ok(true)));
+        assert!(matches!(step_rx.has_changed(), Ok(true)));
+        assert_eq!(
+            step_rx.borrow_and_update().as_deref(),
+            Some("Clicking \"Save\"")
+        );
+
+        let mut pending_card = computer.ask("a", "turn", "confirm-card");
+        assert_eq!(computer.stop_active(), Some("a".to_string()));
+        assert_eq!(step_rx.borrow_and_update().as_deref(), None);
+        assert_eq!(
+            pending_card.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
         );
     }
 }
