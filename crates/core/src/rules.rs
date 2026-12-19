@@ -345,22 +345,29 @@ fn command_names_git(command: &Value) -> bool {
 }
 
 /// Returns `true` when any word of a shell command names `.git`, except a word that only tells a
-/// search tool to skip it (`grep --exclude-dir=.git`, `rg -g '!.git'`): those never touch the
-/// git directory, so they shouldn't make a Full access thread stop for approval.
+/// search tool to skip it (`grep --exclude-dir=.git`, `rg -g '!.git'`, `find -name .git -prune
+/// -o … -print`): those never touch the git directory, so they shouldn't make a Full access
+/// thread stop for approval.
 fn shell_text_names_git(text: &str) -> bool {
-    let mut words = text.split_whitespace().peekable();
-    while let Some(raw_word) = words.next() {
-        let word = raw_word.trim_matches(['"', '\'']);
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(['"', '\'']))
+        .collect();
+    let mut next_index = 0;
+    while let Some(&word) = words.get(next_index) {
+        let word_index = next_index;
+        next_index += 1;
         if let Some((flag, value)) = word.split_once('=')
             && is_git_exclude_flag(flag, value)
         {
             continue;
         }
         if words
-            .peek()
+            .get(next_index)
             .is_some_and(|value| is_git_exclude_flag(word, value))
+            || is_find_git_exclusion(&words, word_index)
         {
-            words.next();
+            next_index += 1;
             continue;
         }
         let names_git = word
@@ -386,6 +393,130 @@ fn is_git_exclude_flag(flag: &str, value: &str) -> bool {
         _ => return false,
     };
     matches!(excluded, ".git" | ".git/")
+}
+
+/// Whether the `find` test at `test_index` (`-name .git`, `-path '*/.git/*'`) only makes `find`
+/// skip the git directory. Two forms count; anything else still goes to the user:
+/// - negated: `-not -name .git`
+/// - pruned: `-name .git -prune -o … -print`, alone or in a `\( … -o … \)` group
+///
+/// `-prune` is not enough by itself: `find . -name .git -prune -exec rm -rf {} +` deletes every
+/// git directory, and without an explicit action `find` prints the directories it pruned.
+fn is_find_git_exclusion(words: &[&str], test_index: usize) -> bool {
+    let word_at = |index: usize| words.get(index).map(|word| word.trim_start_matches('\\'));
+    let is_name_test = |index: usize| {
+        matches!(
+            word_at(index),
+            Some("-name" | "-iname" | "-path" | "-ipath" | "-wholename")
+        )
+    };
+    let is_or = |index: usize| matches!(word_at(index), Some("-o" | "-or"));
+    let is_negation = |word: &&str| matches!(*word, "!" | "\\!" | "-not");
+
+    if !is_name_test(test_index)
+        || !words
+            .get(test_index + 1)
+            .is_some_and(|pattern| is_git_directory_pattern(pattern))
+    {
+        return false;
+    }
+    // Deleting is where a mistaken exclusion costs history: `-delete` turns off `-prune`, and
+    // `! -name .git` still matches the files inside `.git`.
+    let may_delete = words.iter().any(|word| {
+        matches!(*word, "-delete" | "-depth")
+            || word
+                .split(['/', '\\', '"', '\'', ';', '&', '|', '(', '`'])
+                .any(|segment| segment == "rm")
+    });
+    if may_delete {
+        return false;
+    }
+    let Some(words_before) = words.get(..test_index) else {
+        return false;
+    };
+    let Some(find_index) = words_before.iter().rposition(|word| {
+        let program = word.trim_start_matches(['$', '(', '`', '"', '\'']);
+        program == "find" || program.ends_with("/find")
+    }) else {
+        return false;
+    };
+    let Some(expression_before) = words_before.get(find_index + 1..) else {
+        return false;
+    };
+    if expression_before.iter().any(|word| ends_command(word)) {
+        return false;
+    }
+
+    let mut index = test_index + 2;
+    if let [earlier @ .., last] = expression_before
+        && is_negation(last)
+    {
+        let is_double_negation = earlier.last().is_some_and(is_negation);
+        return !is_double_negation && !is_or(index) && word_at(index) != Some("-prune");
+    }
+    // A negation further left may invert the group this test is in.
+    if expression_before.iter().any(is_negation) {
+        return false;
+    }
+    while is_or(index) && is_name_test(index + 1) {
+        index += 3;
+    }
+    if word_at(index) == Some(")") {
+        index += 1;
+    }
+    if word_at(index) == Some("-type") && word_at(index + 1) == Some("d") {
+        index += 2;
+    }
+    if word_at(index) != Some("-prune") {
+        return false;
+    }
+    index += 1;
+    if word_at(index) == Some(")") {
+        index += 1;
+    }
+    is_or(index) && words.get(index + 1..).is_some_and(has_find_action)
+}
+
+/// Whether a `find` pattern matches the whole git directory, such as `.git` or `*/.git/*`.
+fn is_git_directory_pattern(pattern: &str) -> bool {
+    let pattern = pattern.trim_matches(['"', '\'', ';', ')']);
+    let directory = match pattern.strip_suffix("/*") {
+        Some(directory) => directory,
+        None => pattern,
+    };
+    (directory == ".git" || directory.ends_with("/.git"))
+        && !directory.contains([';', '&', '|', '`', '(', '<', '>'])
+}
+
+/// Whether the `find` alternative starting at `words` has its own action. An action after a `)`
+/// that closes an earlier group doesn't count, because it also runs for what was pruned.
+fn has_find_action(words: &[&str]) -> bool {
+    let mut open_groups = 0_usize;
+    for word in words {
+        match *word {
+            "\\(" | "(" => open_groups += 1,
+            "\\)" | ")" => match open_groups.checked_sub(1) {
+                Some(remaining) => open_groups = remaining,
+                None => return false,
+            },
+            _ => {}
+        }
+        if matches!(
+            word.trim_end_matches([';', ')', '`', '"', '\'']),
+            "-print" | "-print0" | "-printf" | "-ls" | "-exec" | "-execdir"
+        ) {
+            return true;
+        }
+        if ends_command(word) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether a shell word ends the current command (`;`, `|`, `&&`), unlike the `\;` of `-exec`.
+fn ends_command(word: &str) -> bool {
+    word != "\\;" && word.contains([';', '|', '&'])
 }
 
 fn command_subject(command: &Value) -> RuleSubject {
@@ -1275,6 +1406,22 @@ mod tests {
             "grep -r x --exclude-dir=.git/hooks .",
             "rg -g .git x",
             "echo hi > .git/config --exclude-dir=.git",
+            "find . -name .git",
+            "find . -name .git -exec chmod -R 777 {} +",
+            // Pruned directories still reach an action joined with "and", or the default print.
+            "find . -name .git -prune -exec mv {} /tmp +",
+            "find . -name .git -prune | xargs chmod -R 777",
+            "find . -name .git -prune -o -type f | xargs chmod 777",
+            "find . \\( -name .git -prune -o -type f \\) -print",
+            "find . ! -name .git -prune -o -print",
+            "find . ! \\( -name .git -o -name x \\) -prune -o -print",
+            "find . ! ! -name .git -print",
+            "find . -name .git -prune -o -delete",
+            "find . ! -name .git -exec rm -rf {} +",
+            "find . -not -path './.git/*' | xargs rm -rf",
+            "find .git -name .git -prune -o -print",
+            "find . -not -name .git ; cat .git/config",
+            "find . -type f ; mv -not -name .git",
         ] {
             let subject =
                 permission_subject_from_claude_tool("Bash", &json!({ "command": command }), root);
@@ -1287,6 +1434,11 @@ mod tests {
             "grep -rliE \"phase ?5\" --exclude-dir=node_modules --exclude-dir=.git . | head",
             "grep -r x --exclude-dir .git --exclude='.git/' .",
             "rg x -g '!.git' --glob=!.git/",
+            "ls -d ~/a/* ; find ~/a ~/b -maxdepth 8 \\( -name node_modules -o -name .next -o -name .git \\) -prune -o -type f \\( -name '*.ts' -o -name '*.md' \\) -print0 2>/dev/null | xargs -0 grep -lE \"a|b\"",
+            "find . \\( -name .git -o -name dist \\) -type d -prune -o -type f -exec grep -l x {} \\;",
+            "find . -path ./dist -prune -o -path ./.git -prune -o -name '*.rs' -print; ls",
+            "find . -type f -not -path '*/.git/*' -not -path './dist/*' | head",
+            "find . -maxdepth 1 ! -name .git",
         ] {
             let subject =
                 permission_subject_from_claude_tool("Bash", &json!({ "command": command }), root);
