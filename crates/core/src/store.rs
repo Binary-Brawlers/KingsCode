@@ -1059,11 +1059,49 @@ pub(crate) fn row_to_event_record(row: &SqliteRow) -> Result<ThreadEventRecord, 
 
 /// Event kinds that make up one turn's content, paged by turn in `subscribe_thread_window` and
 /// `read_thread_history_page`. Every other kind is thread state and is always replayed.
+///
+/// Keep in sync with the partial index predicate in `0034_thread_events_state_index.sql` (via a
+/// new migration if this list changes) so SQLite continues to use `idx_thread_events_thread_state`.
 const TURN_CONTENT_EVENT_KINDS_SQL: &str = "('turn_started', 'user_message', 'message_completed', \
      'thinking_completed', 'tool_call_started', 'tool_call_updated', 'tool_call_finished', \
      'permission_requested', 'permission_resolved', 'user_input_requested', 'user_input_resolved', \
      'plan_updated', 'proposed_plan', 'context_usage', 'turn_completed', 'turn_interrupted', \
      'turn_failed', 'provider_retry_updated', 'checkpoint_captured', 'agent_handed_off')";
+
+fn has_non_empty_string_field(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> bool {
+    fields
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+/// Conservatively matches provider-native subagent calls (Claude `Task`/`Agent`, Antigravity
+/// `invoke_subagent`, Codex `spawn_agent`) whose client projection computes live `progress` from
+/// child tool-call events.
+fn is_potential_native_subagent_call(title: &str, raw_input: &serde_json::Value) -> bool {
+    let Some(fields) = raw_input.as_object() else {
+        return false;
+    };
+    if has_non_empty_string_field(fields, "subagent_type") {
+        return true;
+    }
+    let lower_title = title.trim().to_ascii_lowercase();
+    if lower_title.contains("invoke_subagent")
+        || (has_non_empty_string_field(fields, "Prompt")
+            && (has_non_empty_string_field(fields, "Role")
+                || has_non_empty_string_field(fields, "TypeName")))
+    {
+        return true;
+    }
+    let has_spawn_prompt = has_non_empty_string_field(fields, "message")
+        || has_non_empty_string_field(fields, "prompt")
+        || has_non_empty_string_field(fields, "task");
+    has_spawn_prompt
+        && (has_non_empty_string_field(fields, "agent_type") || lower_title.contains("spawn_agent"))
+}
 
 fn durable_event_kind(event: &DurableEvent) -> &'static str {
     match event {
@@ -4036,11 +4074,26 @@ impl CoreStore {
 
         let event_rows = match history_start_turn_index {
             Some(start_turn_index) => {
+                // Split into two mathematically disjoint branches so SQLite avoids scanning the
+                // thread's entire `thread_events` history:
+                // - Branch 1 reads thread-state rows from `idx_thread_events_thread_state`.
+                // - Branch 2 drives from `idx_turns_thread` and probes `idx_thread_events_turn_id`.
+                // `CROSS JOIN` pins join order and unary `+` keeps `sqlite_autoindex_thread_events_1`
+                // from being chosen even after `ANALYZE` (which otherwise scans every event of the
+                // thread to skip sorting). Branch 2 requires `te.turn_id = tu.id` (non-NULL) and
+                // `te.kind IN TURN_CONTENT_EVENT_KINDS_SQL`, so it cannot overlap Branch 1.
                 sqlx::query(sqlx::AssertSqlSafe(format!(
                     "SELECT thread_id, seq, turn_id, payload_json, created_at_ms \
-                     FROM thread_events WHERE thread_id = ?1 AND seq > ?2 \
-                     AND (turn_id IS NULL OR kind NOT IN {TURN_CONTENT_EVENT_KINDS_SQL} \
-                       OR turn_id IN (SELECT id FROM turns WHERE thread_id = ?1 AND turn_index >= ?3)) \
+                     FROM thread_events \
+                     WHERE thread_id = ?1 AND seq > ?2 \
+                       AND (turn_id IS NULL OR kind NOT IN {TURN_CONTENT_EVENT_KINDS_SQL}) \
+                     UNION ALL \
+                     SELECT te.thread_id, te.seq, te.turn_id, te.payload_json, te.created_at_ms \
+                     FROM turns AS tu \
+                     CROSS JOIN thread_events AS te ON te.turn_id = tu.id \
+                     WHERE tu.thread_id = ?1 AND tu.turn_index >= ?3 \
+                       AND +te.thread_id = ?1 AND +te.seq > ?2 \
+                       AND te.kind IN {TURN_CONTENT_EVENT_KINDS_SQL} \
                      ORDER BY seq ASC"
                 )))
                 .bind(thread_id)
@@ -4124,12 +4177,16 @@ impl CoreStore {
             }
             _ => None,
         };
+        // `CROSS JOIN` and `+te.thread_id` keep SQLite driving from `idx_turns_thread` into
+        // `idx_thread_events_turn_id` rather than scanning every event of the thread in `seq` order.
         let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT thread_id, seq, turn_id, payload_json, created_at_ms \
-             FROM thread_events WHERE thread_id = ?1 AND kind IN {TURN_CONTENT_EVENT_KINDS_SQL} \
-             AND turn_id IN (SELECT id FROM turns WHERE thread_id = ?1 \
-               AND turn_index >= ?2 AND turn_index < ?3) \
-             ORDER BY seq ASC"
+            "SELECT te.thread_id, te.seq, te.turn_id, te.payload_json, te.created_at_ms \
+             FROM turns AS tu \
+             CROSS JOIN thread_events AS te ON te.turn_id = tu.id \
+             WHERE tu.thread_id = ?1 AND tu.turn_index >= ?2 AND tu.turn_index < ?3 \
+               AND +te.thread_id = ?1 \
+               AND te.kind IN {TURN_CONTENT_EVENT_KINDS_SQL} \
+             ORDER BY te.seq ASC"
         )))
         .bind(thread_id)
         .bind(match window_start {
@@ -4191,6 +4248,136 @@ impl CoreStore {
             Ok(_) => Ok(Some(start)),
             Err(err) => Err(db_err("history_window_start older turns", err)),
         }
+    }
+
+    /// Builds a minimal `ThreadSubscribeResult` containing only the durable events needed to
+    /// project a single tool call (`item-tool-<call_id>`), using `idx_thread_events_thread_call_id`.
+    ///
+    /// Returns `Ok(None)` when no matching tool event exists, or when the tool call is a
+    /// provider-native subagent call whose projected `progress` depends on child tool calls, so
+    /// callers can fall back to `subscribe_thread`.
+    pub async fn read_thread_tool_item_snapshot(
+        &self,
+        thread_id: &str,
+        call_id: &str,
+    ) -> Result<Option<ThreadSubscribeResult>, CoreError> {
+        if call_id.trim().is_empty() {
+            return Err(CoreError::InvalidInput(
+                "call_id must not be empty".to_string(),
+            ));
+        }
+
+        let thread = match self.get_thread(thread_id).await {
+            Ok(thread) => thread,
+            Err(err) => return Err(err),
+        };
+        let turns = match self.list_turns(thread_id).await {
+            Ok(turns) => turns,
+            Err(err) => return Err(err),
+        };
+
+        let event_rows = match sqlx::query(
+            "SELECT thread_id, seq, turn_id, payload_json, created_at_ms \
+             FROM thread_events \
+             WHERE thread_id = ? \
+               AND call_id = ? \
+               AND call_id IS NOT NULL \
+               AND kind IN ('tool_call_started', 'tool_call_updated', 'tool_call_finished') \
+             ORDER BY seq ASC",
+        )
+        .bind(thread_id)
+        .bind(call_id)
+        .fetch_all(self.db.reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("query thread tool item events", err)),
+        };
+
+        if event_rows.is_empty() {
+            return Ok(None);
+        }
+
+        let mut events = Vec::with_capacity(event_rows.len());
+        let mut parent_call_ids = Vec::new();
+        for row in &event_rows {
+            let record = match row_to_event_record(row) {
+                Ok(rec) => rec,
+                Err(err) => return Err(err),
+            };
+            if let DurableEvent::ToolCallStarted {
+                title,
+                raw_input,
+                parent_call_id,
+                ..
+            } = &record.event
+            {
+                if is_potential_native_subagent_call(title, raw_input) {
+                    return Ok(None);
+                }
+                if let Some(parent_id) = parent_call_id
+                    && !parent_id.is_empty()
+                    && !parent_call_ids.contains(parent_id)
+                {
+                    parent_call_ids.push(parent_id.clone());
+                }
+            }
+            events.push(record);
+        }
+
+        // Include the direct parent's `tool_call_started` so client projection preserves
+        // `parentItemId` and drops children of web-fetch agents identically to a full replay.
+        for parent_id in parent_call_ids {
+            let parent_rows = match sqlx::query(
+                "SELECT thread_id, seq, turn_id, payload_json, created_at_ms \
+                 FROM thread_events \
+                 WHERE thread_id = ? \
+                   AND call_id = ? \
+                   AND call_id IS NOT NULL \
+                   AND kind = 'tool_call_started' \
+                 ORDER BY seq ASC",
+            )
+            .bind(thread_id)
+            .bind(&parent_id)
+            .fetch_all(self.db.reader())
+            .await
+            {
+                Ok(rows) => rows,
+                Err(err) => return Err(db_err("query parent tool_call_started", err)),
+            };
+            for row in &parent_rows {
+                let record = match row_to_event_record(row) {
+                    Ok(rec) => rec,
+                    Err(err) => return Err(err),
+                };
+                if !events.iter().any(|existing| existing.seq == record.seq) {
+                    events.push(record);
+                }
+            }
+        }
+        events.sort_by_key(|record| record.seq);
+
+        let last_replayed_seq = events.iter().fold(0i64, |max, rec| max.max(rec.seq));
+        let pending_approvals = match self.list_pending_approvals(Some(thread_id)).await {
+            Ok(list) => list,
+            Err(err) => return Err(err),
+        };
+        let pending_user_inputs = match self.list_pending_user_inputs(Some(thread_id)).await {
+            Ok(list) => list,
+            Err(err) => return Err(err),
+        };
+        let in_flight =
+            self.bus
+                .snapshot_in_flight(thread_id, pending_approvals, pending_user_inputs);
+
+        Ok(Some(ThreadSubscribeResult {
+            thread,
+            turns,
+            events,
+            in_flight,
+            last_replayed_seq,
+            history_start_turn_index: None,
+        }))
     }
 
     /// Reads the latest full output and raw output for a tool call on `thread_id`, resolving any
@@ -5836,5 +6023,165 @@ mod timeout_tests {
             format_fts5_phrase_query(&tokens),
             "\"needle\" AND \"a\"\"b\" AND \"NOT\" AND \"foo*bar\""
         );
+    }
+
+    #[tokio::test]
+    async fn read_thread_tool_item_snapshot_matches_full_replay_for_tool_events() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let db = match CoreDb::open(dir.path()).await {
+            Ok(db) => db,
+            Err(err) => panic!("open db: {err}"),
+        };
+        let store = CoreStore::new(db);
+        let project = match store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: dir.path().to_string_lossy().to_string(),
+                name: Some("Test".to_string()),
+                setup_script: None,
+            })
+            .await
+        {
+            Ok(project) => project,
+            Err(err) => panic!("add project: {err}"),
+        };
+        let thread = match store
+            .create_thread(
+                kingscode_protocol::ThreadCreateParams {
+                    id: None,
+                    project_id: project.id,
+                    title: Some("Parity".to_string()),
+                    provider: None,
+                    provider_agent_id: Some("opencode".to_string()),
+                    model: None,
+                    workspace_mode: None,
+                    runtime_mode: Some(RuntimeMode::FullAccess),
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: None,
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                },
+                "opencode",
+            )
+            .await
+        {
+            Ok(thread) => thread,
+            Err(err) => panic!("create thread: {err}"),
+        };
+        let turn = match store.create_turn(&thread.id).await {
+            Ok(turn) => turn,
+            Err(err) => panic!("create turn: {err}"),
+        };
+        let events_to_append = vec![
+            DurableEvent::ToolCallStarted {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "other-call".to_string(),
+                title: "Other".to_string(),
+                tool_kind: "read".to_string(),
+                raw_input: serde_json::json!({"path": "/tmp/a"}),
+                parent_call_id: None,
+            },
+            DurableEvent::ToolCallStarted {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "parent-call".to_string(),
+                title: "Fetch".to_string(),
+                tool_kind: "fetch".to_string(),
+                raw_input: serde_json::json!({"url": "https://example.com"}),
+                parent_call_id: None,
+            },
+            DurableEvent::ToolCallStarted {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "target-call".to_string(),
+                title: "Run cargo test".to_string(),
+                tool_kind: "execute".to_string(),
+                raw_input: serde_json::json!({"command": "cargo test"}),
+                parent_call_id: Some("parent-call".to_string()),
+            },
+            DurableEvent::ToolCallUpdated {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "target-call".to_string(),
+                title: Some("Run cargo test".to_string()),
+                status: "running".to_string(),
+                output: Some("running...".to_string()),
+                raw_output: None,
+                images: Vec::new(),
+            },
+            DurableEvent::ToolCallFinished {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "target-call".to_string(),
+                status: "completed".to_string(),
+                output: Some("ok".to_string()),
+                raw_output: Some(serde_json::json!({"exit_code": 0})),
+                images: Vec::new(),
+            },
+            DurableEvent::ToolCallStarted {
+                thread_id: thread.id.clone(),
+                turn_id: turn.id.clone(),
+                call_id: "subagent-call".to_string(),
+                title: "Task".to_string(),
+                tool_kind: "other".to_string(),
+                raw_input: serde_json::json!({"subagent_type": "Explore", "prompt": "search"}),
+                parent_call_id: None,
+            },
+        ];
+        for event in events_to_append {
+            if let Err(err) = store
+                .append_durable_event(&thread.id, Some(&turn.id), event)
+                .await
+            {
+                panic!("append event: {err}");
+            }
+        }
+
+        let full = match store.subscribe_thread(&thread.id, 0).await {
+            Ok(sub) => sub.initial,
+            Err(err) => panic!("subscribe_thread: {err}"),
+        };
+        let targeted = match store
+            .read_thread_tool_item_snapshot(&thread.id, "target-call")
+            .await
+        {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => panic!("expected targeted snapshot"),
+            Err(err) => panic!("read_thread_tool_item_snapshot: {err}"),
+        };
+        let expected_events: Vec<_> = full
+            .events
+            .into_iter()
+            .filter(|rec| match &rec.event {
+                DurableEvent::ToolCallStarted { call_id, .. } => {
+                    call_id == "target-call" || call_id == "parent-call"
+                }
+                DurableEvent::ToolCallUpdated { call_id, .. }
+                | DurableEvent::ToolCallFinished { call_id, .. } => call_id == "target-call",
+                _ => false,
+            })
+            .collect();
+        assert_eq!(targeted.events, expected_events);
+        assert_eq!(targeted.thread, full.thread);
+        assert_eq!(targeted.turns, full.turns);
+
+        assert!(matches!(
+            store
+                .read_thread_tool_item_snapshot(&thread.id, "missing-call")
+                .await,
+            Ok(None)
+        ));
+        assert!(matches!(
+            store
+                .read_thread_tool_item_snapshot(&thread.id, "subagent-call")
+                .await,
+            Ok(None)
+        ));
     }
 }

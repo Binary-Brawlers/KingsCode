@@ -9,11 +9,11 @@ use kingscode_git::GitError;
 use kingscode_protocol::{
     GhRunParams, GhRunResult, RpcError, ThreadSetLinksParams, ThreadSetLinksResult,
 };
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::DaemonState;
+use crate::ws::{RawRpcResponseJson, serialize_result};
 
 /// Error code for a missing `gh`, so the client can say "install gh" rather than "it failed".
 pub const GH_MISSING_CODE: &str = "gh_missing";
@@ -24,16 +24,6 @@ fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
         Err(err) => Err(RpcError {
             code: "invalid_params".to_string(),
             message: format!("Invalid RPC params: {err}"),
-        }),
-    }
-}
-
-fn serialize_result<T: Serialize>(value: T) -> Result<Value, RpcError> {
-    match serde_json::to_value(value) {
-        Ok(val) => Ok(val),
-        Err(err) => Err(RpcError {
-            code: "internal_error".to_string(),
-            message: format!("Failed to serialize RPC result: {err}"),
         }),
     }
 }
@@ -53,7 +43,7 @@ pub(crate) async fn dispatch_pr_rpc(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
-) -> Result<Value, RpcError> {
+) -> Result<RawRpcResponseJson, RpcError> {
     match method {
         "gh.run" => {
             let parsed: GhRunParams = match parse_params(params) {

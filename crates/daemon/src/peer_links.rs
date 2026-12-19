@@ -1,5 +1,6 @@
 //! Outbound peer credentials, identity-checked transport, and linked-thread subscriptions.
 
+use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use flate2::read::GzDecoder;
 use futures_util::{StreamExt, future::join_all, stream};
 use kingscode_core::{PeerLinkRecord, PeerLinkRequestStatus};
 use kingscode_protocol::{
@@ -305,25 +307,49 @@ async fn read_json<T: DeserializeOwned>(mut response: Response) -> Result<T, Pee
     {
         return Err(RESPONSE_TOO_LARGE);
     }
-    let mut body = Vec::new();
+    let is_gzip = match response
+        .headers()
+        .get(header::CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+    {
+        None => false,
+        Some(value) if value.trim().eq_ignore_ascii_case("identity") => false,
+        Some(value) if value.trim().eq_ignore_ascii_case("gzip") => true,
+        Some(_) => return Err(INVALID_RESPONSE),
+    };
+    let mut raw = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
-                if body.len().saturating_add(chunk.len()) > MAX_JSON_BYTES {
+                if raw.len().saturating_add(chunk.len()) > MAX_JSON_BYTES {
                     return Err(RESPONSE_TOO_LARGE);
                 }
-                body.extend_from_slice(&chunk);
+                raw.extend_from_slice(&chunk);
             }
             Ok(None) => break,
             Err(_) => return Err(UNREACHABLE),
         }
     }
+    let body = if is_gzip {
+        let mut decoder = GzDecoder::new(raw.as_slice()).take(MAX_JSON_BYTES as u64 + 1);
+        let mut decoded = Vec::new();
+        if decoder.read_to_end(&mut decoded).is_err() {
+            return Err(INVALID_RESPONSE);
+        }
+        if decoded.len() > MAX_JSON_BYTES {
+            return Err(RESPONSE_TOO_LARGE);
+        }
+        decoded
+    } else {
+        raw
+    };
     serde_json::from_slice(&body).map_err(|_| INVALID_RESPONSE)
 }
 
 fn json_post(client: &Client, url: String, value: &Value) -> RequestBuilder {
     client
         .post(url)
+        .header(header::ACCEPT_ENCODING, "gzip")
         .header(header::CONTENT_TYPE, "application/json")
         .body(value.to_string())
 }
@@ -1392,6 +1418,7 @@ async fn thread_request(
         let result = match send(
             client
                 .get(url)
+                .header(header::ACCEPT_ENCODING, "gzip")
                 .bearer_auth(&record.bearer_token)
                 .timeout(REQUEST_TIMEOUT),
         )
@@ -1683,19 +1710,51 @@ async fn generation_ended(
     }
 }
 
-async fn push_topic(reply: &mpsc::WeakSender<WsOutbound>, topic: &str, payload: Value) -> bool {
+#[derive(Serialize)]
+struct TopicEventFrame<'a, T: Serialize> {
+    #[serde(rename = "type")]
+    frame_type: &'static str,
+    topic: &'a str,
+    payload: T,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PeerTopicPayload<'a> {
+    Durable { record: &'a ThreadEventRecord },
+    Delta { delta: &'a EphemeralDelta },
+    Snapshot { snapshot: &'a ThreadSubscribeResult },
+    Error { error: Value },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResyncPayload {
+    #[allow(dead_code)]
+    last_seq: u64,
+}
+
+fn encode_topic_event_frame<T: Serialize>(topic: &str, payload: T) -> Option<String> {
+    serde_json::to_string(&TopicEventFrame {
+        frame_type: "topic_event",
+        topic,
+        payload,
+    })
+    .ok()
+}
+
+async fn push_topic<T: Serialize>(
+    reply: &mpsc::WeakSender<WsOutbound>,
+    topic: &str,
+    payload: T,
+) -> bool {
     let Some(reply) = reply.upgrade() else {
         return false;
     };
-    reply
-        .send(WsOutbound::text(
-            kingscode_protocol::ServerFrame::TopicEvent {
-                topic: topic.to_string(),
-                payload,
-            },
-        ))
-        .await
-        .is_ok()
+    let Some(encoded) = encode_topic_event_frame(topic, payload) else {
+        return false;
+    };
+    reply.send(WsOutbound::Json(encoded)).await.is_ok()
 }
 
 async fn forward_stream(
@@ -1711,36 +1770,44 @@ async fn forward_stream(
             Ok(event) => event,
             Err(err) => return Some(err),
         };
-        let payload = match event.as_str() {
-            "durable" => event_json::<ThreadEventRecord>(&data)
-                .map(|record| json!({"kind": "durable", "record": record})),
-            "delta" => event_json::<EphemeralDelta>(&data)
-                .map(|delta| json!({"kind": "delta", "delta": delta})),
+        let delivered = match event.as_str() {
+            "durable" => match event_json::<ThreadEventRecord>(&data) {
+                Ok(record) => {
+                    push_topic(reply, topic, PeerTopicPayload::Durable { record: &record }).await
+                }
+                Err(err) => return Some(err),
+            },
+            "delta" => match event_json::<EphemeralDelta>(&data) {
+                Ok(delta) => {
+                    push_topic(reply, topic, PeerTopicPayload::Delta { delta: &delta }).await
+                }
+                Err(err) => return Some(err),
+            },
             "resync" => {
-                if !event_json::<Value>(&data)
-                    .is_ok_and(|value| value.get("lastSeq").and_then(Value::as_u64).is_some())
-                {
+                if event_json::<ResyncPayload>(&data).is_err() {
                     return Some(INVALID_RESPONSE);
                 }
                 // A fresh bounded snapshot repairs a gap without leaving the adapter unsynchronized.
                 match open_stream(state, record, thread_id).await {
                     Ok((new_sse, snapshot)) => {
                         sse = new_sse;
-                        Ok(json!({"kind": "snapshot", "snapshot": snapshot}))
+                        push_topic(
+                            reply,
+                            topic,
+                            PeerTopicPayload::Snapshot {
+                                snapshot: &snapshot,
+                            },
+                        )
+                        .await
                     }
-                    Err(err) => Err(err),
+                    Err(err) => return Some(err),
                 }
             }
             "error" => return Some(stream_error(&data)),
             _ => return Some(INVALID_RESPONSE),
         };
-        match payload {
-            Ok(payload) => {
-                if !push_topic(reply, topic, payload).await {
-                    return None;
-                }
-            }
-            Err(err) => return Some(err),
+        if !delivered {
+            return None;
         }
     }
 }
@@ -1817,7 +1884,9 @@ pub(crate) async fn subscribe(
             let _ = push_topic(
                 &reply,
                 &topic_for_task,
-                json!({"kind": "error", "error": err.thread_error(label)}),
+                PeerTopicPayload::Error {
+                    error: err.thread_error(label),
+                },
             )
             .await;
         }
@@ -1898,6 +1967,148 @@ mod peer_identity_tests {
                 panic!("read echoed Host header");
             };
             assert_eq!(request_host(&url).as_deref(), Some(host.as_str()));
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn encode_topic_event_frame_matches_server_frame_wire_shape() {
+        let delta = EphemeralDelta::TextDelta {
+            thread_id: "t1".to_string(),
+            turn_id: "turn1".to_string(),
+            message_id: "m1".to_string(),
+            content_index: 0,
+            offset: 0,
+            text: "hi \"world\"".to_string(),
+        };
+        let encoded = match encode_topic_event_frame(
+            "peer-thread:sub-1",
+            PeerTopicPayload::Delta { delta: &delta },
+        ) {
+            Some(encoded) => encoded,
+            None => panic!("encode topic event failed"),
+        };
+        let parsed: kingscode_protocol::ServerFrame = match serde_json::from_str(&encoded) {
+            Ok(parsed) => parsed,
+            Err(err) => panic!("parse ServerFrame failed: {err}"),
+        };
+        let expected_payload = match serde_json::to_value(json!({"kind": "delta", "delta": delta}))
+        {
+            Ok(value) => value,
+            Err(err) => panic!("to_value failed: {err}"),
+        };
+        assert_eq!(
+            parsed,
+            kingscode_protocol::ServerFrame::TopicEvent {
+                topic: "peer-thread:sub-1".to_string(),
+                payload: expected_payload,
+            }
+        );
+
+        let err_payload = json!({"reason": "rejected", "message": "denied"});
+        let encoded_err = match encode_topic_event_frame(
+            "peer-thread:sub-1",
+            PeerTopicPayload::Error {
+                error: err_payload.clone(),
+            },
+        ) {
+            Some(encoded) => encoded,
+            None => panic!("encode topic error failed"),
+        };
+        let parsed_err: kingscode_protocol::ServerFrame = match serde_json::from_str(&encoded_err) {
+            Ok(parsed) => parsed,
+            Err(err) => panic!("parse error ServerFrame failed: {err}"),
+        };
+        assert_eq!(
+            parsed_err,
+            kingscode_protocol::ServerFrame::TopicEvent {
+                topic: "peer-thread:sub-1".to_string(),
+                payload: json!({"kind": "error", "error": err_payload}),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn read_json_decodes_gzip_and_uncompressed_responses() {
+        use std::io::Write;
+        let payload = json!({
+            "items": (0..64).map(|i| format!("row-{i}-compressible")).collect::<Vec<_>>()
+        });
+        let raw = payload.to_string();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        if let Err(err) = encoder.write_all(raw.as_bytes()) {
+            panic!("write gzip: {err}");
+        }
+        let gz = match encoder.finish() {
+            Ok(gz) => gz,
+            Err(err) => panic!("finish gzip: {err}"),
+        };
+        let gz_for_route = gz.clone();
+        let raw_for_route = raw.clone();
+
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(err) => panic!("bind listener: {err}"),
+        };
+        let Ok(addr) = listener.local_addr() else {
+            panic!("local_addr");
+        };
+        let server = tokio::spawn(async move {
+            let app = axum::Router::new()
+                .route(
+                    "/gz",
+                    axum::routing::get(move || {
+                        let bytes = gz_for_route.clone();
+                        async move {
+                            match axum::response::Response::builder()
+                                .status(StatusCode::OK)
+                                .header(header::CONTENT_TYPE, "application/json")
+                                .header(header::CONTENT_ENCODING, "gzip")
+                                .body(axum::body::Body::from(bytes))
+                            {
+                                Ok(response) => response,
+                                Err(err) => panic!("build gzip response: {err}"),
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/plain",
+                    axum::routing::get(move || {
+                        let bytes = raw_for_route.clone();
+                        async move {
+                            match axum::response::Response::builder()
+                                .status(StatusCode::OK)
+                                .header(header::CONTENT_TYPE, "application/json")
+                                .body(axum::body::Body::from(bytes))
+                            {
+                                Ok(response) => response,
+                                Err(err) => panic!("build plain response: {err}"),
+                            }
+                        }
+                    }),
+                );
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let Ok(client) = Client::builder().no_proxy().build() else {
+            panic!("build client");
+        };
+        for path in ["/gz", "/plain"] {
+            let response = match client
+                .get(format!("http://{addr}{path}"))
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .send()
+                .await
+            {
+                Ok(response) => response,
+                Err(err) => panic!("send {path}: {err}"),
+            };
+            let decoded: Value = match read_json(response).await {
+                Ok(value) => value,
+                Err(err) => panic!("read_json {path} failed: {}", err.reason),
+            };
+            assert_eq!(decoded, payload);
         }
         server.abort();
     }
