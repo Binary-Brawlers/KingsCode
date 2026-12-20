@@ -12,7 +12,7 @@ const { add, update, openExternal, commands, starred, page } = vi.hoisted(() => 
   add: vi.fn<typeof toastManager.add>(),
   update: vi.fn<typeof toastManager.update>(),
   openExternal: vi.fn(async (_url: string) => {}),
-  commands: { checkStarred: {}, star: {} },
+  commands: { checkStarred: vi.fn(), star: vi.fn() },
   starred: { value: false, failed: false, starWorks: true, duringCheck: () => {} },
   page: {
     focused: true,
@@ -25,7 +25,12 @@ vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: commands }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: async (_registry: unknown, command: unknown) => {
+  runAtomCommand: async (
+    _registry: unknown,
+    command: (params: unknown) => void,
+    params: unknown,
+  ) => {
+    command(params);
     if (command === commands.star) return { _tag: "Success", value: starred.starWorks };
     starred.duringCheck();
     return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
@@ -39,6 +44,8 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
   add.mockReset();
   update.mockReset();
   openExternal.mockClear();
+  commands.checkStarred.mockClear();
+  commands.star.mockClear();
   starred.value = alreadyStarred;
   starred.failed = false;
   starred.starWorks = true;
@@ -174,6 +181,12 @@ describe("recordPromptSent", () => {
     await (await startSession()).send();
     click(add.mock.lastCall?.[0].actionProps);
     await vi.advanceTimersByTimeAsync(0);
+    const expected = {
+      environmentId,
+      input: { provider: "github", host: "github.com", repository: "Binary-Brawlers/KingsCode" },
+    };
+    expect(commands.checkStarred).toHaveBeenCalledWith(expected);
+    expect(commands.star).toHaveBeenCalledWith(expected);
     expect(update.mock.lastCall?.[1]).toMatchObject({ title: "Thanks for the star!" });
     expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
     expect(openExternal).not.toHaveBeenCalled();

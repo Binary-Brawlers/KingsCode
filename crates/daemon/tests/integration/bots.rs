@@ -473,6 +473,27 @@ async fn three_failed_runs_pause_the_bot_and_notify() {
         );
     }
 
+    // The runner finishes the run row before updating the failure streak and
+    // posting the pause notification. Wait for that last write before reading the bot.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let paused = loop {
+        let notifications = ok_or_panic(
+            handle.state().store.list_notifications(50).await,
+            "notifications",
+        );
+        if let Some(notification) = notifications
+            .into_iter()
+            .find(|notification| notification.title == "PR Reviewer was paused")
+        {
+            break notification;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "missing pause notification after three failed runs"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
     let subscribed = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
     let bots = some_or_panic(
         subscribed.get("bots").and_then(Value::as_array),
@@ -481,16 +502,6 @@ async fn three_failed_runs_pause_the_bot_and_notify() {
     let bot = some_or_panic(bots.first(), "subscribed bot");
     assert!(bool_field(bot, "paused", "bot"));
 
-    let notifications = ok_or_panic(
-        handle.state().store.list_notifications(50).await,
-        "notifications",
-    );
-    let paused = some_or_panic(
-        notifications
-            .iter()
-            .find(|notification| notification.title == "PR Reviewer was paused"),
-        "paused notification",
-    );
     assert_eq!(paused.level, NotificationLevel::Attention);
     assert_eq!(
         paused.actions,
