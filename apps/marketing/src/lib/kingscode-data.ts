@@ -3,7 +3,7 @@
  * and release artifacts for the KingsCode marketing site.
  */
 
-export const GITHUB_REPO_URL = "https://github.com/Derrickkoko1234/KingsCode";
+export const GITHUB_REPO_URL = "https://github.com/Binary-Brawlers/KingsCode";
 export const RELEASES_ALL_URL = `${GITHUB_REPO_URL}/releases`;
 export const ACP_SPEC_URL = "https://agentclientprotocol.com";
 
@@ -172,10 +172,10 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
     id: "source",
     label: "Build from Source",
     requirement: "Rust 1.85+ (Edition 2024) · Node 22+ · pnpm 12",
-    filenameTemplate: "git clone https://github.com/Derrickkoko1234/KingsCode.git",
+    filenameTemplate: "git clone https://github.com/Binary-Brawlers/KingsCode.git",
     postInstallTitle: "Clone and launch with Tauri dev",
     postInstallCommand:
-      "git clone https://github.com/Derrickkoko1234/KingsCode.git && cd KingsCode && pnpm install && pnpm tauri:dev",
+      "git clone https://github.com/Binary-Brawlers/KingsCode.git && cd KingsCode && pnpm install && pnpm tauri:dev",
     postInstallNote:
       "Run pnpm tauri:build to produce a local release bundle, or pnpm check to run Clippy, Rust tests, and protocol drift checks.",
   },

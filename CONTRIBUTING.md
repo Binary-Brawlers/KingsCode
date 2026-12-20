@@ -17,7 +17,7 @@ Thanks for helping out. By contributing you agree your work is released under th
 ## Getting started
 
 ```sh
-git clone https://github.com/Derrickkoko1234/KingsCode.git
+git clone https://github.com/Binary-Brawlers/KingsCode.git
 cd KingsCode
 pnpm install
 pnpm tauri:dev

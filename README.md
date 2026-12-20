@@ -10,8 +10,8 @@ It pairs a Rust daemon with a Tauri v2 desktop shell.
 
 Get the latest build from GitHub Releases:
 
-- **Stable:** [latest release](https://github.com/Derrickkoko1234/KingsCode/releases/latest)
-- **Beta:** [all releases](https://github.com/Derrickkoko1234/KingsCode/releases) (pick the newest `v…-beta.N` release, marked "Pre-release")
+- **Stable:** [latest release](https://github.com/Binary-Brawlers/KingsCode/releases/latest)
+- **Beta:** [all releases](https://github.com/Binary-Brawlers/KingsCode/releases) (pick the newest `v…-beta.N` release, marked "Pre-release")
 
 | Platform             | File                                                       |
 | -------------------- | ---------------------------------------------------------- |
@@ -74,7 +74,7 @@ These are for building from source; the [downloads](#download) only need an agen
 ## Getting started
 
 ```sh
-git clone https://github.com/Derrickkoko1234/KingsCode.git
+git clone https://github.com/Binary-Brawlers/KingsCode.git
 cd KingsCode
 pnpm install
 pnpm tauri:dev

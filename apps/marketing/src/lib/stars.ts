@@ -9,7 +9,7 @@
  * directly, mirroring the release catalog module.
  */
 
-export const GITHUB_REPO_SLUG = "Derrickkoko1234/KingsCode";
+export const GITHUB_REPO_SLUG = "Binary-Brawlers/KingsCode";
 export const GITHUB_REPO_API_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
 
 export interface GitHubStarsSummary {

@@ -29,7 +29,7 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
       tag_name: "beta",
       draft: false,
       prerelease: true,
-      html_url: "https://github.com/Derrickkoko1234/KingsCode/releases/tag/beta",
+      html_url: "https://github.com/Binary-Brawlers/KingsCode/releases/tag/beta",
       published_at: "2026-12-02T08:35:41Z",
       assets: [{ name: "latest.json", browser_download_url: "https://example.com/latest.json" }],
     },
@@ -37,7 +37,7 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
       tag_name: "v0.1.0-beta.5",
       draft: true,
       prerelease: true,
-      html_url: "https://github.com/Derrickkoko1234/KingsCode/releases/tag/v0.1.0-beta.5",
+      html_url: "https://github.com/Binary-Brawlers/KingsCode/releases/tag/v0.1.0-beta.5",
       published_at: null,
       assets: [],
     },
@@ -45,7 +45,7 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
       tag_name: "v0.1.0-beta.2",
       draft: false,
       prerelease: false,
-      html_url: "https://github.com/Derrickkoko1234/KingsCode/releases/tag/v0.1.0-beta.2",
+      html_url: "https://github.com/Binary-Brawlers/KingsCode/releases/tag/v0.1.0-beta.2",
       published_at: "2026-12-02T11:06:40Z",
       assets: [],
     },
@@ -53,13 +53,13 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
       tag_name: "v0.1.0-beta.4",
       draft: false,
       prerelease: false,
-      html_url: "https://github.com/Derrickkoko1234/KingsCode/releases/tag/v0.1.0-beta.4",
+      html_url: "https://github.com/Binary-Brawlers/KingsCode/releases/tag/v0.1.0-beta.4",
       published_at: "2026-12-03T07:30:44Z",
       assets: [
         {
           name: "KingsCode-0.1.0-beta.4-macos-arm64.dmg",
           browser_download_url:
-            "https://github.com/Derrickkoko1234/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
+            "https://github.com/Binary-Brawlers/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
         },
         {
           name: "KingsCode-0.1.0-beta.4-macos-arm64.app.tar.gz.sig",
@@ -68,7 +68,7 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
         {
           name: "SHA256SUMS.txt",
           browser_download_url:
-            "https://github.com/Derrickkoko1234/KingsCode/releases/download/v0.1.0-beta.4/SHA256SUMS.txt",
+            "https://github.com/Binary-Brawlers/KingsCode/releases/download/v0.1.0-beta.4/SHA256SUMS.txt",
         },
       ],
     },
@@ -81,7 +81,7 @@ test("resolveReleaseCatalogFromGitHubApi picks newest beta, skips drafts and rol
   assert.equal(catalog.stable, null);
   assert.equal(
     catalog.beta?.assets["KingsCode-0.1.0-beta.4-macos-arm64.dmg"],
-    "https://github.com/Derrickkoko1234/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
+    "https://github.com/Binary-Brawlers/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
   );
   assert.equal(
     catalog.beta?.assets["KingsCode-0.1.0-beta.4-macos-arm64.app.tar.gz.sig"],
@@ -135,6 +135,6 @@ test("resolveReleaseCatalogFromFeeds classifies beta vs stable accurately from l
   assert.equal(catalog.stable, null);
   assert.equal(
     catalog.beta?.assets["KingsCode-0.1.0-beta.4-macos-arm64.dmg"],
-    "https://github.com/Derrickkoko1234/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
+    "https://github.com/Binary-Brawlers/KingsCode/releases/download/v0.1.0-beta.4/KingsCode-0.1.0-beta.4-macos-arm64.dmg",
   );
 });

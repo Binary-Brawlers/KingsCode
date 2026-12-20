@@ -452,7 +452,7 @@ fn shell_quote(value: &str) -> String {
 
 fn release_base(override_url: &Option<String>, version: &str) -> Result<Url, SshError> {
     let default_url =
-        format!("https://github.com/Derrickkoko1234/KingsCode/releases/download/v{version}/");
+        format!("https://github.com/Binary-Brawlers/KingsCode/releases/download/v{version}/");
     let base = match override_url {
         Some(base) => base.as_str(),
         None => default_url.as_str(),

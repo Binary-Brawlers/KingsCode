@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by contacting the maintainer through their GitHub profile, <https://github.com/Derrickkoko1234>, or by opening a private security advisory at <https://github.com/Derrickkoko1234/KingsCode/security/advisories/new>. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by contacting the maintainer through their GitHub profile, <https://github.com/Derrickkoko1234>, or by opening a private security advisory at <https://github.com/Binary-Brawlers/KingsCode/security/advisories/new>. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

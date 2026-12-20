@@ -6,7 +6,7 @@
 # Environment overrides:
 #   KINGSCODE_VERSION        Version to install (e.g. 0.2.8); default: the latest release.
 #   KINGSCODE_DOWNLOAD_BASE  Base URL of the release assets; default:
-#                            https://github.com/Derrickkoko1234/KingsCode/releases/download/v<version>
+#                            https://github.com/Binary-Brawlers/KingsCode/releases/download/v<version>
 #                            file:///abs/dir is supported for tests (KINGSCODE_VERSION is then required).
 #   KINGSCODE_INSTALL_DIR    Where versions are installed; default: $HOME/.local/lib/kingscode
 #   KINGSCODE_BIN_DIR        Where the `kingscode` symlink is created; default: $HOME/.local/bin
@@ -18,7 +18,7 @@ set -eu
 # through `curl ... | sh` never executes a partial script.
 main() {
 
-REPO="Derrickkoko1234/KingsCode"
+REPO="Binary-Brawlers/KingsCode"
 API_LATEST="https://api.github.com/repos/${REPO}/releases/latest"
 
 error() {

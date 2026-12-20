@@ -6,7 +6,7 @@
  * layer parses release versions and download assets identically.
  */
 
-export const GITHUB_REPO_SLUG = "Derrickkoko1234/KingsCode";
+export const GITHUB_REPO_SLUG = "Binary-Brawlers/KingsCode";
 export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases?per_page=30`;
 export const GITHUB_BETA_FEED_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/beta/latest.json`;
 export const GITHUB_STABLE_FEED_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases/latest/download/latest.json`;
