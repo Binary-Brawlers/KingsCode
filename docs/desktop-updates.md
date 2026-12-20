@@ -60,7 +60,7 @@ track row is hidden, and release builds are still produced, just without in-app 
 
 1. **Signing key pair** (once): `pnpm --dir apps/desktop exec tauri signer generate -w ~/.tauri/kingscode.key`.
    Keep the private key secret; the public key is what the app trusts.
-2. **GitHub Actions secrets**: `TAURI_UPDATER_PUBKEY` (the public key),
+2. **Secrets in the `release` environment** (see [releasing](releasing.md#secrets)): `TAURI_UPDATER_PUBKEY` (the public key),
    `TAURI_SIGNING_PRIVATE_KEY` (the private key file's contents) and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The release workflow writes the public key and the Stable
    feed into the build config and signs the updater artifacts.
