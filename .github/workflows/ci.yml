@@ -152,6 +152,19 @@ jobs:
       - name: Run Playwright E2E smoke suite
         run: pnpm test:e2e
 
+  # Preserve the required check for main after splitting up the old macOS job.
+  verify:
+    name: Verify (macOS)
+    needs: [js-ts, web-unit, rust-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every verification job to succeed
+        run: |
+          test "${{ needs.js-ts.result }}" = success
+          test "${{ needs.web-unit.result }}" = success
+          test "${{ needs.rust-macos.result }}" = success
+
   rust-linux:
     name: Rust (Linux)
     runs-on: ubuntu-22.04

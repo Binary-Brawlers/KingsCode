@@ -15,7 +15,6 @@ use kingscode_browser::discover_local_browser;
 use kingscode_daemon::{DaemonConfig, DaemonHandle, build_router};
 use kingscode_protocol::{ProjectAddParams, RuntimeMode, ThreadCreateParams};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -179,19 +178,13 @@ async fn spawn_test_page_server() -> (u16, tokio::task::JoinHandle<()>) {
   <div id="status">Ready</div>
 </body>
 </html>"#;
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            html.len(),
-            html
+        // Chrome may preconnect and leave a socket idle while navigating on another.
+        // Serve connections concurrently so a speculative socket cannot block the page.
+        let app = Router::new().route(
+            "/",
+            axum::routing::get(move || async move { axum::response::Html(html) }),
         );
-        loop {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf).await;
-                let _ = stream.write_all(response.as_bytes()).await;
-                let _ = stream.shutdown().await;
-            }
-        }
+        ok_or_panic(axum::serve(listener, app).await, "serve test page");
     });
     (port, handle)
 }
@@ -258,6 +251,11 @@ async fn mcp_preview_tools_and_live_stream_control_handoff() {
         "tabId",
     );
 
+    // Keep an idle preconnection open while the browser requests the page.
+    let idle = ok_or_panic(
+        tokio::net::TcpStream::connect(("127.0.0.1", page_port)).await,
+        "preconnect test page",
+    );
     let nav = h
         .mcp_rpc(
             &mcp_token,
@@ -271,7 +269,12 @@ async fn mcp_preview_tools_and_live_stream_control_handoff() {
             }),
         )
         .await;
-    assert_eq!(nav.pointer("/result/isError"), Some(&json!(false)));
+    drop(idle);
+    assert_eq!(
+        nav.pointer("/result/isError"),
+        Some(&json!(false)),
+        "preview_navigate failed: {nav}"
+    );
 
     // 3. Type into input, click Run, wait for updated text, evaluate JS, and take snapshot with PNG.
     let typed = h
