@@ -222,21 +222,24 @@ function PetPublisher({
   });
   const submit = useEffectEvent(async (request: Extract<PetRequest, { type: "send" }>) => {
     if (busy.current || request.id !== botId) return gt("Destination unavailable");
+    if (request.threadKey !== null && request.threadKey !== target?.thread.key) {
+      return gt("Choose a chat again");
+    }
+    if (request.threadKey === null && !canSend) return gt("This bot is unavailable");
+
     busy.current = true;
+    let error: string | null = null;
     try {
-      if (request.threadKey !== null) {
-        if (request.threadKey !== target?.thread.key) return gt("Choose a chat again");
+      if (request.threadKey !== null && target) {
         await target.send(request.threadKey, request.text.trim());
       } else {
-        if (!canSend) return gt("This bot is unavailable");
         await runBotNow(botId, request.text.trim());
       }
-      return null;
     } catch (cause) {
-      return cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      busy.current = false;
+      error = cause instanceof Error ? cause.message : String(cause);
     }
+    busy.current = false;
+    return error;
   });
   const current = useEffectEvent(() => snapshot);
   const port = useRef<BroadcastChannel | null>(null);
