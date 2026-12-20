@@ -2091,6 +2091,7 @@ mod peer_identity_tests {
             let _ = axum::serve(listener, app).await;
         });
 
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let Ok(client) = Client::builder().no_proxy().build() else {
             panic!("build client");
         };
