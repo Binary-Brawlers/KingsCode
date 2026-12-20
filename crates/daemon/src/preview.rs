@@ -841,11 +841,11 @@ mod tests {
         // Use a short header timeout so we can wait past it with real time instead of
         // pulling `tokio/test-util` into dev-dependencies (which forces a second compile
         // of the async dependency tree when building non-test binaries).
-        let header_timeout = Duration::from_millis(80);
+        let header_timeout = Duration::from_millis(500);
         let response = handle_proxy(handle.state(), request, header_timeout).await;
         assert_eq!(response.status(), StatusCode::OK);
 
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        tokio::time::sleep(header_timeout * 3).await;
         release_body.notify_one();
         let bytes = match to_bytes(response.into_body(), 64).await {
             Ok(bytes) => bytes,
