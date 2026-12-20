@@ -22,6 +22,8 @@ export function PetStage() {
   const gt = useGT();
   const [snapshot, setSnapshot] = useState<PetSnapshot | null>(null);
   const bot = snapshot?.bot;
+  const watched = snapshot?.mode === "thread" ? snapshot.watchedThread : null;
+  const usage = snapshot?.live?.contextUsage ?? 0;
   const question = snapshot?.question;
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
@@ -32,7 +34,7 @@ export function PetStage() {
   const previousBot = useRef<string | null>(null);
   const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
   const stale = destination !== null && !thread;
-  const available = destination === null ? snapshot?.canSend : !!thread;
+  const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
   const interrupted = gt("Delivery unknown. Check the destination before sending again.");
   const sent = gt("Sent to KingsCode");
   // The item answered from the pet, so its buttons stay off until the bot takes the answer.
@@ -47,7 +49,11 @@ export function PetStage() {
     pets.onmessage = (event: MessageEvent<unknown>) => {
       const data = event.data;
       if (isPetSnapshot(data)) {
-        if (data.bot && previousBot.current && previousBot.current !== data.bot.id) {
+        const identity =
+          data.mode === "thread"
+            ? "thread:" + data.watchedThread?.key
+            : data.bot && "bot:" + data.bot.id;
+        if (identity && previousBot.current && previousBot.current !== identity) {
           setDraft("");
           setDestination(null);
           setFeedback("");
@@ -59,7 +65,7 @@ export function PetStage() {
           setBusy(false);
           setFeedback(interrupted);
         }
-        if (data.bot) previousBot.current = data.bot.id;
+        if (identity) previousBot.current = identity;
         setSnapshot(data);
       } else if (
         data &&
@@ -91,6 +97,15 @@ export function PetStage() {
     };
   }, [sent, interrupted]);
 
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded]);
+
   function send(request: PetRequest) {
     channel.current?.postMessage(request);
   }
@@ -117,7 +132,7 @@ export function PetStage() {
         press.current = null;
         if (!dragged && bot) send({ type: "open" });
       }}
-      title={bot ? gt("Open {name} in KingsCode", { name: bot.name }) : undefined}
+      title={bot ? gt("Open {name} in KingsCode", { name: watched?.title ?? bot.name }) : undefined}
     >
       {bot && (
         <button
@@ -137,7 +152,7 @@ export function PetStage() {
       <button
         type="button"
         aria-label={gt("Hide desktop pet")}
-        className="absolute top-1 right-1 grid size-6 place-items-center rounded-full bg-black/60 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-full bg-black/60 opacity-50 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
@@ -154,9 +169,6 @@ export function PetStage() {
               title={bot.name}
               onClick={(event) => event.stopPropagation()}
               onPointerDown={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setExpanded(false);
-              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!available || !draft.trim() || pending.current) return;
@@ -167,34 +179,40 @@ export function PetStage() {
                 send({
                   type: "send",
                   id: bot.id,
-                  threadKey: destination,
+                  threadKey: watched?.key ?? destination,
                   text: draft.trim(),
                   requestId,
                 });
               }}
             >
-              <select
-                aria-label={gt("Send to")}
-                className="truncate rounded-lg bg-slate-800 p-1.5"
-                disabled={busy}
-                value={destination ?? ""}
-                onChange={(event) => {
-                  setDestination(event.target.value || null);
-                  setFeedback("");
-                }}
-              >
-                <option value="">{gt("New task for {name}", { name: bot.name })}</option>
-                {stale && (
-                  <option disabled value={destination ?? ""}>
-                    {gt("Choose a destination")}
-                  </option>
-                )}
-                {snapshot?.thread && (
-                  <option value={snapshot.thread.key}>
-                    {gt("Chat · {title}", { title: snapshot.thread.title })}
-                  </option>
-                )}
-              </select>
+              {watched ? (
+                <p className="truncate font-medium">
+                  {gt("Send to {title}", { title: watched.title })}
+                </p>
+              ) : (
+                <select
+                  aria-label={gt("Send to")}
+                  className="truncate rounded-lg bg-slate-800 p-1.5"
+                  disabled={busy}
+                  value={destination ?? ""}
+                  onChange={(event) => {
+                    setDestination(event.target.value || null);
+                    setFeedback("");
+                  }}
+                >
+                  <option value="">{gt("New task for {name}", { name: bot.name })}</option>
+                  {stale && (
+                    <option disabled value={destination ?? ""}>
+                      {gt("Choose a destination")}
+                    </option>
+                  )}
+                  {snapshot?.thread && (
+                    <option value={snapshot.thread.key}>
+                      {gt("Chat · {title}", { title: snapshot.thread.title })}
+                    </option>
+                  )}
+                </select>
+              )}
               <p
                 role="status"
                 className="max-h-10 overflow-auto text-slate-300 [overflow-wrap:anywhere]"
@@ -203,7 +221,11 @@ export function PetStage() {
                   ? [feedback, gt("Chat changed. Choose a destination.")]
                       .filter(Boolean)
                       .join(" · ")
-                  : [feedback, thread?.status ?? bot.status, thread ? null : snapshot?.detail]
+                  : [
+                      feedback,
+                      watched?.status ?? thread?.status ?? bot.status,
+                      watched || thread ? null : snapshot?.detail,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
               </p>
@@ -233,6 +255,49 @@ export function PetStage() {
                 {busy ? gt("Sending…") : gt("Send")}
               </button>
             </form>
+          ) : watched ? (
+            <section
+              role="status"
+              className="mb-1 w-[94%] cursor-grab overflow-hidden rounded-2xl border border-white/15 bg-[#0e1727]/95 px-3 py-2.5 text-xs leading-4 shadow-lg backdrop-blur-xl active:cursor-grabbing"
+            >
+              <div className="flex items-center gap-2 text-slate-300">
+                <span
+                  aria-hidden
+                  className={
+                    "size-1.5 shrink-0 rounded-full " +
+                    (watched.mood === "working"
+                      ? "bg-emerald-400 motion-safe:animate-pulse"
+                      : watched.mood === "needs-you"
+                        ? "bg-amber-400 motion-safe:animate-pulse"
+                        : watched.mood === "failing"
+                          ? "bg-rose-400"
+                          : watched.mood === "celebrating"
+                            ? "bg-teal-200"
+                            : "bg-slate-500")
+                  }
+                />
+                <span className="truncate" title={watched.projectName ?? undefined}>
+                  {watched.title}
+                </span>
+              </div>
+              <p className="mt-1 truncate font-semibold text-white">{watched.status}</p>
+              {watched.detail && (
+                <p className="truncate text-[11px] text-slate-400">{watched.detail}</p>
+              )}
+              {usage > 0 && (
+                <div
+                  role="progressbar"
+                  aria-label={gt("Context usage")}
+                  aria-valuenow={Math.round(usage * 100)}
+                  className="mt-2 h-0.5 overflow-hidden rounded-full bg-white/10"
+                >
+                  <div
+                    className="h-full rounded-full bg-teal-300 transition-[width]"
+                    style={{ width: usage * 100 + "%" }}
+                  />
+                </div>
+              )}
+            </section>
           ) : question ? (
             <section
               aria-label={gt("{name} asks", { name: bot.name })}
@@ -275,15 +340,22 @@ export function PetStage() {
               </p>
             )
           )}
-          <div className={expanded ? "relative size-16" : "relative aspect-square w-[60%]"}>
+          <div
+            className={
+              expanded ? "relative size-16 shrink-0" : "relative aspect-square w-[60%] shrink-0"
+            }
+          >
             <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/30 blur-sm" />
             <BotAvatar
               avatar={bot.avatar}
-              avatarKey={bot.id}
+              avatarKey={watched ? "thread-pet" : bot.id}
               className="absolute inset-0 size-full"
-              mood={thread?.mood ?? bot.mood}
+              mood={watched?.mood ?? thread?.mood ?? bot.mood}
+              interactive
+              welcome
+              liveEvent={snapshot?.live ?? undefined}
               reaction="none"
-              activity={thread ? undefined : bot.activity}
+              activity={watched ? bot.activity : thread ? undefined : bot.activity}
             />
           </div>
         </>

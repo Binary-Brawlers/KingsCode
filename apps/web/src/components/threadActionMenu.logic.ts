@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "toggle-pet"
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -94,6 +95,7 @@ export function buildDraftActionMenuItems(
 }
 
 export interface ThreadActionMenuState {
+  readonly pet?: { readonly active: boolean } | undefined;
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
@@ -132,6 +134,7 @@ export interface ThreadActionMenuState {
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "toggle-pet",
     "find",
     "new-thread-on-branch",
     "project-settings",
@@ -169,6 +172,16 @@ export function buildThreadActionMenuItems(
             id: "new-thread-on-branch" as const,
             label: resolve(msg("New thread on {branch}", { branch: state.branch })),
             icon: "message-square-plus",
+          },
+        ]
+      : []),
+    ...(state.pet
+      ? [
+          {
+            id: "toggle-pet" as const,
+            label: state.pet.active
+              ? resolve(msg("Hide floating bot"))
+              : resolve(msg("Float bot on desktop")),
           },
         ]
       : []),
