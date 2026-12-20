@@ -129,8 +129,13 @@ jobs:
       - name: Cargo clippy workspace
         run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
+      - name: Build shared agent fixtures
+        run: cargo build --locked -p kingscode-test-fixtures --bins --target-dir target/ci-fixtures
+
       # Includes `kingscode-protocol`'s `ts_drift` integration test.
       - name: Cargo test workspace
+        env:
+          KINGSCODE_TEST_FIXTURE_DIR: ${{ github.workspace }}/target/ci-fixtures/debug
         run: cargo nextest run --workspace --no-fail-fast
 
       - name: Setup pnpm
@@ -241,7 +246,12 @@ jobs:
             printf 'KC_SSH_PASSWORD_KNOWN_HOSTS=%s\n' "$fixture/known_hosts"
           } >> "$GITHUB_ENV"
 
+      - name: Build shared agent fixtures
+        run: cargo build --locked -p kingscode-test-fixtures --bins --target-dir target/ci-fixtures
+
       - name: Cargo test workspace
+        env:
+          KINGSCODE_TEST_FIXTURE_DIR: ${{ github.workspace }}/target/ci-fixtures/debug
         run: cargo nextest run --workspace --no-fail-fast
 
       - name: Show password SSH fixture log
@@ -296,5 +306,11 @@ jobs:
       - name: Cargo clippy workspace
         run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
+      - name: Build shared agent fixtures
+        run: cargo build --locked -p kingscode-test-fixtures --bins --target-dir target/ci-fixtures
+
       - name: Cargo test workspace
+        env:
+          # Match the native path returned by the fixture's current_exe().
+          KINGSCODE_TEST_FIXTURE_DIR: ${{ github.workspace }}\target\ci-fixtures\debug
         run: cargo nextest run --workspace --no-fail-fast
