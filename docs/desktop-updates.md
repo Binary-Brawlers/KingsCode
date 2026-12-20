@@ -39,8 +39,8 @@ Both feeds are published automatically by `.github/workflows/release.yml` (see
 
 | Track  | Feed URL                                                                            | Baked in via                       |
 | ------ | ----------------------------------------------------------------------------------- | ---------------------------------- |
-| Stable | `https://github.com/Derrickkoko1234/KingsCode/releases/latest/download/latest.json` | `KINGSCODE_UPDATE_ENDPOINT_STABLE` |
-| Beta   | `https://github.com/Derrickkoko1234/KingsCode/releases/download/beta/latest.json`   | `KINGSCODE_UPDATE_ENDPOINT_BETA`   |
+| Stable | `https://github.com/Binary-Brawlers/KingsCode/releases/latest/download/latest.json` | `KINGSCODE_UPDATE_ENDPOINT_STABLE` |
+| Beta   | `https://github.com/Binary-Brawlers/KingsCode/releases/download/beta/latest.json`   | `KINGSCODE_UPDATE_ENDPOINT_BETA`   |
 
 GitHub's `/releases/latest` skips prereleases, so the Stable URL always serves the newest stable
 release. The Beta feed is a rolling `beta` release whose only asset is `latest.json`; every beta

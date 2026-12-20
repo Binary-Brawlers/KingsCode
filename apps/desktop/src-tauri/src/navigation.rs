@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn validates_external_http_and_https_urls_only() {
-        match validate_external_http_url("https://github.com/Derrickkoko1234/KingsCode") {
+        match validate_external_http_url("https://github.com/Binary-Brawlers/KingsCode") {
             Ok(url) => assert_eq!(url.scheme(), "https"),
             Err(err) => panic!("expected https URL to be accepted: {err}"),
         }

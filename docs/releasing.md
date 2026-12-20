@@ -80,7 +80,7 @@ OS/arch, downloads the matching tarball plus `SHA256SUMS.txt`, verifies SHA-256,
 | Variable                  | Default                                                                     | Purpose                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `KINGSCODE_VERSION`       | latest release                                                              | Version to install, e.g. `0.2.8`                                                                                        |
-| `KINGSCODE_DOWNLOAD_BASE` | `https://github.com/Derrickkoko1234/KingsCode/releases/download/v<version>` | Where the tarball and `SHA256SUMS.txt` come from; `file:///abs/dir` is supported (then `KINGSCODE_VERSION` is required) |
+| `KINGSCODE_DOWNLOAD_BASE` | `https://github.com/Binary-Brawlers/KingsCode/releases/download/v<version>` | Where the tarball and `SHA256SUMS.txt` come from; `file:///abs/dir` is supported (then `KINGSCODE_VERSION` is required) |
 | `KINGSCODE_INSTALL_DIR`   | `$HOME/.local/lib/kingscode`                                                | Versioned install root                                                                                                  |
 | `KINGSCODE_BIN_DIR`       | `$HOME/.local/bin`                                                          | Where the `kingscode` symlink goes                                                                                      |
 
