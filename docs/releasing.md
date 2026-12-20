@@ -149,5 +149,14 @@ Generate the updater key pair once with
 `pnpm --dir apps/desktop exec tauri signer generate -w ~/.tauri/kingscode.key` and keep the private
 key safe: losing it means existing installs can no longer verify updates.
 
+Until there is an Apple Developer account, macOS builds are signed with a self-signed certificate
+(`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` set; the notarization
+secrets `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` left unset, so Tauri skips notarization).
+This keeps macOS privacy permissions (Accessibility, Screen Recording) across updates. macOS ties
+those grants to the app's signing identity, and an ad-hoc signature changes with every build, so
+every update would come up without them. Gatekeeper still warns on first install because the build
+isn't notarized. Never replace the certificate: a new one resets every user's permissions once.
+Keep its `.p12` backed up.
+
 Windows builds are not code-signed, so SmartScreen shows "More info → Run anyway" until the app
 builds reputation or a signing certificate is added.
