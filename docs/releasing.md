@@ -133,8 +133,11 @@ See [`desktop-updates.md`](desktop-updates.md#feeds). In short: Stable reads
 
 ## Secrets
 
-Set these under GitHub → Settings → Secrets and variables → Actions. All are optional: without
-them releases still build, with the gaps noted.
+Set these under GitHub → Settings → Environments, not as repository secrets: `DEEPSEEK_API_KEY` in
+`release-approval`, the rest in `release`. Both environments only run from `main`, and
+`release-approval` waits for a maintainer to approve each release, so workflows pushed to other
+branches can't read the keys. All are optional: without them releases still build, with the gaps
+noted.
 
 | Secret                                                                                                                     | Without it                                                                                                                    |
 | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |

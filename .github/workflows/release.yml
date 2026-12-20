@@ -47,6 +47,9 @@ env:
 jobs:
   prepare:
     name: Plan release and write notes
+    # Every release waits for the maintainer's approval here; the later jobs need this one.
+    # Secrets live in environments limited to main, so workflows on other branches can't read them.
+    environment: release-approval
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -126,6 +129,7 @@ jobs:
   build:
     name: Build ${{ matrix.label }}
     needs: prepare
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -256,6 +260,7 @@ jobs:
   build-headless:
     name: Build headless ${{ matrix.label }}
     needs: prepare
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -356,6 +361,7 @@ jobs:
   publish:
     name: Publish release
     needs: [prepare, build, build-headless]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

@@ -81,7 +81,7 @@ pnpm tauri:dev
 
 ### GitHub Actions releases
 
-In your GitHub repository **Settings → Secrets and variables → Actions**, add:
+In your GitHub repository **Settings → Environments → `release`**, add:
 
 | Secret                         | Value                                                    |
 | ------------------------------ | -------------------------------------------------------- |
