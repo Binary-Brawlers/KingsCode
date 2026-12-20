@@ -14,12 +14,16 @@ concurrency:
 env:
   SQLX_OFFLINE: "true"
   CARGO_TERM_COLOR: always
+  # Skip full DWARF/PDB debuginfo in CI: cuts test-binary link time (especially Windows PDBs
+  # and Linux ld) and keeps Rust caches well under GitHub's 10 GiB repo limit.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
-  verify:
-    name: Verify (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 60
+  js-ts:
+    name: JS / TS Checks (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -33,14 +37,6 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -56,18 +52,6 @@ jobs:
           pnpm --filter @kingscode/push-gateway typecheck
           pnpm --filter @kingscode/push-gateway lint
           pnpm --filter @kingscode/push-gateway test
-
-      - name: Verify protocol TypeScript bindings drift
-        run: pnpm protocol:check
-
-      - name: Cargo check workspace
-        run: cargo check --workspace
-
-      - name: Cargo clippy workspace
-        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
-
-      - name: Cargo test workspace
-        run: cargo test --workspace --no-fail-fast
 
       - name: Build web frontend
         run: pnpm build:web
@@ -90,18 +74,37 @@ jobs:
       - name: Run client-runtime unit tests
         run: pnpm --filter @t3tools/client-runtime exec vp test run
 
+  web-unit:
+    name: Web Unit Tests (${{ matrix.shard }}/2, Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Run web unit tests
-        run: pnpm --filter @kingscode/web exec vp test run --project unit
+        run: pnpm --filter @kingscode/web exec vp test run --project unit --shard=${{ matrix.shard }}/2
 
-      - name: Install Playwright Chromium
-        run: pnpm --filter @kingscode/web exec playwright install chromium
-
-      - name: Run Playwright E2E smoke suite
-        run: pnpm test:e2e
-
-  rust-linux:
-    name: Rust (Linux)
-    runs-on: ubuntu-22.04
+  rust-macos:
+    name: Rust & E2E (macOS)
+    runs-on: macos-latest
     timeout-minutes: 60
 
     steps:
@@ -113,14 +116,89 @@ jobs:
         with:
           components: clippy
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@fa643f478644eec95e4b16a0e41ec96ddb6957aa # nextest
+        with:
+          tool: nextest@0.9.154
+
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
+
+      - name: Cargo clippy workspace
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+
+      # Includes `kingscode-protocol`'s `ts_drift` integration test.
+      - name: Cargo test workspace
+        run: cargo nextest run --workspace --no-fail-fast
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web frontend
+        run: pnpm build:web
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @kingscode/web exec playwright install chromium
+
+      - name: Run Playwright E2E smoke suite
+        run: pnpm test:e2e
+
+  # Preserve the required check for main after splitting up the old macOS job.
+  verify:
+    name: Verify (macOS)
+    needs: [js-ts, web-unit, rust-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every verification job to succeed
+        run: |
+          test "${{ needs.js-ts.result }}" = success
+          test "${{ needs.web-unit.result }}" = success
+          test "${{ needs.rust-macos.result }}" = success
+
+  rust-linux:
+    name: Rust (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@fa643f478644eec95e4b16a0e41ec96ddb6957aa # nextest
+        with:
+          tool: nextest@0.9.154
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
 
       - name: Install Linux Tauri system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            build-essential clang lld libxdo-dev libssl-dev libayatana-appindicator3-dev \
             librsvg2-dev libwebkit2gtk-4.1-dev openssh-server
 
       - name: Cargo clippy workspace
@@ -164,7 +242,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Cargo test workspace
-        run: cargo test --workspace --no-fail-fast
+        run: cargo nextest run --workspace --no-fail-fast
 
       - name: Show password SSH fixture log
         if: failure()
@@ -205,11 +283,18 @@ jobs:
         with:
           components: clippy
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@fa643f478644eec95e4b16a0e41ec96ddb6957aa # nextest
+        with:
+          tool: nextest@0.9.154
+
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
 
       - name: Cargo clippy workspace
         run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
       - name: Cargo test workspace
-        run: cargo test --workspace --no-fail-fast
+        run: cargo nextest run --workspace --no-fail-fast

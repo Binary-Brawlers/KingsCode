@@ -539,12 +539,16 @@ pub(crate) async fn proxy_handler(
     State(state): State<Arc<DaemonState>>,
     request: Request,
 ) -> Response {
-    let mut response = handle_proxy(&state, request).await;
+    let mut response = handle_proxy(&state, request, UPSTREAM_TIMEOUT).await;
     sanitize_response(&mut response);
     response
 }
 
-async fn handle_proxy(state: &DaemonState, mut request: Request) -> Response {
+async fn handle_proxy(
+    state: &DaemonState,
+    mut request: Request,
+    upstream_timeout: Duration,
+) -> Response {
     let Some((token, rest)) = request
         .uri()
         .path()
@@ -580,7 +584,7 @@ async fn handle_proxy(state: &DaemonState, mut request: Request) -> Response {
             .get(header::SEC_WEBSOCKET_VERSION)
             .is_some_and(|value| value == "13");
     let browser_upgrade = is_websocket.then(|| hyper::upgrade::on(&mut request));
-    let deadline = Instant::now() + UPSTREAM_TIMEOUT;
+    let deadline = Instant::now() + upstream_timeout;
     tokio::select! {
         biased;
         () = lease.ended() => StatusCode::UNAUTHORIZED.into_response(),
@@ -745,5 +749,111 @@ mod tests {
         assert_eq!(target.deadline(), created_at + IDLE_TTL * 2);
         *target.last_used_at.lock() = created_at + ABSOLUTE_TTL;
         assert_eq!(target.deadline(), created_at + ABSOLUTE_TTL);
+    }
+
+    #[tokio::test]
+    async fn proxy_response_body_outlives_header_timeout() {
+        use std::collections::HashSet;
+
+        use axum::Router;
+        use axum::body::Bytes;
+        use axum::routing::get;
+        use tokio::net::TcpListener;
+
+        use crate::local_servers::{AttributionRoots, RawTcpListener, attribute_listeners};
+        use crate::{DaemonConfig, DaemonHandle};
+
+        let data_dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("create daemon data directory: {err}"),
+        };
+        let daemon_listener = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(err) => panic!("bind daemon listener: {err}"),
+        };
+        let config = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+        let handle = match DaemonHandle::start(daemon_listener, config).await {
+            Ok(handle) => handle,
+            Err(err) => panic!("start daemon: {err:?}"),
+        };
+
+        let upstream_listener = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(err) => panic!("bind upstream listener: {err}"),
+        };
+        let port = match upstream_listener.local_addr() {
+            Ok(addr) => addr.port(),
+            Err(err) => panic!("upstream local_addr: {err}"),
+        };
+        let release_body = Arc::new(tokio::sync::Notify::new());
+        let upstream_signal = Arc::clone(&release_body);
+        let upstream = tokio::spawn(async move {
+            let route = Router::new().route(
+                "/",
+                get(move || {
+                    let signal = Arc::clone(&upstream_signal);
+                    async move {
+                        Body::from_stream(futures_util::stream::once(async move {
+                            signal.notified().await;
+                            Ok::<_, std::io::Error>(Bytes::from_static(b"late chunk"))
+                        }))
+                    }
+                }),
+            );
+            let _ = axum::serve(upstream_listener, route).await;
+        });
+
+        let pid = 4242;
+        let roots = AttributionRoots {
+            pty_by_pid: HashMap::from([(
+                pid,
+                ("preview-thread".to_string(), "terminal".to_string()),
+            )]),
+            ..AttributionRoots::default()
+        };
+        let discovered = attribute_listeners(
+            &[RawTcpListener {
+                pid,
+                process_name: None,
+                address: Ipv4Addr::LOCALHOST.to_string(),
+                port,
+            }],
+            &HashMap::new(),
+            &roots,
+            &HashSet::new(),
+            1,
+        );
+        handle.state().set_preview_servers_for_tests(discovered);
+
+        let preview = match open(handle.state(), &AuthContext::owner(), port, None).await {
+            Ok(preview) => preview,
+            Err(err) => panic!("open preview: {err:?}"),
+        };
+        let request = match Request::builder()
+            .method(Method::GET)
+            .uri(&preview.proxy_path)
+            .body(Body::empty())
+        {
+            Ok(request) => request,
+            Err(err) => panic!("build proxy request: {err}"),
+        };
+
+        // Use a short header timeout so we can wait past it with real time instead of
+        // pulling `tokio/test-util` into dev-dependencies (which forces a second compile
+        // of the async dependency tree when building non-test binaries).
+        let header_timeout = Duration::from_millis(500);
+        let response = handle_proxy(handle.state(), request, header_timeout).await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        tokio::time::sleep(header_timeout * 3).await;
+        release_body.notify_one();
+        let bytes = match to_bytes(response.into_body(), 64).await {
+            Ok(bytes) => bytes,
+            Err(err) => panic!("read delayed preview body: {err}"),
+        };
+        assert_eq!(bytes.as_ref(), b"late chunk");
+
+        upstream.abort();
+        handle.shutdown().await;
     }
 }
