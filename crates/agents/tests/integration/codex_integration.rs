@@ -1,6 +1,5 @@
 //! Integration tests for the native Codex driver (`codex app-server`) using a scripted fake
 //! app-server. Unix only: the fake is a Python script installed as an executable named `codex`.
-#![cfg(unix)]
 
 use std::fmt::Debug;
 use std::os::unix::fs::PermissionsExt;
@@ -21,7 +20,7 @@ use kingscode_protocol::{
 use serde_json::{Value, json};
 
 const AGENT_ID: &str = "codex-acp";
-const FAKE_SERVER: &str = include_str!("fixtures/fake_codex_app_server.py");
+const FAKE_SERVER: &str = include_str!("../fixtures/fake_codex_app_server.py");
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
     match res {
@@ -1013,7 +1012,7 @@ async fn codex_probe_and_commit_messages_use_the_app_server() {
 }
 
 /// Runs one short turn on the real `codex` CLI from `PATH` (needs a signed-in Codex):
-/// `cargo test -p kingscode-agents --test codex_integration -- --ignored`.
+/// `cargo test -p kingscode-agents --test integration codex_integration -- --ignored`.
 #[tokio::test]
 #[ignore = "talks to the real Codex service"]
 async fn codex_live_turn() {

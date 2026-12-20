@@ -61,7 +61,6 @@ uuid.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
 kingscode-test-fixtures = { path = "../test-fixtures" }
 tempfile.workspace = true
 tokio-tungstenite = "0.26"

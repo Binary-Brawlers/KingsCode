@@ -337,13 +337,21 @@ fn classify_status(status: StatusCode, is_unregistered: bool) -> Delivery {
     }
 }
 
-async fn with_retries<F: Future<Output = Delivery>>(mut send: impl FnMut() -> F) -> Delivery {
-    for delay in RETRY_DELAYS {
+async fn with_retries<F: Future<Output = Delivery>>(send: impl FnMut() -> F) -> Delivery {
+    with_retries_using(&RETRY_DELAYS, send, tokio::time::sleep).await
+}
+
+async fn with_retries_using<F: Future<Output = Delivery>, S: Future<Output = ()>>(
+    delays: &[Duration],
+    mut send: impl FnMut() -> F,
+    mut sleep: impl FnMut(Duration) -> S,
+) -> Delivery {
+    for &delay in delays {
         let result = send().await;
         if result != Delivery::Retry {
             return result;
         }
-        tokio::time::sleep(delay).await;
+        sleep(delay).await;
     }
     send().await
 }
@@ -1173,31 +1181,46 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn retries_twice_with_increasing_delays_and_stops_on_permanent_failure() {
-        let start = tokio::time::Instant::now();
-        let mut attempts = Vec::new();
+        let mut attempts = 0_usize;
+        let mut slept = Vec::new();
         assert_eq!(
-            with_retries(|| {
-                attempts.push(start.elapsed());
-                std::future::ready(Delivery::Retry)
-            })
+            with_retries_using(
+                &RETRY_DELAYS,
+                || {
+                    attempts += 1;
+                    std::future::ready(Delivery::Retry)
+                },
+                |delay| {
+                    slept.push(delay);
+                    std::future::ready(())
+                },
+            )
             .await,
             Delivery::Retry,
         );
+        assert_eq!(attempts, 3);
+        assert_eq!(slept, [Duration::from_secs(1), Duration::from_secs(2)]);
+
+        let mut permanent_attempts = 0_usize;
+        let mut permanent_slept = Vec::new();
         assert_eq!(
-            attempts,
-            [
-                Duration::ZERO,
-                Duration::from_secs(1),
-                Duration::from_secs(3)
-            ]
-        );
-        let start = tokio::time::Instant::now();
-        assert_eq!(
-            with_retries(|| std::future::ready(Delivery::TokenUnregistered)).await,
+            with_retries_using(
+                &RETRY_DELAYS,
+                || {
+                    permanent_attempts += 1;
+                    std::future::ready(Delivery::TokenUnregistered)
+                },
+                |delay| {
+                    permanent_slept.push(delay);
+                    std::future::ready(())
+                },
+            )
+            .await,
             Delivery::TokenUnregistered,
         );
-        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(permanent_attempts, 1);
+        assert!(permanent_slept.is_empty());
     }
 }

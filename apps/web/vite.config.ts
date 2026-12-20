@@ -75,23 +75,6 @@ const buildSourcemap: boolean | "hidden" =
       ? "hidden"
       : false;
 
-const unitTestProject = {
-  extends: true,
-  test: {
-    name: "unit",
-    include: ["src/**/*.test.{ts,tsx}"],
-    exclude: ["src/**/*.browser.test.{ts,tsx}"],
-    hookTimeout: 15_000,
-    testTimeout: 15_000,
-    setupFiles: [
-      "../../packages/shared/src/testing/longTempDir.ts",
-      "../../packages/shared/src/testing/providerEnv.ts",
-      "../../packages/shared/src/testing/gitEnv.ts",
-      "../../packages/shared/src/testing/disposableStack.ts",
-    ],
-  },
-} satisfies TestProjectInlineConfiguration;
-
 // Hash checkout paths to ports 20000-23999; Vitest's fixed port collides under inherited strictPort.
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
@@ -277,6 +260,54 @@ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(() => {
   const configuredAppVersion = process.env.APP_VERSION?.trim() || pkg.version;
+  const sharedDefine = {
+    "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
+    // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
+    "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
+    "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
+    "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
+    "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
+    "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
+      configuredClerkCliOAuthClientId,
+    ),
+    "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
+    "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
+      configuredRelayTracingDataset,
+    ),
+    "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
+    "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+    "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
+    "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
+      configuredDesktopUpdateRepository,
+    ),
+    "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
+    "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+  };
+  const sharedResolve = {
+    tsconfigPaths: true,
+    dedupe: ["react", "react-dom"],
+  };
+  // Node unit tests don't need build/UI plugins (React Compiler, TanStack Router, Tailwind,
+  // third-party license manifest).
+  const unitTestProject = {
+    assetsInclude: ["**/*.wasm"],
+    define: sharedDefine,
+    resolve: sharedResolve,
+    test: {
+      name: "unit",
+      include: ["src/**/*.test.{ts,tsx}"],
+      exclude: ["src/**/*.browser.test.{ts,tsx}"],
+      hookTimeout: 15_000,
+      testTimeout: 15_000,
+      setupFiles: [
+        "../../packages/shared/src/testing/longTempDir.ts",
+        "../../packages/shared/src/testing/providerEnv.ts",
+        "../../packages/shared/src/testing/gitEnv.ts",
+        "../../packages/shared/src/testing/disposableStack.ts",
+      ],
+    },
+  } satisfies TestProjectInlineConfiguration;
+
   return {
     run: {
       tasks: {
@@ -319,33 +350,8 @@ export default defineConfig(() => {
         "react-dom/client",
       ],
     },
-    define: {
-      "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
-      // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
-      "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
-      "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
-      "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
-      "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
-      "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
-        configuredClerkCliOAuthClientId,
-      ),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
-        configuredRelayTracingDataset,
-      ),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
-      "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
-      "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
-        configuredDesktopUpdateRepository,
-      ),
-      "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
-      "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
-    },
-    resolve: {
-      tsconfigPaths: true,
-      dedupe: ["react", "react-dom"],
-    },
+    define: sharedDefine,
+    resolve: sharedResolve,
     experimental: {
       bundledDev,
     },
