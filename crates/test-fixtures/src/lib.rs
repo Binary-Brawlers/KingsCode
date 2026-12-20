@@ -17,14 +17,15 @@ fn build_fixture_bin(
     let result = once.get_or_init(|| {
         // Nextest runs each test in a separate process. CI builds these once in
         // an isolated target directory so parallel tests never relink a live fixture.
-        let fixture_dir = match std::env::var_os("KINGSCODE_TEST_FIXTURE_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => match build_fixture_dir(bin_name) {
-                Ok(dir) => dir,
+        let bin_path = match std::env::var_os("KINGSCODE_TEST_FIXTURE_DIR") {
+            Some(dir) => {
+                PathBuf::from(dir).join(format!("{bin_name}{}", std::env::consts::EXE_SUFFIX))
+            }
+            None => match build_local_fixture(bin_name) {
+                Ok(path) => path,
                 Err(err) => return Err(err),
             },
         };
-        let bin_path = fixture_dir.join(format!("{bin_name}{}", std::env::consts::EXE_SUFFIX));
         if !bin_path.is_file() {
             return Err(format!(
                 "expected built fixture binary at {}",
@@ -37,27 +38,53 @@ fn build_fixture_bin(
     result.clone()
 }
 
-fn build_fixture_dir(bin_name: &str) -> Result<PathBuf, String> {
+fn build_local_fixture(bin_name: &str) -> Result<PathBuf, String> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let Some(workspace_root) = manifest_dir.parent().and_then(|p| p.parent()) else {
         return Err("failed to resolve workspace root".to_string());
     };
-    let status = match Command::new("cargo")
-        .args(["build", "-p", "kingscode-test-fixtures", "--bin", bin_name])
+    let output = match Command::new("cargo")
+        .args([
+            "build",
+            "--message-format=json-render-diagnostics",
+            "-p",
+            "kingscode-test-fixtures",
+            "--bin",
+            bin_name,
+        ])
         .current_dir(workspace_root)
-        .status()
+        .output()
     {
-        Ok(status) => status,
+        Ok(output) => output,
         Err(err) => return Err(format!("failed to invoke cargo build for fixture: {err}")),
     };
-    if !status.success() {
-        return Err(format!("cargo build {bin_name} failed with {status}"));
+    if !output.status.success() {
+        return Err(format!(
+            "cargo build {bin_name} failed with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
-    let target_dir = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => workspace_root.join("target"),
-    };
-    Ok(target_dir.join("debug"))
+    // Cargo may add a target triple or use a custom target directory.
+    for line in output.stdout.split(|byte| *byte == b'\n') {
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        if message.get("reason").and_then(serde_json::Value::as_str) == Some("compiler-artifact")
+            && message
+                .pointer("/target/name")
+                .and_then(serde_json::Value::as_str)
+                == Some(bin_name)
+            && let Some(path) = message
+                .get("executable")
+                .and_then(serde_json::Value::as_str)
+        {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    Err(format!(
+        "cargo build did not report an executable for {bin_name}"
+    ))
 }
 
 /// Locates `fake-acp-agent`, building it on demand outside CI.
