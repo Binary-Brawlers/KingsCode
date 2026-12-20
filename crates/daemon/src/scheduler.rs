@@ -585,6 +585,7 @@ async fn execute_task(
                 start_from_origin,
                 initial_message: None,
                 worktree_submodules: None,
+                group: None,
             };
             match crate::ws::create_thread_internal(state, params, None).await {
                 Ok(thread) => (thread.id, true),

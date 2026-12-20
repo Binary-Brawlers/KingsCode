@@ -16,6 +16,7 @@ pub mod retention;
 pub mod rules;
 pub mod session_import;
 pub mod store;
+pub mod thread_groups;
 pub mod thread_links;
 pub mod thread_messages;
 pub mod usage_limit;
@@ -42,6 +43,10 @@ pub use retention::{
 };
 pub use store::{
     ApprovalResolution, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
+};
+pub use thread_groups::{
+    can_share_group, new_group_for, same_thread_group, same_thread_group_membership,
+    sanitize_group_name, validate_thread_group,
 };
 pub use thread_messages::ThreadMessage;
 

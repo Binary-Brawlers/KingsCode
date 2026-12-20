@@ -495,6 +495,7 @@ impl AutomationEngine {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 };
                 let thread = match crate::ws::create_thread_internal(state, params, None).await {
                     Ok(thread) => thread,

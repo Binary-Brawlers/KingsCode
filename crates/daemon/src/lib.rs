@@ -45,6 +45,7 @@ pub mod project_folders;
 pub mod pty_rpc;
 pub mod scheduler;
 mod scratch;
+pub mod spawn_group;
 pub mod storage_cleanup;
 pub mod subagent_completion;
 pub mod telemetry;
@@ -221,6 +222,8 @@ pub struct DaemonState {
     /// `delegate_task(mode = "wait")`. While present, `subagent_completion` defers automatic wake
     /// delivery because the blocking tool call returns the child's result directly.
     pub(crate) waited_subagents: Mutex<HashSet<String>>,
+    /// Coordinates concurrent auto-grouping when a thread launches child threads.
+    pub(crate) spawn_groups: spawn_group::SpawnGroupRegistry,
     /// Scheduled tasks and workflows, installed just after the state is built, since they hold
     /// it only weakly.
     pub services: ServiceHooks,
@@ -706,6 +709,7 @@ impl DaemonHandle {
             automation_hub: hub,
             bot_agent_limits: Mutex::new(HashMap::new()),
             waited_subagents: Mutex::new(HashSet::new()),
+            spawn_groups: spawn_group::SpawnGroupRegistry::new(),
             services: ServiceHooks::default(),
         });
         // The services act on the daemon through a weak reference, so the daemon can own them.

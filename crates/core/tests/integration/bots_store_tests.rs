@@ -89,6 +89,7 @@ async fn add_project_and_thread(store: &CoreStore) -> (Project, Thread) {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )

@@ -124,6 +124,12 @@ impl UiSettingsView {
         self.0.get(key)
     }
 
+    /// Whether sidebar thread groups (and automatic spawn/fork grouping) are enabled on this
+    /// machine. Enabled by default in KingsCode; users can toggle it off in Settings → Labs.
+    pub fn thread_groups_enabled(&self) -> bool {
+        self.bool("threadGroupsEnabled", true)
+    }
+
     /// The background activity profile with custom overrides applied.
     pub fn background_policy(&self) -> BackgroundPolicy {
         let activity = self.0.get("backgroundActivity");

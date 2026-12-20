@@ -640,6 +640,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
+  {
+    id: "thread-groups",
+    title: msg("Thread groups"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta group threads sidebar organize fork spawn")],
+  },
+  {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint color background sidebar")],
+  },
 
   {
     id: "tool-call-visibility",

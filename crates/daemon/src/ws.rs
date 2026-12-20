@@ -1847,10 +1847,17 @@ async fn dispatch_rpc_inner(
             serialize_result(result)
         }
         "thread.create" => {
-            let parsed: ThreadCreateParams = match parse_params(params) {
+            let mut parsed: ThreadCreateParams = match parse_params(params) {
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            if parsed.group.is_some()
+                && !crate::background::UiSettingsView::load(&state.store)
+                    .await
+                    .thread_groups_enabled()
+            {
+                parsed.group = None;
+            }
             let thread = match create_thread_internal(state, parsed, None).await {
                 Ok(t) => t,
                 Err(e) => return Err(e),
@@ -1977,6 +1984,20 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            if matches!(
+                parsed.action,
+                kingscode_protocol::ThreadOrganizeAction::SetGroup { .. }
+            )
+                && !crate::background::UiSettingsView::load(&state.store)
+                    .await
+                    .thread_groups_enabled()
+            {
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Thread groups is off on this machine. Turn it on in Settings → Labs."
+                        .to_string(),
+                });
+            }
             match state
                 .store
                 .organize_thread(&parsed.thread_id, parsed.action)
@@ -2015,6 +2036,9 @@ async fn dispatch_rpc_inner(
                 Ok(t) => t,
                 Err(err) => return Err(map_core_error(err)),
             };
+            let auto_group = crate::background::UiSettingsView::load(&state.store)
+                .await
+                .thread_groups_enabled();
             let forked = match state
                 .store
                 .fork_thread(kingscode_core::ForkThreadRequest {
@@ -2024,6 +2048,7 @@ async fn dispatch_rpc_inner(
                     up_to_turn_index: parsed.up_to_turn_index,
                     title: parsed.title,
                     side_chat: parsed.side_chat == Some(true),
+                    auto_group,
                 })
                 .await
             {

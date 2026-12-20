@@ -8,6 +8,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
+  ListTreeIcon,
   type LucideIcon,
   MailOpenIcon,
   MessageSquareIcon,
@@ -17,6 +18,7 @@ import {
   RefreshCwIcon,
   TimerIcon,
   Trash2Icon,
+  UngroupIcon,
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
@@ -37,6 +39,7 @@ const ICONS: Record<string, LucideIcon> = {
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
+  "list-tree": ListTreeIcon,
   "mail-open": MailOpenIcon,
   "message-square": MessageSquareIcon,
   "message-square-plus": MessageSquarePlusIcon,
@@ -45,6 +48,7 @@ const ICONS: Record<string, LucideIcon> = {
   "refresh-cw": RefreshCwIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
+  ungroup: UngroupIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.

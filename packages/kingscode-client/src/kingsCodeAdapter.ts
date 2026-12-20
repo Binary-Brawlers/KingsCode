@@ -281,6 +281,7 @@ import {
   type ServerProviderWorkspaceSnapshot,
   type ProjectIconOverride,
   ReceivedProjectIcon,
+  type ThreadGroup,
   type WorkspaceListFoldersInput,
   type WorkspaceListFoldersResult,
   type WorkspaceScanFoldersInput,
@@ -2656,6 +2657,7 @@ export function mapSystemToServerConfig(
       threadSnooze: true,
       threadPinning: true,
       threadPinReorder: true,
+      threadGroups: true,
       commandOutputStreaming: true,
       // Without this the composer rejects non-image files; the daemon accepts them up to
       // `MAX_FILE_ATTACHMENT_BYTES` (crates/daemon/src/http.rs), which matches this limit.
@@ -3434,11 +3436,22 @@ function mapThreadOrganization(thread: DaemonThread): {
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly autoSettleDisabledAt: DateTime.Utc | null;
+  readonly group: ThreadGroup | null;
 } {
   const organization = thread.organization ?? null;
   const timeOf = (ms: number | null | undefined) =>
     ms === null || ms === undefined ? null : utcFromMs(ms);
   const override = organization?.settledOverride;
+  const rawGroup = organization?.group ?? null;
+  const icon = rawGroup ? decodeProjectIcon(rawGroup.icon) : null;
+  const group: ThreadGroup | null =
+    rawGroup && rawGroup.id.trim().length > 0 && rawGroup.name.trim().length > 0
+      ? {
+          id: rawGroup.id.trim(),
+          name: rawGroup.name.trim(),
+          ...(icon ? { icon } : {}),
+        }
+      : null;
   return {
     settledOverride: override === "settled" || override === "active" ? override : null,
     settledAt: timeOf(organization?.settledAtMs),
@@ -3449,6 +3462,7 @@ function mapThreadOrganization(thread: DaemonThread): {
     pinOrderKey: organization?.pinOrderKey?.trim() || null,
     activeOrderKey: organization?.activeOrderKey?.trim() || null,
     autoSettleDisabledAt: timeOf(organization?.autoSettleDisabledAtMs),
+    group,
   };
 }
 
@@ -3472,7 +3486,8 @@ function mapThreadOrganizeAction(
         | "thread.pin"
         | "thread.unpin"
         | "thread.pin.reorder"
-        | "thread.active.reorder";
+        | "thread.active.reorder"
+        | "thread.group.set";
     }
   >,
 ): ThreadOrganizeAction {
@@ -3513,6 +3528,12 @@ function mapThreadOrganizeAction(
       return { action: "snooze", snoozed_until_ms: epochMsOf(cmd.snoozedUntil) };
     case "thread.unsnooze":
       return { action: "unsnooze" };
+    case "thread.group.set":
+      return {
+        action: "set_group",
+        group: cmd.group,
+        ...(cmd.expectedGroup !== undefined ? { expected_group: cmd.expectedGroup } : {}),
+      };
   }
 }
 
@@ -9389,6 +9410,7 @@ export function createKingsCodeRpcSessionLayer(
               ...(strategy.branch ? { branch: strategy.branch } : {}),
               // Names the thread's own folder when it starts in "No project".
               ...(input.initialMessage?.text ? { initialMessage: input.initialMessage.text } : {}),
+              ...(input.group ? { group: input.group } : {}),
             };
             if (strategy.type === "worktree") {
               createParams.baseRef = strategy.baseRef;
@@ -9568,6 +9590,7 @@ export function createKingsCodeRpcSessionLayer(
                 interactionMode: cmd.interactionMode,
                 ...(cmd.branch ? { branch: cmd.branch } : {}),
                 ...(cmd.worktreePath ? { worktreePath: cmd.worktreePath } : {}),
+                ...(cmd.group ? { group: cmd.group } : {}),
               });
               recordCachedThread(created.thread, {
                 userRenamed: cmd.titleRenamed === true,
@@ -9780,7 +9803,8 @@ export function createKingsCodeRpcSessionLayer(
             case "thread.pin":
             case "thread.unpin":
             case "thread.pin.reorder":
-            case "thread.active.reorder": {
+            case "thread.active.reorder":
+            case "thread.group.set": {
               const organized = await daemonClient.request<ThreadOrganizeResult>(
                 "thread.organize",
                 {

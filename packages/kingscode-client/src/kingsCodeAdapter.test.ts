@@ -9388,3 +9388,204 @@ describe("network retry, connecting startupPhase, and mergeAgentProbe", () => {
     expect(deriveThreadStructureRuntime(latestProjection!)?.status).toBe("interrupted");
   });
 });
+
+describe("KingsCode thread groups adapter mapping", () => {
+  it("maps organization.group (including lucide icon) onto ThreadShell and advertises threadGroups capability", () => {
+    const config = mapSystemToServerConfig(
+      sampleSystemInfo(),
+      sampleEnvHealth(),
+      sampleAppSettings(),
+    );
+    expect(config.environment.capabilities.threadGroups).toBe(true);
+
+    const groupedThread: Thread = {
+      id: "thread-grouped",
+      projectId: "proj-1",
+      title: "Grouped",
+      provider: "acp",
+      providerAgentId: "opencode",
+      model: "gpt-5.4",
+      providerSessionId: null,
+      workspaceMode: "local",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      baseRef: null,
+      worktreePath: null,
+      status: "idle",
+      archived: false,
+      sideChat: false,
+      lastSeq: 1,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+      latestTurnId: null,
+      latestTurnStatus: null,
+      latestTurnStartedAtMs: null,
+      latestTurnFinishedAtMs: null,
+      organization: {
+        pinnedAtMs: null,
+        pinOrderKey: null,
+        activeOrderKey: null,
+        settledOverride: null,
+        settledAtMs: null,
+        unsettledAtMs: null,
+        snoozedUntilMs: null,
+        snoozedAtMs: null,
+        autoSettleDisabledAtMs: null,
+        group: {
+          id: "grp-1",
+          name: "Release",
+          icon: { kind: "lucide", name: "rocket", color: "sky" },
+        },
+      },
+    };
+
+    const shell = mapThreadToShell(groupedThread);
+    expect(shell.group).toEqual({
+      id: "grp-1",
+      name: "Release",
+      icon: { kind: "lucide", name: "rocket", color: "sky" },
+    });
+  });
+
+  it("forwards group on thread.create and maps thread.group.set to thread.organize set_group", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      onConnectionStateChange: (listener: (state: DaemonConnectionState) => void) => {
+        listener("connected");
+        return () => undefined;
+      },
+      request: async <T,>(method: string, params: unknown): Promise<T> => {
+        calls.push({ method, params });
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") return sampleEnvHealth() as T;
+        if (method === "system.settings_get") {
+          return { settings: sampleAppSettings() } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return { settings: null } satisfies SystemUiSettingsGetResult as T;
+        }
+        if (method === "system.keybindings_get") return { rules: [] } as T;
+        if (method === "git.project_identities") return { identities: [] } as T;
+        if (method === "thread.create") {
+          return {
+            thread: {
+              id: "thread-new",
+              projectId: "proj-1",
+              title: "New",
+              provider: "codex",
+              providerAgentId: null,
+              model: "gpt-5.4",
+              providerSessionId: null,
+              workspaceMode: "local",
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              baseRef: null,
+              worktreePath: null,
+              status: "idle",
+              archived: false,
+              sideChat: false,
+              lastSeq: 1,
+              createdAtMs: 1_700_000_000_000,
+              updatedAtMs: 1_700_000_000_000,
+              latestTurnId: null,
+              latestTurnStatus: null,
+              latestTurnStartedAtMs: null,
+              latestTurnFinishedAtMs: null,
+            },
+          } as T;
+        }
+        if (method === "thread.organize") {
+          return {
+            thread: {
+              id: "thread-new",
+              projectId: "proj-1",
+              title: "New",
+              provider: "codex",
+              providerAgentId: null,
+              model: "gpt-5.4",
+              providerSessionId: null,
+              workspaceMode: "local",
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              baseRef: null,
+              worktreePath: null,
+              status: "idle",
+              archived: false,
+              sideChat: false,
+              lastSeq: 2,
+              createdAtMs: 1_700_000_000_000,
+              updatedAtMs: 1_700_000_000_000,
+              latestTurnId: null,
+              latestTurnStatus: null,
+              latestTurnStartedAtMs: null,
+              latestTurnFinishedAtMs: null,
+            },
+          } as T;
+        }
+        throw new Error(`Unexpected mock RPC: ${method}`);
+      },
+      subscribeGlobalThreads: (callbacks: GlobalThreadsCallbacks) => {
+        callbacks.onInitialSnapshot({ projects: [], threads: [], pendingApprovalsCount: 0 });
+        return () => undefined;
+      },
+      subscribeThread: () => () => undefined,
+    } as unknown as KingsCodeDaemonClient;
+
+    const group = {
+      id: "grp-launch",
+      name: "Launch",
+      icon: { kind: "emoji" as const, emoji: "🚀" },
+    };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.create",
+            commandId: "cmd-create" as OrchestrationV2Command["commandId"],
+            threadId: ThreadId.make("thread-new"),
+            projectId: ProjectId.make("proj-1"),
+            title: "New",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+            group,
+          });
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.group.set",
+            commandId: "cmd-group" as OrchestrationV2Command["commandId"],
+            threadId: ThreadId.make("thread-new"),
+            group: null,
+            expectedGroup: group,
+          });
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+
+    const createCall = calls.find((c) => c.method === "thread.create");
+    expect((createCall?.params as { group?: unknown })?.group).toEqual(group);
+
+    const organizeCall = calls.find((c) => c.method === "thread.organize");
+    expect(organizeCall?.params).toEqual({
+      threadId: "thread-new",
+      action: {
+        action: "set_group",
+        group: null,
+        expected_group: group,
+      },
+    });
+  });
+});

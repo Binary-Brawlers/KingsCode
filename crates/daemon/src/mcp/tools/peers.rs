@@ -5,24 +5,27 @@ use std::sync::Arc;
 use kingscode_core::PeerThreadOrigin;
 use kingscode_core::queue::NewQueuedMessage;
 use kingscode_protocol::{
-    InteractionMode, RuntimeMode, ThreadCreateParams, TurnStatus, WorkspaceMode,
+    InteractionMode, RuntimeMode, ThreadCreateParams, ThreadGroup, TurnStatus, WorkspaceMode,
 };
 use serde_json::{Value, json};
 
 use super::delegation::runtime_mode_rank;
 use super::threads::{
     DEFAULT_LIST_LIMIT, DEFAULT_READ_LIMIT, MAX_ID_CHARS, MAX_LIST_LIMIT, MAX_MODEL_CHARS,
-    MAX_PROMPT_CHARS, MAX_REF_CHARS, MAX_TITLE_CHARS, before_seq_arg, bool_arg, limit_arg,
-    list_project_threads, read_thread_messages, thread_id_arg,
+    MAX_PROMPT_CHARS, MAX_REF_CHARS, MAX_TITLE_CHARS, apply_thread_group_action, before_seq_arg,
+    bool_arg, limit_arg, list_project_threads, parse_thread_group_args, read_thread_messages,
+    thread_id_arg,
 };
 use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
 use crate::DaemonState;
 use crate::auth_scope::AuthScope;
+use crate::background::UiSettingsView;
 use crate::peer_access::{
     PeerAccess, PeerPrincipal, PeerWorkspace, recheck_peer_thread, require_peer_project,
     require_peer_thread,
 };
 use crate::peer_links::{call_peer_mcp, discover_peers, mode_literal, request_link};
+use crate::spawn_group;
 
 const PROJECT_MISSING: &str = "The project does not exist or is outside this peer grant.";
 const THREAD_MISSING: &str = "The thread was not found.";
@@ -34,6 +37,7 @@ enum ThreadTool {
     Read,
     Launch,
     Send,
+    Group,
 }
 
 impl ThreadTool {
@@ -43,12 +47,13 @@ impl ThreadTool {
             "thread_read" => Some(Self::Read),
             "thread_launch" => Some(Self::Launch),
             "thread_send" => Some(Self::Send),
+            "thread_group" => Some(Self::Group),
             _ => None,
         }
     }
 
     fn is_write(self) -> bool {
-        matches!(self, Self::Launch | Self::Send)
+        matches!(self, Self::Launch | Self::Send | Self::Group)
     }
 
     fn docs(self, outbound: bool) -> (&'static str, &'static str) {
@@ -69,6 +74,10 @@ impl ThreadTool {
                 "thread_send",
                 "Send or queue a message to a thread created by this peer credential.",
             ),
+            (Self::Group, false) => (
+                "thread_group",
+                "Put an allowed thread into a sidebar group or remove it from its group.",
+            ),
             (Self::List, true) => (
                 "peer_thread_list",
                 "List threads in a linked environment's allowed project.",
@@ -85,15 +94,22 @@ impl ThreadTool {
                 "peer_thread_send",
                 "Send or queue a message to a linked thread created with this link.",
             ),
+            (Self::Group, true) => (
+                "peer_thread_group",
+                "Put a thread on a linked environment into a sidebar group or remove it from its group.",
+            ),
         }
     }
 }
 
 /// Peer versions of the local thread tools. Local-only tools (such as `project_list`, whose peer
 /// version is defined below) are dropped.
-fn thread_specs(outbound: bool, write: bool) -> Vec<ToolSpec> {
-    super::threads::specs()
-        .into_iter()
+fn thread_specs(outbound: bool, write: bool, groups_enabled: bool) -> Vec<ToolSpec> {
+    let mut base = super::threads::specs();
+    if groups_enabled {
+        base.push(super::threads::group_spec());
+    }
+    base.into_iter()
         .filter_map(|mut spec| {
             let tool = ThreadTool::resolve(spec.name);
             let Some(tool) = tool else {
@@ -135,6 +151,7 @@ fn thread_specs(outbound: bool, write: bool) -> Vec<ToolSpec> {
                 }
                 ThreadTool::Read => required.push("threadId"),
                 ThreadTool::Send => required.extend(["threadId", "message"]),
+                ThreadTool::Group => required.extend(["threadId", "action"]),
             }
             let Some(schema) = spec.input_schema.as_object_mut() else {
                 return None;
@@ -145,8 +162,8 @@ fn thread_specs(outbound: bool, write: bool) -> Vec<ToolSpec> {
         .collect()
 }
 
-pub(super) fn outbound_specs(write: bool) -> Vec<ToolSpec> {
-    let mut specs = thread_specs(true, write);
+pub(super) fn outbound_specs(write: bool, groups_enabled: bool) -> Vec<ToolSpec> {
+    let mut specs = thread_specs(true, write, groups_enabled);
     specs.extend([
         ToolSpec {
             name: "peer_list",
@@ -173,11 +190,18 @@ pub(super) fn outbound_specs(write: bool) -> Vec<ToolSpec> {
 }
 
 /// Lists the tools allowed by this inbound peer grant.
-pub(in crate::mcp) fn inbound_specs(principal: &PeerPrincipal) -> Vec<Value> {
+pub(in crate::mcp) fn inbound_specs(
+    principal: &PeerPrincipal,
+    groups_enabled: bool,
+) -> Vec<Value> {
     if !principal.has(AuthScope::OrchestrationRead) {
         return Vec::new();
     }
-    let mut specs = thread_specs(false, principal.has(AuthScope::OrchestrationOperate));
+    let mut specs = thread_specs(
+        false,
+        principal.has(AuthScope::OrchestrationOperate),
+        groups_enabled,
+    );
     specs.push(ToolSpec {
         name: "project_list",
         description: "List only the projects that this peer link can access.",
@@ -212,7 +236,15 @@ enum ThreadArgs {
     List(ListArgs),
     Read(ReadArgs),
     Launch(LaunchArgs),
-    Send { thread_id: String, message: String },
+    Send {
+        thread_id: String,
+        message: String,
+    },
+    Group {
+        thread_id: String,
+        action: String,
+        group: Option<ThreadGroup>,
+    },
 }
 
 fn launch_args(args: &Value) -> Result<ThreadArgs, String> {
@@ -303,6 +335,21 @@ fn parse_args(tool: ThreadTool, args: &Value) -> Result<ThreadArgs, String> {
                 Err(err) => return Err(err),
             },
         }),
+        ThreadTool::Group => {
+            let thread_id = match thread_id_arg(args) {
+                Ok(value) => value,
+                Err(err) => return Err(err),
+            };
+            let (action, group) = match parse_thread_group_args(args) {
+                Ok(parsed) => parsed,
+                Err(err) => return Err(err),
+            };
+            Ok(ThreadArgs::Group {
+                thread_id,
+                action,
+                group,
+            })
+        }
     }
 }
 
@@ -321,6 +368,19 @@ impl ThreadArgs {
                 "worktree": args.workspace == WorkspaceMode::Worktree, "baseRef": args.base_ref,
             }),
             Self::Send { thread_id, message } => json!({"threadId": thread_id, "message": message}),
+            Self::Group {
+                thread_id,
+                action,
+                group,
+            } => {
+                let mut map = serde_json::Map::new();
+                map.insert("threadId".to_string(), json!(thread_id));
+                map.insert("action".to_string(), json!(action));
+                if let Some(group) = group {
+                    map.insert("group".to_string(), json!(group));
+                }
+                Value::Object(map)
+            }
         }
     }
 }
@@ -445,6 +505,7 @@ async fn launch_thread(
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
+        group: None,
     };
     let origin = PeerThreadOrigin {
         client_id: principal.client_id.clone(),
@@ -530,6 +591,13 @@ pub(in crate::mcp) async fn inbound_call(
     } else {
         return None;
     };
+    if matches!(tool, ThreadTool::Group)
+        && !UiSettingsView::load(&state.store)
+            .await
+            .thread_groups_enabled()
+    {
+        return None;
+    }
     let mode = if tool.is_write() {
         if !principal.has(AuthScope::OrchestrationOperate) {
             return None;
@@ -577,6 +645,17 @@ pub(in crate::mcp) async fn inbound_call(
         ThreadArgs::Send { thread_id, message } => {
             send_thread(state, principal, &thread_id, message, mode).await
         }
+        ThreadArgs::Group {
+            thread_id,
+            action,
+            group,
+        } => match require_peer_thread(state, principal, &thread_id).await {
+            Ok(thread) => match recheck_peer_thread(state, principal, &thread).await {
+                Ok(()) => apply_thread_group_action(state, &thread, &action, group).await,
+                Err(_) => ToolResult::Err(THREAD_MISSING.to_string()),
+            },
+            Err(_) => ToolResult::Err(THREAD_MISSING.to_string()),
+        },
     })
 }
 
@@ -672,6 +751,12 @@ pub(super) async fn outbound_call(
     } else {
         return None;
     };
+    let local_groups_enabled = UiSettingsView::load(&ctx.state.store)
+        .await
+        .thread_groups_enabled();
+    if matches!(tool, ThreadTool::Group) && !local_groups_enabled {
+        return None;
+    }
     let environment_id = match required_text(args, "environmentId", MAX_ID_CHARS) {
         Ok(id) => id,
         Err(message) => return Some(ToolResult::Err(message)),
@@ -695,17 +780,45 @@ pub(super) async fn outbound_call(
     } else {
         None
     };
-    let result =
+    let mut result =
         match call_peer_mcp(&ctx.state, &environment_id, name, args.wire_args(), mode).await {
             Ok(result) => result,
             Err(err) => return Some(ToolResult::Err(err.tool_message())),
         };
+    if !local_groups_enabled {
+        strip_group_fields(&mut result);
+    }
     if matches!(tool, ThreadTool::Launch) {
         let Some(id) = result.get("threadId").and_then(Value::as_str) else {
             return Some(ToolResult::Err(
                 "The linked daemon did not return a thread ID.".to_string(),
             ));
         };
+        let state_for_peer = Arc::clone(&ctx.state);
+        let peer_env_id = environment_id.clone();
+        let peer_thread_id = id.to_string();
+        let once_key = format!("{environment_id}:{id}");
+        spawn_group::group_spawned_thread(
+            &ctx.state,
+            &ctx.session.thread_id,
+            Some(&once_key),
+            move |group| async move {
+                call_peer_mcp(
+                    &state_for_peer,
+                    &peer_env_id,
+                    "thread_group",
+                    json!({
+                        "threadId": peer_thread_id,
+                        "action": "group",
+                        "group": group,
+                    }),
+                    mode,
+                )
+                .await
+                .is_ok()
+            },
+        )
+        .await;
         // Use URL-path encoding so an identifier cannot escape the Markdown link structure.
         let escape =
             |id: &str| url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
@@ -719,4 +832,19 @@ pub(super) async fn outbound_call(
         })));
     }
     Some(ToolResult::Ok(result))
+}
+
+fn strip_group_fields(value: &mut Value) {
+    if let Some(obj) = value.as_object_mut() {
+        if let Some(thread) = obj.get_mut("thread").and_then(Value::as_object_mut) {
+            thread.remove("group");
+        }
+        if let Some(threads) = obj.get_mut("threads").and_then(Value::as_array_mut) {
+            for item in threads {
+                if let Some(item_obj) = item.as_object_mut() {
+                    item_obj.remove("group");
+                }
+            }
+        }
+    }
 }

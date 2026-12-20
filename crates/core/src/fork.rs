@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use kingscode_protocol::{
-    DurableEvent, Thread, ThreadCreateParams, ToolOutputImageRef, Turn, TurnStatus,
+    DurableEvent, Thread, ThreadCreateParams, ThreadOrganizeAction, ToolOutputImageRef, Turn,
+    TurnStatus,
 };
 use uuid::Uuid;
 
@@ -32,6 +33,8 @@ pub struct ForkThreadRequest {
     pub title: Option<String>,
     /// Marks the fork as a side chat of the source.
     pub side_chat: bool,
+    /// When true (and not a side chat), copies the source's group or puts both in a new group.
+    pub auto_group: bool,
 }
 
 /// A thread `fork_thread` created, with what its agent needs to continue the conversation.
@@ -89,6 +92,52 @@ impl CoreStore {
             Some(title) => title.to_string(),
             None => format!("{} (fork)", source.title.trim()),
         };
+
+        // A visible fork of a listed thread shares its source's group, and an ungrouped source
+        // joins a new group named after it. Side chats and non-listed threads stay ungrouped.
+        let fork_group = if request.auto_group
+            && !request.side_chat
+            && crate::thread_groups::can_share_group(&source)
+        {
+            let existing = source
+                .organization
+                .as_deref()
+                .and_then(|org| org.group.clone());
+            match existing {
+                Some(group) => Some(group),
+                None => match crate::thread_groups::new_group_for(&source) {
+                    Some(made) => {
+                        match self
+                            .organize_thread(
+                                &source.id,
+                                ThreadOrganizeAction::SetGroup {
+                                    group: Some(made.clone()),
+                                    expected_group:
+                                        kingscode_protocol::ExpectedThreadGroup::Expect(None),
+                                },
+                            )
+                            .await
+                        {
+                            Ok(_) => Some(made),
+                            Err(_) => {
+                                // A concurrent fork or user action grouped the source first; follow it.
+                                match self.get_thread(&source.id).await {
+                                    Ok(latest) => latest
+                                        .organization
+                                        .as_deref()
+                                        .and_then(|org| org.group.clone()),
+                                    Err(_) => None,
+                                }
+                            }
+                        }
+                    }
+                    None => None,
+                },
+            }
+        } else {
+            None
+        };
+
         let created = match self
             .create_thread(
                 ThreadCreateParams {
@@ -107,6 +156,7 @@ impl CoreStore {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: fork_group,
                 },
                 &source.provider_agent_id,
             )
