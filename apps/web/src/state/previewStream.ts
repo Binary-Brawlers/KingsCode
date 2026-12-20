@@ -6,6 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -20,52 +22,43 @@ import { environmentSession } from "./session";
 
 const ACCESS_RETRY_INTERVAL_MS = 10_000;
 
-const resolveKingsCodePreviewStreamAccess = (
+const ticketSchema = Schema.Struct({ ticket: Schema.NonEmptyString });
+const resolveKingsCodePreviewStreamAccess = Effect.fn("preview.streamAccess")(function* (
   httpBaseUrl: string,
   token: string,
-): Effect.Effect<DeviceHubAccess, Error> =>
-  Effect.tryPromise({
-    try: async () => {
-      const origin = httpBaseUrl.replace(/\/+$/, "");
-      const response = await fetch(`${origin}/api/auth/websocket-ticket/media`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      if (!response.ok) {
-        throw new Error(`Preview stream ticket request failed (HTTP ${response.status})`);
-      }
-      const payload = (await response.json()) as { readonly ticket?: unknown };
-      if (typeof payload.ticket !== "string" || payload.ticket.length === 0) {
-        throw new Error("Preview stream ticket response was missing a ticket.");
-      }
-      const httpBase = `${origin}${PREVIEW_STREAM_BASE_PATH}`;
-      const wsBase = httpBase.replace(/^http/, "ws");
-      return {
-        httpBase,
-        wsBase,
-        query: { wsTicket: payload.ticket },
-        credentials: false,
-      };
-    },
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-  });
+) {
+  const origin = httpBaseUrl.replace(/\/+$/, "");
+  const response = yield* HttpClientRequest.post(origin + "/api/auth/websocket-ticket/media").pipe(
+    HttpClientRequest.bearerToken(token),
+    HttpClient.execute,
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+  );
+  const payload = yield* Schema.decodeUnknownEffect(ticketSchema)(yield* response.json);
+  const httpBase = origin + PREVIEW_STREAM_BASE_PATH;
+  return {
+    httpBase,
+    wsBase: httpBase.replace(/^http/, "ws"),
+    query: { wsTicket: payload.ticket },
+    credentials: false,
+  } satisfies DeviceHubAccess;
+});
 
 const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
-    .atom((get) => {
-      if (isKingsCodeDaemonActive() && environmentId === getKingsCodeLocalEnvironmentId()) {
-        const bootstrap = getKingsCodeDaemonBootstrap();
-        if (bootstrap === null) return Effect.never;
-        return resolveKingsCodePreviewStreamAccess(bootstrap.httpUrl, bootstrap.token);
-      }
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      if (prepared === null) return Effect.never;
-      return resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
-    })
+    .atom((get) =>
+      Effect.gen(function* () {
+        if (isKingsCodeDaemonActive() && environmentId === getKingsCodeLocalEnvironmentId()) {
+          const bootstrap = getKingsCodeDaemonBootstrap();
+          if (bootstrap === null) return yield* Effect.never;
+          return yield* resolveKingsCodePreviewStreamAccess(bootstrap.httpUrl, bootstrap.token);
+        }
+        const prepared = Option.getOrNull(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+        );
+        if (prepared === null) return yield* Effect.never;
+        return yield* resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
+      }),
+    )
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
 );
 

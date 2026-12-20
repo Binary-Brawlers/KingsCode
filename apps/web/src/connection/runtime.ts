@@ -9,7 +9,6 @@ import {
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
@@ -34,10 +33,14 @@ const layerSnapshotLoader = Layer.mergeAll(
 
 const layerKingsCodeSnapshotLoader = Layer.mergeAll(
   Layer.succeed(ThreadSnapshotLoader, {
-    load: () => Effect.succeed({ _tag: "unavailable" as const }),
+    load: Effect.fn("ThreadSnapshotLoader.load")(function* () {
+      return { _tag: "unavailable" as const };
+    }),
   }),
   Layer.succeed(ShellSnapshotLoader.ShellSnapshotLoader, {
-    load: () => Effect.succeed(Option.none()),
+    load: Effect.fn("ShellSnapshotLoader.load")(function* () {
+      return yield* Effect.succeedNone;
+    }),
   }),
   ThreadHistoryController.layer,
   layerKingsCodePullRequestDiffLoader,

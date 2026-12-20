@@ -1,4 +1,5 @@
 import { m } from "../i18n/messages";
+import { PetThreadContext } from "./bots/PetThreadContext";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -1435,6 +1436,7 @@ export default function ChatView(props: ChatViewProps) {
       })
     : EMPTY_AUTO_UPDATE_ENVIRONMENTS;
   const systemComposerBannerItems = useSystemComposerBanners({
+    providers: providerStatuses,
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
@@ -2074,6 +2076,48 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const registerPetThread = use(PetThreadContext);
+  const petThreadAvailable =
+    isServerThread && canOperateThread && !activeEnvironmentUnavailable && !!activeThreadId;
+  const sendPetMessage = useStableCallback(async (key: string, text: string) => {
+    if (!petThreadAvailable || key !== routeThreadKey) {
+      throw new Error(gt("The active chat changed. Choose a destination again."));
+    }
+    await sendAppMessage(text);
+  });
+  const needsInput = pendingApprovals.length > 0 || pendingUserInputs.length > 0;
+  const petWorking = isWorking || phase === "connecting" || pendingBackgroundTasks.length > 0;
+  const petStatus = needsInput
+    ? gt("Needs your attention")
+    : petWorking
+      ? gt("Working now")
+      : gt("Ready");
+  const petTitle = activeThread?.title || gt("Untitled chat");
+  useLayoutEffect(() => {
+    if (!registerPetThread || !petThreadAvailable) return;
+    registerPetThread({
+      thread: {
+        key: routeThreadKey,
+        title: petTitle,
+        status: petStatus,
+        mood: needsInput ? "needs-you" : petWorking ? "working" : "idle",
+      },
+      send: sendPetMessage,
+    });
+  }, [
+    registerPetThread,
+    petThreadAvailable,
+    routeThreadKey,
+    petTitle,
+    petStatus,
+    needsInput,
+    petWorking,
+    sendPetMessage,
+  ]);
+  useLayoutEffect(() => {
+    if (!registerPetThread || !petThreadAvailable) return;
+    return () => registerPetThread({ send: sendPetMessage, thread: null });
+  }, [registerPetThread, petThreadAvailable, sendPetMessage]);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const {

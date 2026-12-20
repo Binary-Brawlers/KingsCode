@@ -1,3 +1,4 @@
+import type { ServerProvider } from "@t3tools/contracts";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -57,6 +58,7 @@ interface SystemComposerBannersInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
+  readonly providers: readonly ServerProvider[];
   readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
@@ -68,9 +70,8 @@ const getNullEnvHealth = () => null;
 
 function isClaudeInstanceOrDriver(
   instanceId: string | null | undefined,
-  serverConfig: EnvironmentPresentation["serverConfig"] | null,
+  providers: readonly ServerProvider[],
 ): boolean {
-  const providers = Array.isArray(serverConfig?.providers) ? serverConfig.providers : [];
   if (!instanceId) {
     const firstEnabled = providers.find((provider) => provider.enabled);
     return firstEnabled?.driver === "claudeAgent";
@@ -226,7 +227,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     routeThread?.modelSelection.instanceId ??
     routeThread?.providerInstanceId ??
     null;
-  const isClaudeActiveInComposer = isClaudeInstanceOrDriver(activeComposerInstanceId, serverConfig);
+  const isClaudeActiveInComposer = isClaudeInstanceOrDriver(
+    activeComposerInstanceId,
+    input.providers,
+  );
   return (() => {
     const items: ComposerBannerStackItem[] = [];
     const updateRunning = serverUpdateState.status === "running";

@@ -697,7 +697,7 @@ function undoListNormalization(editor: Editor): boolean {
 function listNormalizationPlugin(isComposing: () => boolean) {
   let pending = new Set<number>();
   const key = new PluginKey<ListNormalizationUndo | null>("composerListNormalization");
-  return new Plugin({
+  return new Plugin<ListNormalizationUndo | null>({
     key,
     isComposerListNormalization: true,
     state: {

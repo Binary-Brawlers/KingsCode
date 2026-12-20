@@ -10,7 +10,6 @@ import {
   AuthSessionState,
   AuthStandardClientScopes,
   AuthTokenExchangeGrantType,
-  DesktopSshPasswordPromptCancelledType,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -206,7 +205,7 @@ export function createTauriSshBridge(): Pick<
         "ensure_ssh_environment",
         { target, options },
       );
-      if ("type" in result && result.type === DesktopSshPasswordPromptCancelledType) {
+      if ("type" in result) {
         throw new Error(result.message);
       }
       return result;
@@ -272,7 +271,7 @@ export function createDaemonExposureBridge(
       const result = await request<
         readonly AdvertisedEndpoint[] | { readonly endpoints: readonly AdvertisedEndpoint[] }
       >("exposure.advertised_endpoints", {});
-      return Array.isArray(result) ? result : result.endpoints;
+      return "endpoints" in result ? result.endpoints : result;
     },
   };
 }
@@ -315,7 +314,7 @@ function createDisabledUpdateState(): DesktopUpdateState {
   return {
     enabled: false,
     status: "disabled",
-    channel: "latest",
+    channel: "stable",
     currentVersion: "0.1.0",
     hostArch: "arm64",
     appArch: "arm64",
@@ -461,11 +460,12 @@ function installTitlebarDragSupport(platform: "darwin" | "win32" | "linux"): voi
  * notification plugins cannot report clicks there, so `click` listeners are accepted but never
  * fire and clicking a banner only activates the app.
  */
-function installNotificationApiAdapter(platform: "darwin" | "win32" | "linux"): void {
-  const Shim = window.Notification as unknown as
+export function installNotificationApiAdapter(platform: "darwin" | "win32" | "linux"): void {
+  const notificationApi = window.Notification as unknown as
     | (typeof Notification & { new (title: string, options?: NotificationOptions): object })
     | undefined;
-  if (Shim === undefined) return;
+  if (notificationApi === undefined) return;
+  const Shim = notificationApi;
 
   const nativeClicks = platform === "darwin";
   const registry = createNotificationRegistry<EventTarget>();
@@ -484,7 +484,7 @@ function installNotificationApiAdapter(platform: "darwin" | "win32" | "linux"): 
       this.request = nativeClicks ? resolveNotificationRequest(title, options) : null;
       const showWithPlugin = () => {
         // The plugin takes `title`/`body` and ignores web-only options; keep the call minimal.
-        void new Shim(title, { body: options.body });
+        void new Shim(title, { body: this.body });
       };
       const request = this.request;
       if (request === null) {

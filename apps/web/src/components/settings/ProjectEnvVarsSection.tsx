@@ -20,6 +20,7 @@ import { SettingsSection } from "./settingsLayout";
 import {
   envMapsEqual,
   envMapToRows,
+  loadEnvVars,
   mergeParsedEnvRows,
   parseDotEnvBlock,
   serializeEnvRows,
@@ -62,7 +63,7 @@ export function ProjectEnvVarsSection({
       .then((res) => {
         if (cancelled) return;
         const matched = res.projects.find((project) => project.id === projectId);
-        const loaded = matched?.envVars ?? {};
+        const loaded = loadEnvVars(matched?.envVars ?? {});
         setSavedEnv(loaded);
         setRows(envMapToRows(loaded, () => createRowId()));
       })
@@ -141,13 +142,12 @@ export function ProjectEnvVarsSection({
   };
 
   return (
-    <SettingsSection
-      id="project-env-vars"
-      title={gt("Environment variables")}
-      description={gt(
-        "Injected into terminals, worktree setup scripts, and agent sessions for this project. Explicit per-command overrides take precedence.",
-      )}
-    >
+    <SettingsSection id="project-env-vars" title={gt("Environment variables")}>
+      <p className="px-3 pt-3 text-xs text-muted-foreground">
+        {gt(
+          "Injected into terminals, worktree setup scripts, and agent sessions for this project. Explicit per-command overrides take precedence.",
+        )}
+      </p>
       <div className="flex flex-col gap-2.5 p-3">
         {loading ? (
           <p className="text-xs text-muted-foreground">

@@ -38,12 +38,12 @@ it("speaks up only when the bot needs you, and asks the main window to open or h
     await using screen = await render(<PetStage />, { router: false });
     await expect.element(screen.getByTitle("Open Atlas in KingsCode")).toBeInTheDocument();
     // Working quietly: no bubble.
-    await expect.element(screen.getByText("Coding")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Atlas · Coding")).not.toBeInTheDocument();
 
     channel.postMessage(
       snapshot({ ...atlas, mood: "needs-you", status: "Waiting for your approval" }),
     );
-    await expect.element(screen.getByText("Waiting for your approval")).toBeVisible();
+    await expect.element(screen.getByText("Atlas · Waiting for your approval")).toBeVisible();
 
     await userEvent.click(screen.getByTitle("Open Atlas in KingsCode"));
     await vi.waitFor(() => expect(requests).toContainEqual({ type: "open" }));
@@ -52,6 +52,45 @@ it("speaks up only when the bot needs you, and asks the main window to open or h
     await vi.waitFor(() => expect(requests).toContainEqual({ type: "hide" }));
     // Hiding is not also an open.
     expect(requests.filter((request) => request.type === "open")).toHaveLength(1);
+  } finally {
+    channel.close();
+  }
+});
+
+it("keeps failed drafts and blocks sending to a changed chat", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const thread = { key: "project/1", title: "Release", mood: "idle", status: "Ready" } as const;
+  const state = { ...snapshot(atlas), canSend: true, thread };
+  const requests: PetRequest[] = [];
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+    if (data.type === "send") {
+      requests.push(data);
+      channel.postMessage({
+        type: "result",
+        requestId: data.requestId,
+        error: requests.length === 1 ? "Try later" : null,
+      });
+    }
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await userEvent.click(screen.getByRole("button", { name: "Message bot" }));
+    const field = screen.getByRole("textbox");
+    const send = screen.getByRole("button", { name: "Send" });
+    await userEvent.fill(field, "Publish notes");
+    await userEvent.click(send);
+    await expect.element(screen.getByText(/Try later/)).toBeVisible();
+    await expect.element(field).toHaveValue("Publish notes");
+    expect(requests[0]).toMatchObject({ id: atlas.id, threadKey: null, text: "Publish notes" });
+    await userEvent.selectOptions(screen.getByRole("combobox"), thread.key);
+    await userEvent.click(send);
+    await expect.element(field).toHaveValue("");
+    expect(requests[1]).toMatchObject({ threadKey: thread.key, text: "Publish notes" });
+    await userEvent.fill(field, "Review");
+    channel.postMessage({ ...state, thread: { ...thread, key: "project/2" } });
+    await expect.element(send).toBeDisabled();
+    await expect.element(field).toHaveValue("Review");
   } finally {
     channel.close();
   }
@@ -74,7 +113,7 @@ it("answers the bot's question from the bubble without opening KingsCode", async
   };
   try {
     await using screen = await render(<PetStage />, { router: false });
-    await expect.element(screen.getByText("Merge the dependency update?")).toBeVisible();
+    await expect.element(screen.getByText("Atlas · Merge the dependency update?")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Not yet" }));
     await vi.waitFor(() =>
@@ -87,6 +126,35 @@ it("answers the bot's question from the bubble without opening KingsCode", async
     // The bot took the answer: the bubble goes back to the status.
     channel.postMessage(snapshot({ ...atlas, mood: "working" }));
     await expect.element(screen.getByText("Merge the dependency update?")).not.toBeInTheDocument();
+  } finally {
+    channel.close();
+  }
+});
+
+it("preserves drafts across publisher reloads and clears them on a real bot switch", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const state = { ...snapshot(atlas), canSend: true, publisherId: "first" };
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await userEvent.click(screen.getByRole("button", { name: "Message bot" }));
+    const field = screen.getByRole("textbox");
+    await userEvent.fill(field, "Review changes");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await expect.element(screen.getByText("Sending…")).toBeVisible();
+    const reloaded = { ...state, publisherId: "second" };
+    channel.postMessage({ ...reloaded, bot: null });
+    await expect.element(field).not.toBeInTheDocument();
+    channel.postMessage(reloaded);
+    await expect.element(screen.getByText(/Delivery unknown/)).toBeVisible();
+    await expect.element(field).toHaveValue("Review changes");
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    channel.postMessage({ ...reloaded, bot: null });
+    await expect.element(field).not.toBeInTheDocument();
+    channel.postMessage({ ...reloaded, bot: { ...atlas, id: "two", name: "Nova" } });
+    await expect.element(field).toHaveValue("");
   } finally {
     channel.close();
   }

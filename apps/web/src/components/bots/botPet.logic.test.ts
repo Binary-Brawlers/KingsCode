@@ -29,6 +29,16 @@ function item(id: string, question: BotItem["question"], status: BotItem["status
 const ship = { ask: "Merge the update?", options: ["Yes", "Not yet"], recommended: "Yes" };
 
 describe("isPetRequest", () => {
+  it("accepts tasks and chat sends only with a complete destination and message", () => {
+    const send = { type: "send", id: "bot", requestId: "1", text: "Hello" };
+    expect(isPetRequest({ ...send, threadKey: null })).toBe(true);
+    expect(isPetRequest({ ...send, threadKey: "chat" })).toBe(true);
+    expect(isPetRequest(send)).toBe(false);
+    expect(isPetRequest({ ...send, threadKey: 42 })).toBe(false);
+    expect(isPetRequest({ ...send, threadKey: null, text: "  " })).toBe(false);
+    expect(isPetRequest({ ...send, threadKey: null, requestId: undefined })).toBe(false);
+  });
+
   it("accepts only the requests the main window handles", () => {
     expect(isPetRequest({ type: "ready" })).toBe(true);
     expect(isPetRequest({ type: "open" })).toBe(true);

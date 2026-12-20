@@ -137,7 +137,10 @@ function setupModalState(initialTelemetry: TelemetryStatusResult) {
   state.onClose.mockClear();
   state.onCompleted.mockClear();
 
-  state.sessions.set(primaryId, Atom.make(AsyncResult.success(makeSession())));
+  state.sessions.set(
+    primaryId,
+    Atom.make<AsyncResult.AsyncResult<AuthSessionState, Error>>(AsyncResult.success(makeSession())),
+  );
   state.providers = Atom.make([readyClaude]);
   state.config = Atom.make({
     settings: { providerInstances: {} },
@@ -195,6 +198,30 @@ function renderOnboardingModal(mode: "first_run" | "replay" = "first_run") {
 describe("OnboardingModal", () => {
   afterEach(() => {
     resetTelemetryClientForTests();
+  });
+
+  it("ignores ArrowRight during IME composition", async () => {
+    setupModalState({
+      consent: "unset",
+      effectiveEnabled: false,
+      disabledReason: "consent_unset",
+      installIdHash: "a".repeat(64),
+      endpointConfigured: true,
+    });
+    await using _view = await renderOnboardingModal("first_run");
+    const welcome = page.getByText("Welcome to KingsCode");
+    await expect.element(welcome).toBeVisible();
+    const arrow = (isComposing: boolean) =>
+      new KeyboardEvent("keydown", {
+        key: "ArrowRight",
+        bubbles: true,
+        cancelable: true,
+        isComposing,
+      });
+    expect(welcome.element().dispatchEvent(arrow(true))).toBe(true);
+    await expect.element(welcome).toBeVisible();
+    expect(welcome.element().dispatchEvent(arrow(false))).toBe(false);
+    await expect.element(page.getByText("Set up your agents")).toBeVisible();
   });
 
   it("walks through essentials, navigates backward, and opts in to telemetry", async () => {

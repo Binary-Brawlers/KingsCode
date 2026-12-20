@@ -90,7 +90,7 @@ describe("PairingClientsList", () => {
   ] as const)(
     "renders the %s session with the label %s and a phone icon",
     async (surface, label) => {
-      const session = Schema.decodeUnknownSync(Schema.toCodecJson(AuthClientSession))({
+      const session = Schema.decodeSync(Schema.toCodecJson(AuthClientSession))({
         sessionId: "paired-phone",
         subject: "client",
         scopes: [],

@@ -129,7 +129,7 @@ describe("settings scope navigation", () => {
       });
       expect(router.state.location.pathname).toBe(to);
       expect(router.state.location.search).toEqual(regroupedCheckout);
-      expect(router.state.redirect).toBeUndefined();
+      expect(router.state.matches.every((match) => match.status === "success")).toBe(true);
 
       await router.navigate({
         from: "/settings",

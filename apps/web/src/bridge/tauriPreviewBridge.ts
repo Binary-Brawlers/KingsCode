@@ -495,9 +495,9 @@ export function createTauriPreviewBridge(deps: TauriPreviewBridgeDeps = {}): Des
     onPortForwards: noopUnsubscribe,
     listBrowserImportSources: async () => [],
     importBrowserCookies: async () => ({
-      importedCount: 0,
-      skippedCount: 0,
-      failures: [],
+      imported: 0,
+      skipped: 0,
+      skippedDomains: [],
     }),
     setAnnotationTheme: noopAsync,
     setAnnotationSendEnabled: async (tabId, enabled) => {
@@ -522,9 +522,9 @@ export function createTauriPreviewBridge(deps: TauriPreviewBridgeDeps = {}): Des
       await invokeFn<void>("preview_cancel_pick_element", { tabId });
     },
     captureScreenshot: async () => ({
-      ok: false,
-      code: "capture-unavailable",
-      message: "Preview screenshots are not supported in the Tauri preview host.",
+      _tag: "PreviewCaptureFailure",
+      reason: "capture-unavailable",
+      stage: "screenshot",
     }),
     revealArtifact: noopAsync,
     copyArtifactToClipboard: noopAsync,
@@ -535,9 +535,9 @@ export function createTauriPreviewBridge(deps: TauriPreviewBridgeDeps = {}): Des
     recording: {
       onInput: noopUnsubscribe,
       startScreencast: async () => ({
-        ok: false,
-        code: "capture-unavailable",
-        message: "Preview recording is not supported in the Tauri preview host.",
+        _tag: "PreviewCaptureFailure",
+        reason: "capture-unavailable",
+        stage: "recording-start",
       }),
       stopScreencast: noopAsync,
       save: async () => {

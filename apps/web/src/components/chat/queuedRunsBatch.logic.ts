@@ -8,7 +8,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import type { ChatAttachment, MessageContextRecord, MessageId, RunId } from "@t3tools/contracts";
+import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@t3tools/contracts";
 
 export interface BatchableQueuedRun {
   readonly runId: RunId;
@@ -17,7 +17,7 @@ export interface BatchableQueuedRun {
   readonly freshContext: boolean;
   readonly isGuest: boolean;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly contextRecords: ReadonlyArray<MessageContextRecord>;
+  readonly contextRecords: ReadonlyArray<ComposerContextRecord>;
 }
 
 export interface SendAllQueuedPlan {
@@ -25,7 +25,7 @@ export interface SendAllQueuedPlan {
   readonly primaryMessageId: MessageId;
   readonly combinedText: string;
   readonly combinedAttachments: ReadonlyArray<ChatAttachment>;
-  readonly combinedContextRecords: ReadonlyArray<MessageContextRecord>;
+  readonly combinedContextRecords: ReadonlyArray<ComposerContextRecord>;
   readonly cancelRunIds: ReadonlyArray<RunId>;
   readonly count: number;
 }
@@ -50,7 +50,7 @@ export function planSendAllQueuedRuns(
   const primary = runs[0]!;
   const textParts: Array<string> = [];
   const attachmentsById = new Map<string, ChatAttachment>();
-  const contextRecordsById = new Map<string, MessageContextRecord>();
+  const contextRecordsById = new Map<string, ComposerContextRecord>();
 
   for (const run of runs) {
     if (!isAttachmentOnlyBootstrapPrompt(run.text)) {

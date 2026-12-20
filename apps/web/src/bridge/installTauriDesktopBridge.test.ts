@@ -13,6 +13,7 @@ import {
   createDaemonExposureBridge,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
   isWindowCloseShortcut,
@@ -278,7 +279,7 @@ describe("createTauriSshBridge", () => {
     const pending = bridge.ensureSshEnvironment(target);
     await Promise.resolve();
     expect(invokeMock).not.toHaveBeenCalled();
-    registration.resolve(vi.fn());
+    registration.resolve(vi.fn<() => void>());
     await expect(pending).resolves.toEqual(bootstrap);
     stop();
   });
@@ -402,13 +403,15 @@ describe("createDaemonExposureBridge", () => {
   ];
 
   it("forwards exposure.get_state, exposure.set_mode, exposure.set_tailscale_serve, and exposure.advertised_endpoints", async () => {
-    const request = vi.fn(async <TResult>(method: string, _params?: unknown): Promise<TResult> => {
+    const request = vi.fn();
+    const respond = async <TResult>(method: string, params?: unknown): Promise<TResult> => {
+      request(method, params);
       if (method === "exposure.advertised_endpoints") {
         return { endpoints: sampleEndpoints } as TResult;
       }
       return sampleState as TResult;
-    });
-    const bridge = createDaemonExposureBridge(request);
+    };
+    const bridge = createDaemonExposureBridge(respond);
 
     expect(await bridge.getServerExposureState()).toEqual(sampleState);
     expect(request).toHaveBeenCalledWith("exposure.get_state", {});
@@ -441,4 +444,30 @@ describe("createDaemonExposureBridge", () => {
       "Tailscale CLI was not found.",
     );
   });
+});
+
+describe("notification plugin fallback", () => {
+  afterEach(() => {
+    invokeMock.mockReset();
+    listenMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["declined", "rejected"])(
+    "preserves the body when native delivery is %s",
+    async (outcome) => {
+      const shim = vi.fn();
+      vi.stubGlobal("window", { Notification: shim });
+      listenMock.mockResolvedValue(() => {});
+      if (outcome === "declined") invokeMock.mockResolvedValue(false);
+      else invokeMock.mockRejectedValue(new Error("Unavailable"));
+      installNotificationApiAdapter("darwin");
+      new window.Notification("Done", { tag: "one", body: "Ready" });
+      new window.Notification("Empty", { tag: "two" });
+      await vi.waitFor(() => expect(shim).toHaveBeenCalledTimes(2));
+      expect(shim).toHaveBeenCalledWith("Done", { body: "Ready" });
+      expect(shim).toHaveBeenCalledWith("Empty", { body: "" });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    },
+  );
 });

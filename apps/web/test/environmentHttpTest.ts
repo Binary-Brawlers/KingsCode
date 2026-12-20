@@ -101,6 +101,14 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("registerLiveActivityToken", () =>
+              unexpectedEndpoint("auth.registerLiveActivityToken"),
+            )
+            .handle("registerPushToken", () => unexpectedEndpoint("auth.registerPushToken"))
+            .handle("unregisterLiveActivityToken", () =>
+              unexpectedEndpoint("auth.unregisterLiveActivityToken"),
+            )
+            .handle("unregisterPushToken", () => unexpectedEndpoint("auth.unregisterPushToken"))
             .handle("token", () => unexpectedEndpoint("auth.token"))
             .handle("webSocketTicket", () => unexpectedEndpoint("auth.webSocketTicket"))
             .handle("webSocketTicketFor", () => unexpectedEndpoint("auth.webSocketTicketFor"))

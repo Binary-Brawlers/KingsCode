@@ -204,7 +204,11 @@ describe("LinkedEnvironmentsSettings", () => {
         platform: { os: "linux", arch: "x64", machine: "server" },
         serverVersion: "0.1.0",
         orchestrationProtocolVersion: 2,
-        capabilities: { kingsCodePeerLinkProtocol: 1, peerLinkPairingCodes: true },
+        capabilities: {
+          repositoryIdentity: false,
+          kingsCodePeerLinkProtocol: 1,
+          peerLinkPairingCodes: true,
+        },
       },
     };
     server.machines = [
