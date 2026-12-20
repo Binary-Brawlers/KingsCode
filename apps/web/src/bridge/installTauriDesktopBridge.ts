@@ -460,7 +460,7 @@ function installTitlebarDragSupport(platform: "darwin" | "win32" | "linux"): voi
  * notification plugins cannot report clicks there, so `click` listeners are accepted but never
  * fire and clicking a banner only activates the app.
  */
-function installNotificationApiAdapter(platform: "darwin" | "win32" | "linux"): void {
+export function installNotificationApiAdapter(platform: "darwin" | "win32" | "linux"): void {
   const notificationApi = window.Notification as unknown as
     | (typeof Notification & { new (title: string, options?: NotificationOptions): object })
     | undefined;

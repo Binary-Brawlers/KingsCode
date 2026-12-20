@@ -2104,8 +2104,6 @@ export default function ChatView(props: ChatViewProps) {
       },
       send: sendPetMessage,
     });
-    return () =>
-      registerPetThread((current) => (current?.send === sendPetMessage ? null : current));
   }, [
     registerPetThread,
     petThreadAvailable,
@@ -2116,6 +2114,10 @@ export default function ChatView(props: ChatViewProps) {
     petWorking,
     sendPetMessage,
   ]);
+  useLayoutEffect(() => {
+    if (!registerPetThread || !petThreadAvailable) return;
+    return () => registerPetThread({ send: sendPetMessage, thread: null });
+  }, [registerPetThread, petThreadAvailable, sendPetMessage]);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const {

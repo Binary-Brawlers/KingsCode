@@ -20,6 +20,7 @@ import { SettingsSection } from "./settingsLayout";
 import {
   envMapsEqual,
   envMapToRows,
+  loadEnvVars,
   mergeParsedEnvRows,
   parseDotEnvBlock,
   serializeEnvRows,
@@ -62,10 +63,7 @@ export function ProjectEnvVarsSection({
       .then((res) => {
         if (cancelled) return;
         const matched = res.projects.find((project) => project.id === projectId);
-        const loaded: Record<string, string> = {};
-        for (const [key, value] of Object.entries(matched?.envVars ?? {})) {
-          if (value !== undefined) loaded[key] = value;
-        }
+        const loaded = loadEnvVars(matched?.envVars ?? {});
         setSavedEnv(loaded);
         setRows(envMapToRows(loaded, () => createRowId()));
       })

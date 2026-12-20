@@ -328,3 +328,24 @@ describe("mapTauriPickedElementToSubmissionResult", () => {
     ).toBeNull();
   });
 });
+
+it("reports empty cookie imports and distinct unsupported capture stages", async () => {
+  const bridge = createTauriPreviewBridge();
+  await expect(
+    bridge.importBrowserCookies({
+      environmentId: EnvironmentId.make("11111111-1111-4111-8111-111111111111"),
+      sourceId: "chrome",
+      sourceProfileDirectory: "Default",
+      targetProfileId: "work",
+    }),
+  ).resolves.toEqual({ imported: 0, skipped: 0, skippedDomains: [] });
+  const failure = { _tag: "PreviewCaptureFailure", reason: "capture-unavailable" };
+  await expect(bridge.captureScreenshot("tab")).resolves.toEqual({
+    ...failure,
+    stage: "screenshot",
+  });
+  await expect(bridge.recording.startScreencast("tab")).resolves.toEqual({
+    ...failure,
+    stage: "recording-start",
+  });
+});

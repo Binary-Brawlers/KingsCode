@@ -130,3 +130,32 @@ it("answers the bot's question from the bubble without opening KingsCode", async
     channel.close();
   }
 });
+
+it("preserves drafts across publisher reloads and clears them on a real bot switch", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const state = { ...snapshot(atlas), canSend: true, publisherId: "first" };
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await userEvent.click(screen.getByRole("button", { name: "Message bot" }));
+    const field = screen.getByRole("textbox");
+    await userEvent.fill(field, "Review changes");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await expect.element(screen.getByText("Sending…")).toBeVisible();
+    const reloaded = { ...state, publisherId: "second" };
+    channel.postMessage({ ...reloaded, bot: null });
+    await expect.element(field).not.toBeInTheDocument();
+    channel.postMessage(reloaded);
+    await expect.element(screen.getByText(/Delivery unknown/)).toBeVisible();
+    await expect.element(field).toHaveValue("Review changes");
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    channel.postMessage({ ...reloaded, bot: null });
+    await expect.element(field).not.toBeInTheDocument();
+    channel.postMessage({ ...reloaded, bot: { ...atlas, id: "two", name: "Nova" } });
+    await expect.element(field).toHaveValue("");
+  } finally {
+    channel.close();
+  }
+});

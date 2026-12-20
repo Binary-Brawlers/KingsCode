@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   envMapsEqual,
   envMapToRows,
+  loadEnvVars,
   isValidEnvVarKey,
   mergeParsedEnvRows,
   parseDotEnvBlock,
@@ -10,6 +11,13 @@ import {
 } from "./projectEnvVars.logic";
 
 describe("projectEnvVars.logic", () => {
+  it("round-trips __proto__ while dropping undefined values", () => {
+    const loaded = loadEnvVars({ ["__proto__"]: "kept", missing: undefined });
+    expect(Object.entries(loaded)).toEqual([["__proto__", "kept"]]);
+    const result = serializeEnvRows(envMapToRows(loaded));
+    expect(result.ok && Object.entries(result.envVars)).toEqual([["__proto__", "kept"]]);
+  });
+
   it("validates environment variable keys", () => {
     expect(isValidEnvVarKey("APP_ENV")).toBe(true);
     expect(isValidEnvVarKey("_PRIVATE_1")).toBe(true);

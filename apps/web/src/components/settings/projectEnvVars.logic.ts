@@ -68,6 +68,16 @@ export function parseDotEnvBlock(text: string): ReadonlyArray<{
   return result;
 }
 
+export function loadEnvVars(
+  values: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const loaded: Record<string, string> = Object.create(null);
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) loaded[key] = value;
+  }
+  return loaded;
+}
+
 /**
  * Converts a daemon `Record<string, string>` map into sorted editable rows.
  */
@@ -121,7 +131,7 @@ export function serializeEnvRows(rows: ReadonlyArray<ProjectEnvVarRow>):
       readonly ok: false;
       readonly error: string;
     } {
-  const envVars: Record<string, string> = {};
+  const envVars: Record<string, string> = Object.create(null);
   for (const row of rows) {
     const key = row.key.trim();
     if (key.length === 0 && row.value.length === 0) continue;

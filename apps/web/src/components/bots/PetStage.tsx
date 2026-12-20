@@ -28,10 +28,12 @@ export function PetStage() {
   const [destination, setDestination] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
-  const pending = useRef<string | null>(null);
+  const pending = useRef<{ id: string; publisherId: string | undefined } | null>(null);
+  const previousBot = useRef<string | null>(null);
   const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
   const stale = destination !== null && !thread;
   const available = destination === null ? snapshot?.canSend : !!thread;
+  const interrupted = gt("Delivery unknown. Check the destination before sending again.");
   const sent = gt("Sent to KingsCode");
   // The item answered from the pet, so its buttons stay off until the bot takes the answer.
   const [answered, setAnswered] = useState<string | null>(null);
@@ -41,19 +43,23 @@ export function PetStage() {
   useEffect(() => {
     const key = (window as Window & { __KINGS_PET__?: string }).__KINGS_PET__;
     const pets = new BroadcastChannel(key ?? PET_CHANNEL);
-    let previous: string | undefined;
     channel.current = pets;
     pets.onmessage = (event: MessageEvent<unknown>) => {
       const data = event.data;
       if (isPetSnapshot(data)) {
-        if (previous && previous !== data.bot?.id) {
+        if (data.bot && previousBot.current && previousBot.current !== data.bot.id) {
           setDraft("");
           setDestination(null);
           setFeedback("");
           pending.current = null;
           setBusy(false);
+        } else if (pending.current && pending.current.publisherId !== data.publisherId) {
+          // A replacement main window cannot report the previous send's outcome.
+          pending.current = null;
+          setBusy(false);
+          setFeedback(interrupted);
         }
-        previous = data.bot?.id;
+        if (data.bot) previousBot.current = data.bot.id;
         setSnapshot(data);
       } else if (
         data &&
@@ -62,7 +68,7 @@ export function PetStage() {
         data.type === "result" &&
         pending.current &&
         "requestId" in data &&
-        data.requestId === pending.current &&
+        data.requestId === pending.current.id &&
         "error" in data
       ) {
         pending.current = null;
@@ -83,7 +89,7 @@ export function PetStage() {
       channel.current = null;
       pets.close();
     };
-  }, [sent]);
+  }, [sent, interrupted]);
 
   function send(request: PetRequest) {
     channel.current?.postMessage(request);
@@ -155,7 +161,7 @@ export function PetStage() {
                 event.preventDefault();
                 if (!available || !draft.trim() || pending.current) return;
                 const requestId = randomUUID();
-                pending.current = requestId;
+                pending.current = { id: requestId, publisherId: snapshot?.publisherId };
                 setBusy(true);
                 setFeedback("");
                 send({
@@ -194,7 +200,9 @@ export function PetStage() {
                 className="max-h-10 overflow-auto text-slate-300 [overflow-wrap:anywhere]"
               >
                 {stale
-                  ? gt("Chat changed. Choose a destination.")
+                  ? [feedback, gt("Chat changed. Choose a destination.")]
+                      .filter(Boolean)
+                      .join(" · ")
                   : [feedback, thread?.status ?? bot.status, thread ? null : snapshot?.detail]
                       .filter(Boolean)
                       .join(" · ")}

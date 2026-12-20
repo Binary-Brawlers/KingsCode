@@ -21,6 +21,7 @@ export interface PetQuestion {
 /** What the main window sends the pet: its bot, and the question to answer if there is one. */
 export interface PetSnapshot {
   readonly type: "snapshot";
+  readonly publisherId?: string;
   readonly bot: CompanionBot | null;
   readonly question: PetQuestion | null;
   readonly thread?: PetThread;

@@ -13,6 +13,7 @@ import {
   createDaemonExposureBridge,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
   isWindowCloseShortcut,
@@ -443,4 +444,30 @@ describe("createDaemonExposureBridge", () => {
       "Tailscale CLI was not found.",
     );
   });
+});
+
+describe("notification plugin fallback", () => {
+  afterEach(() => {
+    invokeMock.mockReset();
+    listenMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["declined", "rejected"])(
+    "preserves the body when native delivery is %s",
+    async (outcome) => {
+      const shim = vi.fn();
+      vi.stubGlobal("window", { Notification: shim });
+      listenMock.mockResolvedValue(() => {});
+      if (outcome === "declined") invokeMock.mockResolvedValue(false);
+      else invokeMock.mockRejectedValue(new Error("Unavailable"));
+      installNotificationApiAdapter("darwin");
+      new window.Notification("Done", { tag: "one", body: "Ready" });
+      new window.Notification("Empty", { tag: "two" });
+      await vi.waitFor(() => expect(shim).toHaveBeenCalledTimes(2));
+      expect(shim).toHaveBeenCalledWith("Done", { body: "Ready" });
+      expect(shim).toHaveBeenCalledWith("Empty", { body: "" });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    },
+  );
 });

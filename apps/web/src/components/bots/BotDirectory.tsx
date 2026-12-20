@@ -10,6 +10,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -40,7 +41,7 @@ import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
 import { answerBotItem, runBotNow, type BotsState, useBots } from "./useBots";
 import { randomUUID } from "../../lib/utils";
-import { PetThreadContext, type PetThreadTarget } from "./PetThreadContext";
+import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
 interface BotDirectoryValue extends BotsState {
   readonly environmentId: EnvironmentId | null;
@@ -71,7 +72,8 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const voice = useBotVoice();
   // Undefined until opened. Null selects the whole team.
   const [display, showCompanion] = useState<string | null>();
-  const [target, setTarget] = useState<PetThreadTarget | null>(null);
+  const [targets, setTarget] = useReducer(updatePetThreads, []);
+  const target = targets.at(-1) ?? null;
   // Remembered on this device, so the pet comes back when KingsCode starts again.
   const [savedPet, setSavedPet] = useLocalStorage("kingscode:bots:pet", null, PetSetting);
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
@@ -175,6 +177,7 @@ function PetPublisher({
   const { summaries, offline, bots: directory } = useBotDirectory();
   const gt = useGT();
   const busy = useRef(false);
+  const [publisherId] = useState(() => randomUUID());
   const [key] = useState(() => {
     const name = "kingscode.petChannel";
     const value = sessionStorage.getItem(name) ?? randomUUID();
@@ -188,6 +191,7 @@ function PetPublisher({
   const snapshot = useMemo(
     (): PetSnapshot => ({
       type: "snapshot",
+      publisherId,
       bot: bots[0] ?? null,
       question: petQuestion(summary?.items ?? []),
       ...(target ? { thread: target.thread } : {}),
@@ -196,7 +200,7 @@ function PetPublisher({
         (run ? run.subject : summary?.runs[0]?.error || summary?.runs[0]?.summary)?.slice(0, 320) ??
         null,
     }),
-    [bots, summary, target, canSend, run],
+    [bots, summary, target, canSend, run, publisherId],
   );
   const navigate = useNavigate();
   useEffect(() => {

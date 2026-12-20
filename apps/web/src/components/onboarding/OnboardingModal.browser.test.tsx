@@ -200,6 +200,30 @@ describe("OnboardingModal", () => {
     resetTelemetryClientForTests();
   });
 
+  it("ignores ArrowRight during IME composition", async () => {
+    setupModalState({
+      consent: "unset",
+      effectiveEnabled: false,
+      disabledReason: "consent_unset",
+      installIdHash: "a".repeat(64),
+      endpointConfigured: true,
+    });
+    await using _view = await renderOnboardingModal("first_run");
+    const welcome = page.getByText("Welcome to KingsCode");
+    await expect.element(welcome).toBeVisible();
+    const arrow = (isComposing: boolean) =>
+      new KeyboardEvent("keydown", {
+        key: "ArrowRight",
+        bubbles: true,
+        cancelable: true,
+        isComposing,
+      });
+    expect(welcome.element().dispatchEvent(arrow(true))).toBe(true);
+    await expect.element(welcome).toBeVisible();
+    expect(welcome.element().dispatchEvent(arrow(false))).toBe(false);
+    await expect.element(page.getByText("Set up your agents")).toBeVisible();
+  });
+
   it("walks through essentials, navigates backward, and opts in to telemetry", async () => {
     const { setConsentCalls, trackCalls } = setupModalState({
       consent: "unset",
