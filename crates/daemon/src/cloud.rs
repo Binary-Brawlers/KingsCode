@@ -159,6 +159,8 @@ impl Cloud {
     /// # Errors
     /// Cloud's message, or what went wrong reaching it.
     pub async fn sign_in_github(&self) -> Result<CloudGithubSignIn, String> {
+        // Taken before asking Cloud, so a sign-out while this waits rejects the attempt.
+        let epoch = self.epoch();
         let body = match self
             .request(
                 Method::POST,
@@ -185,7 +187,7 @@ impl Cloud {
             Step::GithubDevice { request_id },
             interval_seconds,
             expires_in_seconds,
-            self.epoch(),
+            epoch,
         );
         Ok(CloudGithubSignIn {
             attempt_id,
@@ -224,6 +226,8 @@ impl Cloud {
         if email.is_empty() || email.len() > 254 || !email.contains('@') {
             return Err("Enter a valid email address.".to_string());
         }
+        // Taken before asking Cloud, so a sign-out while this waits rejects the attempt.
+        let epoch = self.epoch();
         let body = match self
             .request(
                 Method::POST,
@@ -241,12 +245,8 @@ impl Cloud {
             return Err("KingsCode Cloud sent a sign-in KingsCode cannot read.".to_string());
         };
         let expires_in_seconds = seconds(&body, "expires_in_seconds", 600);
-        let attempt_id = self.remember(
-            Step::EmailCode { request_id },
-            0,
-            expires_in_seconds,
-            self.epoch(),
-        );
+        let attempt_id =
+            self.remember(Step::EmailCode { request_id }, 0, expires_in_seconds, epoch);
         Ok(CloudEmailSignIn {
             attempt_id,
             expires_in_seconds,
@@ -830,11 +830,13 @@ impl Cloud {
             return Err("KingsCode Cloud sent a session KingsCode cannot use.".to_string());
         }
         // Written beside the old session and moved over it, so a failed write keeps the old one.
+        // The draft is created empty and locked to its owner before the token goes in.
         let draft = self
             .token_path
             .with_extension(uuid::Uuid::new_v4().to_string());
-        let saved = kingscode_agents::mcp_access::write_private_file(&draft, token)
+        let saved = kingscode_agents::mcp_access::write_private_file(&draft, "")
             .and_then(|()| restrict_to_owner(&draft))
+            .and_then(|()| std::fs::write(&draft, token))
             .and_then(|()| std::fs::rename(&draft, &self.token_path));
         // Another account may see other tools.
         *self.tools.lock() = None;
@@ -853,11 +855,19 @@ impl Cloud {
 
     /// Deletes the saved session only if it is still the one Cloud just rejected, so a 401 for an
     /// old session never signs out a newer one saved while that request was in flight.
+    ///
+    /// # Errors
+    /// The session file can't be read (it is kept, unverified) or deleted.
     fn forget_rejected_token(&self, rejected: &str) -> Result<(), String> {
         let mut session = self.session.lock();
-        match self.token() {
-            Ok(current) if current == rejected => self.forget_token(&mut session),
-            _ => Ok(()),
+        match std::fs::read_to_string(&self.token_path) {
+            Ok(current) if current.trim() == rejected => self.forget_token(&mut session),
+            Ok(_) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => {
+                warn!(error = %err, "failed to read the KingsCode Cloud session");
+                Err("KingsCode could not read the KingsCode Cloud session.".to_string())
+            }
         }
     }
 
@@ -1729,5 +1739,19 @@ mod tests {
             Err(ACCOUNT_CHANGED.to_string())
         );
         assert_eq!(cloud.mcp_token(None), Ok("account-b".to_string()));
+    }
+
+    #[test]
+    fn a_401_with_an_unreadable_session_reports_it_and_keeps_it() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let cloud = Cloud::new(dir.path(), DEFAULT_ORIGIN.to_string(), "test".to_string());
+        // A directory where the session file goes can't be read as one.
+        if let Err(err) = std::fs::create_dir_all(&cloud.token_path) {
+            panic!("create_dir_all: {err}");
+        }
+        assert!(cloud.forget_rejected_token("token-a").is_err());
+        assert!(cloud.token_path.exists());
     }
 }
