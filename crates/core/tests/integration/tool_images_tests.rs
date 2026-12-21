@@ -65,6 +65,7 @@ async fn tool_output_images_replay_fork_survive_gc_and_die_with_their_thread() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -162,6 +163,7 @@ async fn tool_output_images_replay_fork_survive_gc_and_die_with_their_thread() {
                 up_to_turn_index: None,
                 title: None,
                 side_chat: false,
+                auto_group: false,
             })
             .await,
         "fork_thread",

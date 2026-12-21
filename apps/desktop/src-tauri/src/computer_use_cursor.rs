@@ -13,9 +13,9 @@ use std::time::Duration;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use kingscode_computer::CursorActionKind;
+use kingscode_daemon::DaemonHandle;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use kingscode_daemon::computer_use::ComputerUseCursor;
-use kingscode_daemon::DaemonHandle;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::webview::NewWindowResponse;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -175,10 +175,7 @@ fn glide_points(from: (f64, f64), to: (f64, f64), steps: usize) -> Vec<(f64, f64
     let mut points = Vec::with_capacity(count);
     for step in 1..=count {
         let t = ease_out_cubic(step as f64 / count as f64);
-        points.push((
-            from.0 + (to.0 - from.0) * t,
-            from.1 + (to.1 - from.1) * t,
-        ));
+        points.push((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
     }
     points
 }
@@ -330,7 +327,11 @@ fn ensure_cursor_window(
     .on_navigation(move |url| {
         if url.host_str() == Some("kingscode-cursor-ready.invalid") {
             loaded_for_nav.store(true, Ordering::SeqCst);
-            let latest = state_for_nav.computer_use.subscribe_cursor().borrow().clone();
+            let latest = state_for_nav
+                .computer_use
+                .subscribe_cursor()
+                .borrow()
+                .clone();
             if let Some(cursor) = latest {
                 let app_handle = app_for_nav.clone();
                 tauri::async_runtime::spawn(async move {

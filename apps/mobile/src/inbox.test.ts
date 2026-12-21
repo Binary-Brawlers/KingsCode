@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { makeUnsafe } from "effect/DateTime";
 
 import {
+  clusterGroupedProjectThreads,
   collectLiveThreadKeys,
   getNeedsActionBadge,
   getThreadStatus,
@@ -183,4 +184,77 @@ test("nests subagents and tasks delegated from a listed thread under their paren
   const badge = getNeedsActionBadge(shell, liveThreadKeys);
   assert.equal(badge.count, 1);
   assert.deepEqual([...badge.threadIds], ["parent", "subagent"]);
+});
+
+test("groups cross-project and cross-machine threads into thread group sections above projects, while keeping urgent threads at the top", () => {
+  const group = {
+    id: "grp-release",
+    name: "Release v2",
+    icon: { kind: "lucide" as const, name: "rocket", color: "sky" as const },
+  };
+  const makeRow = (
+    id: string,
+    environmentId: string,
+    projectTitle: string,
+    updatedAtMs: number,
+    overrides: Partial<ThreadRowData> = {},
+  ): ThreadRowData => ({
+    id,
+    title: `Title ${id}`,
+    projectTitle,
+    environmentId,
+    environmentLabel: environmentId,
+    updatedAtMs,
+    activity: idle,
+    ...overrides,
+  });
+
+  const urgentGrouped = makeRow("urgent", "desktop", "Api", 200, {
+    group,
+    activity: { ...idle, lastErrorClass: "usage_limit" },
+  });
+  const memberA = makeRow("a", "laptop", "Web", 400, { group });
+  const memberB = makeRow("b", "desktop", "Api", 300, { group });
+  const ungroupedNewest = makeRow("u1", "laptop", "Web", 900);
+
+  const sections = groupInboxThreads([ungroupedNewest, memberB, urgentGrouped, memberA]);
+  assert.deepEqual(
+    sections.map((section) => [section.tone, section.title, section.data.map((row) => row.id)]),
+    [
+      ["action", "Needs your action", ["urgent"]],
+      ["group", "Release v2", ["a", "b"]],
+      ["project", "Web · laptop", ["u1"]],
+    ],
+  );
+  assert.deepEqual(sections[1]?.group, group);
+});
+
+test("clusters grouped threads inside a single project view while preserving first-seen order", () => {
+  const group = { id: "grp-1", name: "Checkout" };
+  const makeRow = (id: string, updatedAtMs: number, grouped: boolean): ThreadRowData => ({
+    id,
+    title: id,
+    projectTitle: "App",
+    environmentId: "desktop",
+    environmentLabel: "Desktop",
+    updatedAtMs,
+    activity: idle,
+    ...(grouped ? { group } : {}),
+  });
+
+  const clustered = clusterGroupedProjectThreads([
+    makeRow("u1", 500, false),
+    makeRow("g1", 400, true),
+    makeRow("u2", 300, false),
+    makeRow("g2", 200, true),
+  ]);
+  assert.deepEqual(
+    clustered.map(({ id, groupHeading }) => [id, groupHeading ?? null]),
+    [
+      ["u1", null],
+      ["g1", "Checkout · 2"],
+      ["g2", null],
+      ["u2", null],
+    ],
+  );
 });

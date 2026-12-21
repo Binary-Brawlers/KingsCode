@@ -73,6 +73,7 @@ async fn durable_events_keep_monotonic_seq_and_after_seq_replay() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -190,6 +191,7 @@ async fn idempotent_approval_and_startup_reconciliation() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -311,6 +313,7 @@ async fn thread_records_follow_the_latest_turn() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -526,6 +529,7 @@ async fn update_thread_model_selection_updates_model_and_clears_session_on_agent
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -617,6 +621,7 @@ async fn blob_atomic_store_range_read_bind_and_delete() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -723,6 +728,7 @@ async fn append_durable_event_spills_large_tool_payloads_to_blobs() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -856,6 +862,7 @@ async fn delete_thread_and_remove_project_clean_up_blob_rows_and_files() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -881,6 +888,7 @@ async fn delete_thread_and_remove_project_clean_up_blob_rows_and_files() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1037,6 +1045,7 @@ async fn allow_project_stores_a_rule_scoped_to_project_and_agent() {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     agent,
                 )
@@ -1148,6 +1157,7 @@ async fn queue_keeps_order_through_front_inserts_moves_edits_and_removals() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1280,6 +1290,7 @@ async fn new_thread(store: &CoreStore, project_id: &str, agent_id: Option<&str>)
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1876,6 +1887,7 @@ async fn search_thread_messages_matches_snippets_filters_and_short_queries() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1901,6 +1913,7 @@ async fn search_thread_messages_matches_snippets_filters_and_short_queries() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1926,6 +1939,7 @@ async fn search_thread_messages_matches_snippets_filters_and_short_queries() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2144,6 +2158,7 @@ async fn search_thread_messages_requires_all_tokens_and_excludes_non_matching_th
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
+        group: None,
     };
 
     let matching_thread = ok_or_panic(
@@ -2391,6 +2406,7 @@ async fn thread_runtime_mode_persists_through_create_set_and_reads() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2418,6 +2434,7 @@ async fn thread_runtime_mode_persists_through_create_set_and_reads() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2499,6 +2516,7 @@ async fn thread_interaction_mode_persists_through_create_set_and_reads() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2526,6 +2544,7 @@ async fn thread_interaction_mode_persists_through_create_set_and_reads() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2621,6 +2640,7 @@ async fn evaluate_approval_rules_enforces_runtime_mode_precedence() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2906,6 +2926,7 @@ async fn fork_thread_copies_history_through_a_turn_with_its_blobs() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2982,6 +3003,7 @@ async fn fork_thread_copies_history_through_a_turn_with_its_blobs() {
                 up_to_turn_index: None,
                 title: None,
                 side_chat: true,
+                auto_group: false,
             })
             .await,
         "fork_thread",
@@ -3072,6 +3094,7 @@ async fn conversation_transcript_lists_user_and_assistant_messages_in_order() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -3160,6 +3183,7 @@ async fn update_thread_workspace_persists_branch_and_worktree() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -3234,6 +3258,7 @@ async fn windowed_subscribe_replays_newest_turns_and_pages_older_ones() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -3487,6 +3512,7 @@ async fn reconcile_closes_open_tool_calls_and_is_idempotent() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "codex",
             )
@@ -3722,6 +3748,452 @@ async fn reconcile_closes_open_tool_calls_and_is_idempotent() {
     // Second startup reconciliation is a no-op.
     let second_report = ok_or_panic(reconcile_on_startup(&store).await, "second reconcile");
     assert_eq!(second_report.interrupted_tool_calls, 0);
+
+    db.close().await;
+}
+
+#[tokio::test]
+async fn thread_groups_preserve_updated_at_inherit_snooze_and_auto_group_forks() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: Some("GroupsProj".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+
+    let make_params = |title: &str| ThreadCreateParams {
+        id: None,
+        project_id: project.id.clone(),
+        title: Some(title.to_string()),
+        provider: None,
+        provider_agent_id: None,
+        model: Some("gpt-5.4".to_string()),
+        workspace_mode: None,
+        runtime_mode: Some(RuntimeMode::FullAccess),
+        interaction_mode: None,
+        branch: None,
+        base_ref: None,
+        worktree_path: None,
+        start_from_origin: None,
+        initial_message: None,
+        worktree_submodules: None,
+        group: None,
+    };
+
+    let t1 = ok_or_panic(
+        store
+            .create_thread(make_params("Primary thread"), "codex")
+            .await,
+        "create t1",
+    );
+    let t2 = ok_or_panic(
+        store
+            .create_thread(make_params("Second thread"), "codex")
+            .await,
+        "create t2",
+    );
+
+    let group = kingscode_protocol::ThreadGroup {
+        id: "grp-1".to_string(),
+        name: "Release".to_string(),
+        icon: Some(serde_json::json!({"kind": "lucide", "name": "rocket", "color": "sky"})),
+    };
+    let original_updated = t1.updated_at_ms;
+    let t1_grouped = ok_or_panic(
+        store
+            .organize_thread(
+                &t1.id,
+                kingscode_protocol::ThreadOrganizeAction::SetGroup {
+                    group: Some(group.clone()),
+                    expected_group: kingscode_protocol::ExpectedThreadGroup::Expect(None),
+                },
+            )
+            .await,
+        "group t1",
+    );
+    assert_eq!(t1_grouped.updated_at_ms, original_updated);
+    assert_eq!(
+        t1_grouped
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref()),
+        Some(&group)
+    );
+
+    // Snooze t1 into the future; t2 joining the all-snoozed group inherits that snooze.
+    let future_ms = t1.created_at_ms + 3_600_000_000;
+    let _ = ok_or_panic(
+        store
+            .organize_thread(
+                &t1.id,
+                kingscode_protocol::ThreadOrganizeAction::Snooze {
+                    snoozed_until_ms: future_ms,
+                },
+            )
+            .await,
+        "snooze t1",
+    );
+    let t2_grouped = ok_or_panic(
+        store
+            .organize_thread(
+                &t2.id,
+                kingscode_protocol::ThreadOrganizeAction::SetGroup {
+                    group: Some(group.clone()),
+                    expected_group: kingscode_protocol::ExpectedThreadGroup::Expect(None),
+                },
+            )
+            .await,
+        "group t2 into snoozed group",
+    );
+    assert_eq!(
+        t2_grouped
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        Some(future_ms)
+    );
+
+    // Non-side-chat fork with auto_group=true mints a shared group on source and fork.
+    let ungrouped_src = ok_or_panic(
+        store
+            .create_thread(make_params("Fork Source"), "codex")
+            .await,
+        "create fork source",
+    );
+    let side_fork = ok_or_panic(
+        store
+            .fork_thread(kingscode_core::ForkThreadRequest {
+                source_thread_id: ungrouped_src.id.clone(),
+                target_thread_id: None,
+                up_to_turn_id: None,
+                up_to_turn_index: None,
+                title: Some("Side fork".to_string()),
+                side_chat: true,
+                auto_group: true,
+            })
+            .await,
+        "side fork",
+    );
+    assert!(
+        side_fork
+            .thread
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref())
+            .is_none()
+    );
+
+    let grouped_fork = ok_or_panic(
+        store
+            .fork_thread(kingscode_core::ForkThreadRequest {
+                source_thread_id: ungrouped_src.id.clone(),
+                target_thread_id: None,
+                up_to_turn_id: None,
+                up_to_turn_index: None,
+                title: Some("Real fork".to_string()),
+                side_chat: false,
+                auto_group: true,
+            })
+            .await,
+        "real fork",
+    );
+    let src_after = ok_or_panic(store.get_thread(&ungrouped_src.id).await, "get src after");
+    let src_group = src_after
+        .organization
+        .as_deref()
+        .and_then(|org| org.group.as_ref());
+    let fork_group = grouped_fork
+        .thread
+        .organization
+        .as_deref()
+        .and_then(|org| org.group.as_ref());
+    assert!(src_group.is_some());
+    assert_eq!(src_group, fork_group);
+
+    db.close().await;
+}
+
+#[tokio::test]
+async fn thread_group_rollbacks_keep_joined_groups_and_awake_members_block_snooze_inheritance() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: Some("GroupRollbackProj".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let make_params = |title: &str| ThreadCreateParams {
+        id: None,
+        project_id: project.id.clone(),
+        title: Some(title.to_string()),
+        provider: None,
+        provider_agent_id: None,
+        model: Some("gpt-5.4".to_string()),
+        workspace_mode: None,
+        runtime_mode: Some(RuntimeMode::FullAccess),
+        interaction_mode: None,
+        branch: None,
+        base_ref: None,
+        worktree_path: None,
+        start_from_origin: None,
+        initial_message: None,
+        worktree_submodules: None,
+        group: None,
+    };
+    let group_of = |thread: &Thread| {
+        thread
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.clone())
+    };
+
+    // A fork whose child creation fails leaves its source ungrouped again.
+    let source = ok_or_panic(
+        store.create_thread(make_params("Source"), "codex").await,
+        "source",
+    );
+    let taken = ok_or_panic(
+        store.create_thread(make_params("Taken"), "codex").await,
+        "taken",
+    );
+    let failed_fork = store
+        .fork_thread(kingscode_core::ForkThreadRequest {
+            source_thread_id: source.id.clone(),
+            target_thread_id: Some(taken.id.clone()),
+            up_to_turn_id: None,
+            up_to_turn_index: None,
+            title: None,
+            side_chat: false,
+            auto_group: true,
+        })
+        .await;
+    assert!(failed_fork.is_err());
+    let source_after = ok_or_panic(store.get_thread(&source.id).await, "source after");
+    assert_eq!(group_of(&source_after), None);
+
+    // Rolling back keeps a group another thread has joined, and removes a group nobody joined.
+    let group = kingscode_protocol::ThreadGroup {
+        id: "grp-rollback".to_string(),
+        name: "Rollback".to_string(),
+        icon: None,
+    };
+    let set_group = |thread_id: String, group: kingscode_protocol::ThreadGroup| {
+        let store = store.clone();
+        async move {
+            store
+                .organize_thread(
+                    &thread_id,
+                    kingscode_protocol::ThreadOrganizeAction::SetGroup {
+                        group: Some(group),
+                        expected_group: kingscode_protocol::ExpectedThreadGroup::Unchecked,
+                    },
+                )
+                .await
+        }
+    };
+    ok_or_panic(
+        set_group(source.id.clone(), group.clone()).await,
+        "group source",
+    );
+    ok_or_panic(
+        set_group(taken.id.clone(), group.clone()).await,
+        "group taken",
+    );
+    let left = ok_or_panic(
+        store.leave_group_if_sole_member(&source.id, &group).await,
+        "leave shared group",
+    );
+    assert!(!left);
+    let lonely = ok_or_panic(
+        store.create_thread(make_params("Lonely"), "codex").await,
+        "lonely",
+    );
+    let solo = kingscode_protocol::ThreadGroup {
+        id: "grp-solo".to_string(),
+        name: "Solo".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(lonely.id.clone(), solo.clone()).await,
+        "group lonely",
+    );
+    let left = ok_or_panic(
+        store.leave_group_if_sole_member(&lonely.id, &solo).await,
+        "leave solo group",
+    );
+    assert!(left);
+    let lonely_after = ok_or_panic(store.get_thread(&lonely.id).await, "lonely after");
+    assert_eq!(group_of(&lonely_after), None);
+
+    // A snoozed member that is waiting on an approval is awake, so a joiner is not snoozed.
+    let snoozed = ok_or_panic(
+        store.create_thread(make_params("Snoozed"), "codex").await,
+        "snoozed",
+    );
+    let awake_group = kingscode_protocol::ThreadGroup {
+        id: "grp-awake".to_string(),
+        name: "Awake".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(snoozed.id.clone(), awake_group.clone()).await,
+        "group snoozed",
+    );
+    ok_or_panic(
+        store
+            .organize_thread(
+                &snoozed.id,
+                kingscode_protocol::ThreadOrganizeAction::Snooze {
+                    snoozed_until_ms: snoozed.created_at_ms + 3_600_000_000,
+                },
+            )
+            .await,
+        "snooze member",
+    );
+    ok_or_panic(
+        sqlx::query("UPDATE threads SET pending_approval_count = 1 WHERE id = ?")
+            .bind(&snoozed.id)
+            .execute(db.writer())
+            .await,
+        "raise member's hand",
+    );
+    let joiner = ok_or_panic(
+        store.create_thread(make_params("Joiner"), "codex").await,
+        "joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(joiner.id.clone(), awake_group).await,
+        "join group",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        None
+    );
+
+    // A question asked before the snooze doesn't wake the member ("ask me later"), so a joiner
+    // inherits the snooze; a question asked after it does.
+    let asked = ok_or_panic(
+        store.create_thread(make_params("Asked"), "codex").await,
+        "asked",
+    );
+    let asked_group = kingscode_protocol::ThreadGroup {
+        id: "grp-asked".to_string(),
+        name: "Asked".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(asked.id.clone(), asked_group.clone()).await,
+        "group asked",
+    );
+    let asked_until = asked.created_at_ms + 3_600_000_000;
+    ok_or_panic(
+        store
+            .organize_thread(
+                &asked.id,
+                kingscode_protocol::ThreadOrganizeAction::Snooze {
+                    snoozed_until_ms: asked_until,
+                },
+            )
+            .await,
+        "snooze asked",
+    );
+    let snoozed_at = match ok_or_panic(
+        sqlx::query_scalar::<_, Option<i64>>("SELECT snoozed_at_ms FROM threads WHERE id = ?")
+            .bind(&asked.id)
+            .fetch_one(db.reader())
+            .await,
+        "read snoozed_at_ms",
+    ) {
+        Some(snoozed_at) => snoozed_at,
+        None => panic!("snoozing records snoozed_at_ms"),
+    };
+    let ask = |question_id: &'static str, asked_at_ms: i64| {
+        let db = db.clone();
+        let thread_id = asked.id.clone();
+        async move {
+            ok_or_panic(
+                sqlx::query(
+                    "INSERT INTO pending_user_inputs (id, thread_id, turn_id, message, \
+                     requested_schema_json, status, content_json, created_at_ms, resolved_at_ms) \
+                     VALUES (?, ?, NULL, 'Which one?', '{}', 'pending', NULL, ?, NULL)",
+                )
+                .bind(question_id)
+                .bind(&thread_id)
+                .bind(asked_at_ms)
+                .execute(db.writer())
+                .await,
+                "ask a question",
+            );
+            ok_or_panic(
+                sqlx::query(
+                    "UPDATE threads SET pending_user_input_count = \
+                     (SELECT COUNT(*) FROM pending_user_inputs WHERE thread_id = ?) WHERE id = ?",
+                )
+                .bind(&thread_id)
+                .bind(&thread_id)
+                .execute(db.writer())
+                .await,
+                "count questions",
+            );
+        }
+    };
+    ask("question-before-snooze", snoozed_at - 1).await;
+    let early_joiner = ok_or_panic(
+        store
+            .create_thread(make_params("Early joiner"), "codex")
+            .await,
+        "early joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(early_joiner.id.clone(), asked_group.clone()).await,
+        "join before a new question",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        Some(asked_until)
+    );
+    ask("question-after-snooze", snoozed_at + 1).await;
+    let late_joiner = ok_or_panic(
+        store
+            .create_thread(make_params("Late joiner"), "codex")
+            .await,
+        "late joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(late_joiner.id.clone(), asked_group).await,
+        "join after a new question",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        None
+    );
 
     db.close().await;
 }

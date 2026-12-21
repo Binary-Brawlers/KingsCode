@@ -12,13 +12,15 @@
 
 use std::sync::Arc;
 
-use kingscode_protocol::{Thread, ThreadStatus};
+use kingscode_protocol::{Thread, ThreadGroup, ThreadOrganizeAction, ThreadStatus};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::delegation::runtime_mode_rank;
 use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
 use crate::DaemonState;
+use crate::background::UiSettingsView;
+use crate::spawn_group;
 use crate::ws::{self, ConnectionSubscriptions};
 
 pub(super) const MAX_ID_CHARS: usize = 128;
@@ -121,6 +123,30 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
+pub(super) fn group_spec() -> ToolSpec {
+    ToolSpec {
+        name: "thread_group",
+        description: "Put a thread into a sidebar group or remove it from its group. Reuse a group id across projects or linked machines to join the same group. To move a thread that is already in a different group, ungroup it first.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "threadId": { "type": "string", "maxLength": MAX_ID_CHARS },
+                "action": { "enum": ["group", "ungroup"] },
+                "group": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "maxLength": 64, "description": "Stable group id (letters, digits, hyphens, underscores)." },
+                        "name": { "type": "string", "maxLength": 80, "description": "Display name shown in the sidebar." },
+                        "icon": { "type": "object", "description": "Optional group icon override." },
+                    },
+                    "required": ["id", "name"],
+                },
+            },
+            "required": ["threadId", "action"],
+        }),
+    }
+}
+
 /// Runs a UI RPC handler for the tool, returning its result or a readable failure.
 pub(super) async fn rpc(
     state: &Arc<DaemonState>,
@@ -211,7 +237,7 @@ fn status_name(status: ThreadStatus) -> &'static str {
     }
 }
 
-fn thread_summary(thread: &Thread, current_thread_id: Option<&str>) -> Value {
+fn thread_summary(thread: &Thread, current_thread_id: Option<&str>, include_group: bool) -> Value {
     let mut summary = json!({
         "threadId": thread.id,
         "projectId": thread.project_id,
@@ -222,10 +248,18 @@ fn thread_summary(thread: &Thread, current_thread_id: Option<&str>) -> Value {
         "archived": thread.archived,
         "updatedAtMs": thread.updated_at_ms,
     });
-    if let Some(id) = current_thread_id
-        && let Some(fields) = summary.as_object_mut()
-    {
-        fields.insert("isThisThread".to_string(), json!(thread.id == id));
+    if let Some(fields) = summary.as_object_mut() {
+        if let Some(id) = current_thread_id {
+            fields.insert("isThisThread".to_string(), json!(thread.id == id));
+        }
+        if include_group
+            && let Some(group) = thread
+                .organization
+                .as_deref()
+                .and_then(|org| org.group.as_ref())
+        {
+            fields.insert("group".to_string(), json!(group));
+        }
     }
     summary
 }
@@ -303,10 +337,13 @@ pub(super) async fn list_project_threads(
             });
         }
     };
+    let include_group = UiSettingsView::load(&state.store)
+        .await
+        .thread_groups_enabled();
     let listed: Vec<Value> = threads
         .iter()
         .take(limit)
-        .map(|thread| thread_summary(thread, current_thread_id))
+        .map(|thread| thread_summary(thread, current_thread_id, include_group))
         .collect();
     ToolResult::Ok(json!({ "threads": listed, "total": threads.len() }))
 }
@@ -388,8 +425,11 @@ pub(super) async fn read_thread_messages(
             })
         })
         .collect();
+    let include_group = UiSettingsView::load(&state.store)
+        .await
+        .thread_groups_enabled();
     ToolResult::Ok(json!({
-        "thread": thread_summary(thread, current_thread_id),
+        "thread": thread_summary(thread, current_thread_id, include_group),
         "messages": messages,
         "nextBeforeSeq": next_before_seq,
     }))
@@ -489,6 +529,20 @@ pub(super) async fn thread_launch(ctx: &ToolContext, args: &Value) -> ToolResult
         }),
     )
     .await;
+    // Only group after launch succeeds; a failed launch creates no group.
+    if sent.is_ok() {
+        let state_for_join = Arc::clone(state);
+        let child_id = new_thread_id.clone();
+        spawn_group::group_spawned_thread(
+            state,
+            &ctx.session.thread_id,
+            None,
+            move |group| async move {
+                spawn_group::join_local_spawn_group(&state_for_join, &child_id, group).await
+            },
+        )
+        .await;
+    }
     let mut started = serde_json::Map::new();
     started.insert("threadId".to_string(), json!(new_thread_id));
     started.insert("started".to_string(), json!(true));
@@ -581,4 +635,103 @@ pub(super) async fn thread_interrupt(ctx: &ToolContext, args: &Value) -> ToolRes
         })),
         Err(message) => ToolResult::Err(format!("Could not interrupt the thread ({message})")),
     }
+}
+
+pub(super) async fn apply_thread_group_action(
+    state: &Arc<DaemonState>,
+    thread: &Thread,
+    action: &str,
+    group: Option<ThreadGroup>,
+) -> ToolResult {
+    if !UiSettingsView::load_thread_groups_enabled(&state.store).await {
+        return ToolResult::Err(
+            "Thread groups is off on this machine. Turn it on in Settings → Labs.".to_string(),
+        );
+    }
+    let current = thread
+        .organization
+        .as_deref()
+        .and_then(|org| org.group.clone());
+    let organize_action = match action {
+        "group" => {
+            let Some(mut target) = group else {
+                return ToolResult::Err("`group` requires an id and name.".to_string());
+            };
+            if let Some(existing) = current.as_ref()
+                && existing.id != target.id
+            {
+                return ToolResult::Err(format!(
+                    "Thread is already in the group \"{}\" ({}). Use ungroup first to move it.",
+                    existing.name, existing.id
+                ));
+            }
+            if target.icon.is_none()
+                && let Some(existing) = current.as_ref()
+                && existing.id == target.id
+            {
+                target.icon = existing.icon.clone();
+            }
+            ThreadOrganizeAction::SetGroup {
+                group: Some(target),
+                expected_group: kingscode_protocol::ExpectedThreadGroup::Expect(current),
+            }
+        }
+        "ungroup" => ThreadOrganizeAction::SetGroup {
+            group: None,
+            expected_group: kingscode_protocol::ExpectedThreadGroup::Unchecked,
+        },
+        _ => return ToolResult::Err("`action` must be \"group\" or \"ungroup\".".to_string()),
+    };
+    match state
+        .store
+        .organize_thread(&thread.id, organize_action)
+        .await
+    {
+        Ok(updated) => ToolResult::Ok(json!({
+            "threadId": updated.id,
+            "group": updated.organization.as_deref().and_then(|org| org.group.as_ref()),
+        })),
+        Err(err) => ToolResult::Err(format!("Could not update thread group: {err}")),
+    }
+}
+
+pub(super) fn parse_thread_group_args(
+    args: &Value,
+) -> Result<(String, Option<ThreadGroup>), String> {
+    let action = match required_text(args, "action", 16) {
+        Ok(action) => action,
+        Err(err) => return Err(err),
+    };
+    if action != "group" && action != "ungroup" {
+        return Err("`action` must be \"group\" or \"ungroup\".".to_string());
+    }
+    let group = match args.get("group") {
+        None | Some(Value::Null) => None,
+        Some(raw) => match serde_json::from_value::<ThreadGroup>(raw.clone()) {
+            Ok(group) => Some(group),
+            Err(err) => return Err(format!("Invalid `group`: {err}")),
+        },
+    };
+    if action == "group" && group.is_none() {
+        return Err(
+            "`group` with `id` and `name` is required when `action` is \"group\".".to_string(),
+        );
+    }
+    Ok((action, group))
+}
+
+pub(super) async fn thread_group(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let thread_id = match thread_id_arg(args) {
+        Ok(id) => id,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let (action, group) = match parse_thread_group_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let thread = match thread_in_scope(ctx, &thread_id).await {
+        Ok(thread) => thread,
+        Err(message) => return ToolResult::Err(message),
+    };
+    apply_thread_group_action(&ctx.state, &thread, &action, group).await
 }

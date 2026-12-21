@@ -8,6 +8,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import stylesheet from "~/index.css?inline";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -104,6 +105,76 @@ it("shows the titled preview inside and outside search results from a collapsed 
   );
   await vi.waitFor(() => {
     expect(document.querySelector('body > div[aria-hidden="true"].pointer-events-none')).toBeNull();
+  });
+});
+
+it("drags a live sidebar thread row into the open thread composer", async () => {
+  await page.viewport(1400, 900);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const [first, second] = [threadWithHistory("active-open", 1), threadWithHistory("drag-source", 2)];
+  using _environment = installFakeEnvironment([first, second]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: false,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+
+  const sourceLabel = page.getByText(second.title).first();
+  await expect.element(sourceLabel).toBeVisible();
+  const sourceRowEl = sourceLabel.element().closest<HTMLElement>("[data-sidebar-row]");
+  expect(sourceRowEl).not.toBeNull();
+  const composerForm = page.getByTestId("composer-editor");
+  await expect.element(composerForm).toBeVisible();
+  // Wait past the 500ms sidebar shift guard window on newly rendered rows.
+  await new Promise((resolve) => setTimeout(resolve, 550));
+
+  const rowBounds = sourceRowEl!.getBoundingClientRect();
+  const composerBounds = composerForm.element().getBoundingClientRect();
+  const pointer = (type: string, x: number, y: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+  using _release = {
+    [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
+  };
+
+  await act(() => {
+    sourceRowEl!.dispatchEvent(pointer("pointerdown", rowBounds.x + 12, rowBounds.y + 12));
+    document.dispatchEvent(pointer("pointermove", rowBounds.x + 30, rowBounds.y + 12));
+  });
+  // Dragging across into the composer must stay alive after Sidebar re-renders with dragState.
+  await act(() => {
+    document.dispatchEvent(
+      pointer("pointermove", composerBounds.x + 24, composerBounds.y + 16),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector('body > div[aria-hidden="true"].pointer-events-none')?.textContent,
+    ).toBe(second.title);
+  });
+  await act(() => {
+    document.dispatchEvent(pointer("pointerup", composerBounds.x + 24, composerBounds.y + 16));
+  });
+  await vi.waitFor(() => {
+    expect(composerForm.element().textContent).toContain(second.title);
   });
 });
 

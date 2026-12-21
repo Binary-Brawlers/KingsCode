@@ -125,6 +125,7 @@ impl Harness {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     "opencode",
                 )
@@ -1513,6 +1514,7 @@ async fn add_claude_thread(h: &Harness) -> Thread {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "claude-code",
             )
@@ -2282,5 +2284,184 @@ async fn only_callers_with_the_permission_can_approve_computer_use() {
         Some(&json!("answered"))
     );
     assert_eq!(decision.await, Ok(Decision::Allow(ApprovalLength::Turn)));
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn mcp_thread_group_tool_and_spawn_group_batching_work() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let parent = h.add_thread(&project, None).await;
+    let child_a = h.add_thread(&project, None).await;
+    let child_b = h.add_thread(&project, None).await;
+    let token = h.token_for(&parent.id).await;
+
+    // Concurrent spawn-group joins from the same ungrouped parent mint and share one group.
+    let state_a = h.state().clone();
+    let state_b = h.state().clone();
+    let parent_id_a = parent.id.clone();
+    let parent_id_b = parent.id.clone();
+    let child_a_id = child_a.id.clone();
+    let child_b_id = child_b.id.clone();
+    let ((), ()) = tokio::join!(
+        kingscode_daemon::spawn_group::group_spawned_thread(
+            h.state(),
+            &parent_id_a,
+            None,
+            move |group| {
+                let state = state_a.clone();
+                let child_id = child_a_id.clone();
+                async move {
+                    kingscode_daemon::spawn_group::join_local_spawn_group(&state, &child_id, group)
+                        .await
+                }
+            },
+        ),
+        kingscode_daemon::spawn_group::group_spawned_thread(
+            h.state(),
+            &parent_id_b,
+            None,
+            move |group| {
+                let state = state_b.clone();
+                let child_id = child_b_id.clone();
+                async move {
+                    kingscode_daemon::spawn_group::join_local_spawn_group(&state, &child_id, group)
+                        .await
+                }
+            },
+        ),
+    );
+
+    let parent_after = ok_or_panic(h.state().store.get_thread(&parent.id).await, "parent");
+    let child_a_after = ok_or_panic(h.state().store.get_thread(&child_a.id).await, "child_a");
+    let child_b_after = ok_or_panic(h.state().store.get_thread(&child_b.id).await, "child_b");
+    let shared_group = parent_after
+        .organization
+        .as_deref()
+        .and_then(|org| org.group.clone());
+    assert!(shared_group.is_some());
+    assert_eq!(
+        child_a_after
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref()),
+        shared_group.as_ref()
+    );
+    assert_eq!(
+        child_b_after
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref()),
+        shared_group.as_ref()
+    );
+
+    // Failed child join rolls back a freshly minted group on an ungrouped parent.
+    let solo_parent = h.add_thread(&project, None).await;
+    let state_solo = h.state().clone();
+    kingscode_daemon::spawn_group::group_spawned_thread(
+        &state_solo,
+        &solo_parent.id,
+        Some("once-key-1"),
+        |_group| async { false },
+    )
+    .await;
+    let solo_after = ok_or_panic(
+        h.state().store.get_thread(&solo_parent.id).await,
+        "solo_parent",
+    );
+    assert!(
+        solo_after
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref())
+            .is_none()
+    );
+
+    // Repeating with the same once_key is a no-op even when join_child would succeed.
+    let orphan = h.add_thread(&project, None).await;
+    let orphan_id = orphan.id.clone();
+    let state_once = h.state().clone();
+    kingscode_daemon::spawn_group::group_spawned_thread(
+        h.state(),
+        &solo_parent.id,
+        Some("once-key-1"),
+        move |group| {
+            let state = state_once.clone();
+            let child_id = orphan_id.clone();
+            async move {
+                kingscode_daemon::spawn_group::join_local_spawn_group(&state, &child_id, group)
+                    .await
+            }
+        },
+    )
+    .await;
+    let solo_still_ungrouped = ok_or_panic(
+        h.state().store.get_thread(&solo_parent.id).await,
+        "solo_still_ungrouped",
+    );
+    assert!(
+        solo_still_ungrouped
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.as_ref())
+            .is_none()
+    );
+
+    // MCP `thread_group` tool sets and clears a group, and `thread_list` exposes it.
+    let (err, res) = h
+        .call_tool(
+            &token,
+            "thread_group",
+            json!({
+                "threadId": orphan.id,
+                "action": "group",
+                "group": { "id": "grp-mcp", "name": "MCP Group" }
+            }),
+        )
+        .await;
+    assert!(!err, "{res}");
+    assert_eq!(res.pointer("/group/id"), Some(&json!("grp-mcp")));
+
+    let (err, cleared) = h
+        .call_tool(
+            &token,
+            "thread_group",
+            json!({
+                "threadId": orphan.id,
+                "action": "ungroup"
+            }),
+        )
+        .await;
+    assert!(!err, "{cleared}");
+    assert_eq!(cleared.get("group"), Some(&Value::Null));
+
+    // When threadGroupsEnabled is false in UI settings, `thread_group` is unavailable.
+    ok_or_panic(
+        h.state()
+            .store
+            .set_ui_settings(&json!({"threadGroupsEnabled": false}))
+            .await,
+        "disable threadGroupsEnabled",
+    );
+    let (status, disabled) = h
+        .rpc(
+            &token,
+            "tools/call",
+            json!({
+                "name": "thread_group",
+                "arguments": {
+                    "threadId": orphan.id,
+                    "action": "group",
+                    "group": { "id": "grp-blocked", "name": "Blocked" }
+                }
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    assert!(
+        disabled.get("error").is_some(),
+        "expected unknown-tool JSON-RPC error, got {disabled}"
+    );
+
     h.handle.shutdown().await;
 }

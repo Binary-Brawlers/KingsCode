@@ -258,6 +258,18 @@ export function sortPinnedThreadsByOrderKey<
 const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
+/** Implied Active order key for a timestamp, in the tier ahead of arranged keys. */
+export function activeOrderKeyAt(timestampMs: number): string {
+  let value = IMPLIED_KEY_MAX_MS - Math.min(Math.max(timestampMs, 0), IMPLIED_KEY_MAX_MS);
+  let digits = "";
+  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
+    digits = String.fromCharCode(97 + (value % 26)) + digits;
+    value = Math.floor(value / 26);
+  }
+  // A trailing "a" leaves no room to place a thread directly above this one.
+  return `${LEADING_ORDER_TIER}${digits}n`;
+}
+
 /**
  * Sort key for the Active section. A thread nobody arranged takes an implied key from its
  * anchor time, newest first, in a tier ahead of every arranged key. A move then only writes
@@ -269,16 +281,7 @@ export function activeThreadSortKey(thread: {
   readonly activeOrderKey?: string | null | undefined;
 }): string {
   if (thread.activeOrderKey != null) return thread.activeOrderKey;
-  let value =
-    IMPLIED_KEY_MAX_MS -
-    Math.min(Math.max(activeThreadAnchorTimestampMs(thread), 0), IMPLIED_KEY_MAX_MS);
-  let digits = "";
-  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
-    digits = String.fromCharCode(97 + (value % 26)) + digits;
-    value = Math.floor(value / 26);
-  }
-  // A trailing "a" leaves no room to place a thread directly above this one.
-  return `${LEADING_ORDER_TIER}${digits}n`;
+  return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
 }
 
 export function sortActiveThreadsByOrderKey<

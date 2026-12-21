@@ -1851,6 +1851,18 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            // Refuse instead of silently dropping the group: a client that asked for a grouped
+            // thread would otherwise report success for a thread that landed ungrouped.
+            if parsed.group.is_some()
+                && !crate::background::UiSettingsView::load_thread_groups_enabled(&state.store)
+                    .await
+            {
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Thread groups is off on this machine. Turn it on in Settings → Labs."
+                        .to_string(),
+                });
+            }
             let thread = match create_thread_internal(state, parsed, None).await {
                 Ok(t) => t,
                 Err(e) => return Err(e),
@@ -1977,6 +1989,18 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            if matches!(
+                parsed.action,
+                kingscode_protocol::ThreadOrganizeAction::SetGroup { .. }
+            ) && !crate::background::UiSettingsView::load_thread_groups_enabled(&state.store)
+                .await
+            {
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Thread groups is off on this machine. Turn it on in Settings → Labs."
+                        .to_string(),
+                });
+            }
             match state
                 .store
                 .organize_thread(&parsed.thread_id, parsed.action)
@@ -2015,6 +2039,8 @@ async fn dispatch_rpc_inner(
                 Ok(t) => t,
                 Err(err) => return Err(map_core_error(err)),
             };
+            let auto_group =
+                crate::background::UiSettingsView::load_thread_groups_enabled(&state.store).await;
             let forked = match state
                 .store
                 .fork_thread(kingscode_core::ForkThreadRequest {
@@ -2024,6 +2050,7 @@ async fn dispatch_rpc_inner(
                     up_to_turn_index: parsed.up_to_turn_index,
                     title: parsed.title,
                     side_chat: parsed.side_chat == Some(true),
+                    auto_group,
                 })
                 .await
             {

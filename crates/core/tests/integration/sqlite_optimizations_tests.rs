@@ -766,6 +766,7 @@ async fn append_durable_events_batches_atomically_and_updates_read_tool_output()
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1339,6 +1340,7 @@ async fn workspace_roots_list_project_roots_then_every_thread_worktree() {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     "opencode",
                 )
@@ -1620,6 +1622,7 @@ async fn bounded_thread_window_and_history_match_legacy_queries() {
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
+        group: None,
     };
     let thread = ok_or_panic(
         store.create_thread(make_thread("main"), "opencode").await,

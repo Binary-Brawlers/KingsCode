@@ -257,6 +257,7 @@ async fn a_finished_run_records_its_thread_and_counts() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -639,6 +640,7 @@ async fn saving_a_task_without_a_thread_unbinds_it() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -757,6 +759,7 @@ async fn a_user_message_leads_to_the_turn_it_started() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )

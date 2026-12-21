@@ -27,7 +27,9 @@ import {
   shouldRecedeSidebarThread,
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
+  planSidebarGroupMove,
   planSidebarThreadDrop,
+  threadGroupDestinations,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   sortScopedProjectsForSidebar,
@@ -1218,10 +1220,11 @@ describe("Working shelf (beta)", () => {
 
     it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
-      expect(resolveSidebarDropTarget(items, "p1", "a2")).toEqual({
+      expect(resolveSidebarDropTarget(items, "p1", "a2")).toMatchObject({
         section: "active",
         pinnedOrder: [],
         activeOrder: ["a1", "a2", "p1"],
+        group: null,
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
@@ -2090,5 +2093,150 @@ describe("filterThreadsNeedingAttention", () => {
     ];
     const folders = groupSidebarThreadsByProject(groups, filtered, () => false);
     expect(folders.map((folder) => folder.group.projectKey)).toEqual(["a", "c"]);
+  });
+});
+
+describe("thread groups drag-and-drop and destinations", () => {
+  const threadItem = (
+    key: string,
+    section: SidebarSection,
+    group?: string,
+  ): SidebarListItem => ({
+    kind: "thread",
+    key,
+    section,
+    ...(group ? { group } : {}),
+  });
+  const groupItem = (group: string, section: SidebarSection): SidebarListItem => ({
+    kind: "group",
+    key: `group:${section}:${group}`,
+    section,
+    group,
+  });
+  const marker = (name: SidebarListMarker): SidebarListItem => ({
+    kind: "marker",
+    marker: name,
+  });
+
+  it("assigns target group when dropping an ungrouped thread inside a group and clears it when dragged below", () => {
+    const items: SidebarListItem[] = [
+      marker("pinned-header"),
+      marker("pinned-divider"),
+      groupItem("grp-1", "active"),
+      threadItem("t1", "active", "grp-1"),
+      threadItem("t2", "active", "grp-1"),
+      threadItem("u1", "active"),
+      threadItem("u2", "active"),
+    ];
+
+    // Dragging ungrouped u1 onto member t2 places it into grp-1.
+    const intoGroup = resolveSidebarDropTarget(items, "u1", "t2");
+    expect(intoGroup?.section).toBe("active");
+    expect(intoGroup?.group).toBe("grp-1");
+
+    // Dragging member t1 down onto u1 removes it from grp-1 and designates t2 as heir.
+    const outOfGroup = resolveSidebarDropTarget(items, "t1", "u1");
+    expect(outOfGroup?.section).toBe("active");
+    expect(outOfGroup?.group).toBeNull();
+    expect(outOfGroup?.heir).toBe("t2");
+  });
+
+  it("keeps Active groups above ungrouped threads when moving a group heading block", () => {
+    const items: SidebarListItem[] = [
+      marker("pinned-header"),
+      marker("pinned-divider"),
+      groupItem("grp-a", "active"),
+      threadItem("a1", "active", "grp-a"),
+      groupItem("grp-b", "active"),
+      threadItem("b1", "active", "grp-b"),
+      threadItem("u1", "active"),
+    ];
+
+    // Dragging grp-a onto ungrouped u1 is rejected because Active keeps groups above ungrouped threads.
+    expect(resolveSidebarDropTarget(items, "group:active:grp-a", "u1")).toBeNull();
+
+    // Dragging grp-a onto grp-b's member b1 moves it after grp-b with bounds before b1.
+    const moveA = resolveSidebarDropTarget(items, "group:active:grp-a", "b1");
+    expect(moveA?.section).toBe("active");
+    expect(moveA?.bounds).toEqual({ before: "b1", after: null });
+
+    const k1 = pinOrderKeyBetween(null, null)!;
+    const k2 = pinOrderKeyBetween(k1, null)!;
+    const k3 = pinOrderKeyBetween(k2, null)!;
+    const planned = planSidebarGroupMove({
+      members: ["a1"],
+      target: moveA!,
+      keysById: new Map([
+        ["a1", k1],
+        ["b1", k2],
+        ["u1", k3],
+      ]),
+      reorderableKeys: new Set(["a1", "b1", "u1"]),
+    });
+    expect(planned).not.toBeNull();
+    expect(planned?.length).toBe(1);
+    expect(planned![0]!.id).toBe("a1");
+    expect(planned![0]!.orderKey > k2).toBe(true);
+  });
+
+  it("transfers the vacated head order key to the heir when dragging a group head away", () => {
+    const k1 = pinOrderKeyBetween(null, null)!;
+    const k2 = pinOrderKeyBetween(k1, null)!;
+    const k3 = pinOrderKeyBetween(k2, null)!;
+    const plan = planSidebarThreadDrop({
+      activeKey: "t1",
+      activeSection: "active",
+      target: {
+        section: "active",
+        pinnedOrder: [],
+        activeOrder: ["t2", "u1", "t1"],
+        bounds: { before: "u1", after: null },
+        heir: "t2",
+      },
+      pinnedOrder: [],
+      pinnedKeysById: new Map(),
+      activeOrder: ["t1", "t2", "u1"],
+      activeKeysById: new Map([
+        ["t1", k1],
+        ["t2", k2],
+        ["u1", k3],
+      ]),
+      activeReorderableKeys: new Set(["t1", "t2", "u1"]),
+    });
+    expect(plan.kind).toBe("move-active");
+    if (plan.kind === "move-active") {
+      expect(plan.assignments).toContainEqual({ id: "t2", orderKey: k1 });
+    }
+  });
+
+  it("deduplicates project destinations and includes environment labels only across multiple machines", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const proj1 = ProjectId.make("proj-1");
+    const proj2 = ProjectId.make("proj-2");
+
+    const singleMachine = threadGroupDestinations({
+      members: [
+        { environmentId: envA, projectId: proj1 },
+        { environmentId: envA, projectId: proj1 },
+        { environmentId: envA, projectId: proj2 },
+      ],
+      projectLabel: ({ projectId }) => (projectId === proj1 ? "App" : "Docs"),
+      environmentLabel: () => "MacBook",
+    });
+    expect(singleMachine).toEqual([
+      { projectRef: { environmentId: envA, projectId: proj1 }, projectLabel: "App", environmentLabel: null },
+      { projectRef: { environmentId: envA, projectId: proj2 }, projectLabel: "Docs", environmentLabel: null },
+    ]);
+
+    const multiMachine = threadGroupDestinations({
+      members: [
+        { environmentId: envA, projectId: proj1 },
+        { environmentId: envB, projectId: proj1 },
+      ],
+      projectLabel: () => "App",
+      environmentLabel: (envId) => (envId === envA ? "MacBook" : "Linux Box"),
+    });
+    expect(multiMachine.map((d) => d.environmentLabel)).toEqual(["MacBook", "Linux Box"]);
   });
 });

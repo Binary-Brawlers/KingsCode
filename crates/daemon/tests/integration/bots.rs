@@ -651,6 +651,7 @@ async fn add_normal_thread(handle: &DaemonHandle, root: &Path) -> String {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "claude-code",
             )

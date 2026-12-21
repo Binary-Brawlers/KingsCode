@@ -93,6 +93,12 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     .into_iter()
     .flatten()
     .collect();
+    let groups_enabled = crate::background::UiSettingsView::load(&ctx.state.store)
+        .await
+        .thread_groups_enabled();
+    if groups_enabled {
+        specs.push(threads::group_spec());
+    }
     // Bot-only tools stay off the list for ordinary chats, so their agents never try them. A
     // thread that cannot be read is treated as an ordinary one.
     let (is_bot_chat, peer_writes) = match ctx.state.store.get_thread(&ctx.session.thread_id).await
@@ -103,7 +109,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
         ),
         Err(_) => (false, false),
     };
-    specs.extend(peers::outbound_specs(peer_writes));
+    specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
     if is_bot_chat {
         specs.extend(bots::specs());
     }
@@ -141,6 +147,15 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "thread_launch" => threads::thread_launch(ctx, &args).await,
         "thread_send" => threads::thread_send(ctx, &args).await,
         "thread_interrupt" => threads::thread_interrupt(ctx, &args).await,
+        "thread_group" => {
+            if !crate::background::UiSettingsView::load(&ctx.state.store)
+                .await
+                .thread_groups_enabled()
+            {
+                return None;
+            }
+            threads::thread_group(ctx, &args).await
+        }
         "orchestrator_capabilities" => delegation::orchestrator_capabilities(ctx).await,
         "delegate_task" => delegation::delegate_task(ctx, &args).await,
         "task_status" => delegation::task_status(ctx, &args).await,

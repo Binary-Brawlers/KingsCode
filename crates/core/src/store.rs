@@ -94,6 +94,9 @@ pub struct IdleCompactionCandidate {
 pub struct CoreStore {
     db: CoreDb,
     bus: Arc<EventBus>,
+    /// Auto-grouping forks in flight, by source thread id (see `fork.rs`).
+    pub(crate) fork_group_joins:
+        Arc<parking_lot::Mutex<std::collections::HashMap<String, crate::fork::ForkGroupJoins>>>,
 }
 
 const MAX_AGENT_ENV_VARS: usize = 64;
@@ -525,6 +528,7 @@ macro_rules! select_threads {
              t.delegated_result_summary, \
              t.pinned_at_ms, t.pin_order_key, t.active_order_key, t.settled_override, t.settled_at_ms, \
              t.unsettled_at_ms, t.snoozed_until_ms, t.snoozed_at_ms, t.auto_settle_disabled_at_ms, \
+             t.group_id, t.group_name, t.group_icon_json, \
              t.pull_requests_json, t.issues_json, \
              t.usage_limit_turn_id, t.usage_limit_reset_at_ms, t.limit_auto_resume, t.limit_snooze, \
              t.limit_resume_attempts, t.status, t.archived, t.last_seq, t.created_at_ms, t.updated_at_ms, \
@@ -1209,6 +1213,7 @@ impl CoreStore {
         Self {
             db,
             bus: Arc::new(EventBus::new()),
+            fork_group_joins: Arc::default(),
         }
     }
 
@@ -2259,13 +2264,43 @@ impl CoreStore {
             None => (None, None, None, None, None, None, None),
         };
 
+        let validated_group = match params.group.as_ref() {
+            Some(candidate) => match crate::thread_groups::validate_thread_group(candidate) {
+                Ok(group) => Some(group),
+                Err(err) => return Err(err),
+            },
+            None => None,
+        };
+        let (group_id, group_name, group_icon_json) = match &validated_group {
+            Some(group) => {
+                let icon_json = match &group.icon {
+                    Some(icon) => match serde_json::to_string(icon) {
+                        Ok(raw) => Some(raw),
+                        Err(err) => {
+                            return Err(CoreError::Serialization(format!(
+                                "serialize thread group icon: {err}"
+                            )));
+                        }
+                    },
+                    None => None,
+                };
+                (
+                    Some(group.id.as_str()),
+                    Some(group.name.as_str()),
+                    icon_json,
+                )
+            }
+            None => (None, None, None),
+        };
+
         if let Err(err) = sqlx::query(
             "INSERT INTO threads (id, project_id, title, provider, provider_agent_id, model, provider_session_id, \
              workspace_mode, runtime_mode, interaction_mode, branch, base_ref, worktree_path, \
              parent_thread_id, relationship_to_parent, delegated_task_id, delegated_by_turn_id, \
              delegated_prompt, delegated_role, delegated_result_summary, \
+             group_id, group_name, group_icon_json, \
              status, archived, last_seq, created_at_ms, updated_at_ms, peer_client_id, peer_runtime_ceiling, peer_worktree_only) \
-             VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&project.id)
@@ -2286,6 +2321,9 @@ impl CoreStore {
         .bind(delegated_prompt)
         .bind(delegated_role)
         .bind(delegated_result_summary)
+        .bind(group_id)
+        .bind(group_name)
+        .bind(&group_icon_json)
         .bind(thread_status_str(status))
         .bind(now_ms)
         .bind(now_ms)
@@ -2297,6 +2335,13 @@ impl CoreStore {
         {
             return Err(db_err("insert thread", err));
         }
+
+        let initial_organization = validated_group.map(|group| {
+            Box::new(kingscode_protocol::ThreadOrganization {
+                group: Some(group),
+                ..kingscode_protocol::ThreadOrganization::default()
+            })
+        });
 
         let thread = Thread {
             id,
@@ -2327,7 +2372,7 @@ impl CoreStore {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
-            organization: None,
+            organization: initial_organization,
             links: None,
             usage_limit: None,
             subagent: subagent.map(Box::new),
@@ -6102,6 +6147,7 @@ mod timeout_tests {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )

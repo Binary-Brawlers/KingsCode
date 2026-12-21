@@ -54,6 +54,7 @@ async fn persists_subagent_lineage_and_claims_completion_once() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -89,6 +90,7 @@ async fn persists_subagent_lineage_and_claims_completion_once() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
                 Some(meta.clone()),

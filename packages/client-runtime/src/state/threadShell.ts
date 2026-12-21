@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import {
@@ -271,6 +272,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** Whether Thread groups are enabled for an environment. Defaults to true when omitted. */
+  readonly threadGroupsEnabledAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -299,10 +302,17 @@ export function createEnvironmentThreadShellAtoms(input: {
   };
 
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get): ReadonlyArray<OrchestrationV2ThreadShell> =>
-        get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS,
-    ).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
+    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
+      const threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
+      const groupsEnabled =
+        input.threadGroupsEnabledAtom === undefined
+          ? true
+          : get(input.threadGroupsEnabledAtom(environmentId));
+      if (groupsEnabled || !threads.some((thread) => thread.group != null)) {
+        return threads;
+      }
+      return threads.map((thread) => (thread.group == null ? thread : { ...thread, group: null }));
+    }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
   const environmentThreadIndexAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -791,6 +801,11 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
 
+  const readListedGroups = createListedThreadGroupsCache();
+  const listedThreadGroupsAtom = Atom.make((get) =>
+    readListedGroups(get(visibleThreadShellsAtom)),
+  ).pipe(Atom.withLabel("environment-listed-thread-groups"));
+
   return {
     environmentThreadsAtom,
     environmentThreadIndexAtom,
@@ -799,6 +814,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadRefsAtom,
     threadShellsAtom,
     visibleThreadShellsAtom,
+    listedThreadGroupsAtom,
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,

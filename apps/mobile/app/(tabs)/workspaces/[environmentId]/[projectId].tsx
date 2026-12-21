@@ -10,7 +10,11 @@ import {
   ThreadRow,
   useBrowserColors,
 } from "../../../../src/browserRows.tsx";
-import { collectLiveThreadKeys, listEnvironmentThreads } from "../../../../src/inbox.ts";
+import {
+  clusterGroupedProjectThreads,
+  collectLiveThreadKeys,
+  listEnvironmentThreads,
+} from "../../../../src/inbox.ts";
 import { useMobileEnvironments } from "../../../../src/mobileEnvironments.tsx";
 import { isSelectedThread } from "../../../../src/threadSplit.ts";
 import { ThreadSplitView, useThreadSplitSelection } from "../../../../src/ThreadSplitView.tsx";
@@ -44,7 +48,9 @@ export default function ProjectThreadsScreen() {
   );
   const threads =
     environment && project
-      ? listEnvironmentThreads(environment, shell, projectId, liveThreadKeys)
+      ? clusterGroupedProjectThreads(
+          listEnvironmentThreads(environment, shell, projectId, liveThreadKeys),
+        )
       : [];
   const nowMs = Date.now();
 
@@ -81,6 +87,7 @@ export default function ProjectThreadsScreen() {
             selected={wide ? isSelectedThread(selected, item) : undefined}
             onPress={wide ? () => select(item) : undefined}
             sourceProjectId={projectId}
+            groupHeading={item.groupHeading}
           />
         )}
         ListHeaderComponent={

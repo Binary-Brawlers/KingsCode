@@ -979,7 +979,10 @@ mod tests {
             parse(r#"[{"bucket":"cancel"},{"bucket":"pass"}]"#),
             Some(PrChecksResult::Passed)
         );
-        assert_eq!(parse(r#"[{"bucket":"skipping"},{"bucket":"cancel"}]"#), None);
+        assert_eq!(
+            parse(r#"[{"bucket":"skipping"},{"bucket":"cancel"}]"#),
+            None
+        );
         assert_eq!(parse("[]"), None);
         assert_eq!(parse(""), None);
         assert_eq!(parse(r#"{"bucket":"fail"}"#), None);

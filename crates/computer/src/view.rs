@@ -392,9 +392,13 @@ fn assign_element_ids(
 
     let mut used = vec![false; previous.raw_elements.len()];
     for element in current {
-        let matched = previous.raw_elements.iter().enumerate().find(|(idx, prev)| {
-            matches!(used.get(*idx), Some(false)) && same_raw_element(prev, element)
-        });
+        let matched = previous
+            .raw_elements
+            .iter()
+            .enumerate()
+            .find(|(idx, prev)| {
+                matches!(used.get(*idx), Some(false)) && same_raw_element(prev, element)
+            });
         if let Some((idx, _)) = matched
             && let Some(prev_el) = previous.elements.get(idx)
         {
@@ -655,7 +659,10 @@ pub(crate) mod tests {
             hits.first().and_then(|el| el.name.as_deref()),
             Some("Delete")
         );
-        assert_eq!(hits.get(1).and_then(|el| el.name.as_deref()), Some("Dialog"));
+        assert_eq!(
+            hits.get(1).and_then(|el| el.name.as_deref()),
+            Some("Dialog")
+        );
         // Point outside both elements yields nothing.
         assert!(v.elements_at_point(750.0, 350.0).is_empty());
     }
