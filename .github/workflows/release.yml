@@ -207,10 +207,11 @@ jobs:
           SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           # The Tauri CLI treats a variable that is set but empty as configured (and fails), so
-          # only secrets that exist are exported.
+          # only secrets that exist are exported. APPLE_CERTIFICATE is never handed to Tauri: it
+          # only accepts Apple-issued certificate names from it, so the next step imports the
+          # self-signed certificate and Tauri signs by APPLE_SIGNING_IDENTITY.
           for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
-            APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
-            APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             secret_var="SECRET_${name}"
             value="${!secret_var}"
             if [ -n "$value" ]; then
@@ -218,6 +219,52 @@ jobs:
               { echo "${name}<<${delimiter}"; echo "$value"; echo "$delimiter"; } >> "$GITHUB_ENV"
             fi
           done
+
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "::notice::No macOS signing certificate set; the app is ad-hoc signed."
+            exit 0
+          fi
+          work="$RUNNER_TEMP/codesign"
+          mkdir -m 700 -p "$work"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$work/original.p12"
+          # Re-packed with 3DES, because `security import` can skip a certificate encrypted with
+          # RC2-40 (LibreSSL's default) and keep only the key. Same certificate and key, so the
+          # identity, and the macOS permissions users granted to it, stay the same.
+          /usr/bin/openssl pkcs12 -in "$work/original.p12" -nodes \
+            -passin env:APPLE_CERTIFICATE_PASSWORD -out "$work/identity.pem"
+          /usr/bin/openssl pkcs12 -export -in "$work/identity.pem" -out "$work/identity.p12" \
+            -passout env:APPLE_CERTIFICATE_PASSWORD \
+            -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+          keychain="$RUNNER_TEMP/kingscode-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -t 21600 -u "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$work/identity.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          rm -rf "$work"
+          # codesign finds the identity through the user search list.
+          keychains=("$keychain")
+          while read -r listed; do
+            keychains+=("${listed//\"/}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${keychains[@]}"
+          # Self-signed, so the identity is listed as matching but not "valid" (trusted), which
+          # codesign doesn't need. Stop here rather than mid-build if it is missing.
+          identities=$(security find-identity -p codesigning "$keychain")
+          if [[ "$identities" != *"$APPLE_SIGNING_IDENTITY"* ]]; then
+            echo "$identities"
+            echo "::error::No codesigning identity matching APPLE_SIGNING_IDENTITY in APPLE_CERTIFICATE."
+            exit 1
+          fi
 
       - name: Write release build config
         env:

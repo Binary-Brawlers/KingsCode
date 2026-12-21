@@ -156,7 +156,9 @@ This keeps macOS privacy permissions (Accessibility, Screen Recording) across up
 those grants to the app's signing identity, and an ad-hoc signature changes with every build, so
 every update would come up without them. Gatekeeper still warns on first install because the build
 isn't notarized. Never replace the certificate: a new one resets every user's permissions once.
-Keep its `.p12` backed up.
+Keep its `.p12` backed up. The release workflow imports the certificate into its own keychain and
+Tauri signs by `APPLE_SIGNING_IDENTITY`: handed `APPLE_CERTIFICATE` directly, Tauri only accepts
+Apple-issued certificate names and fails with "failed to resolve signing identity".
 
 Windows builds are not code-signed, so SmartScreen shows "More info → Run anyway" until the app
 builds reputation or a signing certificate is added.
