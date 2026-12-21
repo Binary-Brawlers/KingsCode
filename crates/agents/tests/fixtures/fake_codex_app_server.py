@@ -141,7 +141,15 @@ def run_turn(turn_id, text):
         steered = params.get("input", [{}])[0].get("text", "")
         message_item("msg-steer", "steered:%s" % steered)
         complete(turn_id)
+    elif text == "fail_tool":
+        notify("item/started", {"item": {"type": "commandExecution", "id": "pending-command",
+                                         "command": "test", "status": "inProgress"}})
+        notify("item/commandExecution/outputDelta", {"itemId": "pending-command", "delta": "partial"})
+        complete(turn_id, status="failed", error={"message": "provider failed"})
     elif text == "hang":
+        # Codex can end a turn without sending item/completed for an in-flight call.
+        notify("item/started", {"item": {"type": "mcpToolCall", "id": "pending-tool",
+                                         "server": "test", "tool": "wait", "arguments": {}}})
         notify("item/completed", {"item": {"type": "reasoning", "id": "r-hang",
                                            "summary": ["Working"], "content": []}})
         interrupt = wait_for("turn/interrupt")

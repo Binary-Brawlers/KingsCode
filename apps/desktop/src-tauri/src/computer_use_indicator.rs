@@ -317,5 +317,7 @@ fn show_bar(
         }
         false
     });
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
     builder.build().map(|_| ())
 }

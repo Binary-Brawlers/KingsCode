@@ -2,6 +2,7 @@
 import type { BotAvatar as BotAvatarValue } from "@kingscode/protocol";
 import type { CSSProperties } from "react";
 
+import type { KingsBotEvent } from "./kingsBotEvents";
 import { useKingsBotMotion } from "./kingsBotSettings";
 import { KingsBotAvatar, type KingsBotPreview } from "./KingsBotAvatar";
 import type { KingsBotActivity } from "./kingsBot.logic";
@@ -35,6 +36,7 @@ export function BotAvatar({
   mood = "idle",
   reaction = "none",
   activity,
+  liveEvent,
   welcome = false,
   interactive = false,
   still = false,
@@ -49,6 +51,7 @@ export function BotAvatar({
   readonly mood?: BotMood;
   /** More specific Rive activity for queued runs or a live chat. */
   readonly activity?: KingsBotActivity | undefined;
+  readonly liveEvent?: KingsBotEvent | undefined;
   readonly welcome?: boolean;
   /** Short-lived reaction when the user hovers nearby controls like Run, Pause or Delete. */
   readonly reaction?: BotAvatarReaction;
@@ -91,6 +94,7 @@ export function BotAvatar({
         animate={animate}
         interactive={interactive}
         activity={activity}
+        liveEvent={liveEvent}
         welcome={welcome}
       />
 

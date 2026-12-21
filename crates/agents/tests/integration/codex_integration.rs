@@ -882,6 +882,71 @@ async fn codex_questions_become_forms() {
 }
 
 #[tokio::test]
+async fn codex_finishes_open_tools_before_interrupted_and_failed_turns_end() {
+    let fx = setup().await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    fx.send("hang").await;
+    wait_for_event(&mut sub.live_rx, |event| {
+        matches!(event, DurableEvent::ToolCallStarted { call_id, .. } if call_id == "pending-tool")
+    })
+    .await;
+    assert!(ok_or_panic(
+        fx.manager.interrupt_turn(&fx.thread_id).await,
+        "interrupt"
+    ));
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert!(matches!(
+        events.last(),
+        Some(DurableEvent::TurnInterrupted { .. })
+    ));
+    assert_eq!(
+        tool_finishes(&events),
+        [("pending-tool", "interrupted", None)]
+    );
+
+    fx.send("fail_tool").await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert!(matches!(
+        events.last(),
+        Some(DurableEvent::TurnFailed { .. })
+    ));
+    assert_eq!(
+        tool_finishes(&events),
+        [("pending-command", "failed", Some("partial"))]
+    );
+
+    fx.send("hello").await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert!(matches!(
+        events.last(),
+        Some(DurableEvent::TurnCompleted { .. })
+    ));
+    assert!(tool_finishes(&events).is_empty());
+}
+
+fn tool_finishes<'a>(events: &[&'a DurableEvent]) -> Vec<(&'a str, &'a str, Option<&'a str>)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DurableEvent::ToolCallFinished {
+                call_id,
+                status,
+                output,
+                ..
+            } => Some((call_id.as_str(), status.as_str(), output.as_deref())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
 async fn codex_steers_running_turns_and_interrupts() {
     let fx = setup().await;
     let mut sub = ok_or_panic(

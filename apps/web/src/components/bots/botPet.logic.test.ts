@@ -2,6 +2,8 @@ import type { BotItem } from "@kingscode/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  decodePetTarget,
+  encodePetTarget,
   isOfferedAnswer,
   isPetRequest,
   isPetSnapshot,
@@ -119,4 +121,62 @@ describe("petSpeaks", () => {
     expect(petSpeaks({ mood: "working", activity: "Thinking" })).toBe(false);
     expect(petSpeaks({ mood: "paused", activity: "Offline" })).toBe(false);
   });
+});
+
+it("decodes legacy and scoped pet settings", () => {
+  expect(decodePetTarget(null)).toBeNull();
+  expect(decodePetTarget("atlas")).toEqual({ kind: "bot", botId: "atlas" });
+  const target = { kind: "thread", environmentId: "env", threadId: "thread", botId: null };
+  expect(encodePetTarget(decodePetTarget(target))).toEqual(target);
+  expect(decodePetTarget({ ...target, threadId: 42 })).toBeNull();
+});
+it("validates watched destinations and live cues", () => {
+  const data = {
+    type: "snapshot",
+    mode: "thread",
+    bot: null,
+    question: null,
+    watchedThread: {
+      key: "env/thread",
+      environmentId: "env",
+      threadId: "thread",
+      title: "Title",
+      mood: "working",
+      status: "Working…",
+      detail: null,
+      canSend: false,
+    },
+    live: { activity: "Thinking", gesture: null, cueId: "run:ack" },
+  };
+  expect(isPetSnapshot(data)).toBe(true);
+  expect(isPetSnapshot({ ...data, watchedThread: null })).toBe(false);
+  expect(isPetSnapshot({ ...data, live: {} })).toBe(false);
+  expect(isPetSnapshot({ ...data, watchedThread: { ...data.watchedThread, canSend: 1 } })).toBe(
+    false,
+  );
+});
+
+it("validates optional detail and live cues on bot-mode threads", () => {
+  const base = {
+    type: "snapshot",
+    mode: "bot",
+    bot: null,
+    question: null,
+    thread: { key: "env/chat", title: "Chat", status: "Ready", mood: "idle" },
+  };
+  expect(isPetSnapshot(base)).toBe(true);
+  expect(
+    isPetSnapshot({
+      ...base,
+      thread: {
+        ...base.thread,
+        status: "Writing reply…",
+        mood: "working",
+        detail: "Streaming text",
+        live: { activity: "Speaking", gesture: null, cueId: "run:reply", streamLength: 14 },
+      },
+    }),
+  ).toBe(true);
+  expect(isPetSnapshot({ ...base, thread: { ...base.thread, detail: 42 } })).toBe(false);
+  expect(isPetSnapshot({ ...base, thread: { ...base.thread, live: {} } })).toBe(false);
 });

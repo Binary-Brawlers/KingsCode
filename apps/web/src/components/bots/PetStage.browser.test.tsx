@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -10,6 +11,7 @@ import { PetStage } from "./PetStage";
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     show: () => Promise.resolve(),
+    setAlwaysOnTop: () => Promise.resolve(),
     startDragging: () => Promise.resolve(),
   }),
 }));
@@ -155,6 +157,155 @@ it("preserves drafts across publisher reloads and clears them on a real bot swit
     await expect.element(field).not.toBeInTheDocument();
     channel.postMessage({ ...reloaded, bot: { ...atlas, id: "two", name: "Nova" } });
     await expect.element(field).toHaveValue("");
+  } finally {
+    channel.close();
+  }
+});
+
+it("shows live thread activity and locks replies to the watched thread", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const requests: PetRequest[] = [];
+  const watchedThread = {
+    key: "env/thread",
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("thread"),
+    title: "Release",
+    mood: "working",
+    status: "Running command",
+    detail: "pnpm test",
+    canSend: true,
+  } as const;
+  const state: PetSnapshot = {
+    ...snapshot(atlas),
+    mode: "thread",
+    watchedThread,
+    live: { activity: "Coding", gesture: "ToolCallDispatch", cueId: "run:item", contextUsage: 0.4 },
+  };
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    requests.push(data);
+    if (data.type === "ready") channel.postMessage(state);
+    if (data.type === "send")
+      channel.postMessage({ type: "result", requestId: data.requestId, error: "Try later" });
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await expect.element(screen.getByText("Release")).toBeVisible();
+    await expect.element(screen.getByText("Running command")).toBeVisible();
+    await expect.element(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+    await screen.getByText("pnpm test").click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ type: "open" }));
+    channel.postMessage({
+      ...state,
+      watchedThread: { ...watchedThread, status: "Editing files", detail: "app.ts" },
+    });
+    await expect.element(screen.getByText("Editing files")).toBeVisible();
+    await expect.element(screen.getByText("app.ts")).toBeVisible();
+    await screen.getByRole("button", { name: "Message bot" }).click();
+    await expect.element(screen.getByText("Send to Release")).toBeVisible();
+    await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+    const field = screen.getByRole("textbox");
+    await field.fill("Review");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}now{Enter}");
+    await expect.element(screen.getByText(/Try later/)).toBeVisible();
+    await expect.element(field).toHaveValue("Review\nnow");
+    expect(requests.find((r) => r.type === "send")).toMatchObject({
+      threadKey: watchedThread.key,
+      text: "Review\nnow",
+    });
+    channel.postMessage({ ...state, watchedThread: { ...watchedThread, canSend: false } });
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Hide desktop pet" }).click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ type: "hide" }));
+    expect(requests.filter((r) => r.type === "open")).toHaveLength(1);
+  } finally {
+    channel.close();
+  }
+});
+
+it("keeps streaming reply text visible while collapsed and expanded", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const reply = "…checking the build logs now and running the tests to verify everything passes.";
+  const watchedThread = {
+    key: "env/thread",
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("thread"),
+    title: "Release",
+    mood: "working",
+    status: "Writing reply…",
+    detail: reply,
+    canSend: true,
+  } as const;
+  const state: PetSnapshot = {
+    ...snapshot(atlas),
+    mode: "thread",
+    watchedThread,
+    live: {
+      activity: "Speaking",
+      expression: "TokenStream",
+      gesture: null,
+      cueId: "run:reply",
+      messageId: "reply",
+      streamLength: reply.length,
+    },
+  };
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await expect.element(screen.getByText("Writing reply…")).toBeVisible();
+    await expect.element(screen.getByText(reply)).toBeVisible();
+    await screen.getByRole("button", { name: "Message bot" }).click();
+    await expect.element(screen.getByTestId("pet-composer-detail")).toHaveTextContent(reply);
+    const updated = "…all checks are green and ready to push.";
+    channel.postMessage({
+      ...state,
+      watchedThread: { ...watchedThread, detail: updated },
+      live: { ...state.live!, streamLength: updated.length + 10 },
+    });
+    await expect.element(screen.getByTestId("pet-composer-detail")).toHaveTextContent(updated);
+  } finally {
+    channel.close();
+  }
+});
+
+it("shows live open-chat activity in bot mode when that chat is selected", async () => {
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const state: PetSnapshot = {
+    ...snapshot(atlas),
+    canSend: true,
+    thread: {
+      key: "env/open",
+      title: "Trade desk",
+      mood: "working",
+      status: "Running command",
+      detail: "cargo test --workspace",
+      live: {
+        activity: "Coding",
+        expression: "TerminalPrompt",
+        gesture: "ToolCallDispatch",
+        cueId: "run:cmd",
+        contextUsage: 0.55,
+      },
+    },
+  };
+  channel.onmessage = ({ data }: MessageEvent<PetRequest>) => {
+    if (data.type === "ready") channel.postMessage(state);
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await screen.getByRole("button", { name: "Message bot" }).click();
+    await userEvent.selectOptions(screen.getByRole("combobox"), "env/open");
+    await expect.element(screen.getByTestId("pet-composer-detail")).toHaveTextContent(
+      "cargo test --workspace",
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByText("Trade desk")).toBeVisible();
+    await expect.element(screen.getByText("Running command")).toBeVisible();
+    await expect.element(screen.getByText("cargo test --workspace")).toBeVisible();
+    await expect.element(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "55");
   } finally {
     channel.close();
   }

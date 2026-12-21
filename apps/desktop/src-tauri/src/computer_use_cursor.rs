@@ -343,6 +343,8 @@ fn ensure_cursor_window(
         url.path() == "/computer-cursor.html"
             && super::navigation::is_allowed_navigation_url(url, cfg!(debug_assertions))
     });
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
     match builder.build() {
         Ok(window) => {
             if let Err(err) = window.set_ignore_cursor_events(true) {

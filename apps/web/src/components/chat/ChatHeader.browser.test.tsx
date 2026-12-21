@@ -2,6 +2,9 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+const desktop = vi.hoisted(() => ({ showThreadPet: vi.fn(), petTarget: null as unknown }));
+vi.mock("../bots/BotDirectory", () => ({ useBotDirectory: () => desktop }));
+
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -102,4 +105,20 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await expect.element(input).not.toBeInTheDocument();
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
+});
+
+it("toggles the floating bot for this environment and thread", async () => {
+  await using screen = await render(header("Watch"));
+  const button = screen.getByRole("button", { name: "Float bot for this thread" });
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  const ref = { environmentId: "environment", threadId: "thread" };
+  expect(desktop.showThreadPet).toHaveBeenCalledWith(ref);
+  desktop.petTarget = { kind: "thread", ...ref };
+  await screen.rerender(header("Watching"));
+  const hide = screen.getByRole("button", { name: "Hide floating bot for this thread" });
+  await expect.element(hide).toHaveAttribute("aria-pressed", "true");
+  await hide.click();
+  expect(desktop.showThreadPet).toHaveBeenLastCalledWith(null);
+  desktop.petTarget = null;
 });

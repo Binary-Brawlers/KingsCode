@@ -3,7 +3,7 @@ import type { Rive, ViewModelInstance } from "@rive-app/webgl2";
 import { useEffect, useRef, useState } from "react";
 
 import poster from "../../assets/kingscode-bot.webp";
-import { useKingsBotEvents } from "./kingsBotEvents";
+import { useKingsBotEvents, type KingsBotEvent } from "./kingsBotEvents";
 import { bindKingsBotInputs, requestKingsBotGesture } from "./kingsBotInputs";
 import { BOT_SHAPES, BOT_FINISHES } from "./kingsBotSettings";
 import type { BotAvatarReaction, BotMood } from "./botAvatar.logic";
@@ -35,6 +35,7 @@ interface Props {
   readonly mood: BotMood;
   readonly reaction: BotAvatarReaction;
   readonly activity: KingsBotActivity | undefined;
+  readonly liveEvent?: KingsBotEvent | undefined;
   readonly welcome: boolean;
   readonly interactive: boolean;
   readonly animate: boolean;
@@ -90,6 +91,7 @@ function LiveKingsBot({
   mood,
   reaction,
   activity,
+  liveEvent,
   welcome,
   interactive,
   botId,
@@ -103,7 +105,8 @@ function LiveKingsBot({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [model, setModel] = useState<ViewModelInstance | null>(null);
-  const live = useKingsBotEvents(botId);
+  const local = useKingsBotEvents(liveEvent === undefined ? botId : undefined);
+  const live = liveEvent ?? local;
   const phase =
     activity === "Offline" ||
     mood === "paused" ||
@@ -167,8 +170,10 @@ function LiveKingsBot({
         Math.max(96, Math.ceil(element.clientWidth * devicePixelRatio)),
       );
       if (element.width === pixels && element.height === pixels) return;
+      if (element.width > 0 && pixels < element.width && pixels * 2 >= element.width) return;
       element.width = element.height = pixels;
       player?.resizeToCanvas();
+      player?.drawFrame();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element);
@@ -269,10 +274,14 @@ function LiveKingsBot({
   useEffect(() => {
     if (!model) return;
     const pose = kingsBotPose(mood, reaction, activity);
-    model.enum("activity")!.value = phase?.activity ?? pose.activity;
-    model.enum("expressionOverride")!.value = phase
-      ? (phase.expression ?? "Auto")
-      : pose.expression;
+    const motion = model.enum("activity");
+    const next = phase?.activity ?? pose.activity;
+    if (motion?.values.includes(next)) motion.value = next;
+    else if (motion?.values.includes(pose.activity)) motion.value = pose.activity;
+    const expression = model.enum("expressionOverride");
+    const face = phase ? (phase.expression ?? "Auto") : pose.expression;
+    if (expression?.values.includes(face)) expression.value = face;
+    else if (expression?.values.includes("Auto")) expression.value = "Auto";
     const gesture = phase
       ? phase.gesture
       : activity

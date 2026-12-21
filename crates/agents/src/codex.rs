@@ -343,6 +343,8 @@ fn tool_result_for(
 ) -> (String, Option<String>) {
     let status = match str_field(item, "status") {
         Some("failed") | Some("declined") => "failed",
+        Some("interrupted") => "interrupted",
+        Some("cancelled") | Some("canceled") => "cancelled",
         _ => "completed",
     };
     let cap = |text: String| truncate_middle(text, MAX_TOOL_OUTPUT_BYTES);
@@ -1091,13 +1093,37 @@ impl CodexActor {
         let Some(mut turn) = self.turn.take() else {
             return;
         };
-        let retry_status = match end {
-            TurnEnd::Completed => ProviderRetryStatus::Completed,
-            TurnEnd::Interrupted(_) => ProviderRetryStatus::Interrupted,
-            TurnEnd::Failed { .. } => ProviderRetryStatus::Failed,
+        let (retry_status, unfinished_status) = match end {
+            TurnEnd::Completed => (ProviderRetryStatus::Completed, None),
+            TurnEnd::Interrupted(_) => (ProviderRetryStatus::Interrupted, Some("interrupted")),
+            TurnEnd::Failed { .. } => (ProviderRetryStatus::Failed, Some("failed")),
         };
         self.resolve_retry(&mut turn, retry_status).await;
         self.flush_buffers(&mut turn).await;
+        // Codex can omit item/completed when a turn aborts. The session may stay alive
+        // for later turns, so process-exit cleanup would leave these tools running in the UI.
+        if let Some(status) = unfinished_status {
+            for (call_id, _) in turn.tool_calls.drain() {
+                self.file_changes.remove(&call_id);
+                let output = turn
+                    .tool_output
+                    .remove(&call_id)
+                    .map(StreamedOutput::finish);
+                self.append_event(
+                    Some(&turn.turn_id),
+                    DurableEvent::ToolCallFinished {
+                        thread_id: self.config.thread_id.clone(),
+                        turn_id: turn.turn_id.clone(),
+                        call_id,
+                        status: status.to_string(),
+                        output,
+                        raw_output: None,
+                        images: Vec::new(),
+                    },
+                )
+                .await;
+            }
+        }
         record_post_checkpoint(
             &self.store,
             self.checkpoint_hook.as_ref(),
@@ -3445,6 +3471,10 @@ mod tests {
             tool_result_for(&done, Some(streamed)),
             ("failed".to_string(), Some("partial".to_string()))
         );
+        for status in ["interrupted", "cancelled"] {
+            let item = json!({ "type": "mcpToolCall", "status": status });
+            assert_eq!(tool_result_for(&item, None).0, status);
+        }
         let mcp_done = json!({ "type": "mcpToolCall", "status": "completed",
             "result": { "content": [{ "type": "text", "text": "sent" }] } });
         assert_eq!(

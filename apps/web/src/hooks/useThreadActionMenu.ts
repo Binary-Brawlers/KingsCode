@@ -71,6 +71,7 @@ function failureToast(title: string, error: unknown) {
 }
 
 export function useThreadActionMenu(input: {
+  readonly pet?: { readonly active: boolean; readonly toggle: () => void } | undefined;
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
@@ -78,7 +79,7 @@ export function useThreadActionMenu(input: {
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const { pet, threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -142,6 +143,7 @@ export function useThreadActionMenu(input: {
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const groups = joinableGroups([thread]);
     const items = buildThreadActionMenuItems({
+      pet,
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -218,6 +220,9 @@ export function useThreadActionMenu(input: {
           return;
         case "ungroup":
           if (joinableGroups([thread]) !== null) void setThreadGroups(ungrouped([thread]));
+          return;
+        case "toggle-pet":
+          pet?.toggle();
           return;
         case "find":
           onFind?.(threadRef);
