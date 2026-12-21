@@ -93,6 +93,12 @@ import type {
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
   ComputerUseStatus as DaemonComputerUseStatus,
   LingoqlStatus as DaemonLingoqlStatus,
+  CloudAccount as DaemonCloudAccount,
+  CloudEmailSignIn as DaemonCloudEmailSignIn,
+  CloudGithubSignIn as DaemonCloudGithubSignIn,
+  CloudSignInResult as DaemonCloudSignInResult,
+  CloudStatus as DaemonCloudStatus,
+  CloudTopUp as DaemonCloudTopUp,
   SystemKeybindingsGetResult,
   SystemKeybindingsSetParams,
   SystemKeybindingsSetResult,
@@ -247,6 +253,12 @@ import {
   type ComputerUseRevokeParams,
   type LingoqlConnectInput,
   LingoqlConnectionError,
+  type CloudAttemptInput,
+  type CloudCodeInput,
+  CloudError,
+  type CloudSetDefaultRegionInput,
+  type CloudSignInEmailInput,
+  type CloudTopUpInput,
   type HostResourcesSnapshot,
   type IsoDateTime,
   type ModelSelection,
@@ -7552,6 +7564,19 @@ function decodeAuthAccessStreamEvent(raw: unknown): AuthAccessStreamEvent | null
   return isAuthAccessStreamEvent(raw) ? raw : null;
 }
 
+/**
+ * The daemon's `forbidden` reply to a Cloud read, as the authorization error those RPCs declare,
+ * so the client treats it as a permission block. Null for any other failure.
+ */
+function cloudReadForbidden(error: unknown): EnvironmentAuthorizationError | null {
+  return error instanceof DaemonRpcError && error.code === "forbidden"
+    ? new EnvironmentAuthorizationError({
+        ...authScopeRequiredResponse(AuthOrchestrationReadScope),
+        message: "This session lacks the permission to read KingsCode Cloud.",
+      })
+    : null;
+}
+
 function mapAuthAccessSubscribeError(error: unknown): AuthAccessStreamError {
   if (error instanceof DaemonRpcError && error.code === "forbidden") {
     return new AuthAccessStreamError({
@@ -12177,6 +12202,54 @@ export function createKingsCodeRpcSessionLayer(
               return runDaemonRpc<DaemonLingoqlStatus>("lingoql.disconnect").pipe(
                 Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
               );
+            case WS_METHODS.serverGetCloudStatus:
+              return runDaemonRpc<DaemonCloudStatus>("cloud.status").pipe(
+                Effect.mapError((error) => cloudReadForbidden(error) ?? error),
+              );
+            case WS_METHODS.serverGetCloudAccount:
+              return runDaemonRpc<DaemonCloudAccount | null>("cloud.account").pipe(
+                Effect.mapError(
+                  (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverCloudSignInGithub:
+              return runDaemonRpc<DaemonCloudGithubSignIn>("cloud.sign_in_github").pipe(
+                Effect.mapError((error) => new CloudError({ message: error.message })),
+              );
+            case WS_METHODS.serverCloudSignInEmail:
+              return runDaemonRpc<DaemonCloudEmailSignIn>(
+                "cloud.sign_in_email",
+                payload as CloudSignInEmailInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudPoll:
+              return runDaemonRpc<DaemonCloudSignInResult>(
+                "cloud.poll",
+                payload as CloudAttemptInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudVerifyEmail:
+              return runDaemonRpc<DaemonCloudSignInResult>(
+                "cloud.verify_email",
+                payload as CloudCodeInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudVerifyTwoFactor:
+              return runDaemonRpc<DaemonCloudSignInResult>(
+                "cloud.verify_two_factor",
+                payload as CloudCodeInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudSignOut:
+              return runDaemonRpc<DaemonCloudStatus>("cloud.sign_out").pipe(
+                Effect.mapError((error) => new CloudError({ message: error.message })),
+              );
+            case WS_METHODS.serverCloudTopUp:
+              return runDaemonRpc<DaemonCloudTopUp>(
+                "cloud.top_up",
+                payload as CloudTopUpInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudSetDefaultRegion:
+              return runDaemonRpc<DaemonCloudStatus>(
+                "cloud.set_default_region",
+                payload as CloudSetDefaultRegionInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);
             case WS_METHODS.serverGetUsageSummary: {

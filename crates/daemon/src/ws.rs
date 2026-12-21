@@ -1598,6 +1598,101 @@ async fn dispatch_rpc_inner(
                 message,
             }),
         },
+        "cloud.status" => serialize_result(state.cloud.status()),
+        "cloud.account" => match state.cloud.account().await {
+            Ok(account) => serialize_result(account),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
+        "cloud.sign_in_github" => match state.cloud.sign_in_github().await {
+            Ok(started) => serialize_result(started),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
+        "cloud.sign_in_email" => {
+            let parsed: kingscode_protocol::CloudSignInEmailParams =
+                match serde_json::from_value(params) {
+                    Ok(parsed) => parsed,
+                    Err(_) => {
+                        return Err(rpc_error(
+                            "invalid_params",
+                            "Invalid cloud.sign_in_email parameters",
+                        ));
+                    }
+                };
+            match state.cloud.sign_in_email(&parsed.email).await {
+                Ok(started) => serialize_result(started),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.poll" => {
+            let parsed: kingscode_protocol::CloudAttemptParams =
+                match serde_json::from_value(params) {
+                    Ok(parsed) => parsed,
+                    Err(_) => {
+                        return Err(rpc_error("invalid_params", "Invalid cloud.poll parameters"));
+                    }
+                };
+            serialize_result(state.cloud.poll(&parsed.attempt_id).await)
+        }
+        "cloud.verify_email" | "cloud.verify_two_factor" => {
+            let parsed: kingscode_protocol::CloudCodeParams = match serde_json::from_value(params) {
+                Ok(parsed) => parsed,
+                // Serde's message could repeat the code.
+                Err(_) => {
+                    return Err(rpc_error(
+                        "invalid_params",
+                        format!("Invalid {method} parameters"),
+                    ));
+                }
+            };
+            let result = if method == "cloud.verify_email" {
+                state
+                    .cloud
+                    .verify_email(&parsed.attempt_id, &parsed.code)
+                    .await
+            } else {
+                state
+                    .cloud
+                    .verify_two_factor(&parsed.attempt_id, &parsed.code)
+                    .await
+            };
+            serialize_result(result)
+        }
+        "cloud.sign_out" => match state.cloud.sign_out().await {
+            Ok(()) => serialize_result(state.cloud.status()),
+            Err(message) => Err(rpc_error("internal_error", message)),
+        },
+        "cloud.top_up" => {
+            let parsed: kingscode_protocol::CloudTopUpParams = match serde_json::from_value(params)
+            {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    return Err(rpc_error(
+                        "invalid_params",
+                        "Invalid cloud.top_up parameters",
+                    ));
+                }
+            };
+            match state.cloud.top_up(parsed.amount_kobo).await {
+                Ok(top_up) => serialize_result(top_up),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.set_default_region" => {
+            let parsed: kingscode_protocol::CloudSetDefaultRegionParams =
+                match serde_json::from_value(params) {
+                    Ok(parsed) => parsed,
+                    Err(_) => {
+                        return Err(rpc_error(
+                            "invalid_params",
+                            "Invalid cloud.set_default_region parameters",
+                        ));
+                    }
+                };
+            match state.cloud.set_default_region(parsed.region.as_deref()) {
+                Ok(()) => serialize_result(state.cloud.status()),
+                Err(message) => Err(rpc_error("invalid_params", message)),
+            }
+        }
         "computer.status" => serialize_result(crate::computer_use::settings_status(state).await),
         "computer.stop" => {
             crate::computer_use::stop(state).await;

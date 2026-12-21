@@ -256,7 +256,9 @@ describe("KingsCode peer link RPCs", () => {
         if (method === "system.settings_get") return { settings: sampleAppSettings() };
         if (method === "system.ui_settings_get") return { settings: null };
         if (method === "system.keybindings_get") return { rules: [] };
-        if (method.startsWith("peerLinks.")) return call(method, params);
+        if (method.startsWith("peerLinks.") || method.startsWith("cloud.")) {
+          return call(method, params);
+        }
         throw new Error(`Unexpected mock RPC method: ${method}`);
       },
     } as unknown as KingsCodeDaemonClient;
@@ -644,6 +646,28 @@ describe("KingsCode peer link RPCs", () => {
           expect(yield* Effect.flip(client[WS_METHODS.peerLinksList]({}))).toMatchObject({
             _tag: "EnvironmentAuthorizationError",
             requiredScope: "access:read",
+          });
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, peer.client))),
+    );
+  });
+
+  it("maps a forbidden Cloud read to an authorization error", async () => {
+    const peer = mockPeer(() => {
+      throw new DaemonRpcError({
+        code: "forbidden",
+        message: "This client lacks the orchestration:read permission",
+      });
+    });
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* (yield* RpcSessionFactory).connect(connection(true));
+          expect(yield* Effect.flip(client[WS_METHODS.serverGetCloudStatus]({}))).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+          });
+          expect(yield* Effect.flip(client[WS_METHODS.serverGetCloudAccount]({}))).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
           });
         }),
       ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, peer.client))),
