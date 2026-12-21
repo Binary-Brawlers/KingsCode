@@ -1,8 +1,81 @@
 // The desktop pet's protocol with the main window, kept free of React and Tauri for tests.
 import type { BotItem } from "@kingscode/protocol";
 
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import type { KingsBotEvent } from "./kingsBotEvents";
+import type { BotMood } from "./botAvatar.logic";
 import type { CompanionBot } from "./companion";
 import type { PetThread } from "./PetThreadContext";
+
+const Target = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("bot"), botId: Schema.NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("thread"),
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    botId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+]);
+export type PetTarget = typeof Target.Type;
+export const PetSetting = Schema.NullOr(Schema.Union([Schema.NonEmptyString, Target]));
+export function decodePetTarget(value: unknown): PetTarget | null {
+  if (!Schema.is(PetSetting)(value)) return null;
+  return typeof value === "string" ? { kind: "bot", botId: value } : value;
+}
+export const encodePetTarget = Schema.encodeSync(Schema.NullOr(Target));
+
+export interface PetWatchedThread {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly projectName?: string | null;
+  readonly mood: BotMood;
+  readonly status: string;
+  readonly detail: string | null;
+  readonly canSend: boolean;
+}
+
+const mood = Schema.Literals([
+  "idle",
+  "waking",
+  "working",
+  "backup",
+  "needs-you",
+  "celebrating",
+  "quiet",
+  "paused",
+  "failing",
+]);
+const watched = Schema.Struct({
+  key: Schema.NonEmptyString,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: Schema.String,
+  projectName: Schema.optional(Schema.NullOr(Schema.String)),
+  mood,
+  status: Schema.String,
+  detail: Schema.NullOr(Schema.String),
+  canSend: Schema.Boolean,
+});
+const liveEvent = Schema.Struct({
+  activity: Schema.String,
+  gesture: Schema.NullOr(Schema.String),
+  cueId: Schema.String,
+  expression: Schema.optional(Schema.String),
+  messageId: Schema.optional(Schema.String),
+  streamLength: Schema.optional(Schema.Number),
+  contextUsage: Schema.optional(Schema.Number),
+});
+const petThread = Schema.Struct({
+  key: Schema.NonEmptyString,
+  title: Schema.String,
+  status: Schema.String,
+  mood,
+  detail: Schema.optional(Schema.NullOr(Schema.String)),
+  live: Schema.optional(Schema.NullOr(liveEvent)),
+});
 
 export const PET_CHANNEL = "kingscode-bot-pet";
 export const PET_WINDOW_LABEL = "bot-pet";
@@ -21,6 +94,9 @@ export interface PetQuestion {
 /** What the main window sends the pet: its bot, and the question to answer if there is one. */
 export interface PetSnapshot {
   readonly type: "snapshot";
+  readonly mode?: "bot" | "thread";
+  readonly watchedThread?: PetWatchedThread | null;
+  readonly live?: KingsBotEvent | null;
   readonly publisherId?: string;
   readonly bot: CompanionBot | null;
   readonly question: PetQuestion | null;
@@ -70,7 +146,16 @@ export function isPetSnapshot(data: unknown): data is PetSnapshot {
     "type" in data &&
     data.type === "snapshot" &&
     "bot" in data &&
-    "question" in data
+    "question" in data &&
+    (!("mode" in data) || data.mode === "bot" || data.mode === "thread") &&
+    (!("mode" in data) ||
+      data.mode !== "thread" ||
+      ("watchedThread" in data && data.watchedThread != null)) &&
+    (!("watchedThread" in data) ||
+      data.watchedThread === null ||
+      Schema.is(watched)(data.watchedThread)) &&
+    (!("live" in data) || data.live === null || Schema.is(liveEvent)(data.live)) &&
+    (!("thread" in data) || data.thread === undefined || Schema.is(petThread)(data.thread))
   );
 }
 

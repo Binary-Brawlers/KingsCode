@@ -2,7 +2,29 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useNavigate } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
+import {
+  scopeThreadRef,
+  scopedThreadKey,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  useQuietThreadShell,
+  useQuietThreadProjection,
+  useThreadStatus,
+  useProject,
+  useAssistantMessageText,
+  readThreadShell,
+} from "../../state/entities";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { threadEnvironment } from "../../state/threads";
+import { DEFAULT_INTERACTION_MODE } from "../../types";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { KINGSBOT } from "./botAvatar.logic";
+import { useKingsBotEvents } from "./kingsBotEvents";
+import { deriveThreadKingsBotState, threadPetTextItemId } from "./threadPet.logic";
 import {
   createContext,
   type ReactNode,
@@ -29,6 +51,9 @@ import {
   type BotSummary,
 } from "./botStatus.logic";
 import {
+  decodePetTarget,
+  PetSetting,
+  type PetTarget,
   isOfferedAnswer,
   isPetRequest,
   type PetRequest,
@@ -40,7 +65,7 @@ import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
 import { answerBotItem, runBotNow, type BotsState, useBots } from "./useBots";
-import { randomUUID } from "../../lib/utils";
+import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
 interface BotDirectoryValue extends BotsState {
@@ -50,11 +75,14 @@ interface BotDirectoryValue extends BotsState {
   readonly voice?: ReturnType<typeof useBotVoice>;
   readonly showCompanion?: (botId: string | null) => void;
   /** The bot shown as the desktop pet, or null when none is. Desktop only. */
+  readonly petTarget: PetTarget | null;
+  readonly showThreadPet?: (ref: ScopedThreadRef | null, botId?: string | null) => void;
   readonly pet?: string | null;
   readonly showPet?: (botId: string | null) => void;
 }
 
 const BotDirectory = createContext<BotDirectoryValue>({
+  petTarget: null,
   bots: [],
   offline: false,
   environmentId: null,
@@ -78,31 +106,57 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const [savedPet, setSavedPet] = useLocalStorage("kingscode:bots:pet", null, PetSetting);
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
   // A deleted bot takes its pet with it. Until bots load, keep the saved choice.
-  const pet =
-    desktop &&
-    savedPet !== null &&
-    (!snapshot.loaded || snapshot.bots.some((b) => b.id === savedPet))
-      ? savedPet
-      : null;
-  function showPet(botId: string | null) {
-    setSavedPet(botId);
-    if (botId === null) void invoke("close_bot_pet").catch(() => undefined);
+  const saved = desktop ? decodePetTarget(savedPet) : null;
+  const missing =
+    saved?.kind === "bot" && snapshot.loaded && !snapshot.bots.some((b) => b.id === saved.botId);
+  const petTarget = missing ? null : saved;
+  const pet = petTarget?.kind === "bot" ? petTarget.botId : null;
+  function selectPet(next: PetTarget | null) {
+    setSavedPet(next);
+    if (!next) void invoke("close_bot_pet").catch(() => undefined);
   }
+  function showPet(botId: string | null) {
+    selectPet(botId === null ? null : { kind: "bot", botId });
+  }
+  function showThreadPet(ref: ScopedThreadRef | null, botId: string | null = null) {
+    selectPet(
+      ref
+        ? { kind: "thread", environmentId: ref.environmentId, threadId: ref.threadId, botId }
+        : null,
+    );
+  }
+  const clearMissing = useEffectEvent(() => selectPet(null));
+  useEffect(() => {
+    if (missing) clearMissing();
+  }, [missing]);
   useNowMinute();
   const nowMs = Date.now();
   return (
     <BotDirectory
-      value={{ ...snapshot, environmentId, summaries, nowMs, voice, showCompanion, pet, showPet }}
+      value={{
+        ...snapshot,
+        environmentId,
+        summaries,
+        nowMs,
+        voice,
+        showCompanion,
+        pet,
+        petTarget,
+        ...(desktop ? { showPet, showThreadPet } : {}),
+      }}
     >
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
       {display !== undefined && <CompanionPublisher botId={display} />}
-      {pet !== null && <PetPublisher botId={pet} target={target} onHide={() => showPet(null)} />}
-      <PetThreadContext value={pet ? setTarget : null}>{children}</PetThreadContext>
+      {petTarget?.kind === "thread" && (
+        <ThreadPetPublisher target={petTarget} onHide={() => selectPet(null)} />
+      )}
+      {pet !== null && <BotPetPublisher botId={pet} target={target} onHide={() => showPet(null)} />}
+      <PetThreadContext value={petTarget?.kind === "bot" ? setTarget : null}>
+        {children}
+      </PetThreadContext>
     </BotDirectory>
   );
 }
-
-const PetSetting = Schema.NullOr(Schema.String);
 
 function ReplyListener({ speak }: { readonly speak: (id: string, text: string) => void }) {
   const { bots, summaries, voice } = useBotDirectory();
@@ -164,7 +218,7 @@ function CompanionPublisher({ botId }: { readonly botId: string | null }) {
 }
 
 /** Opens the desktop pet, feeds it `botId`'s state and acts on its clicks. */
-function PetPublisher({
+function BotPetPublisher({
   botId,
   target,
   onHide,
@@ -176,14 +230,7 @@ function PetPublisher({
   const bots = useCompanionSnapshot(botId);
   const { summaries, offline, bots: directory } = useBotDirectory();
   const gt = useGT();
-  const busy = useRef(false);
-  const [publisherId] = useState(() => randomUUID());
-  const [key] = useState(() => {
-    const name = "kingscode.petChannel";
-    const value = sessionStorage.getItem(name) ?? randomUUID();
-    sessionStorage.setItem(name, value);
-    return value;
-  });
+  const live = useKingsBotEvents(botId);
   const summary = summaries.get(botId);
   const run = summary && activeBotRun(summary);
   const canSend =
@@ -191,7 +238,8 @@ function PetPublisher({
   const snapshot = useMemo(
     (): PetSnapshot => ({
       type: "snapshot",
-      publisherId,
+      mode: "bot",
+      live: live ?? null,
       bot: bots[0] ?? null,
       question: petQuestion(summary?.items ?? []),
       ...(target ? { thread: target.thread } : {}),
@@ -200,16 +248,193 @@ function PetPublisher({
         (run ? run.subject : summary?.runs[0]?.error || summary?.runs[0]?.summary)?.slice(0, 320) ??
         null,
     }),
-    [bots, summary, target, canSend, run, publisherId],
+    [bots, summary, target, canSend, run, live],
   );
   const navigate = useNavigate();
+  usePetChannel(
+    snapshot,
+    onHide,
+    () => {
+      void navigate({ to: "/bots", search: { bot: botId } });
+    },
+    async (request) => {
+      if (request.threadKey !== null) {
+        if (!target || request.threadKey !== target.thread.key)
+          throw new Error(gt("Choose a chat again"));
+        await target.send(request.threadKey, request.text.trim());
+      } else {
+        if (!canSend) throw new Error(gt("This bot is unavailable"));
+        await runBotNow(botId, request.text.trim());
+      }
+    },
+  );
+  return null;
+}
+
+function ThreadPetPublisher({
+  target,
+  onHide,
+}: {
+  target: Extract<PetTarget, { kind: "thread" }>;
+  onHide: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { bots } = useBotDirectory();
+  const matched = bots.find((b) => b.id === target.botId);
+  const watchedRef = useMemo(
+    () => scopeThreadRef(target.environmentId, target.threadId),
+    [target.environmentId, target.threadId],
+  );
+  const key = scopedThreadKey(watchedRef);
+  const shell = useQuietThreadShell(watchedRef);
+  const projection = useQuietThreadProjection(watchedRef)?.projection ?? null;
+  const threadStatus = useThreadStatus(watchedRef);
+  const project = useProject(shell ? scopeProjectRef(shell.environmentId, shell.projectId) : null);
+  const permitted = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const deleted = threadStatus === "deleted" || !!shell?.deletedAt;
+  const canSend = !!shell && !deleted && permitted;
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [tick, refresh] = useReducer((v: number) => v + 1, 0);
+  const textItemId = useMemo(
+    () => threadPetTextItemId({ shell, projection }),
+    [shell, projection],
+  );
+  const assistantText = useAssistantMessageText(watchedRef, textItemId ?? undefined);
+  const derived = useMemo(
+    () =>
+      deriveThreadKingsBotState({
+        shell,
+        projection,
+        assistantText,
+        nowMs: Date.now(),
+      }),
+    [shell, projection, assistantText, tick],
+  );
+  const { settleAtMs, event } = derived;
   useEffect(() => {
-    // Opening an open pet only shows it, so this also restores one after a reload.
+    if (settleAtMs === undefined) return;
+    const timer = window.setTimeout(refresh, Math.max(0, settleAtMs - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [settleAtMs]);
+  const unavailable = deleted || (!shell && !projection);
+  const live = unavailable ? null : (event ?? null);
+  const status = deleted
+    ? gt("Thread deleted")
+    : unavailable
+      ? gt("Thread unavailable")
+      : derived.status;
+  const mood = unavailable ? "idle" : derived.mood;
+  const botName = matched?.name ?? "KingsBot";
+  const botAvatar = matched?.avatar ?? bots[0]?.avatar ?? KINGSBOT;
+  const threadTitle = shell?.title || projection?.thread.title || gt("Untitled chat");
+  const projectName = project?.title ?? null;
+  const snapshot = useMemo(
+    (): PetSnapshot => ({
+      type: "snapshot",
+      mode: "thread",
+      question: null,
+      live,
+      canSend,
+      bot: {
+        id: key,
+        name: botName,
+        avatar: botAvatar,
+        mood,
+        status,
+        activity: undefined,
+      },
+      watchedThread: {
+        key,
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        title: threadTitle,
+        projectName,
+        mood,
+        status,
+        detail: unavailable ? null : derived.detail,
+        canSend,
+      },
+    }),
+    [
+      key,
+      botName,
+      botAvatar,
+      mood,
+      status,
+      live,
+      canSend,
+      target.environmentId,
+      target.threadId,
+      threadTitle,
+      projectName,
+      unavailable,
+      derived.detail,
+    ],
+  );
+  usePetChannel(
+    snapshot,
+    onHide,
+    () => {
+      if (!deleted)
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(watchedRef),
+        });
+    },
+    async (request) => {
+      const current = readThreadShell(watchedRef);
+      if (
+        request.threadKey !== key ||
+        deleted ||
+        !current ||
+        current.deletedAt ||
+        !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
+      )
+        throw new Error(gt("Destination unavailable"));
+      const result = await startTurn({
+        environmentId: watchedRef.environmentId,
+        input: {
+          threadId: watchedRef.threadId,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: request.text.trim(),
+            attachments: [],
+          },
+          runtimeMode: current.runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: "queue",
+        },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    },
+  );
+  return null;
+}
+
+// Keep one listener through streaming updates. Only the main window executes commands.
+function usePetChannel(
+  data: PetSnapshot,
+  onHide: () => void,
+  onOpen: () => void,
+  onSend: (request: Extract<PetRequest, { type: "send" }>) => Promise<void>,
+) {
+  const gt = useGT();
+  const busy = useRef(false);
+  const [publisherId] = useState(() => randomUUID());
+  const snapshot = useMemo(() => ({ ...data, publisherId }), [data, publisherId]);
+  const [key] = useState(() => {
+    const name = "kingscode.petChannel";
+    const value = sessionStorage.getItem(name) ?? randomUUID();
+    sessionStorage.setItem(name, value);
+    return value;
+  });
+  useEffect(() => {
     void invoke("open_bot_pet", { channel: key }).catch(() => undefined);
   }, [key]);
-  // Clicking the pet brings KingsCode forward on the bot's page.
-  const openBot = useEffectEvent(() => {
-    void navigate({ to: "/bots", search: { bot: botId } });
+  const open = useEffectEvent(() => {
+    onOpen();
     const main = getCurrentWindow();
     void main
       .unminimize()
@@ -218,27 +443,16 @@ function PetPublisher({
       .catch(() => undefined);
   });
   const hide = useEffectEvent(onHide);
-  // Answers the question shown in the pet's bubble, which wakes the bot. If that fails, the Bots
-  // page shows the question with room to retry or write another answer.
   const answer = useEffectEvent((itemId: string, text: string) => {
     if (!isOfferedAnswer(snapshot.question, { itemId, answer: text })) return;
-    void answerBotItem(itemId, text).catch(() => openBot());
+    void answerBotItem(itemId, text).catch(() => open());
   });
   const submit = useEffectEvent(async (request: Extract<PetRequest, { type: "send" }>) => {
-    if (busy.current || request.id !== botId) return gt("Destination unavailable");
-    if (request.threadKey !== null && request.threadKey !== target?.thread.key) {
-      return gt("Choose a chat again");
-    }
-    if (request.threadKey === null && !canSend) return gt("This bot is unavailable");
-
+    if (busy.current || request.id !== snapshot.bot?.id) return gt("Destination unavailable");
     busy.current = true;
     let error: string | null = null;
     try {
-      if (request.threadKey !== null && target) {
-        await target.send(request.threadKey, request.text.trim());
-      } else {
-        await runBotNow(botId, request.text.trim());
-      }
+      await onSend(request);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -260,7 +474,7 @@ function PetPublisher({
       } else if (request.type === "ready") channel.postMessage(current());
       else if (request.type === "hide") hide();
       else if (request.type === "answer") answer(request.itemId, request.answer);
-      else openBot();
+      else open();
     };
     return () => {
       port.current = null;
@@ -270,7 +484,6 @@ function PetPublisher({
   useEffect(() => {
     port.current?.postMessage(snapshot);
   }, [snapshot]);
-  return null;
 }
 
 /** The shared bot snapshot, empty outside the workspace. */

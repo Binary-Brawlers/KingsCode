@@ -34,7 +34,14 @@ impl Caller<'_> {
     async fn list(&self) -> Vec<Value> {
         match self {
             Self::Local(ctx) => tools::list(ctx).await,
-            Self::Peer { principal, .. } => peers::inbound_specs(principal),
+            Self::Peer {
+                state, principal, ..
+            } => {
+                let groups_enabled = crate::background::UiSettingsView::load(&state.store)
+                    .await
+                    .thread_groups_enabled();
+                peers::inbound_specs(principal, groups_enabled)
+            }
         }
     }
 

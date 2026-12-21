@@ -4,6 +4,7 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
+import { projectIconTintClassName } from "../../projectIconColors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -27,6 +28,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
 } from "@t3tools/client-runtime/state/models";
+import type { GroupDifferences } from "@t3tools/client-runtime/state/thread-groups";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -34,6 +36,7 @@ import {
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectIconColor,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
@@ -504,8 +507,13 @@ export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
+/**
+ * The offset of the group heading being dragged, set on each of its member rows. The heading
+ * writes it in the commit that moves it, so the group moves in one frame.
+ */
+export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
-const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
+export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
 // Takes the row's props rather than a render function: a closure from the
 // sidebar body is new on every sidebar render, which rebuilt the bag and
@@ -599,16 +607,109 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+}
+
+export function resolveThreadStatusPresentation(
+  gt: ReturnType<typeof useGT>,
+  input: {
+    readonly status: ReturnType<typeof resolveSidebarRowStatus>;
+    readonly unread: boolean;
+    readonly woke: boolean;
+    readonly goal: boolean;
+  },
+) {
+  const { status, unread, woke, goal } = input;
+  if (status === "preparing" || status === "working") {
+    return {
+      label:
+        status === "preparing"
+          ? gt("Setting up")
+          : goal
+            ? gt("Goal", { $context: "thread status: working on a goal" })
+            : gt("Working", { $context: "thread status" }),
+      icon: "working" as const,
+      className: "text-info-foreground",
+    };
+  }
+  if (status === "waiting") {
+    return {
+      label: gt("Waiting", { $context: "thread status" }),
+      icon: "waiting" as const,
+      className: "text-muted-foreground",
+    };
+  }
+  if (status === "approval") {
+    return {
+      label: gt("Approval", { $context: "thread status: needs approval" }),
+      icon: "approval" as const,
+      className: "text-warning-foreground",
+    };
+  }
+  if (status === "input") {
+    return {
+      label: gt("Input", { $context: "thread status: needs user input" }),
+      icon: "input" as const,
+      className: "text-indigo-600 dark:text-indigo-300",
+    };
+  }
+  if (status === "request") {
+    return {
+      label: gt("Request", { $context: "thread status: guest request" }),
+      icon: "request" as const,
+      className: "text-guest-foreground",
+    };
+  }
+  if (status === "limited") {
+    return {
+      label: gt("Limited", { $context: "thread status: usage limited" }),
+      icon: "failed" as const,
+      className: "text-warning-foreground",
+    };
+  }
+  if (status === "failed") {
+    return {
+      label: gt("Failed", { $context: "thread status" }),
+      icon: "failed" as const,
+      className: "text-error-foreground",
+    };
+  }
+  if (woke) {
+    return {
+      label: gt("Woke", { $context: "thread status: woke from snooze" }),
+      icon: "woke" as const,
+      className: "text-warning-foreground",
+    };
+  }
+  if (unread) {
+    return {
+      label: gt("Done", { $context: "thread status" }),
+      icon: "done" as const,
+      className: "text-success-foreground",
+    };
+  }
+  return null;
 }
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
-  // "folder-multiline" adds the card's environment and PR line under it.
-  variant: "card" | "slim" | "folder" | "folder-multiline";
+  // "folder-multiline" adds the card's environment and PR line under it;
+  // "outline" / "outline-multiline" render inside a thread group with tree rails.
+  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline" | "outline-multiline";
+  lastInGroup?: boolean | undefined;
+  /** The heading of this row's group is being dragged, and the row moves with it. */
+  followsGroupDrag?: boolean | undefined;
+  /** While this row is dragged: whether the drop puts it in a group. Null when not dragged. */
+  dragInGroup?: boolean | null | undefined;
+  /** Outline rows: the open thread is in this group. */
+  activeGroup?: boolean | undefined;
+  /** Outline rows: the group's color, drawn behind the row. */
+  groupTint?: ProjectIconColor | undefined;
+  /** Outline rows: traits that differ among sibling members of the group. */
+  groupDifferences?: GroupDifferences | undefined;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -818,67 +919,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
     isSelected,
   });
-  const topStatus =
-    status === "preparing" || status === "working"
-      ? {
-          label:
-            status === "preparing"
-              ? gt("Setting up")
-              : thread.goal?.status === "active"
-                ? gt("Goal", { $context: "thread status: working on a goal" })
-                : gt("Working", { $context: "thread status" }),
-          icon: "working" as const,
-          className: "text-info-foreground",
-        }
-      : status === "waiting"
-        ? {
-            label: gt("Waiting", { $context: "thread status" }),
-            icon: "waiting" as const,
-            className: "text-muted-foreground",
-          }
-        : status === "approval"
-          ? {
-              label: gt("Approval", { $context: "thread status: needs approval" }),
-              icon: "approval" as const,
-              className: "text-warning-foreground",
-            }
-          : status === "input"
-            ? {
-                label: gt("Input", { $context: "thread status: needs user input" }),
-                icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : status === "request"
-              ? {
-                  label: gt("Request", { $context: "thread status: guest request" }),
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
-                }
-              : status === "limited"
-                ? {
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
-                  }
-                : status === "failed"
-                  ? {
-                      label: gt("Failed", { $context: "thread status" }),
-                      icon: "failed" as const,
-                      className: "text-error-foreground",
-                    }
-                  : isWoke
-                    ? {
-                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
-                      }
-                    : isUnread
-                      ? {
-                          label: gt("Done", { $context: "thread status" }),
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-                        }
-                      : null;
+  const topStatus = resolveThreadStatusPresentation(gt, {
+    status,
+    unread: isUnread,
+    woke: isWoke,
+    goal: thread.goal?.status === "active",
+  });
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1070,12 +1116,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? {
         ref: sortable.setNodeRef,
         style: {
-          transform: CSS.Translate.toString(sortable.transform),
-          transition: sortable.transition,
+          transform: props.followsGroupDrag
+            ? `translate3d(0, var(${SIDEBAR_GROUP_DRAG_OFFSET}, 0px), 0)`
+            : CSS.Translate.toString(sortable.transform),
+          transition: props.followsGroupDrag ? "none" : sortable.transition,
           // A zero-height boundary also makes dnd-kit scale the source to
           // zero. Only projected peers use scaleY as a visibility sentinel.
           visibility:
-            !sortable.isDragging && sortable.transform?.scaleY === 0
+            !sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0
               ? ("hidden" as const)
               : undefined,
         },
@@ -1335,8 +1383,39 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : null;
 
   if (variant !== "card") {
-    const multiline = variant === "folder-multiline";
-    const inFolder = variant === "folder" || multiline;
+    const outline = variant === "outline" || variant === "outline-multiline";
+    const multiline = variant === "folder-multiline" || variant === "outline-multiline";
+    const inFolder = variant === "folder" || variant === "folder-multiline";
+    const diffs = outline ? props.groupDifferences : undefined;
+    const showProjectIcon = outline ? diffs?.project === true : !inFolder;
+    const outlineEnv =
+      outline && diffs?.environment && props.environmentLabel !== null ? (
+        <span className="inline-flex min-w-0 items-center gap-1 text-secondary-label text-xs">
+          <EnvironmentMachineIcon
+            aria-hidden
+            kind={props.environmentMachine}
+            className="size-3 shrink-0 text-icon-muted"
+          />
+          <span className="min-w-0 truncate">{props.environmentLabel}</span>
+        </span>
+      ) : null;
+    const outlineModel =
+      outline && diffs?.model ? (
+        <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
+          <SidebarProviderStack
+            thread={thread}
+            providerEntryByInstanceId={props.providerEntryByInstanceId}
+          />
+        </span>
+      ) : null;
+    const outlineMetaLine =
+      outline && multiline && (outlineEnv !== null || outlineModel !== null) ? (
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+          {outlineEnv ?? <span className="flex-1" />}
+          {outlineEnv ? <span className="flex-1" /> : null}
+          {outlineModel}
+        </div>
+      ) : null;
     return (
       <li
         data-thread-item={threadKey}
@@ -1344,8 +1423,39 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         // No content-visibility:auto here: WebKit (the Tauri webview) can leave a reordered row
         // unpainted until the next interaction. Lists over 50 rows are virtualized instead.
-        className={cn("list-none", sortable?.isDragging && "relative z-20")}
+        className={cn(
+          "list-none",
+          sortable?.isDragging && "relative z-20",
+          props.followsGroupDrag && "z-20 bg-sidebar",
+          (props.dragInGroup ?? outline) && "ps-5",
+          outline && "relative",
+          // A thread dragged on its own can land in another group, so it drops its tint.
+          outline &&
+            props.groupTint &&
+            props.dragInGroup == null &&
+            cn(
+              "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
+              props.lastInGroup && "before:rounded-b-md",
+              projectIconTintClassName(props.groupTint),
+            ),
+        )}
       >
+        {outline && props.dragInGroup !== false ? (
+          // One opacity group: the rail and the branch share pixels where they meet.
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
+              "text-sidebar-foreground",
+              props.activeGroup ? "opacity-40" : "opacity-20",
+            )}
+          >
+            {props.lastInGroup ? null : (
+              <span className="absolute inset-y-0 start-0 w-px bg-current" />
+            )}
+            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+          </span>
+        ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || sortable?.isDragging}
@@ -1358,7 +1468,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
-              data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
+              data-testid={
+                outline
+                  ? "sidebar-row-outline"
+                  : inFolder
+                    ? "sidebar-row-folder"
+                    : "sidebar-row-slim"
+              }
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
@@ -1366,7 +1482,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                inFolder && "ps-9",
+                outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1380,7 +1496,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
+            {showProjectIcon ? (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1392,13 +1508,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <ProjectFavicon project={props.project} className="size-4" />
                 ) : null}
               </span>
-            )}
+            ) : null}
             {draftIndicator}
             {title}
-            {multiline ? titleLineIcons : null}
+            {outline && diffs?.pullRequest ? prBadge : null}
+            {outline && !multiline ? outlineEnv : null}
+            {outline && !multiline ? outlineModel : null}
+            {inFolder && multiline ? titleLineIcons : null}
             {pinIndicator}
-            {multiline ? null : terminalStatusIcon}
-            {multiline ? null : issueBadge}
+            {multiline || outline ? null : terminalStatusIcon}
+            {multiline || outline ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1430,7 +1549,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       <AlarmClockIcon aria-hidden className="size-3" />
                       {props.snoozeWakeLabelText}
                     </span>
-                  ) : (inFolder ? isWokeStatus : isWoke) ? (
+                  ) : (inFolder || outline ? isWokeStatus : isWoke) ? (
                     <SharedTooltipTrigger
                       render={
                         <button
@@ -1451,8 +1570,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         </>
                       }
                     />
-                  ) : inFolder && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
+                  ) : (inFolder || outline) && topStatus ? (
+                    // Folder and outline rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
@@ -1541,7 +1660,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
-          {multiline ? metaLine : null}
+          {multiline ? (outline ? outlineMetaLine : metaLine) : null}
         </ThreadHoverCardTrigger>
       </li>
     );

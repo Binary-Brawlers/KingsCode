@@ -108,6 +108,7 @@ async fn acp_happy_path_permission_interrupt_unknown_malformed_and_hang() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -418,6 +419,7 @@ async fn acp_session_load_suppresses_duplicate_history_replay() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -513,6 +515,7 @@ async fn create_thread_in(store: &CoreStore, proj_dir: &tempfile::TempDir) -> St
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1234,6 +1237,7 @@ async fn acp_binds_uploaded_attachment_and_sends_image_content_block() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1343,6 +1347,7 @@ async fn local_and_worktree_threads_run_concurrently_in_one_project() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1368,6 +1373,7 @@ async fn local_and_worktree_threads_run_concurrently_in_one_project() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1393,6 +1399,7 @@ async fn local_and_worktree_threads_run_concurrently_in_one_project() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1519,6 +1526,7 @@ async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1716,6 +1724,7 @@ async fn acp_plan_mode_switches_restores_captures_exit_plan_and_falls_back() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -1939,6 +1948,7 @@ async fn acp_plan_mode_switches_restores_captures_exit_plan_and_falls_back() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2023,6 +2033,7 @@ async fn acp_elicitation_form_accept_decline_interrupt_and_initialize_capability
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2267,6 +2278,7 @@ async fn force_stop_kills_a_hung_agent_and_interrupts_its_turn() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2760,6 +2772,7 @@ async fn a_message_for_another_agent_hands_the_thread_over() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )
@@ -2926,6 +2939,7 @@ async fn a_thread_handed_from_claude_code_launches_the_new_agent_over_acp() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "claude-code",
             )
@@ -3007,6 +3021,7 @@ async fn agent_handoff_and_session_eviction_settle_open_background_tool_calls() 
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "codex",
             )

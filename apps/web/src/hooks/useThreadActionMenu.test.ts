@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ContextMenuItem,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -27,6 +28,21 @@ const state = vi.hoisted(() => ({
       position: { x: number; y: number },
     ) => Promise<ThreadActionMenuId | null>
   >(),
+  thread: {
+    id: "thread",
+    environmentId: "secondary",
+    projectId: "project",
+    title: "Thread",
+    branch: "main",
+    worktreePath: null,
+    runtime: null,
+    latestRun: null,
+    group: undefined as ThreadGroup | undefined,
+  },
+  /** Null when the thread's machine has Thread groups off. */
+  joinable: [] as ThreadGroup[] | null,
+  setThreadGroups: vi.fn(),
+  openThreadGroupDialog: vi.fn(),
 }));
 
 function recordEffect(action: string) {
@@ -35,6 +51,13 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/ThreadGroupDialog", () => ({
+  openThreadGroupDialog: state.openThreadGroupDialog,
+  useSetThreadGroups: () => state.setThreadGroups,
+  joinableGroups: () => state.joinable,
+  ungrouped: (threads: ReadonlyArray<{ group?: ThreadGroup }>) =>
+    threads.flatMap((thread) => (thread.group ? [{ thread, group: null }] : [])),
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -50,20 +73,15 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
-  readThreadShell: () => ({
-    id: "thread",
-    environmentId: "secondary",
-    projectId: "project",
-    title: "Thread",
-    branch: "main",
-    worktreePath: null,
-    runtime: null,
-    latestRun: null,
-  }),
+  readEnvironmentThreadGroupsEnabled: () => true,
+  readThreadShell: () => state.thread,
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/threads", () => ({
+  threadEnvironment: { updateMetadata: "metadata" },
+  useListedThreadGroups: () => [],
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
@@ -164,6 +182,10 @@ beforeEach(() => {
   state.effects = [];
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
+  state.setThreadGroups.mockReset();
+  state.openThreadGroupDialog.mockReset();
+  state.thread.group = undefined;
+  state.joinable = [];
 });
 
 describe("thread menu permissions", () => {
@@ -193,5 +215,68 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+});
+
+describe("thread menu groups", () => {
+  const alpha: ThreadGroup = { id: "alpha", name: "Alpha" };
+  const beta: ThreadGroup = { id: "beta", name: "Beta" };
+  const flushMenu = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    state.granted.add("secondary");
+    state.joinable = [alpha, beta];
+  });
+
+  it("removes a grouped thread from its group", async () => {
+    state.thread.group = alpha;
+    state.show.mockResolvedValue("ungroup");
+    createMenu().openMenu(position);
+    await flushMenu();
+    expect(state.setThreadGroups).toHaveBeenCalledExactlyOnceWith([
+      { thread: state.thread, group: null },
+    ]);
+  });
+
+  it("moves a thread into the group it chose", async () => {
+    state.show.mockResolvedValue("group:beta");
+    createMenu().openMenu(position);
+    await flushMenu();
+    expect(state.setThreadGroups).toHaveBeenCalledExactlyOnceWith([
+      { thread: state.thread, group: beta },
+    ]);
+  });
+
+  it("opens the add-to-group dialog for a new group", async () => {
+    state.show.mockResolvedValue("group");
+    createMenu().openMenu(position);
+    await flushMenu();
+    expect(state.openThreadGroupDialog).toHaveBeenCalledExactlyOnceWith({
+      kind: "add",
+      threads: [state.thread],
+    });
+  });
+
+  it("ignores a chosen group that was removed while the menu was open", async () => {
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
+    createMenu().openMenu(position);
+    state.joinable = [alpha];
+    choice.resolve("group:beta");
+    await flushMenu();
+    expect(state.setThreadGroups).not.toHaveBeenCalled();
+    expect(state.effects).toEqual([]);
+  });
+
+  it("offers no group items when Thread groups is off on the thread's machine", async () => {
+    state.joinable = null;
+    state.thread.group = alpha;
+    state.show.mockResolvedValue("group:beta");
+    createMenu().openMenu(position);
+    await flushMenu();
+    const items = state.show.mock.calls[0]![0];
+    expect(items.some((item) => item.id === "group" || item.id === "groups")).toBe(false);
+    expect(items.some((item) => item.id === "ungroup")).toBe(false);
+    expect(state.setThreadGroups).not.toHaveBeenCalled();
   });
 });

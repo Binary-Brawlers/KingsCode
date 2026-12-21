@@ -1,11 +1,14 @@
 import { createContext, type Dispatch } from "react";
 import type { BotMood } from "./botAvatar.logic";
+import type { KingsBotEvent } from "./kingsBotEvents";
 
 export interface PetThread {
   key: string;
   title: string;
   status: string;
   mood: BotMood;
+  detail?: string | null;
+  live?: KingsBotEvent | null;
 }
 
 export interface PetThreadTarget {

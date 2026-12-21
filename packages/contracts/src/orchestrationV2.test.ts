@@ -16,6 +16,7 @@ import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
+  ThreadGroup,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -48,6 +49,13 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("limits group names by Unicode scalar values like the daemon", () => {
+    const decodeGroup = Schema.decodeUnknownSync(ThreadGroup);
+    const emojiName = `${"a".repeat(79)}🚀`;
+    expect(decodeGroup({ id: "grp", name: emojiName }).name).toBe(emojiName);
+    expect(() => decodeGroup({ id: "grp", name: "a".repeat(81) })).toThrow();
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

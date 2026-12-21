@@ -35,6 +35,7 @@ const OfflineShell = Schema.Struct({
         "activityRunStatus",
         "pendingRuntimeRequest",
         "lastErrorClass",
+        "group",
       ]),
     ),
   ),
@@ -198,6 +199,8 @@ export function encodeOfflineShell(shell: OfflineShell): string {
       threads: shell.threads.map((thread) => ({
         ...thread,
         title: displayText(thread.title, 256),
+        // A fork's group name is copied from its source's title, so it is redacted the same way.
+        group: thread.group && { ...thread.group, name: displayText(thread.group.name, 256) },
         delegatedFrom: thread.delegatedFrom && {
           ...thread.delegatedFrom,
           title: displayText(thread.delegatedFrom.title, 256),

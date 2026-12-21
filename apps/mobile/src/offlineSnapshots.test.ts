@@ -100,6 +100,19 @@ test("the cached shell restores project names, inbox priority and contract times
   assert.equal(row && getRowStatus(row).section, "Needs Action");
 });
 
+test("the cached shell keeps each thread's group", () => {
+  const group = { id: "grp-release", name: "Release" };
+  const payload = encodeOfflineShell({ projects: [], threads: [{ ...shellThread(), group }] });
+  const cached = decodeOfflineShell(stored(payload));
+  assert.deepEqual(cached?.data.threads[0]?.group, group);
+});
+
+test("the cached shell redacts capability tokens in a group name", () => {
+  const group = { id: "grp-fork", name: "Fix http://host/x?token=abcdef1234567890" };
+  const payload = encodeOfflineShell({ projects: [], threads: [{ ...shellThread(), group }] });
+  assert.doesNotMatch(payload, /abcdef1234567890/);
+});
+
 test("corrupt, invalid, foreign and outdated snapshots are discarded", () => {
   const payload = encodeOfflineShell({ projects: [], threads: [shellThread()] });
   assert.equal(

@@ -320,6 +320,19 @@ pub struct ThreadLinks {
     pub issues: Vec<serde_json::Value>,
 }
 
+/// Group membership stored directly on each thread. Threads sharing `id` across projects
+/// and linked peer environments form one group without a shared group table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGroup {
+    pub id: String,
+    pub name: String,
+    /// Icon override (`{kind: "lucide" | "emoji" | "monogram", ...}`), matching `Project::project_icon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "unknown")]
+    pub icon: Option<serde_json::Value>,
+}
+
 /// Sidebar filing of a thread. Timestamps are epoch milliseconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -340,6 +353,10 @@ pub struct ThreadOrganization {
     pub snoozed_at_ms: Option<i64>,
     #[ts(type = "number | null")]
     pub auto_settle_disabled_at_ms: Option<i64>,
+    /// Thread group membership, when the thread belongs to a sidebar group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub group: Option<ThreadGroup>,
 }
 
 /// Individual prompt turn executed within a thread.

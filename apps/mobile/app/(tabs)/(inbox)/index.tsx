@@ -1,4 +1,5 @@
 import { Stack, useIsFocused, useRouter } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -36,10 +37,13 @@ export default function InboxScreen() {
     useMobileEnvironments();
   const colors = useBrowserColors();
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [nowMs, setNowMs] = useState(Date.now);
   const isFocused = useIsFocused();
   const { wide, selected, select } = useThreadSplitSelection();
-  const sections = useMemo(() => {
+  const allSections = useMemo(() => {
     const machines = environments.map(({ id }) => ({ id, shell: browserShells.get(id)?.data }));
     const visibleThreadKeys = collectLiveThreadKeys(machines);
     // A parent in a cached shell must not hide a delegated thread with live activity.
@@ -59,6 +63,23 @@ export default function InboxScreen() {
       ),
     );
   }, [environments, browserShells]);
+  const sections = useMemo(
+    () =>
+      allSections.map((section) =>
+        section.tone === "group" && collapsedGroupKeys.has(section.key)
+          ? { ...section, memberCount: section.data.length, data: [] }
+          : { ...section, memberCount: section.data.length },
+      ),
+    [allSections, collapsedGroupKeys],
+  );
+  const toggleGroupCollapsed = (key: string) => {
+    setCollapsedGroupKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const hasLiveMachine = environments.some(
     ({ id }) => connections[id]?.threadSession !== undefined,
   );
@@ -107,39 +128,66 @@ export default function InboxScreen() {
         contentContainerStyle={browserStyles.content}
         alwaysBounceVertical
         sections={sections}
-        extraData={{ nowMs, selected }}
+        extraData={{ nowMs, selected, collapsedGroupKeys }}
         keyboardShouldPersistTaps={wide ? "handled" : undefined}
         stickySectionHeadersEnabled={false}
         refreshing={isRefreshing}
         onRefresh={hasMachines ? () => void refreshInbox() : undefined}
         keyExtractor={(thread) => JSON.stringify([thread.environmentId, thread.id])}
-        renderItem={({ item }) => (
+        renderItem={({ item, section }) => (
           <ThreadRow
             thread={item}
             nowMs={nowMs}
             cachedAtMs={browserShells.get(item.environmentId)?.cachedAtMs}
             selected={wide ? isSelectedThread(selected, item) : undefined}
             onPress={wide ? () => select(item) : undefined}
+            showGroupBadge={section.tone === "action" || section.tone === "active"}
           />
         )}
-        renderSectionHeader={({ section }) => (
-          <Text
-            accessibilityRole="header"
-            style={[
-              browserStyles.heading,
-              {
-                color:
-                  section.tone === "action"
-                    ? colors.action
-                    : section.tone === "active"
-                      ? colors.accent
-                      : colors.muted,
-              },
-            ]}
-          >
-            {section.title}
-          </Text>
-        )}
+        renderSectionHeader={({ section }) =>
+          section.tone === "group" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: !collapsedGroupKeys.has(section.key) }}
+              onPress={() => toggleGroupCollapsed(section.key)}
+              style={styles.groupSectionHeader}
+            >
+              <SymbolView
+                name={collapsedGroupKeys.has(section.key) ? "chevron.right" : "chevron.down"}
+                size={11}
+                weight="semibold"
+                tintColor={colors.muted}
+              />
+              <SymbolView name="list.bullet.indent" size={13} tintColor={colors.muted} />
+              <Text
+                numberOfLines={1}
+                style={[styles.groupSectionTitle, { color: colors.text }]}
+              >
+                {section.title}
+              </Text>
+              <Text style={[styles.groupSectionCount, { color: colors.muted }]}>
+                {section.memberCount}
+              </Text>
+            </Pressable>
+          ) : (
+            <Text
+              accessibilityRole="header"
+              style={[
+                browserStyles.heading,
+                {
+                  color:
+                    section.tone === "action"
+                      ? colors.action
+                      : section.tone === "active"
+                        ? colors.accent
+                        : colors.muted,
+                },
+              ]}
+            >
+              {section.title}
+            </Text>
+          )
+        }
         ListHeaderComponent={
           hasMachines ? (
             <View style={styles.summary}>
@@ -235,4 +283,14 @@ const styles = StyleSheet.create({
   empty: { alignItems: "center", gap: spacing.sm, paddingTop: spacing.xxl * 2 },
   emptyTitle: { fontSize: 20, fontWeight: "700" },
   emptyBody: { fontSize: 15, lineHeight: 21, textAlign: "center", maxWidth: 300 },
+  groupSectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.sm,
+    paddingHorizontal: spacing.xs,
+  },
+  groupSectionTitle: { fontSize: 14, fontWeight: "600", flex: 1 },
+  groupSectionCount: { fontSize: 13, fontWeight: "500" },
 });

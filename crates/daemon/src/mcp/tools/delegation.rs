@@ -558,6 +558,7 @@ pub(super) async fn delegate_task(ctx: &ToolContext, args: &Value) -> ToolResult
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
+        group: None,
     };
 
     let prompt = if isolation == "scratch" {

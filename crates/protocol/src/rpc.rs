@@ -8,8 +8,8 @@ use ts_rs::TS;
 use crate::domain::{
     AppSettings, ApprovalDecision, ApprovalRuleDecision, ApprovalRuleRecord, AttachmentRef,
     InFlightSnapshot, InteractionMode, PendingApproval, PendingUserInput, Project,
-    ProjectTrackedFolder, ProviderKind, QueuedMessage, RuntimeMode, Thread, Turn, UserInputAction,
-    WorkspaceMode,
+    ProjectTrackedFolder, ProviderKind, QueuedMessage, RuntimeMode, Thread, ThreadGroup, Turn,
+    UserInputAction, WorkspaceMode,
 };
 use crate::events::ThreadEventRecord;
 
@@ -234,6 +234,10 @@ pub struct ThreadCreateParams {
     #[serde(default)]
     #[ts(optional)]
     pub worktree_submodules: Option<WorktreeSubmodulesMode>,
+    /// Group the thread joins immediately on creation; ignored while Thread groups is disabled.
+    #[serde(default)]
+    #[ts(optional)]
+    pub group: Option<ThreadGroup>,
 }
 
 /// How a new worktree initializes submodules (Settings → Projects → Worktree submodules).
@@ -299,6 +303,62 @@ pub enum ThreadOrganizeAction {
         snoozed_until_ms: i64,
     },
     Unsnooze,
+    /// Sets or clears the thread's sidebar group. When `expected_group` is `Expect(None)`
+    /// (explicit JSON `null`) or `Expect(Some(group))`, rejects on mismatch.
+    SetGroup {
+        #[serde(default)]
+        group: Option<ThreadGroup>,
+        #[serde(default, skip_serializing_if = "ExpectedThreadGroup::is_unchecked")]
+        #[ts(as = "Option<Option<ThreadGroup>>", optional)]
+        expected_group: ExpectedThreadGroup,
+    },
+}
+
+/// Optimistic-concurrency expectation for `ThreadOrganizeAction::SetGroup`.
+/// Distinguishes an omitted `expected_group` JSON field (`Unchecked`) from an explicit
+/// `null` (`Expect(None)`) or group object (`Expect(Some(group))`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ExpectedThreadGroup {
+    #[default]
+    Unchecked,
+    Expect(Option<ThreadGroup>),
+}
+
+impl ExpectedThreadGroup {
+    pub fn is_unchecked(&self) -> bool {
+        matches!(self, Self::Unchecked)
+    }
+
+    pub fn as_expected(&self) -> Option<&Option<ThreadGroup>> {
+        match self {
+            Self::Unchecked => None,
+            Self::Expect(expected) => Some(expected),
+        }
+    }
+}
+
+impl Serialize for ExpectedThreadGroup {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Unchecked => serializer.serialize_none(),
+            Self::Expect(group) => group.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ExpectedThreadGroup {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match Option::<ThreadGroup>::deserialize(deserializer) {
+            Ok(group) => Ok(Self::Expect(group)),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3220,6 +3280,63 @@ fn preview_debug_omits_credentials_and_paths() {
         token: opened.token,
     };
     assert!(!format!("{closed:?}").contains("secret"));
+}
+
+#[test]
+fn set_group_deserializes_omitted_null_and_present_expected_group() {
+    let omitted: ThreadOrganizeAction = match serde_json::from_str(
+        r#"{"action":"set_group","group":{"id":"g1","name":"Alpha"}}"#,
+    ) {
+        Ok(action) => action,
+        Err(err) => panic!("omitted expected_group failed: {err}"),
+    };
+    assert_eq!(
+        omitted,
+        ThreadOrganizeAction::SetGroup {
+            group: Some(ThreadGroup {
+                id: "g1".to_string(),
+                name: "Alpha".to_string(),
+                icon: None,
+            }),
+            expected_group: ExpectedThreadGroup::Unchecked,
+        }
+    );
+
+    let explicit_null: ThreadOrganizeAction = match serde_json::from_str(
+        r#"{"action":"set_group","group":{"id":"g1","name":"Alpha"},"expected_group":null}"#,
+    ) {
+        Ok(action) => action,
+        Err(err) => panic!("explicit null expected_group failed: {err}"),
+    };
+    assert_eq!(
+        explicit_null,
+        ThreadOrganizeAction::SetGroup {
+            group: Some(ThreadGroup {
+                id: "g1".to_string(),
+                name: "Alpha".to_string(),
+                icon: None,
+            }),
+            expected_group: ExpectedThreadGroup::Expect(None),
+        }
+    );
+
+    let present_object: ThreadOrganizeAction = match serde_json::from_str(
+        r#"{"action":"set_group","group":null,"expected_group":{"id":"g1","name":"Alpha"}}"#,
+    ) {
+        Ok(action) => action,
+        Err(err) => panic!("present object expected_group failed: {err}"),
+    };
+    assert_eq!(
+        present_object,
+        ThreadOrganizeAction::SetGroup {
+            group: None,
+            expected_group: ExpectedThreadGroup::Expect(Some(ThreadGroup {
+                id: "g1".to_string(),
+                name: "Alpha".to_string(),
+                icon: None,
+            })),
+        }
+    );
 }
 
 /// Empty response returned when a preview tunnel is closed.

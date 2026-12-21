@@ -223,6 +223,7 @@ async fn three_parallel_worktrees_crash_recovery_reaps_orphans_and_preserves_sta
                                     start_from_origin: None,
                                     initial_message: None,
                                     worktree_submodules: None,
+                                    group: None,
                                 },
                                 agent_id,
                             )
@@ -600,6 +601,7 @@ async fn stress_10k_line_diff_and_50k_line_blob_spill() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "claude-code",
             )
@@ -796,6 +798,7 @@ async fn reconcile_expires_unanswered_user_inputs_and_appends_resolved_event() {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 "opencode",
             )

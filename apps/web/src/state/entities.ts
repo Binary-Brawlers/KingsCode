@@ -34,7 +34,7 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
@@ -118,6 +118,11 @@ export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThread
 /** Whether any connected environment is hiding tagged threads right now. */
 export function useAnyEnvironmentHiding(): boolean {
   return useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
+}
+
+/** Whether Thread groups are enabled on the given environment. */
+export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(serverEnvironment.threadGroupsEnabledAtom(environmentId));
 }
 
 /** Keys of threads the tag filter hides from display, by `threadKey`. */

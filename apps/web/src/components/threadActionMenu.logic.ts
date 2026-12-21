@@ -1,10 +1,14 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
+/** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
+export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+
 export type ThreadActionMenuId =
+  | "toggle-pet"
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -20,6 +24,7 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | GroupMenuId
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -94,12 +99,16 @@ export function buildDraftActionMenuItems(
 }
 
 export interface ThreadActionMenuState {
+  readonly pet?: { readonly active: boolean } | undefined;
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly grouped?: boolean;
+  /** The groups this thread can join. Undefined when Thread groups is off. */
+  readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -132,6 +141,7 @@ export interface ThreadActionMenuState {
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "toggle-pet",
     "find",
     "new-thread-on-branch",
     "project-settings",
@@ -155,6 +165,49 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
+/** Menu items for joining, switching, or leaving a thread group. */
+export function groupMenuItems(
+  grouped: boolean,
+  groups: ReadonlyArray<ThreadGroup>,
+  canOperate: boolean,
+  resolve: MessageResolver = m,
+): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
+  const lock = canOperate ? {} : { disabled: true };
+  return [
+    groups.length === 0
+      ? {
+          id: "group",
+          label: grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          icon: "list-tree",
+          ...lock,
+        }
+      : {
+          id: "groups",
+          label: grouped ? resolve(msg("Move to group")) : resolve(msg("Add to group")),
+          icon: "list-tree",
+          ...lock,
+          children: [
+            ...groups.map((group) => ({
+              id: `group:${group.id}` as const,
+              label: group.name,
+              ...lock,
+            })),
+            { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
+          ],
+        },
+    ...(grouped
+      ? [
+          {
+            id: "ungroup" as const,
+            label: resolve(msg("Remove from group")),
+            icon: "ungroup",
+            ...lock,
+          },
+        ]
+      : []),
+  ];
+}
+
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
@@ -169,6 +222,16 @@ export function buildThreadActionMenuItems(
             id: "new-thread-on-branch" as const,
             label: resolve(msg("New thread on {branch}", { branch: state.branch })),
             icon: "message-square-plus",
+          },
+        ]
+      : []),
+    ...(state.pet
+      ? [
+          {
+            id: "toggle-pet" as const,
+            label: state.pet.active
+              ? resolve(msg("Hide floating bot"))
+              : resolve(msg("Float bot on desktop")),
           },
         ]
       : []),
@@ -213,6 +276,9 @@ export function buildThreadActionMenuItems(
                 ],
               },
         ]
+      : []),
+    ...(state.groups !== undefined
+      ? groupMenuItems(state.grouped === true, state.groups, state.canOperate, resolve)
       : []),
     {
       id: "rename",

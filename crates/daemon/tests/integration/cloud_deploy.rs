@@ -289,6 +289,7 @@ impl Harness {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     "opencode",
                 )

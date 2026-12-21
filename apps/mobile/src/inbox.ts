@@ -2,6 +2,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 
 type ThreadActivity = Pick<
@@ -13,7 +14,7 @@ type ThreadSummary = ThreadActivity &
     OrchestrationV2ThreadShell,
     "id" | "title" | "projectId" | "archivedAt" | "deletedAt" | "updatedAt" | "lineage"
   > &
-  Partial<Pick<OrchestrationV2ThreadShell, "delegatedFrom">>;
+  Partial<Pick<OrchestrationV2ThreadShell, "delegatedFrom" | "group">>;
 type ShellRows = {
   readonly projects: ReadonlyArray<
     Pick<OrchestrationV2ShellSnapshot["projects"][number], "id" | "title">
@@ -31,6 +32,8 @@ export interface ThreadRowData {
   readonly environmentLabel: string;
   readonly updatedAtMs: number;
   readonly activity: ThreadActivity;
+  /** Thread group membership, when the thread belongs to a sidebar group. */
+  readonly group?: ThreadGroup | null;
   /** A subagent or delegated task shown under this thread is waiting on the user. */
   readonly childNeedsAction?: boolean;
 }
@@ -173,6 +176,7 @@ export function listEnvironmentThreads(
       environmentLabel: environment.label,
       updatedAtMs: thread.updatedAt.epochMilliseconds,
       activity: thread,
+      ...(thread.group ? { group: thread.group } : {}),
       childNeedsAction: shell.threads.some((child) => isChildNeedingAction(thread, child)),
     }))
     .sort(compareNewest);
@@ -181,24 +185,43 @@ export function listEnvironmentThreads(
 export interface InboxGroup {
   readonly key: string;
   readonly title: string;
-  readonly tone: "action" | "active" | "project";
+  readonly tone: "action" | "active" | "group" | "project";
+  readonly group?: ThreadGroup;
   readonly data: ThreadRowData[];
 }
 
 /**
- * Puts threads waiting on the user and running threads first, then groups the rest by project
- * like the desktop sidebar's folders. Projects with the newest work come first.
+ * Puts threads waiting on the user and running threads first, then thread groups (spanning
+ * projects and machines), then the rest grouped by project. Newest work comes first within each tier.
  */
 export function groupInboxThreads(threads: readonly ThreadRowData[]): InboxGroup[] {
   const needsAction: ThreadRowData[] = [];
   const active: ThreadRowData[] = [];
+  const threadGroups = new Map<string, InboxGroup>();
   const projects = new Map<string, InboxGroup>();
   const machineCount = new Set(threads.map(({ environmentId }) => environmentId)).size;
   for (const thread of [...threads].sort(compareNewest)) {
     const { section } = getRowStatus(thread);
     if (section === "Needs Action") needsAction.push(thread);
     else if (section === "Active Now") active.push(thread);
-    else {
+    else if (thread.group) {
+      const key = `group:${thread.group.id}`;
+      let group = threadGroups.get(key);
+      if (!group) {
+        group = {
+          key,
+          title: thread.group.name,
+          tone: "group",
+          group: thread.group,
+          data: [],
+        };
+        threadGroups.set(key, group);
+      } else if (!group.group?.icon && thread.group.icon) {
+        group = { ...group, group: thread.group };
+        threadGroups.set(key, group);
+      }
+      group.data.push(thread);
+    } else {
       const key = JSON.stringify([thread.environmentId, thread.projectTitle]);
       let group = projects.get(key);
       if (!group) {
@@ -221,5 +244,42 @@ export function groupInboxThreads(threads: readonly ThreadRowData[]): InboxGroup
     { key: "needs-action", title: "Needs your action", tone: "action", data: needsAction },
     { key: "active", title: "Running now", tone: "active", data: active },
   ];
-  return [...urgent.filter(({ data }) => data.length > 0), ...projects.values()];
+  return [
+    ...urgent.filter(({ data }) => data.length > 0),
+    ...threadGroups.values(),
+    ...projects.values(),
+  ];
+}
+
+/** Keeps grouped threads adjacent inside a project thread list, annotating each group's first row. */
+export function clusterGroupedProjectThreads(
+  threads: readonly ThreadRowData[],
+): Array<ThreadRowData & { readonly groupHeading?: string }> {
+  const groups = new Map<string, ThreadRowData[]>();
+  for (const thread of threads) {
+    if (!thread.group) continue;
+    const members = groups.get(thread.group.id);
+    if (members) members.push(thread);
+    else groups.set(thread.group.id, [thread]);
+  }
+  if (groups.size === 0) return [...threads];
+  const result: Array<ThreadRowData & { readonly groupHeading?: string }> = [];
+  for (const thread of threads) {
+    if (!thread.group) {
+      result.push(thread);
+      continue;
+    }
+    const members = groups.get(thread.group.id);
+    if (!members) continue;
+    groups.delete(thread.group.id);
+    for (let index = 0; index < members.length; index += 1) {
+      const member = members[index]!;
+      result.push(
+        index === 0
+          ? { ...member, groupHeading: `${member.group!.name} · ${members.length}` }
+          : member,
+      );
+    }
+  }
+  return result;
 }

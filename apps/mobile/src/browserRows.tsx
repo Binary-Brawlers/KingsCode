@@ -281,6 +281,8 @@ export function ThreadRow({
   selected,
   onPress,
   sourceProjectId,
+  groupHeading,
+  showGroupBadge = false,
 }: {
   readonly thread: ThreadRowData;
   readonly nowMs: number;
@@ -288,6 +290,8 @@ export function ThreadRow({
   readonly selected?: boolean;
   readonly onPress?: () => void;
   readonly sourceProjectId?: string;
+  readonly groupHeading?: string;
+  readonly showGroupBadge?: boolean;
 }) {
   const colors = useBrowserColors();
   const target = onPress
@@ -299,18 +303,29 @@ export function ThreadRow({
         ),
       };
   return (
-    <BrowserRow {...target} title={thread.title} selected={selected}>
-      <Text numberOfLines={1} style={[styles.subtitle, { color: colors.muted }]}>
-        {thread.projectTitle} · {thread.environmentLabel}
-      </Text>
-      <View style={styles.threadMetadata}>
-        <ThreadStatusPill activity={thread.activity} childNeedsAction={thread.childNeedsAction} />
-        <Text style={[styles.subtitle, { color: colors.muted }]}>
-          {formatRelativeTime(thread.updatedAtMs, nowMs)}
+    <View>
+      {groupHeading ? (
+        <View style={styles.groupHeading}>
+          <SymbolView name="list.bullet.indent" size={12} tintColor={colors.muted} />
+          <Text numberOfLines={1} style={[styles.groupHeadingLabel, { color: colors.muted }]}>
+            {groupHeading}
+          </Text>
+        </View>
+      ) : null}
+      <BrowserRow {...target} title={thread.title} selected={selected}>
+        <Text numberOfLines={1} style={[styles.subtitle, { color: colors.muted }]}>
+          {showGroupBadge && thread.group ? `${thread.group.name} · ` : ""}
+          {thread.projectTitle} · {thread.environmentLabel}
         </Text>
-      </View>
-      {cachedAtMs !== undefined && <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />}
-    </BrowserRow>
+        <View style={styles.threadMetadata}>
+          <ThreadStatusPill activity={thread.activity} childNeedsAction={thread.childNeedsAction} />
+          <Text style={[styles.subtitle, { color: colors.muted }]}>
+            {formatRelativeTime(thread.updatedAtMs, nowMs)}
+          </Text>
+        </View>
+        {cachedAtMs !== undefined && <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />}
+      </BrowserRow>
+    </View>
   );
 }
 
@@ -362,4 +377,13 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   threadMetadata: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm },
+  groupHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: spacing.xs,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  groupHeadingLabel: { fontSize: 12, fontWeight: "600", flex: 1 },
 });

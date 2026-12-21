@@ -2,6 +2,7 @@
 import type { InteractionMode } from "./InteractionMode";
 import type { ProviderKind } from "./ProviderKind";
 import type { RuntimeMode } from "./RuntimeMode";
+import type { ThreadGroup } from "./ThreadGroup";
 import type { WorkspaceMode } from "./WorkspaceMode";
 import type { WorktreeSubmodulesMode } from "./WorktreeSubmodulesMode";
 
@@ -13,4 +14,8 @@ initialMessage?: string,
 /**
  * Submodules a new worktree initializes before its setup script; none when absent.
  */
-worktreeSubmodules?: WorktreeSubmodulesMode, };
+worktreeSubmodules?: WorktreeSubmodulesMode, 
+/**
+ * Group the thread joins immediately on creation; ignored while Thread groups is disabled.
+ */
+group?: ThreadGroup, };

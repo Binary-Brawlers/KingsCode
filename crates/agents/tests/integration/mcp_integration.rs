@@ -115,6 +115,7 @@ async fn setup(agent_id: &str) -> Fixture {
                     start_from_origin: None,
                     initial_message: None,
                     worktree_submodules: None,
+                    group: None,
                 },
                 agent_id,
             )
