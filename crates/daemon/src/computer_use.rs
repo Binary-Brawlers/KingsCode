@@ -463,7 +463,8 @@ impl ComputerUse {
 
     /// Hides the visual cursor overlay.
     pub fn clear_cursor(&self) {
-        self.cursor.send_if_modified(|current| current.take().is_some());
+        self.cursor
+            .send_if_modified(|current| current.take().is_some());
     }
 
     /// The lock that puts one thread's tool calls in order.
