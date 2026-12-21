@@ -210,6 +210,7 @@ import {
   orderItemsByPreferredIds,
   planSidebarGroupMove,
   planSidebarThreadDrop,
+  planThreadDropGroupChange,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -2805,15 +2806,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     const from = thread.group?.id ?? null;
     const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
-    // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
-    const group =
-      to === undefined ||
-      target.group === from ||
-      (listed !== "pinned" && listed !== "active") ||
-      !draggableThreadKeys.has(activeKey) ||
-      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
-        ? undefined
-        : { from, to };
+    const group = planThreadDropGroupChange({
+      from,
+      to,
+      targetGroup: target.group,
+      listed,
+      isDraggable: draggableThreadKeys.has(activeKey),
+      groupsEnabled: readEnvironmentThreadGroupsEnabled(thread.environmentId),
+    });
+    if (group === null) return null;
     if (plan.kind === "none") {
       const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
       const current = target.section === "pinned" ? pinnedKeys : activeKeys;

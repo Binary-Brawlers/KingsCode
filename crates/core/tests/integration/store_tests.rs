@@ -4091,5 +4091,109 @@ async fn thread_group_rollbacks_keep_joined_groups_and_awake_members_block_snooz
         None
     );
 
+    // A question asked before the snooze doesn't wake the member ("ask me later"), so a joiner
+    // inherits the snooze; a question asked after it does.
+    let asked = ok_or_panic(
+        store.create_thread(make_params("Asked"), "codex").await,
+        "asked",
+    );
+    let asked_group = kingscode_protocol::ThreadGroup {
+        id: "grp-asked".to_string(),
+        name: "Asked".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(asked.id.clone(), asked_group.clone()).await,
+        "group asked",
+    );
+    let asked_until = asked.created_at_ms + 3_600_000_000;
+    ok_or_panic(
+        store
+            .organize_thread(
+                &asked.id,
+                kingscode_protocol::ThreadOrganizeAction::Snooze {
+                    snoozed_until_ms: asked_until,
+                },
+            )
+            .await,
+        "snooze asked",
+    );
+    let snoozed_at = match ok_or_panic(
+        sqlx::query_scalar::<_, Option<i64>>("SELECT snoozed_at_ms FROM threads WHERE id = ?")
+            .bind(&asked.id)
+            .fetch_one(db.reader())
+            .await,
+        "read snoozed_at_ms",
+    ) {
+        Some(snoozed_at) => snoozed_at,
+        None => panic!("snoozing records snoozed_at_ms"),
+    };
+    let ask = |question_id: &'static str, asked_at_ms: i64| {
+        let db = db.clone();
+        let thread_id = asked.id.clone();
+        async move {
+            ok_or_panic(
+                sqlx::query(
+                    "INSERT INTO pending_user_inputs (id, thread_id, turn_id, message, \
+                     requested_schema_json, status, content_json, created_at_ms, resolved_at_ms) \
+                     VALUES (?, ?, NULL, 'Which one?', '{}', 'pending', NULL, ?, NULL)",
+                )
+                .bind(question_id)
+                .bind(&thread_id)
+                .bind(asked_at_ms)
+                .execute(db.writer())
+                .await,
+                "ask a question",
+            );
+            ok_or_panic(
+                sqlx::query(
+                    "UPDATE threads SET pending_user_input_count = \
+                     (SELECT COUNT(*) FROM pending_user_inputs WHERE thread_id = ?) WHERE id = ?",
+                )
+                .bind(&thread_id)
+                .bind(&thread_id)
+                .execute(db.writer())
+                .await,
+                "count questions",
+            );
+        }
+    };
+    ask("question-before-snooze", snoozed_at - 1).await;
+    let early_joiner = ok_or_panic(
+        store
+            .create_thread(make_params("Early joiner"), "codex")
+            .await,
+        "early joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(early_joiner.id.clone(), asked_group.clone()).await,
+        "join before a new question",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        Some(asked_until)
+    );
+    ask("question-after-snooze", snoozed_at + 1).await;
+    let late_joiner = ok_or_panic(
+        store
+            .create_thread(make_params("Late joiner"), "codex")
+            .await,
+        "late joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(late_joiner.id.clone(), asked_group).await,
+        "join after a new question",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        None
+    );
+
     db.close().await;
 }

@@ -572,6 +572,32 @@ export function planSidebarGroupMove(input: {
   return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
 }
 
+/**
+ * The group membership change a thread drop makes: `undefined` when it keeps the thread's group,
+ * `null` when it needs a change the thread's environment cannot make, so the drop is rejected.
+ */
+export function planThreadDropGroupChange(input: {
+  readonly from: string | null;
+  readonly to: string | null | undefined;
+  readonly targetGroup: string | null;
+  readonly listed: SidebarSection;
+  readonly isDraggable: boolean;
+  readonly groupsEnabled: boolean;
+}): { readonly from: string | null; readonly to: string | null } | null | undefined {
+  const { from, to } = input;
+  // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
+  if (
+    to === undefined ||
+    input.targetGroup === from ||
+    (input.listed !== "pinned" && input.listed !== "active") ||
+    !input.isDraggable
+  ) {
+    return undefined;
+  }
+  // Without this, a move would write its order key while the thread stays outside the group.
+  return input.groupsEnabled ? { from, to } : null;
+}
+
 export function planSidebarThreadDrop(input: {
   readonly activeKey: string;
   readonly activeSection: SidebarSection;

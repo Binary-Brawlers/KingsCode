@@ -149,6 +149,13 @@ impl PeerLinkFailure {
         }
     }
 
+    /// True when the linked environment may have applied the request anyway: it couldn't be
+    /// reached (possibly after receiving it) or its answer couldn't be read. A refusal, a missing
+    /// thread or a local link problem means it definitely did not.
+    pub(crate) fn may_have_applied(&self) -> bool {
+        matches!(self.reason, "unreachable" | "incompatible")
+    }
+
     fn link_rpc(self, answered_as: Option<&str>) -> RpcError {
         let body = match answered_as {
             Some(label) => json!({"message": self.message, "answeredAs": label}),
@@ -1901,6 +1908,16 @@ pub(crate) async fn subscribe(
 #[cfg(test)]
 mod peer_identity_tests {
     use super::*;
+
+    #[test]
+    fn only_unreachable_or_unreadable_answers_may_have_applied() {
+        assert!(UNREACHABLE.may_have_applied());
+        assert!(INVALID_RESPONSE.may_have_applied());
+        assert!(!REJECTED.may_have_applied());
+        assert!(!THREAD_MISSING.may_have_applied());
+        assert!(!http_failure(StatusCode::BAD_REQUEST).may_have_applied());
+        assert!(!EXPIRED.may_have_applied());
+    }
 
     #[test]
     fn canonical_host_for_peer_identity() {

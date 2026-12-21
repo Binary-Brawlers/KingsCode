@@ -22,6 +22,7 @@ import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { ThreadGroupIcon } from "./ProjectFavicon";
+import { isArchivedMembersPending } from "./ThreadGroupDialog.logic";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -307,6 +308,17 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : null}
           </DialogPanel>
           <DialogFooter>
+            {request.kind !== "add" && archived.error !== null ? (
+              <div
+                role="alert"
+                className="mr-auto flex items-center gap-2 text-sm text-destructive"
+              >
+                <span>{archived.error}</span>
+                <Button type="button" size="sm" variant="outline" onClick={archived.refresh}>
+                  <T>Retry</T>
+                </Button>
+              </div>
+            ) : null}
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               <T>Cancel</T>
             </Button>
@@ -315,7 +327,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               disabled={
                 busy ||
                 // Wait for archived members so a rename or ungroup does not miss them.
-                (request.kind !== "add" && archived.isLoading) ||
+                (request.kind !== "add" && isArchivedMembersPending(archived)) ||
                 (!removing && (groupName === null || icon === null))
               }
             >

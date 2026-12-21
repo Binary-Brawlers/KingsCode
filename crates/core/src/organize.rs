@@ -315,9 +315,11 @@ impl CoreStore {
     /// Returns `Some(latest_snoozed_until_ms)` when `group_id` has at least one listed unsettled
     /// member (other than `exclude_thread_id`) and every such member is currently snoozed past `now_ms`.
     ///
-    /// A member waiting on the user (a pending approval or question) or in a failed state counts
-    /// as awake even if its stored deadline is still in the future, because the sidebar wakes such
-    /// threads early; the joining thread then does not inherit the snooze.
+    /// A member the sidebar wakes early counts as awake even if its stored deadline is still in
+    /// the future, and the joining thread then does not inherit the snooze. As in the sidebar
+    /// (`threadRaisedHandWhileSnoozed`), a pending approval always wakes, but a question or a
+    /// failure wakes only when it is newer than the snooze: snoozing an existing question means
+    /// "ask me later".
     async fn shared_snoozed_until_for_group(
         &self,
         group_id: &str,
@@ -326,8 +328,17 @@ impl CoreStore {
     ) -> Result<Option<i64>, CoreError> {
         let rows = match sqlx::query(
             "SELECT snoozed_until_ms, \
-               (pending_approval_count > 0 OR pending_user_input_count > 0 \
-                OR status IN ('waiting_approval', 'error', 'setup_failed')) AS woke_early \
+               (pending_approval_count > 0 OR status = 'waiting_approval' \
+                OR (pending_user_input_count > 0 AND (snoozed_at_ms IS NULL \
+                    OR COALESCE((SELECT MAX(question.created_at_ms) FROM pending_user_inputs AS question \
+                                 WHERE question.thread_id = threads.id AND question.status = 'pending'), \
+                                snoozed_at_ms + 1) > snoozed_at_ms)) \
+                OR (status IN ('error', 'setup_failed') AND (snoozed_at_ms IS NULL \
+                    OR COALESCE((SELECT CASE WHEN turn.status = 'failed' THEN turn.finished_at_ms \
+                                        ELSE threads.updated_at_ms END \
+                                 FROM turns AS turn WHERE turn.thread_id = threads.id \
+                                 ORDER BY turn.turn_index DESC LIMIT 1), \
+                                threads.updated_at_ms, 0) > snoozed_at_ms))) AS woke_early \
              FROM threads \
              WHERE group_id = ? \
                AND id != ? \

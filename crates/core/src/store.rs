@@ -94,6 +94,9 @@ pub struct IdleCompactionCandidate {
 pub struct CoreStore {
     db: CoreDb,
     bus: Arc<EventBus>,
+    /// Auto-grouping forks in flight, by source thread id (see `fork.rs`).
+    pub(crate) fork_group_joins:
+        Arc<parking_lot::Mutex<std::collections::HashMap<String, crate::fork::ForkGroupJoins>>>,
 }
 
 const MAX_AGENT_ENV_VARS: usize = 64;
@@ -1210,6 +1213,7 @@ impl CoreStore {
         Self {
             db,
             bus: Arc::new(EventBus::new()),
+            fork_group_joins: Arc::default(),
         }
     }
 

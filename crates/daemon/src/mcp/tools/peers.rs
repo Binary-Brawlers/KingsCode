@@ -798,7 +798,7 @@ pub(super) async fn outbound_call(
             &ctx.session.thread_id,
             Some(&once_key),
             move |group| async move {
-                call_peer_mcp(
+                match call_peer_mcp(
                     &state_for_peer,
                     &peer_env_id,
                     "thread_group",
@@ -810,7 +810,12 @@ pub(super) async fn outbound_call(
                     mode,
                 )
                 .await
-                .is_ok()
+                {
+                    Ok(_) => true,
+                    // An uncertain answer counts as joined, so cleanup keeps the parent in the
+                    // group the remote child may already belong to.
+                    Err(err) => err.may_have_applied(),
+                }
             },
         )
         .await;

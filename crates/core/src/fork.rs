@@ -49,7 +49,54 @@ pub struct ForkedThread {
     pub is_at_latest_turn: bool,
 }
 
+/// The auto-grouping forks of one source that are still choosing or joining its group. A fork
+/// that fails undoes a group a fork minted for the source only when it is the last one in flight
+/// and none of them created its child, so a failure never pulls the source out of a group that
+/// another fork is about to join.
+#[derive(Debug, Default)]
+pub(crate) struct ForkGroupJoins {
+    in_flight: usize,
+    minted: Option<ThreadGroup>,
+    joined: bool,
+}
+
 impl CoreStore {
+    fn begin_fork_group_join(&self, source_id: &str) {
+        self.fork_group_joins
+            .lock()
+            .entry(source_id.to_string())
+            .or_default()
+            .in_flight += 1;
+    }
+
+    fn record_minted_fork_group(&self, source_id: &str, group: &ThreadGroup) {
+        if let Some(joins) = self.fork_group_joins.lock().get_mut(source_id) {
+            joins.minted = Some(group.clone());
+        }
+    }
+
+    /// Ends one fork's join and returns the minted group to undo, if this was the last fork in
+    /// flight for the source and no fork's child was created.
+    fn end_fork_group_join(&self, source_id: &str, created_child: bool) -> Option<ThreadGroup> {
+        let mut all_joins = self.fork_group_joins.lock();
+        let Some(joins) = all_joins.get_mut(source_id) else {
+            return None;
+        };
+        joins.in_flight = joins.in_flight.saturating_sub(1);
+        joins.joined |= created_child;
+        if joins.in_flight > 0 {
+            return None;
+        }
+        match all_joins.remove(source_id) {
+            Some(ForkGroupJoins {
+                minted: Some(group),
+                joined: false,
+                ..
+            }) => Some(group),
+            _ => None,
+        }
+    }
+
     /// Creates a fork of `request.source_thread_id`: a new idle thread in the same project and
     /// workspace (same branch and worktree), with the same agent, model and modes, whose
     /// history is a copy of the source's turns up to the chosen point. Running and superseded
@@ -95,12 +142,13 @@ impl CoreStore {
 
         // A visible fork of a listed thread shares its source's group, and an ungrouped source
         // joins a new group named after it. Side chats and non-listed threads stay ungrouped.
-        // Set when this fork minted the source's group, so a failed child creation can undo it.
-        let mut minted_source_group: Option<ThreadGroup> = None;
-        let fork_group = if request.auto_group
+        let joins_source_group = request.auto_group
             && !request.side_chat
-            && crate::thread_groups::can_share_group(&source)
-        {
+            && crate::thread_groups::can_share_group(&source);
+        if joins_source_group {
+            self.begin_fork_group_join(&source.id);
+        }
+        let fork_group = if joins_source_group {
             let existing = source
                 .organization
                 .as_deref()
@@ -122,7 +170,7 @@ impl CoreStore {
                             .await
                         {
                             Ok(_) => {
-                                minted_source_group = Some(made.clone());
+                                self.record_minted_fork_group(&source.id, &made);
                                 Some(made)
                             }
                             Err(_) => {
@@ -144,7 +192,7 @@ impl CoreStore {
             None
         };
 
-        let created = match self
+        let created = self
             .create_thread(
                 ThreadCreateParams {
                     id: request.target_thread_id.clone(),
@@ -166,12 +214,17 @@ impl CoreStore {
                 },
                 &source.provider_agent_id,
             )
-            .await
-        {
+            .await;
+        let group_to_undo = if joins_source_group {
+            self.end_fork_group_join(&source.id, created.is_ok())
+        } else {
+            None
+        };
+        let created = match created {
             Ok(thread) => thread,
             Err(err) => {
                 // Leave the source ungrouped again unless another thread joined the new group.
-                if let Some(group) = &minted_source_group
+                if let Some(group) = &group_to_undo
                     && let Err(undo_err) = self.leave_group_if_sole_member(&source.id, group).await
                 {
                     tracing::warn!(error = %undo_err, "could not undo a failed fork's source group");
@@ -760,4 +813,48 @@ fn cut_transcript_front(transcript: String) -> String {
         .skip(total - MAX_FORK_TRANSCRIPT_CHARS)
         .collect();
     format!("[earlier messages omitted]\n\n{kept}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn open_store(dir: &tempfile::TempDir) -> CoreStore {
+        match crate::CoreDb::open(dir.path()).await {
+            Ok(db) => CoreStore::new(db),
+            Err(err) => panic!("open db: {err:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_last_failed_fork_undoes_a_minted_group_nobody_joined() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let store = open_store(&dir).await;
+        let group = ThreadGroup {
+            id: "grp-minted".to_string(),
+            name: "Minted".to_string(),
+            icon: None,
+        };
+
+        // Fork A mints the group and fails while fork B, which followed it, is still in flight.
+        store.begin_fork_group_join("source");
+        store.record_minted_fork_group("source", &group);
+        store.begin_fork_group_join("source");
+        assert_eq!(store.end_fork_group_join("source", false), None);
+        // B fails too: nobody can still join, so the group is undone.
+        assert_eq!(
+            store.end_fork_group_join("source", false),
+            Some(group.clone())
+        );
+
+        // When B's child is created, the source keeps the group even though A failed.
+        store.begin_fork_group_join("source");
+        store.record_minted_fork_group("source", &group);
+        store.begin_fork_group_join("source");
+        assert_eq!(store.end_fork_group_join("source", true), None);
+        assert_eq!(store.end_fork_group_join("source", false), None);
+        assert!(store.fork_group_joins.lock().is_empty());
+    }
 }

@@ -8,6 +8,7 @@ import {
   restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import {
+  planThreadDropGroupChange,
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
@@ -807,6 +808,30 @@ describe("thread group drag", () => {
     const result = preview({ ...sortInput, items }, headingId, "x");
     expect(result.get("x")?.y).toBe(37);
     expect(result.get("m1")?.scaleY).toBe(0);
+  });
+});
+
+describe("thread drop group change", () => {
+  const drop = {
+    from: null,
+    to: "grp-a",
+    targetGroup: "grp-a",
+    listed: "active" as const,
+    isDraggable: true,
+    groupsEnabled: true,
+  };
+
+  it("joins the group when the environment supports grouping", () => {
+    expect(planThreadDropGroupChange(drop)).toEqual({ from: null, to: "grp-a" });
+  });
+
+  it("rejects joining a group from an environment without grouping", () => {
+    expect(planThreadDropGroupChange({ ...drop, groupsEnabled: false })).toBeNull();
+  });
+
+  it("still reorders an ungrouped thread among ungrouped rows without grouping", () => {
+    const reorder = { ...drop, to: null, targetGroup: null, groupsEnabled: false };
+    expect(planThreadDropGroupChange(reorder)).toBeUndefined();
   });
 });
 
