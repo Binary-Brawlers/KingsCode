@@ -1901,7 +1901,7 @@ pub fn run() {
                         window_bounds::sync_webview_bounds(&window_for_events);
                     }
                     if (size.width == 0 && size.height == 0)
-                        || window_for_events.is_minimized().unwrap_or(false)
+                        || matches!(window_for_events.is_minimized(), Ok(true))
                     {
                         let app = window_for_events.app_handle().clone();
                         bot_pet::keep_pet_on_top(&app);

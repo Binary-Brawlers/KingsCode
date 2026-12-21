@@ -91,10 +91,10 @@ fn configure_macos_pet(window: &tauri::WebviewWindow) {
 }
 
 fn apply_always_on_top(window: &tauri::WebviewWindow) {
-    if window.is_minimized().unwrap_or(false) {
+    if matches!(window.is_minimized(), Ok(true)) {
         let _ = window.unminimize();
     }
-    if !window.is_visible().unwrap_or(false) {
+    if !matches!(window.is_visible(), Ok(true)) {
         let _ = window.show();
     }
     let _ = window.set_always_on_top(true);
@@ -109,7 +109,7 @@ pub(crate) fn keep_pet_on_top(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
         return;
     };
-    if window.is_visible().unwrap_or(false) {
+    if matches!(window.is_visible(), Ok(true)) {
         PET_SHOWN.store(true, Ordering::SeqCst);
     } else if !PET_SHOWN.load(Ordering::SeqCst) {
         return;
@@ -164,18 +164,13 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     }
     #[cfg(target_os = "macos")]
     configure_macos_pet(&window);
-    let window_for_events = window.clone();
+    let app_for_events = app.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Destroyed => {
             PET_SHOWN.store(false, Ordering::SeqCst);
         }
         tauri::WindowEvent::Focused(false) => {
-            if PET_SHOWN.load(Ordering::SeqCst)
-                || window_for_events.is_visible().unwrap_or(false)
-            {
-                PET_SHOWN.store(true, Ordering::SeqCst);
-                apply_always_on_top(&window_for_events);
-            }
+            keep_pet_on_top(&app_for_events);
         }
         _ => {}
     });
@@ -186,7 +181,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
             let Some(pet) = app_for_ready.get_webview_window(BOT_PET_LABEL) else {
                 return;
             };
-            if pet.is_visible().unwrap_or(false) {
+            if matches!(pet.is_visible(), Ok(true)) {
                 PET_SHOWN.store(true, Ordering::SeqCst);
                 apply_always_on_top(&pet);
                 return;
