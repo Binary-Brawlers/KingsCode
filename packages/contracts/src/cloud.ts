@@ -13,6 +13,17 @@ export const CloudStatus = Schema.Struct({
 });
 export type CloudStatus = typeof CloudStatus.Type;
 
+/** One app's next 30-day renewal, charged from the wallet when it is due. */
+export const CloudRenewal = Schema.Struct({
+  label: Schema.String,
+  /** When the paid period ends and the renewal is charged, as an RFC 3339 time. */
+  periodEnd: Schema.String,
+  priceMicros: Schema.Number,
+  /** The balance pays for this renewal and every one due before it. */
+  isCovered: Schema.Boolean,
+});
+export type CloudRenewal = typeof CloudRenewal.Type;
+
 export const CloudAccount = Schema.Struct({
   email: Schema.NullOr(Schema.String),
   login: Schema.NullOr(Schema.String),
@@ -20,12 +31,24 @@ export const CloudAccount = Schema.Struct({
   /** Millionths of a US dollar, as Cloud keeps the wallet. */
   balanceMicros: Schema.Number,
   isSuspended: Schema.Boolean,
+  /** Upcoming renewals of running apps, soonest first. */
+  renewalsDue: Schema.Array(CloudRenewal),
+  /** Static deploys made this month, and how many are free each month. */
+  staticDeploys: Schema.Number,
+  deployLimit: Schema.Number,
 });
 export type CloudAccount = typeof CloudAccount.Type;
 
 /** `null` when signed out. */
 export const CloudAccountResult = Schema.NullOr(CloudAccount);
 export type CloudAccountResult = typeof CloudAccountResult.Type;
+
+/** A region apps can run in, for the default-region choice. */
+export const CloudRegion = Schema.Struct({ code: Schema.String, name: Schema.String });
+export type CloudRegion = typeof CloudRegion.Type;
+
+export const CloudRegionsResult = Schema.Array(CloudRegion);
+export type CloudRegionsResult = typeof CloudRegionsResult.Type;
 
 export const CloudGithubSignIn = Schema.Struct({
   attemptId: Schema.String,

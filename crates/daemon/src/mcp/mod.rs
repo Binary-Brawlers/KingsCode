@@ -345,24 +345,25 @@ pub async fn respond_computer_use(
     Some(stored.map(|result| json!(result)))
 }
 
-/// `user_input.respond` for an open LingoQL approval card; `None` when `request_id` is not one.
-pub async fn respond_lingoql(
+/// `user_input.respond` for an open KingsCode Cloud approval card; `None` when `request_id` is
+/// not one.
+pub async fn respond_cloud(
     state: &Arc<DaemonState>,
     params: &UserInputRespondParams,
 ) -> Option<Result<Value, RpcError>> {
     if !state
-        .lingoql
+        .cloud
         .is_pending(&params.thread_id, &params.request_id)
     {
         return None;
     }
     let is_allowed = params.action == UserInputAction::Accept
-        && tools::is_lingoql_call_allowed(params.content.as_ref());
+        && tools::is_cloud_call_allowed(params.content.as_ref());
     let stored = store_approval_answer(state, params, is_allowed).await;
     if let Ok(result) = &stored
         && !result.already_resolved
     {
-        state.lingoql.answer(&params.request_id, is_allowed);
+        state.cloud.answer(&params.request_id, is_allowed);
     }
     Some(stored.map(|result| json!(result)))
 }
@@ -461,7 +462,7 @@ pub async fn respond_secret_rpc(
     }
 }
 
-/// Ends a thread's open secret and LingoQL approval cards when the thread stops running (turn
+/// Ends a thread's open secret and KingsCode Cloud approval cards when the thread stops running (turn
 /// finished, interrupted or failed), ends its use of the computer when its turn ends, and deletes
 /// its secret files when the thread is deleted. Runs until the daemon's event bus closes.
 pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
@@ -493,7 +494,7 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
                         )
                     {
                         state.mcp.secrets.end_thread(&thread_id);
-                        state.lingoql.end_thread(&thread_id);
+                        state.cloud.end_thread(&thread_id);
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {

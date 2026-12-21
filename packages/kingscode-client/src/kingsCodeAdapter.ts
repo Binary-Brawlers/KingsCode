@@ -95,6 +95,7 @@ import type {
   CloudAccount as DaemonCloudAccount,
   CloudEmailSignIn as DaemonCloudEmailSignIn,
   CloudGithubSignIn as DaemonCloudGithubSignIn,
+  CloudRegion as DaemonCloudRegion,
   CloudSignInResult as DaemonCloudSignInResult,
   CloudStatus as DaemonCloudStatus,
   CloudTopUp as DaemonCloudTopUp,
@@ -12153,6 +12154,10 @@ export function createKingsCodeRpcSessionLayer(
               return runDaemonRpc<DaemonCloudStatus>("cloud.status");
             case WS_METHODS.serverGetCloudAccount:
               return runDaemonRpc<DaemonCloudAccount | null>("cloud.account").pipe(
+                Effect.mapError((error) => new CloudError({ message: error.message })),
+              );
+            case WS_METHODS.serverGetCloudRegions:
+              return runDaemonRpc<DaemonCloudRegion[]>("cloud.regions").pipe(
                 Effect.mapError((error) => new CloudError({ message: error.message })),
               );
             case WS_METHODS.serverCloudSignInGithub:

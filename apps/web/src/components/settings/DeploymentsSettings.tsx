@@ -18,17 +18,21 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { type CloudSignInMethod, CloudSignInDialog } from "./CloudSignInDialog";
 import {
+  ASK_FOR_REGION,
   CLOUD_DASHBOARD_URL,
   MAX_TOP_UP_NAIRA,
   MIN_TOP_UP_NAIRA,
   TOP_UP_PRESETS_NAIRA,
   accountLabel,
   formatKobo,
+  formatRenewalDate,
   formatUsdMicros,
   topUpKobo,
+  uncoveredRenewals,
 } from "./cloudSettings.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -185,6 +189,42 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
           onDone={() => setToppingUp(false)}
         />
       ) : null}
+      {signedInAccount !== null && uncoveredRenewals(signedInAccount).length > 0 ? (
+        <SettingsRow
+          title={gt("Renewals")}
+          description={
+            <>
+              {uncoveredRenewals(signedInAccount).map((renewal) => (
+                <span key={`${renewal.label}-${renewal.periodEnd}`} className="block">
+                  {gt("Top up by {date} to keep {app} running ({price}).", {
+                    date: formatRenewalDate(renewal.periodEnd),
+                    app: renewal.label,
+                    price: formatUsdMicros(renewal.priceMicros),
+                  })}
+                </span>
+              ))}
+            </>
+          }
+        />
+      ) : null}
+      {signedInAccount !== null && signedInAccount.deployLimit > 0 ? (
+        <SettingsRow
+          title={gt("Static sites")}
+          description={gt("Static sites deploy free up to the monthly limit.")}
+          status={gt("{used} of {limit} free static deploys this month", {
+            used: signedInAccount.staticDeploys,
+            limit: signedInAccount.deployLimit,
+          })}
+        />
+      ) : null}
+      {isSignedIn && status.data ? (
+        <DefaultRegionRow
+          environmentId={environmentId}
+          canChange={canChange}
+          defaultRegion={status.data.defaultRegion}
+          onChanged={() => status.refresh()}
+        />
+      ) : null}
       <CloudSignInDialog
         environmentId={environmentId}
         method={signInMethod}
@@ -196,6 +236,75 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
         }}
       />
     </SettingsSection>
+  );
+}
+
+function DefaultRegionRow({
+  environmentId,
+  canChange,
+  defaultRegion,
+  onChanged,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly canChange: boolean;
+  readonly defaultRegion: string | null;
+  readonly onChanged: () => void;
+}) {
+  const gt = useGT();
+  const regions = useEnvironmentQuery(serverEnvironment.cloudRegions({ environmentId, input: {} }));
+  const setDefaultRegion = useAtomCommand(serverEnvironment.cloudSetDefaultRegion, {
+    reportFailure: false,
+  });
+  const [pending, setPending] = useState(false);
+  const choices = regions.data ?? [];
+  // A saved region Cloud no longer lists still shows, so the choice never looks lost.
+  const labels: Record<string, string> = { [ASK_FOR_REGION]: gt("Ask each time") };
+  if (defaultRegion !== null) labels[defaultRegion] = defaultRegion;
+  for (const region of choices) labels[region.code] = `${region.name} (${region.code})`;
+
+  const choose = async (value: string) => {
+    setPending(true);
+    const region = value === ASK_FOR_REGION ? null : value;
+    const result = await setDefaultRegion({ environmentId, input: { region } });
+    setPending(false);
+    if (result._tag === "Success") {
+      onChanged();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt("Could not save the default region"),
+        description: error instanceof Error ? error.message : gt("An error occurred."),
+      });
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={gt("Default region")}
+      description={gt(
+        "Where agents put new apps. With no default, the agent asks which region to use.",
+      )}
+      status={regions.error}
+      control={
+        <Select
+          value={defaultRegion ?? ASK_FOR_REGION}
+          disabled={pending || !canChange}
+          onValueChange={(value) => void choose(String(value))}
+        >
+          <SelectTrigger size="sm" aria-label={gt("Default region")}>
+            <SelectValue>{(value: string) => labels[value] ?? value}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup alignItemWithTrigger={false}>
+            {Object.keys(labels).map((value) => (
+              <SelectItem key={value} value={value}>
+                {labels[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

@@ -413,6 +413,7 @@ import {
   CloudEmailSignIn,
   CloudError,
   CloudGithubSignIn,
+  CloudRegionsResult,
   CloudSetDefaultRegionInput,
   CloudSignInEmailInput,
   CloudSignInResult,
@@ -657,6 +658,7 @@ export const WS_METHODS = {
   serverStopComputerUse: "server.stopComputerUse",
   serverGetCloudStatus: "server.getCloudStatus",
   serverGetCloudAccount: "server.getCloudAccount",
+  serverGetCloudRegions: "server.getCloudRegions",
   serverCloudSignInGithub: "server.cloudSignInGithub",
   serverCloudSignInEmail: "server.cloudSignInEmail",
   serverCloudPoll: "server.cloudPoll",
@@ -1221,6 +1223,12 @@ const WsServerGetCloudStatusRpc = Rpc.make(WS_METHODS.serverGetCloudStatus, {
 const WsServerGetCloudAccountRpc = Rpc.make(WS_METHODS.serverGetCloudAccount, {
   payload: Schema.Struct({}),
   success: CloudAccountResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudRegionsRpc = Rpc.make(WS_METHODS.serverGetCloudRegions, {
+  payload: Schema.Struct({}),
+  success: CloudRegionsResult,
   error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
 });
 
@@ -2696,6 +2704,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerStopComputerUseRpc,
   WsServerGetCloudStatusRpc,
   WsServerGetCloudAccountRpc,
+  WsServerGetCloudRegionsRpc,
   WsServerCloudSignInGithubRpc,
   WsServerCloudSignInEmailRpc,
   WsServerCloudPollRpc,

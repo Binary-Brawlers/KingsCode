@@ -1675,6 +1675,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:cloud-account",
       tag: WS_METHODS.serverGetCloudAccount,
     }),
+    cloudRegions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-regions",
+      tag: WS_METHODS.serverGetCloudRegions,
+    }),
     cloudSignInGithub: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-sign-in-github",
       tag: WS_METHODS.serverCloudSignInGithub,

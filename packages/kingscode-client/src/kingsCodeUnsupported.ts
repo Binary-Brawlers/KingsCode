@@ -40,6 +40,7 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   WS_METHODS.serverRevokeComputerUseApproval,
   WS_METHODS.serverGetCloudStatus,
   WS_METHODS.serverGetCloudAccount,
+  WS_METHODS.serverGetCloudRegions,
   WS_METHODS.serverCloudSignInGithub,
   WS_METHODS.serverCloudSignInEmail,
   WS_METHODS.serverCloudPoll,

@@ -18,6 +18,7 @@ const cloud = vi.hoisted(() => ({
     verifyEmail: vi.fn(),
     verifyTwoFactor: vi.fn(),
     topUp: vi.fn(),
+    setDefaultRegion: vi.fn(),
   },
 }));
 
@@ -27,7 +28,18 @@ const account = {
   plan: "payg",
   balanceMicros: 12_400_000,
   isSuspended: false,
+  renewalsDue: [
+    { label: "shop", periodEnd: "2027-01-05T12:00:00Z", priceMicros: 5_000_000, isCovered: true },
+    { label: "api", periodEnd: "2027-01-20T12:00:00Z", priceMicros: 9_000_000, isCovered: false },
+  ],
+  staticDeploys: 4,
+  deployLimit: 30,
 };
+
+const regions = [
+  { code: "weur", name: "Western Europe" },
+  { code: "use", name: "US East" },
+];
 
 // Queries and commands are named by markers, so the mocks below can tell them apart.
 vi.mock(import("../../state/server"), async (original) => {
@@ -38,6 +50,8 @@ vi.mock(import("../../state/server"), async (original) => {
       ...actual.serverEnvironment,
       cloudStatus: (() => "status") as never,
       cloudAccount: (() => "account") as never,
+      cloudRegions: (() => "regions") as never,
+      cloudSetDefaultRegion: "setDefaultRegion" as never,
       cloudSignOut: "signOut" as never,
       cloudSignInGithub: "signInGithub" as never,
       cloudPoll: "poll" as never,
@@ -54,9 +68,11 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       query === "status"
         ? { signedIn: cloud.signedIn, defaultRegion: null }
-        : cloud.signedIn
-          ? account
-          : null,
+        : query === "regions"
+          ? regions
+          : cloud.signedIn
+            ? account
+            : null,
     error: null,
     refresh: cloud.refresh,
   })) as never,
@@ -194,6 +210,28 @@ it("shows the balance and opens checkout for a top-up", async () => {
 
   await page.getByRole("button", { name: "Sign out" }).click();
   expect(cloud.commands.signOut).toHaveBeenCalledWith({ environmentId, input: {} });
+});
+
+it("warns about renewals the balance won't cover and saves a default region", async () => {
+  cloud.signedIn = true;
+  cloud.commands.setDefaultRegion.mockResolvedValue(
+    AsyncResult.success({ signedIn: true, defaultRegion: "weur" }),
+  );
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await expect
+    .element(page.getByText("Top up by Jan 20 to keep api running ($9.00)."))
+    .toBeVisible();
+  await expect.element(page.getByText("to keep shop running")).not.toBeInTheDocument();
+  await expect.element(page.getByText("4 of 30 free static deploys this month")).toBeVisible();
+
+  await page.getByRole("combobox", { name: "Default region" }).click();
+  await page.getByRole("option", { name: "Western Europe (weur)" }).click();
+  expect(cloud.commands.setDefaultRegion).toHaveBeenCalledWith({
+    environmentId,
+    input: { region: "weur" },
+  });
+  expect(cloud.refresh).toHaveBeenCalled();
 });
 
 it("drafts the deployment after existing text, or opens the settings when signed out", async () => {

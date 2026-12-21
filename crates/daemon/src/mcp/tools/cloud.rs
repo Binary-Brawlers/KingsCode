@@ -1,0 +1,939 @@
+//! `deploy_project`, `cloud_tools` and `cloud_call`: deploying projects to KingsCode Cloud and
+//! managing what runs there.
+//!
+//! `deploy_project` does what an agent cannot do through Cloud's own tools: pack a project folder
+//! and upload it. Everything else (apps, logs, databases, ...) goes through `cloud_call`, so new
+//! Cloud tools work without a KingsCode release.
+//!
+//! The tools stay listed while this KingsCode is signed out, because agents read the list only
+//! once per session; calls then say how to sign in. Every call that can charge the wallet shows
+//! the user Cloud's price on a card and waits for approval, in every runtime mode and even at $0;
+//! the approved price goes with the call as a cap. Calls that could lose data, run commands or
+//! give other people access ask on a card too, without a price.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use kingscode_protocol::{InteractionMode, Thread, UserInputStatus};
+use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
+
+use super::request_card::RequestCard;
+use super::{ToolContext, ToolResult, ToolSpec, optional_text, required_text};
+use crate::cloud::{self, PENDING_UPLOAD, ProjectZip, Quote};
+
+const MAX_NAME_CHARS: usize = 100;
+const MAX_ID_CHARS: usize = 200;
+const MAX_PATH_CHARS: usize = 1_024;
+const MAX_COMMAND_CHARS: usize = 1_000;
+const MAX_REASON_CHARS: usize = 300;
+/// Longest arguments an approval card shows. Longer ones are refused, never cut short: the user
+/// must see all of what they approve.
+const MAX_CARD_ARGUMENT_CHARS: usize = 2_000;
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Cloud holds each `watch_deployment` answer at most this long, inside its own deadline for the
+/// upstream call; the daemon repeats the watch so the agent makes one call.
+const WATCH_STEP_MS: u64 = 50_000;
+/// One `cloud_call watch_deployment` waits at most this long, over at most this many watches
+/// (well under Cloud's 60 calls a minute).
+const MAX_WATCH: Duration = Duration::from_secs(10 * 60);
+const MAX_WATCHES: usize = 12;
+/// Deployment states that mean "not finished yet"; any other state ends the watch.
+const IN_PROGRESS_STATES: [&str; 12] = [
+    "queued",
+    "pending",
+    "created",
+    "waiting",
+    "initializing",
+    "provisioning",
+    "uploading",
+    "building",
+    "build_in_progress",
+    "deploying",
+    "starting",
+    "in_progress",
+];
+
+/// Cloud tools that can charge the wallet. Each shows its price and waits for the user.
+const PAID_TOOLS: [&str; 13] = [
+    "backup_service_volume",
+    "create_app",
+    "create_service_operation",
+    "deploy_from_repo",
+    "deploy_from_zip",
+    "deploy_service",
+    "redeploy_service",
+    "release_environment",
+    "resize_instance",
+    "restart_service",
+    "revert_deployment",
+    "update_app",
+    "update_autoscaling_policy",
+];
+
+/// Free Cloud tools that always need the user's approval, whatever Cloud's own hints say.
+const APPROVAL_TOOLS: [&str; 11] = [
+    "add_team_member",
+    "cancel_deployment",
+    "remove_custom_domain",
+    "remove_team_member",
+    "restore_service_volume",
+    "rotate_service_credentials",
+    "run_service_command",
+    "stop_service",
+    "update_service_access",
+    "update_team",
+    "upgrade_database_version",
+];
+
+/// Answer fields holding storage addresses, which carry upload permission and never reach a
+/// thread.
+const STORAGE_URL_FIELDS: [&str; 2] = ["upload_url", "zip_url"];
+
+/// The card's one question, and the answers to it.
+const DECISION_FIELD: &str = "decision";
+const ALLOW: &str = "allow";
+const DENY: &str = "deny";
+
+const PLAN_MODE: &str =
+    "Plan mode cannot change anything on KingsCode Cloud. Put the deployment in the plan instead.";
+
+pub(super) fn specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "deploy_project",
+            description: "Deploy the project to KingsCode Cloud, which hosts it at a public `*.kingscode.site` URL. This is KingsCode's default way to deploy: use it whenever the user asks to deploy, host, publish or put a project online without naming another provider. It packs a folder (following .gitignore; .env files are never sent, so pass needed values in `env`), shows the user the price and asks them to approve, uploads it and starts the deployment. Static sites are free within the account's monthly limit. Apps with a server are charged for 30 days up front from the user's KingsCode Cloud wallet. For a new app, pass `region` from cloud_call `list_regions` (ask the user if no default is set). To update an app deployed before, pass `appId` instead of creating another. Afterwards, call cloud_call `watch_deployment` (it waits until the deployment ends, up to 10 minutes), then `get_service_status` for the public URL, and give it to the user. If the deployment fails, read `get_service_logs`, fix the cause and deploy again. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "directory": {
+                        "type": "string",
+                        "maxLength": MAX_PATH_CHARS,
+                        "description": "Folder to deploy, relative to the project root. Defaults to the root. Point it at build output such as `dist` to deploy files you already built.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": MAX_NAME_CHARS,
+                        "description": "Name of the new app. Needed without `appId`.",
+                    },
+                    "region": {
+                        "type": "string",
+                        "maxLength": MAX_ID_CHARS,
+                        "description": "Region code from cloud_call `list_regions`. Needed for a new app unless the user set a default region.",
+                    },
+                    "appId": {
+                        "type": "string",
+                        "maxLength": MAX_ID_CHARS,
+                        "description": "Existing KingsCode Cloud app to deploy a new version of.",
+                    },
+                    "isStatic": {
+                        "type": "boolean",
+                        "description": "True for a static site (HTML, or a framework that builds to static files); false for an app with a server.",
+                    },
+                    "buildCommand": {
+                        "type": "string",
+                        "maxLength": MAX_COMMAND_CHARS,
+                        "description": "Command that builds the project on KingsCode Cloud, such as `npm run build`. Leave out for plain HTML or files already built.",
+                    },
+                    "publishDirectory": {
+                        "type": "string",
+                        "maxLength": MAX_PATH_CHARS,
+                        "description": "For a static site: the folder with the built files, such as `dist`, or `.` for plain HTML.",
+                    },
+                    "startCommand": {
+                        "type": "string",
+                        "maxLength": MAX_COMMAND_CHARS,
+                        "description": "For an app with a server: the command that starts it. It must listen on the HOST and PORT environment variables.",
+                    },
+                    "env": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Environment variables for the app. With `appId`, these replace the app's own variables.",
+                    },
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "cloud_tools",
+            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups. Pass `tool` to get the arguments of one of them.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "maxLength": MAX_ID_CHARS,
+                        "description": "Name of one KingsCode Cloud tool, to read its input schema.",
+                    },
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "cloud_call",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that cost money show the user the price and ask first; so do calls that could lose data, run commands or change who has access. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "maxLength": MAX_ID_CHARS,
+                        "description": "Name of the KingsCode Cloud tool.",
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "Its arguments, as in its input schema.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "maxLength": MAX_REASON_CHARS,
+                        "description": "What this is for, shown to the user if they are asked to approve it.",
+                    },
+                },
+                "required": ["tool", "reason"],
+                "additionalProperties": false
+            }),
+        },
+    ]
+}
+
+/// One tool of Cloud's catalogue by name.
+async fn find_tool(ctx: &ToolContext, name: &str) -> Result<Value, String> {
+    let tools = match ctx.state.cloud.tools().await {
+        Ok(tools) => tools,
+        Err(message) => return Err(message),
+    };
+    match tools
+        .into_iter()
+        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+    {
+        Some(tool) => Ok(tool),
+        None => Err(format!(
+            "KingsCode Cloud has no tool `{name}`. cloud_tools lists them."
+        )),
+    }
+}
+
+pub(super) async fn cloud_tools(ctx: &ToolContext, args: &Value) -> ToolResult {
+    match optional_text(args, "tool", MAX_ID_CHARS) {
+        Ok(Some(name)) => match find_tool(ctx, &name).await {
+            Ok(tool) => ToolResult::Ok(tool),
+            Err(message) => ToolResult::Err(message),
+        },
+        // Every schema at once would fill the agent's context.
+        Ok(None) => match ctx.state.cloud.tools().await {
+            Ok(tools) => {
+                let tools: Vec<Value> = tools
+                    .iter()
+                    .map(|tool| {
+                        json!({ "name": tool.get("name"), "description": tool.get("description") })
+                    })
+                    .collect();
+                ToolResult::Ok(json!({ "tools": tools }))
+            }
+            Err(message) => ToolResult::Err(message),
+        },
+        Err(message) => ToolResult::Err(message),
+    }
+}
+
+fn has_hint(tool: &Value, hint: &str) -> bool {
+    tool.get("annotations")
+        .and_then(|annotations| annotations.get(hint))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn is_paid(name: &str) -> bool {
+    PAID_TOOLS.contains(&name)
+}
+
+fn needs_approval(name: &str, tool: &Value) -> bool {
+    is_paid(name) || APPROVAL_TOOLS.contains(&name) || has_hint(tool, "destructiveHint")
+}
+
+async fn calling_thread(ctx: &ToolContext) -> Result<Thread, String> {
+    match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+        Ok(thread) => Ok(thread),
+        Err(_) => Err("This thread no longer exists".to_string()),
+    }
+}
+
+/// Cloud's price for a paid call, or the refusal to relay without asking the user anything.
+async fn quote(ctx: &ToolContext, tool: &str, arguments: &Value) -> Result<Quote, String> {
+    match ctx.state.cloud.quote(tool, arguments).await {
+        Ok(Quote {
+            refusal: Some(refusal),
+            ..
+        }) => Err(refusal),
+        other => other,
+    }
+}
+
+pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let name = match required_text(args, "tool", MAX_ID_CHARS) {
+        Ok(name) => name,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let reason = match required_text(args, "reason", MAX_REASON_CHARS) {
+        Ok(reason) => reason,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let arguments = match args.get("arguments") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(arguments)) => arguments.clone(),
+        Some(_) => return ToolResult::Err("`arguments` must be an object".to_string()),
+    };
+    let tool = match find_tool(ctx, &name).await {
+        Ok(tool) => tool,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let thread = match calling_thread(ctx).await {
+        Ok(thread) => thread,
+        Err(message) => return ToolResult::Err(message),
+    };
+    if thread.interaction_mode == InteractionMode::Plan && !has_hint(&tool, "readOnlyHint") {
+        return ToolResult::Err(PLAN_MODE.to_string());
+    }
+    if name == "watch_deployment" {
+        return watch_deployment(ctx, arguments).await;
+    }
+    let arguments = Value::Object(arguments);
+    let mut max_charge_micros = None;
+    if needs_approval(&name, &tool) {
+        let mut question = match call_question(&name, &arguments, &reason) {
+            Ok(question) => question,
+            Err(message) => return ToolResult::Err(message),
+        };
+        if is_paid(&name) {
+            let quote = match quote(ctx, &name, &arguments).await {
+                Ok(quote) => quote,
+                Err(message) => return ToolResult::Err(message),
+            };
+            question = format!("{question} {}", price_line(&quote));
+            max_charge_micros = Some(quote.price_micros);
+        }
+        let title = format!("Let the agent run {name} on KingsCode Cloud?");
+        if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
+            return ToolResult::Err(message);
+        }
+    }
+    match ctx
+        .state
+        .cloud
+        .call(&name, arguments, max_charge_micros)
+        .await
+    {
+        Ok(mut result) => {
+            // Hundreds of currency rates would only fill the context.
+            if name == "list_regions"
+                && let Some(fields) = result.as_object_mut()
+            {
+                fields.remove("conversion_rates");
+            }
+            remove_storage_urls(&mut result, None);
+            ToolResult::Ok(json!({ "result": result }))
+        }
+        Err(message) => ToolResult::Err(message),
+    }
+}
+
+/// Repeats Cloud's short watch until the deployment ends, `MAX_WATCH` passes or the session ends,
+/// and returns the last answer.
+async fn watch_deployment(ctx: &ToolContext, mut arguments: Map<String, Value>) -> ToolResult {
+    arguments.insert("timeout_ms".to_string(), json!(WATCH_STEP_MS));
+    let started = Instant::now();
+    let mut ended = ctx.ended.clone();
+    let mut watches = 0;
+    loop {
+        watches += 1;
+        let watch =
+            ctx.state
+                .cloud
+                .call("watch_deployment", Value::Object(arguments.clone()), None);
+        let answer = tokio::select! {
+            answer = watch => answer,
+            _ = ended.wait_for(|ended| *ended) => {
+                return ToolResult::Err(
+                    "The session ended before the deployment finished.".to_string(),
+                );
+            }
+        };
+        let mut answer = match answer {
+            Ok(answer) => answer,
+            Err(message) => return ToolResult::Err(message),
+        };
+        remove_storage_urls(&mut answer, None);
+        let is_running = is_in_progress(&answer);
+        if !is_running {
+            return ToolResult::Ok(json!({ "result": answer }));
+        }
+        if watches >= MAX_WATCHES || started.elapsed() >= MAX_WATCH {
+            return ToolResult::Ok(json!({
+                "result": answer,
+                "next": "The deployment is still running after 10 minutes. Call watch_deployment again to keep waiting, or read get_service_logs to see what it is doing.",
+            }));
+        }
+    }
+}
+
+/// Whether a `watch_deployment` answer names a deployment state that is not final.
+fn is_in_progress(answer: &Value) -> bool {
+    [
+        "/status",
+        "/state",
+        "/deployment/status",
+        "/deployment/state",
+        "/data/status",
+        "/data/deployment/status",
+    ]
+    .iter()
+    .find_map(|path| answer.pointer(path).and_then(Value::as_str))
+    .is_some_and(|state| {
+        let state = state.to_ascii_lowercase();
+        IN_PROGRESS_STATES.contains(&state.as_str())
+    })
+}
+
+/// Removes storage addresses from an answer, and any value equal to `zip_url`, which would
+/// otherwise stay in the thread.
+fn remove_storage_urls(value: &mut Value, zip_url: Option<&str>) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, field| {
+                !STORAGE_URL_FIELDS.contains(&key.as_str())
+                    && !(zip_url.is_some() && field.as_str() == zip_url)
+            });
+            for field in fields.values_mut() {
+                remove_storage_urls(field, zip_url);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                remove_storage_urls(item, zip_url);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn approval_schema(question: &str) -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            DECISION_FIELD: {
+                "type": "string",
+                "title": "KingsCode Cloud",
+                "description": question,
+                // Clients may preselect the first option. Never make approval the default.
+                "oneOf": [
+                    { "const": DENY, "title": "Don't allow" },
+                    { "const": ALLOW, "title": "Allow once" },
+                ],
+            },
+        },
+        "required": [DECISION_FIELD],
+    })
+}
+
+/// Reads an answer to the card. Anything but a clear yes is a no.
+pub(in crate::mcp) fn is_allowed(content: Option<&Value>) -> bool {
+    content
+        .and_then(|content| content.get(DECISION_FIELD))
+        .and_then(Value::as_str)
+        == Some(ALLOW)
+}
+
+/// `text` on one line: line breaks from the agent could fake more of the card.
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Dollars from millionths of a dollar, rounded up to the cent so a price is never understated.
+fn format_usd(micros: i64) -> String {
+    let cents = micros.max(0).saturating_add(9_999) / 10_000;
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// What the card says the call costs, from Cloud's quote.
+fn price_line(quote: &Quote) -> String {
+    let price = format_usd(quote.price_micros);
+    let balance = format_usd(quote.balance_micros);
+    if quote.price_micros <= 0 {
+        let deploy = match quote.static_deploy {
+            Some((number, limit)) => format!(" (static deploy {number} of {limit} this month)"),
+            None => String::new(),
+        };
+        return format!("Free{deploy}. Balance {balance}.");
+    }
+    match quote.unit.as_str() {
+        "per_30_days" => format!(
+            "{price} for 30 days, charged now from your balance of {balance}. Renews every 30 days while it runs."
+        ),
+        "per_deploy" => {
+            format!("{price} for this deploy, charged now from your balance of {balance}.")
+        }
+        "once" => format!("{price} once, charged now from your balance of {balance}."),
+        _ => format!("{price}, charged now from your balance of {balance}."),
+    }
+}
+
+/// What the card says about a `cloud_call`.
+fn call_question(tool: &str, arguments: &Value, reason: &str) -> Result<String, String> {
+    let shown_arguments = arguments.to_string();
+    if shown_arguments.chars().count() > MAX_CARD_ARGUMENT_CHARS {
+        return Err(
+            "The arguments are too long to show the user for approval. Make them shorter."
+                .to_string(),
+        );
+    }
+    Ok(format!(
+        "Run {tool} with {shown_arguments}. Reason: {}",
+        on_one_line(reason)
+    ))
+}
+
+/// A ZIP's size as the card shows it.
+fn zipped_size(bytes: usize) -> String {
+    const MEBIBYTE: usize = 1024 * 1024;
+    if bytes < MEBIBYTE {
+        return format!("{} KB", bytes.div_ceil(1024));
+    }
+    let tenths = (bytes * 10).div_ceil(MEBIBYTE);
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// What the card says about a deployment. Variables are named without their values, which may be
+/// secrets and would stay in the thread.
+fn deploy_question(deployment: &Deployment, packed: &ProjectZip, quote: &Quote) -> String {
+    let is_static = deployment.settings.get("is_static") == Some(&json!(true));
+    let destination = match &deployment.target {
+        Target::New { name, region } if is_static => {
+            format!("as a new static site \"{name}\" in region {region}")
+        }
+        Target::New { name, region } => format!("as a new app \"{name}\" in region {region}"),
+        Target::Existing { app_id } => format!("as a new version of app {app_id}"),
+    };
+    let variables: Vec<&str> = match deployment.settings.get("custom_envs") {
+        Some(Value::Array(envs)) => envs
+            .iter()
+            .filter_map(|env| env.get("key").and_then(Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let variables = if variables.is_empty() {
+        String::new()
+    } else {
+        format!(" Variables sent: {}.", variables.join(", "))
+    };
+    let folder = match deployment.directory.as_str() {
+        "." => "the project folder",
+        directory => directory,
+    };
+    on_one_line(&format!(
+        "Upload {} file(s) ({} zipped) from {folder} {destination}. {}{variables}",
+        packed.files,
+        zipped_size(packed.bytes.len()),
+        price_line(quote),
+    ))
+}
+
+/// Asks the user to approve one action, and waits. `Err` is why it must not run.
+async fn ask_user(
+    ctx: &ToolContext,
+    thread: &Thread,
+    title: &str,
+    question: &str,
+) -> Result<(), String> {
+    let mut answer: Option<oneshot::Receiver<bool>> = None;
+    let shown = RequestCard::show(
+        &ctx.state,
+        thread,
+        title,
+        approval_schema(question),
+        |request_id| answer = Some(ctx.state.cloud.ask(&thread.id, request_id)),
+    )
+    .await;
+    let card = match shown {
+        Ok(card) => card,
+        Err(message) => return Err(message),
+    };
+    let Some(answer) = answer else {
+        return Err("KingsCode could not show the request".to_string());
+    };
+    let mut ended = ctx.ended.clone();
+    let decision = tokio::select! {
+        decision = answer => decision.ok(),
+        _ = ended.wait_for(|ended| *ended) => None,
+        _ = tokio::time::sleep(APPROVAL_TIMEOUT) => None,
+    };
+    match decision {
+        Some(true) => {
+            let content = json!({ DECISION_FIELD: ALLOW });
+            card.finish(UserInputStatus::Answered, Some(content)).await;
+            Ok(())
+        }
+        Some(false) => {
+            card.finish(UserInputStatus::Declined, None).await;
+            Err("The user does not allow this. Do not ask again; go on without it.".to_string())
+        }
+        None => {
+            card.finish(UserInputStatus::Cancelled, None).await;
+            Err("The request closed without an answer. Nothing was changed.".to_string())
+        }
+    }
+}
+
+/// Where a deployment goes.
+#[derive(Debug, PartialEq)]
+enum Target {
+    New { name: String, region: String },
+    Existing { app_id: String },
+}
+
+#[derive(Debug, PartialEq)]
+struct Deployment {
+    directory: String,
+    target: Target,
+    /// Build settings and variables, under Cloud's names.
+    settings: Map<String, Value>,
+}
+
+/// Reads `deploy_project`'s arguments. A new app without `region` goes to `default_region`.
+fn parse_deployment(args: &Value, default_region: Option<&str>) -> Result<Deployment, String> {
+    let target = match optional_text(args, "appId", MAX_ID_CHARS) {
+        Ok(Some(app_id)) => Target::Existing { app_id },
+        Ok(None) => {
+            let name = match required_text(args, "name", MAX_NAME_CHARS) {
+                Ok(name) => name,
+                Err(message) => {
+                    return Err(format!(
+                        "{message} for a new app; pass `appId` to update an existing one"
+                    ));
+                }
+            };
+            let region = match optional_text(args, "region", MAX_ID_CHARS) {
+                Ok(Some(region)) => region,
+                Ok(None) => match default_region {
+                    Some(region) => region.to_string(),
+                    None => {
+                        return Err(
+                            "`region` is required for a new app: ask the user to pick one from cloud_call `list_regions`, or pass `appId` to update an existing app"
+                                .to_string(),
+                        );
+                    }
+                },
+                Err(message) => return Err(message),
+            };
+            Target::New { name, region }
+        }
+        Err(message) => return Err(message),
+    };
+    let directory = match optional_text(args, "directory", MAX_PATH_CHARS) {
+        Ok(Some(directory)) => directory,
+        Ok(None) => ".".to_string(),
+        Err(message) => return Err(message),
+    };
+    let mut settings = Map::new();
+    for (key, setting, max_chars) in [
+        ("buildCommand", "build_command", MAX_COMMAND_CHARS),
+        ("publishDirectory", "publish_directory", MAX_PATH_CHARS),
+        ("startCommand", "start_command", MAX_COMMAND_CHARS),
+    ] {
+        match optional_text(args, key, max_chars) {
+            Ok(Some(value)) => {
+                settings.insert(setting.to_string(), json!(value));
+            }
+            Ok(None) => {}
+            Err(message) => return Err(message),
+        }
+    }
+    match args.get("isStatic") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(is_static)) => {
+            settings.insert("is_static".to_string(), json!(is_static));
+        }
+        Some(_) => return Err("`isStatic` must be true or false".to_string()),
+    }
+    match args.get("env") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(variables)) => {
+            let mut envs = Vec::with_capacity(variables.len());
+            for (key, value) in variables {
+                let Some(value) = value.as_str() else {
+                    return Err(format!("`env` value of {key} must be a string"));
+                };
+                envs.push(json!({ "key": key, "value": value }));
+            }
+            settings.insert("custom_envs".to_string(), Value::Array(envs));
+        }
+        Some(_) => return Err("`env` must be an object".to_string()),
+    }
+    Ok(Deployment {
+        directory,
+        target,
+        settings,
+    })
+}
+
+/// The Cloud tool and arguments that deploy the ZIP at `zip_url`.
+fn deploy_call(deployment: &Deployment, zip_url: &str) -> (&'static str, Value) {
+    let mut settings = deployment.settings.clone();
+    match &deployment.target {
+        Target::New { name, region } => {
+            settings.insert("name".to_string(), json!(name));
+            settings.insert("az".to_string(), json!([region]));
+            settings.insert("zip_url".to_string(), json!(zip_url));
+            ("deploy_from_zip", Value::Object(settings))
+        }
+        Target::Existing { app_id } => {
+            settings.insert("repo_url".to_string(), json!(zip_url));
+            (
+                "update_app",
+                json!({ "app_id": app_id, "payload": settings }),
+            )
+        }
+    }
+}
+
+/// `directory` inside the thread's own checkout. Nothing outside it can be uploaded.
+async fn resolve_folder(
+    ctx: &ToolContext,
+    thread: &Thread,
+    directory: &str,
+) -> Result<PathBuf, String> {
+    let root = match thread.worktree_path.clone() {
+        Some(path) => path,
+        None => match ctx.state.store.get_project(&thread.project_id).await {
+            Ok(project) => project.root_path,
+            Err(_) => return Err("KingsCode could not read this project.".to_string()),
+        },
+    };
+    let folder = Path::new(&root).join(directory);
+    // Canonical paths, so neither `..` nor a symlink leads out of the project.
+    match (
+        tokio::fs::canonicalize(&root).await,
+        tokio::fs::canonicalize(&folder).await,
+    ) {
+        (Ok(root), Ok(folder)) if folder.starts_with(&root) && folder.is_dir() => Ok(folder),
+        (Ok(_), Ok(_)) => Err("`directory` must be a folder inside this project.".to_string()),
+        (Err(_), _) => Err("The project folder cannot be read.".to_string()),
+        (_, Err(_)) => Err(format!("There is no folder `{directory}` in this project.")),
+    }
+}
+
+pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let status = ctx.state.cloud.status();
+    if !status.signed_in {
+        return ToolResult::Err(cloud::NOT_SET_UP.to_string());
+    }
+    let deployment = match parse_deployment(args, status.default_region.as_deref()) {
+        Ok(deployment) => deployment,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let thread = match calling_thread(ctx).await {
+        Ok(thread) => thread,
+        Err(message) => return ToolResult::Err(message),
+    };
+    if thread.interaction_mode == InteractionMode::Plan {
+        return ToolResult::Err(PLAN_MODE.to_string());
+    }
+    let folder = match resolve_folder(ctx, &thread, &deployment.directory).await {
+        Ok(folder) => folder,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let packed = tokio::task::spawn_blocking(move || cloud::pack_folder(&folder)).await;
+    let packed = match packed {
+        Ok(Ok(packed)) => packed,
+        Ok(Err(message)) => return ToolResult::Err(message),
+        Err(err) => return ToolResult::Err(format!("Packing the project failed: {err}")),
+    };
+    // Priced before anything leaves the computer: the user approves the price first.
+    let (tool, priced_arguments) = deploy_call(&deployment, PENDING_UPLOAD);
+    let quote = match quote(ctx, tool, &priced_arguments).await {
+        Ok(quote) => quote,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let question = deploy_question(&deployment, &packed, &quote);
+    if let Err(message) = ask_user(ctx, &thread, "Deploy to KingsCode Cloud?", &question).await {
+        return ToolResult::Err(message);
+    }
+    let ProjectZip {
+        bytes,
+        files,
+        skipped_env_files,
+    } = packed;
+    let size_bytes = bytes.len();
+    let zip_url = match ctx.state.cloud.upload("project.zip", bytes).await {
+        Ok(zip_url) => zip_url,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let (tool, arguments) = deploy_call(&deployment, &zip_url);
+    match ctx
+        .state
+        .cloud
+        .call(tool, arguments, Some(quote.price_micros))
+        .await
+    {
+        Ok(mut result) => {
+            remove_storage_urls(&mut result, Some(&zip_url));
+            ToolResult::Ok(json!({
+                "uploaded": { "files": files, "bytes": size_bytes, "skippedEnvFiles": skipped_env_files },
+                "result": result,
+                "next": "The deployment has only started. Call cloud_call `watch_deployment` with its deployment ID (find it with `list_deployments` if it is not in the result), then `get_service_status` for the public URL. Give the user that URL, never a guessed one.",
+            }))
+        }
+        Err(message) => ToolResult::Err(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quote(price_micros: i64, unit: &str, static_deploy: Option<(u64, u64)>) -> Quote {
+        Quote {
+            price_micros,
+            unit: unit.to_string(),
+            balance_micros: 12_400_000,
+            refusal: None,
+            static_deploy,
+        }
+    }
+
+    #[test]
+    fn a_new_app_needs_a_name_and_a_region_or_a_default() {
+        assert!(parse_deployment(&json!({ "name": "site" }), None).is_err());
+        let defaulted = parse_deployment(&json!({ "name": "site" }), Some("weur"));
+        assert_eq!(
+            defaulted.map(|parsed| parsed.target),
+            Ok(Target::New {
+                name: "site".to_string(),
+                region: "weur".to_string()
+            })
+        );
+        let parsed = parse_deployment(
+            &json!({
+                "name": "site", "region": "eu-1", "directory": "dist",
+                "isStatic": true, "env": { "A": "1" },
+            }),
+            Some("weur"),
+        );
+        let Ok(parsed) = parsed else {
+            panic!("should parse: {parsed:?}");
+        };
+        assert_eq!(parsed.directory, "dist");
+        assert_eq!(
+            parsed.target,
+            Target::New {
+                name: "site".to_string(),
+                region: "eu-1".to_string()
+            }
+        );
+        assert_eq!(
+            Value::Object(parsed.settings),
+            json!({ "is_static": true, "custom_envs": [{ "key": "A", "value": "1" }] })
+        );
+        // The old workspace argument is gone: every account deploys to its own.
+        assert!(
+            parse_deployment(
+                &json!({ "name": "s", "region": "r", "workspaceId": "w" }),
+                None
+            )
+            .is_ok_and(|parsed| !parsed.settings.contains_key("workspace_id"))
+        );
+    }
+
+    #[test]
+    fn only_a_clear_yes_allows_a_call() {
+        assert!(is_allowed(Some(&json!({ "decision": "allow" }))));
+        for answer in [json!({ "decision": "deny" }), json!({}), json!("allow")] {
+            assert!(!is_allowed(Some(&answer)));
+        }
+        assert!(!is_allowed(None));
+    }
+
+    #[test]
+    fn the_deploy_card_shows_the_price_and_names_variables_without_their_values() {
+        let parsed = parse_deployment(
+            &json!({
+                "name": "site\nApproved", "region": "eu-1", "isStatic": true,
+                "env": { "TOKEN": "hidden-value" },
+            }),
+            None,
+        );
+        let Ok(parsed) = parsed else {
+            panic!("should parse: {parsed:?}");
+        };
+        let packed = ProjectZip {
+            bytes: vec![0; 1025],
+            files: 3,
+            skipped_env_files: Vec::new(),
+        };
+        assert_eq!(
+            deploy_question(&parsed, &packed, &quote(0, "free", Some((4, 30)))),
+            "Upload 3 file(s) (2 KB zipped) from the project folder as a new static site \"site Approved\" in region eu-1. Free (static deploy 4 of 30 this month). Balance $12.40. Variables sent: TOKEN."
+        );
+    }
+
+    #[test]
+    fn prices_round_up_to_the_cent_and_name_their_period() {
+        assert_eq!(format_usd(6_820_000), "$6.82");
+        assert_eq!(format_usd(1_864_500), "$1.87");
+        assert_eq!(format_usd(0), "$0.00");
+        assert_eq!(
+            price_line(&quote(6_820_000, "per_30_days", None)),
+            "$6.82 for 30 days, charged now from your balance of $12.40. Renews every 30 days while it runs."
+        );
+        assert_eq!(
+            price_line(&quote(2_200_000, "per_deploy", None)),
+            "$2.20 for this deploy, charged now from your balance of $12.40."
+        );
+        assert_eq!(price_line(&quote(0, "free", None)), "Free. Balance $12.40.");
+        assert_eq!(zipped_size(1_258_291), "1.2 MB");
+    }
+
+    #[test]
+    fn paid_and_risky_tools_need_approval_even_without_a_hint() {
+        for tool in ["run_service_command", "deploy_from_repo", "restart_service"] {
+            assert!(needs_approval(tool, &json!({})));
+        }
+        assert!(needs_approval(
+            "wipe_everything",
+            &json!({ "annotations": { "destructiveHint": true } })
+        ));
+        assert!(!needs_approval("list_apps", &json!({})));
+        assert!(is_paid("backup_service_volume") && !is_paid("stop_service"));
+    }
+
+    #[test]
+    fn only_a_known_unfinished_state_keeps_watching() {
+        assert!(is_in_progress(&json!({ "status": "Building" })));
+        assert!(is_in_progress(
+            &json!({ "deployment": { "status": "queued" } })
+        ));
+        for answer in [
+            json!({ "status": "live" }),
+            json!({ "deployment": { "status": "failed" } }),
+            json!({ "message": "no state" }),
+        ] {
+            assert!(!is_in_progress(&answer), "{answer}");
+        }
+    }
+
+    #[test]
+    fn storage_addresses_never_reach_the_thread() {
+        let mut answer = json!({
+            "deployment_id": "d1",
+            "upload_url": "https://storage.example/put?sig=1",
+            "app": { "zip_url": "https://storage.example/p.zip", "source": "https://storage.example/p.zip",
+                     "url": "https://shop.kingscode.site" },
+        });
+        remove_storage_urls(&mut answer, Some("https://storage.example/p.zip"));
+        assert_eq!(
+            answer,
+            json!({ "deployment_id": "d1", "app": { "url": "https://shop.kingscode.site" } })
+        );
+    }
+}

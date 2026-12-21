@@ -4,9 +4,9 @@
 mod bots;
 mod cli_endpoints;
 mod cloud;
+mod cloud_deploy;
 mod crash_recovery;
 mod exposure;
-mod lingoql;
 mod mcp_server;
 mod notifications;
 mod peer_links;

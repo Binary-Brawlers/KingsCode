@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { accountLabel, formatKobo, formatUsdMicros, topUpKobo } from "./cloudSettings.logic";
+import {
+  accountLabel,
+  formatKobo,
+  formatRenewalDate,
+  formatUsdMicros,
+  topUpKobo,
+  uncoveredRenewals,
+} from "./cloudSettings.logic";
 
 describe("topUpKobo", () => {
   it("reads whole naira amounts the way people type them", () => {
@@ -31,5 +38,24 @@ describe("money and names", () => {
     expect(accountLabel({ email: "ada@example.com", login: "ada" })).toBe("ada@example.com");
     expect(accountLabel({ email: null, login: "ada" })).toBe("@ada");
     expect(accountLabel({ email: null, login: null })).toBe(null);
+  });
+});
+
+describe("renewals", () => {
+  it("lists only the renewals the balance won't cover, in their order", () => {
+    const renewalsDue = [
+      { label: "shop", isCovered: true },
+      { label: "api", isCovered: false },
+      { label: "jobs", isCovered: false },
+    ];
+    expect(uncoveredRenewals({ renewalsDue }).map((renewal) => renewal.label)).toEqual([
+      "api",
+      "jobs",
+    ]);
+  });
+
+  it("shows the renewal day, or the raw text when it can't be read", () => {
+    expect(formatRenewalDate("2027-01-20T12:00:00Z")).toBe("Jan 20");
+    expect(formatRenewalDate("soon")).toBe("soon");
   });
 });

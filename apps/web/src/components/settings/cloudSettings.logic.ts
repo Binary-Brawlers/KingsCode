@@ -43,3 +43,20 @@ export function accountLabel(account: {
 }): string | null {
   return account.email ?? (account.login === null ? null : `@${account.login}`);
 }
+
+/** Renewals the balance won't cover, soonest first, as the settings page warns about them. */
+export function uncoveredRenewals<Renewal extends { readonly isCovered: boolean }>(account: {
+  readonly renewalsDue: ReadonlyArray<Renewal>;
+}): Renewal[] {
+  return account.renewalsDue.filter((renewal) => !renewal.isCovered);
+}
+
+/** A renewal date such as `Jan 20`, in the reader's time zone; the raw text if it can't be read. */
+export function formatRenewalDate(periodEnd: string): string {
+  const date = new Date(periodEnd);
+  if (Number.isNaN(date.getTime())) return periodEnd;
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** The default-region choice that leaves the region to the agent, which asks the user. */
+export const ASK_FOR_REGION = "ask";

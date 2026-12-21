@@ -1,5 +1,5 @@
 //! Cards a tool call shows in its thread and waits on: secret requests, and computer use and
-//! LingoQL approvals. All are ordinary user-input requests, so every client can show them.
+//! KingsCode Cloud approvals. All are ordinary user-input requests, so every client can show them.
 
 use std::sync::Arc;
 
@@ -134,7 +134,7 @@ async fn resolve_request(
 ) {
     state.mcp.secrets.forget(request_id);
     state.computer_use.forget_request(request_id);
-    state.lingoql.forget_request(request_id);
+    state.cloud.forget_request(request_id);
     let action = match status {
         UserInputStatus::Answered => Some(UserInputAction::Accept),
         UserInputStatus::Declined => Some(UserInputAction::Decline),
