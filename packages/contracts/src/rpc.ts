@@ -408,6 +408,20 @@ import {
 } from "./computerUse.ts";
 import { LingoqlConnectInput, LingoqlConnectionError, LingoqlStatus } from "./lingoql.ts";
 import {
+  CloudAccountResult,
+  CloudAttemptInput,
+  CloudCodeInput,
+  CloudEmailSignIn,
+  CloudError,
+  CloudGithubSignIn,
+  CloudSetDefaultRegionInput,
+  CloudSignInEmailInput,
+  CloudSignInResult,
+  CloudStatus,
+  CloudTopUp,
+  CloudTopUpInput,
+} from "./cloud.ts";
+import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
@@ -645,6 +659,16 @@ export const WS_METHODS = {
   serverGetLingoqlStatus: "server.getLingoqlStatus",
   serverConnectLingoql: "server.connectLingoql",
   serverDisconnectLingoql: "server.disconnectLingoql",
+  serverGetCloudStatus: "server.getCloudStatus",
+  serverGetCloudAccount: "server.getCloudAccount",
+  serverCloudSignInGithub: "server.cloudSignInGithub",
+  serverCloudSignInEmail: "server.cloudSignInEmail",
+  serverCloudPoll: "server.cloudPoll",
+  serverCloudVerifyEmail: "server.cloudVerifyEmail",
+  serverCloudVerifyTwoFactor: "server.cloudVerifyTwoFactor",
+  serverCloudSignOut: "server.cloudSignOut",
+  serverCloudTopUp: "server.cloudTopUp",
+  serverCloudSetDefaultRegion: "server.cloudSetDefaultRegion",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1208,6 +1232,66 @@ const WsServerDisconnectLingoqlRpc = Rpc.make(WS_METHODS.serverDisconnectLingoql
   payload: Schema.Struct({}),
   success: LingoqlStatus,
   error: Schema.Union([LingoqlConnectionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudStatusRpc = Rpc.make(WS_METHODS.serverGetCloudStatus, {
+  payload: Schema.Struct({}),
+  success: CloudStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetCloudAccountRpc = Rpc.make(WS_METHODS.serverGetCloudAccount, {
+  payload: Schema.Struct({}),
+  success: CloudAccountResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudSignInGithubRpc = Rpc.make(WS_METHODS.serverCloudSignInGithub, {
+  payload: Schema.Struct({}),
+  success: CloudGithubSignIn,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudSignInEmailRpc = Rpc.make(WS_METHODS.serverCloudSignInEmail, {
+  payload: CloudSignInEmailInput,
+  success: CloudEmailSignIn,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudPollRpc = Rpc.make(WS_METHODS.serverCloudPoll, {
+  payload: CloudAttemptInput,
+  success: CloudSignInResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudVerifyEmailRpc = Rpc.make(WS_METHODS.serverCloudVerifyEmail, {
+  payload: CloudCodeInput,
+  success: CloudSignInResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudVerifyTwoFactorRpc = Rpc.make(WS_METHODS.serverCloudVerifyTwoFactor, {
+  payload: CloudCodeInput,
+  success: CloudSignInResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudSignOutRpc = Rpc.make(WS_METHODS.serverCloudSignOut, {
+  payload: Schema.Struct({}),
+  success: CloudStatus,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudTopUpRpc = Rpc.make(WS_METHODS.serverCloudTopUp, {
+  payload: CloudTopUpInput,
+  success: CloudTopUp,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudSetDefaultRegionRpc = Rpc.make(WS_METHODS.serverCloudSetDefaultRegion, {
+  payload: CloudSetDefaultRegionInput,
+  success: CloudStatus,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
@@ -2635,6 +2719,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetLingoqlStatusRpc,
   WsServerConnectLingoqlRpc,
   WsServerDisconnectLingoqlRpc,
+  WsServerGetCloudStatusRpc,
+  WsServerGetCloudAccountRpc,
+  WsServerCloudSignInGithubRpc,
+  WsServerCloudSignInEmailRpc,
+  WsServerCloudPollRpc,
+  WsServerCloudVerifyEmailRpc,
+  WsServerCloudVerifyTwoFactorRpc,
+  WsServerCloudSignOutRpc,
+  WsServerCloudTopUpRpc,
+  WsServerCloudSetDefaultRegionRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

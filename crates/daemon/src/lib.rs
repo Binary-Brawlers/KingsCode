@@ -25,6 +25,7 @@ mod gzip;
 pub mod host_resources;
 pub mod http;
 pub mod keybindings_file;
+pub mod cloud;
 pub mod lingoql;
 pub mod local_servers;
 pub mod lock;
@@ -135,6 +136,8 @@ pub struct DaemonConfig {
     pub runs_in_desktop_app: bool,
     /// LingoQL's MCP server, which deploys projects. Tests point it at a server of their own.
     pub lingoql_endpoint: String,
+    /// KingsCode Cloud, where users sign in to deploy. Tests point it at a server of their own.
+    pub cloud_origin: String,
 }
 
 impl DaemonConfig {
@@ -154,6 +157,7 @@ impl DaemonConfig {
             web_dir: None,
             runs_in_desktop_app: false,
             lingoql_endpoint: lingoql::DEFAULT_ENDPOINT.to_string(),
+            cloud_origin: cloud::DEFAULT_ORIGIN.to_string(),
         }
     }
 }
@@ -205,6 +209,8 @@ pub struct DaemonState {
     pub computer_use: computer_use::ComputerUse,
     /// The user's LingoQL account, where projects are deployed.
     pub lingoql: lingoql::Lingoql,
+    /// The user's KingsCode Cloud session.
+    pub cloud: cloud::Cloud,
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
@@ -672,6 +678,11 @@ impl DaemonHandle {
             auth: auth::AuthRuntime::new(),
             exposure,
             lingoql: lingoql::Lingoql::new(&config.data_dir, config.lingoql_endpoint),
+            cloud: cloud::Cloud::new(
+                &config.data_dir,
+                config.cloud_origin,
+                format!("KingsCode on {}", default_environment_label()),
+            ),
             data_dir: config.data_dir,
             app_version: config.app_version,
             web_dir: config.web_dir.clone(),

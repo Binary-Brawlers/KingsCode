@@ -3,6 +3,7 @@
 
 mod bots;
 mod cli_endpoints;
+mod cloud;
 mod crash_recovery;
 mod exposure;
 mod lingoql;

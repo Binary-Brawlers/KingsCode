@@ -37,6 +37,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The saved key deploys to, and manages, the owner's LingoQL account.
   [WS_METHODS.serverConnectLingoql]: AuthSettingsWriteScope,
   [WS_METHODS.serverDisconnectLingoql]: AuthSettingsWriteScope,
+  // Signing in, out and paying change the KingsCode Cloud account every agent here deploys with.
+  [WS_METHODS.serverCloudSignInGithub]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudSignInEmail]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudPoll]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudVerifyEmail]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudVerifyTwoFactor]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudSignOut]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudTopUp]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudSetDefaultRegion]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,

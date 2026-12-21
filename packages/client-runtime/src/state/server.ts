@@ -1679,6 +1679,46 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:disconnect-lingoql",
       tag: WS_METHODS.serverDisconnectLingoql,
     }),
+    cloudStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-status",
+      tag: WS_METHODS.serverGetCloudStatus,
+    }),
+    cloudAccount: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-account",
+      tag: WS_METHODS.serverGetCloudAccount,
+    }),
+    cloudSignInGithub: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-sign-in-github",
+      tag: WS_METHODS.serverCloudSignInGithub,
+    }),
+    cloudSignInEmail: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-sign-in-email",
+      tag: WS_METHODS.serverCloudSignInEmail,
+    }),
+    cloudPoll: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-poll",
+      tag: WS_METHODS.serverCloudPoll,
+    }),
+    cloudVerifyEmail: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-verify-email",
+      tag: WS_METHODS.serverCloudVerifyEmail,
+    }),
+    cloudVerifyTwoFactor: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-verify-two-factor",
+      tag: WS_METHODS.serverCloudVerifyTwoFactor,
+    }),
+    cloudSignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-sign-out",
+      tag: WS_METHODS.serverCloudSignOut,
+    }),
+    cloudTopUp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-top-up",
+      tag: WS_METHODS.serverCloudTopUp,
+    }),
+    cloudSetDefaultRegion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-set-default-region",
+      tag: WS_METHODS.serverCloudSetDefaultRegion,
+    }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
       tag: WS_METHODS.serverGetProcessResourceHistory,

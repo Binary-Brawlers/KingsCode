@@ -2760,6 +2760,114 @@ pub struct LingoqlConnectParams {
     pub api_key: String,
 }
 
+/// `cloud.status`: whether this KingsCode is signed in to KingsCode Cloud, read from the saved
+/// session without asking Cloud. The session token itself never leaves the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudStatus {
+    pub signed_in: bool,
+    // Where new apps go when the agent names no region; `None` means the agent asks.
+    pub default_region: Option<String>,
+}
+
+/// `cloud.account`: the signed-in KingsCode Cloud account, or `null` when signed out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAccount {
+    pub email: Option<String>,
+    pub login: Option<String>,
+    pub plan: Option<String>,
+    // Millionths of a US dollar, as Cloud keeps the wallet.
+    #[ts(type = "number")]
+    pub balance_micros: i64,
+    pub is_suspended: bool,
+}
+
+/// `cloud.sign_in_github`: the code the user enters on GitHub's device page. `attemptId` names
+/// this sign-in for `cloud.poll`; Cloud's own request ID stays in the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudGithubSignIn {
+    pub attempt_id: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub interval_seconds: u32,
+    pub expires_in_seconds: u32,
+}
+
+/// `cloud.sign_in_email` params: where Cloud sends the sign-in code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSignInEmailParams {
+    pub email: String,
+}
+
+/// `cloud.sign_in_email`: the sign-in `cloud.verify_email` finishes with the emailed code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEmailSignIn {
+    pub attempt_id: String,
+    pub expires_in_seconds: u32,
+}
+
+/// `cloud.poll` params: the GitHub sign-in to check on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAttemptParams {
+    pub attempt_id: String,
+}
+
+/// `cloud.verify_email` and `cloud.verify_two_factor` params: a sign-in and the code the user
+/// typed. Not `Debug`, so the code cannot be logged.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudCodeParams {
+    pub attempt_id: String,
+    pub code: String,
+}
+
+/// Where a sign-in stands. `twoFactorRequired` carries the attempt to pass to
+/// `cloud.verify_two_factor` with the user's authenticator code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "status",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum CloudSignInResult {
+    Pending { interval_seconds: u32 },
+    SignedIn,
+    TwoFactorRequired { attempt_id: String },
+    Failed { message: String },
+}
+
+/// `cloud.top_up` params: the naira amount, in kobo, to add to the wallet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudTopUpParams {
+    #[ts(type = "number")]
+    pub amount_kobo: i64,
+}
+
+/// `cloud.top_up`: the checkout page to pay at, and what it charges including the card fee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudTopUp {
+    pub reference: String,
+    pub checkout_url: String,
+    #[ts(type = "number")]
+    pub total_kobo: i64,
+    #[ts(type = "number")]
+    pub usd_micros: i64,
+}
+
+/// `cloud.set_default_region` params: the region new apps use, or `null` to have agents ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSetDefaultRegionParams {
+    pub region: Option<String>,
+}
+
 /// `system.host_resources`: how busy the machine running the daemon is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
