@@ -113,6 +113,18 @@ impl UiSettingsView {
         }
     }
 
+    /// Whether Thread groups is on, failing closed: a settings read error counts as off, so a
+    /// write gated by the setting never proceeds when an explicit "off" could not be read.
+    pub async fn load_thread_groups_enabled(store: &CoreStore) -> bool {
+        match store.get_ui_settings().await {
+            Ok(value) => Self::new(value).thread_groups_enabled(),
+            Err(err) => {
+                warn!(error = %err, "could not read UI settings; treating thread groups as off");
+                false
+            }
+        }
+    }
+
     pub fn bool(&self, key: &str, default: bool) -> bool {
         match self.0.get(key).and_then(Value::as_bool) {
             Some(value) => value,

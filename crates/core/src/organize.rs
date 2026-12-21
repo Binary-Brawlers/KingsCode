@@ -176,95 +176,83 @@ impl CoreStore {
                     },
                     None => None,
                 };
-                (Some(group.id.as_str()), Some(group.name.as_str()), icon_json)
+                (
+                    Some(group.id.as_str()),
+                    Some(group.name.as_str()),
+                    icon_json,
+                )
             }
             None => (None, None, None),
         };
-        // Like tags, changing a thread's group is organization and not activity: preserve
-        // `updated_at_ms` unless snoozed-group inheritance also snoozed the thread.
-        let next_updated_at_ms = if is_group_only && !inherited_snooze {
-            thread.updated_at_ms
+        // Each action writes only the columns it owns, so a concurrent Pin or Snooze never
+        // replays a stale group and a group edit never replays stale filing fields.
+        let update_res = if is_group_only {
+            // Like tags, changing a thread's group is organization and not activity: leave
+            // `updated_at_ms` alone unless snoozed-group inheritance also snoozed the thread.
+            // Ungrouped CAS is enforced atomically in SQLite so concurrent spawn batches cannot
+            // both mint different groups for the same parent thread. A group CAS compares id
+            // and name like `same_thread_group_membership`, not the icon.
+            let sql = match (inherited_snooze, &expected_group_cas) {
+                (false, None) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ? WHERE id = ?"
+                }
+                (false, Some(None)) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ? \
+                     WHERE id = ? AND (group_id IS NULL OR TRIM(group_id) = '')"
+                }
+                (false, Some(Some(_))) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ? \
+                     WHERE id = ? AND group_id = ? AND group_name = ?"
+                }
+                (true, None) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ?, \
+                     snoozed_until_ms = ?, snoozed_at_ms = ?, updated_at_ms = ? WHERE id = ?"
+                }
+                (true, Some(None)) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ?, \
+                     snoozed_until_ms = ?, snoozed_at_ms = ?, updated_at_ms = ? \
+                     WHERE id = ? AND (group_id IS NULL OR TRIM(group_id) = '')"
+                }
+                (true, Some(Some(_))) => {
+                    "UPDATE threads SET group_id = ?, group_name = ?, group_icon_json = ?, \
+                     snoozed_until_ms = ?, snoozed_at_ms = ?, updated_at_ms = ? \
+                     WHERE id = ? AND group_id = ? AND group_name = ?"
+                }
+            };
+            let mut query = sqlx::query(sql)
+                .bind(group_id)
+                .bind(group_name)
+                .bind(&group_icon_json);
+            if inherited_snooze {
+                query = query
+                    .bind(next.snoozed_until_ms)
+                    .bind(next.snoozed_at_ms)
+                    .bind(now_ms);
+            }
+            query = query.bind(thread_id);
+            if let Some(Some(expected)) = &expected_group_cas {
+                query = query.bind(&expected.id).bind(&expected.name);
+            }
+            query.execute(self.db().writer()).await
         } else {
-            now_ms
-        };
-        let update_res = match &expected_group_cas {
-            Some(None) => {
-                // Enforce ungrouped CAS atomically in SQLite so concurrent spawn batches cannot
-                // both mint different groups for the same parent thread.
-                sqlx::query(
-                    "UPDATE threads SET pinned_at_ms = ?, pin_order_key = ?, active_order_key = ?, \
-                     settled_override = ?, settled_at_ms = ?, unsettled_at_ms = ?, snoozed_until_ms = ?, \
-                     snoozed_at_ms = ?, auto_settle_disabled_at_ms = ?, \
-                     group_id = ?, group_name = ?, group_icon_json = ?, updated_at_ms = ? \
-                     WHERE id = ? AND (group_id IS NULL OR TRIM(group_id) = '')",
-                )
-                .bind(next.pinned_at_ms)
-                .bind(&next.pin_order_key)
-                .bind(&next.active_order_key)
-                .bind(&next.settled_override)
-                .bind(next.settled_at_ms)
-                .bind(next.unsettled_at_ms)
-                .bind(next.snoozed_until_ms)
-                .bind(next.snoozed_at_ms)
-                .bind(next.auto_settle_disabled_at_ms)
-                .bind(group_id)
-                .bind(group_name)
-                .bind(&group_icon_json)
-                .bind(next_updated_at_ms)
-                .bind(thread_id)
-                .execute(self.db().writer())
-                .await
-            }
-            Some(Some(expected)) => {
-                sqlx::query(
-                    "UPDATE threads SET pinned_at_ms = ?, pin_order_key = ?, active_order_key = ?, \
-                     settled_override = ?, settled_at_ms = ?, unsettled_at_ms = ?, snoozed_until_ms = ?, \
-                     snoozed_at_ms = ?, auto_settle_disabled_at_ms = ?, \
-                     group_id = ?, group_name = ?, group_icon_json = ?, updated_at_ms = ? \
-                     WHERE id = ? AND group_id = ?",
-                )
-                .bind(next.pinned_at_ms)
-                .bind(&next.pin_order_key)
-                .bind(&next.active_order_key)
-                .bind(&next.settled_override)
-                .bind(next.settled_at_ms)
-                .bind(next.unsettled_at_ms)
-                .bind(next.snoozed_until_ms)
-                .bind(next.snoozed_at_ms)
-                .bind(next.auto_settle_disabled_at_ms)
-                .bind(group_id)
-                .bind(group_name)
-                .bind(&group_icon_json)
-                .bind(next_updated_at_ms)
-                .bind(thread_id)
-                .bind(&expected.id)
-                .execute(self.db().writer())
-                .await
-            }
-            None => {
-                sqlx::query(
-                    "UPDATE threads SET pinned_at_ms = ?, pin_order_key = ?, active_order_key = ?, \
-                     settled_override = ?, settled_at_ms = ?, unsettled_at_ms = ?, snoozed_until_ms = ?, \
-                     snoozed_at_ms = ?, auto_settle_disabled_at_ms = ?, \
-                     group_id = ?, group_name = ?, group_icon_json = ?, updated_at_ms = ? WHERE id = ?",
-                )
-                .bind(next.pinned_at_ms)
-                .bind(&next.pin_order_key)
-                .bind(&next.active_order_key)
-                .bind(&next.settled_override)
-                .bind(next.settled_at_ms)
-                .bind(next.unsettled_at_ms)
-                .bind(next.snoozed_until_ms)
-                .bind(next.snoozed_at_ms)
-                .bind(next.auto_settle_disabled_at_ms)
-                .bind(group_id)
-                .bind(group_name)
-                .bind(&group_icon_json)
-                .bind(next_updated_at_ms)
-                .bind(thread_id)
-                .execute(self.db().writer())
-                .await
-            }
+            sqlx::query(
+                "UPDATE threads SET pinned_at_ms = ?, pin_order_key = ?, active_order_key = ?, \
+                 settled_override = ?, settled_at_ms = ?, unsettled_at_ms = ?, snoozed_until_ms = ?, \
+                 snoozed_at_ms = ?, auto_settle_disabled_at_ms = ?, updated_at_ms = ? WHERE id = ?",
+            )
+            .bind(next.pinned_at_ms)
+            .bind(&next.pin_order_key)
+            .bind(&next.active_order_key)
+            .bind(&next.settled_override)
+            .bind(next.settled_at_ms)
+            .bind(next.unsettled_at_ms)
+            .bind(next.snoozed_until_ms)
+            .bind(next.snoozed_at_ms)
+            .bind(next.auto_settle_disabled_at_ms)
+            .bind(now_ms)
+            .bind(thread_id)
+            .execute(self.db().writer())
+            .await
         };
         let done = match update_res {
             Ok(done) => done,
@@ -285,8 +273,51 @@ impl CoreStore {
         Ok(updated)
     }
 
+    /// Removes `thread_id` from `group` only if it is still in that group (same id and name) and
+    /// no other thread has joined it, in one statement. Used to roll back a group that an
+    /// automatic fork or launch minted when the child never joined. Returns whether it ungrouped.
+    ///
+    /// # Errors
+    /// Database errors.
+    pub async fn leave_group_if_sole_member(
+        &self,
+        thread_id: &str,
+        group: &ThreadGroup,
+    ) -> Result<bool, CoreError> {
+        let done = match sqlx::query(
+            "UPDATE threads SET group_id = NULL, group_name = NULL, group_icon_json = NULL \
+             WHERE id = ? AND group_id = ? AND group_name = ? \
+               AND NOT EXISTS (SELECT 1 FROM threads AS other WHERE other.group_id = ? AND other.id != ?)",
+        )
+        .bind(thread_id)
+        .bind(&group.id)
+        .bind(&group.name)
+        .bind(&group.id)
+        .bind(thread_id)
+        .execute(self.db().writer())
+        .await
+        {
+            Ok(done) => done,
+            Err(err) => return Err(db_err("leave_group_if_sole_member", err)),
+        };
+        if done.rows_affected() == 0 {
+            return Ok(false);
+        }
+        let updated = match self.get_thread(thread_id).await {
+            Ok(thread) => thread,
+            Err(err) => return Err(err),
+        };
+        self.bus()
+            .publish_global(DurableEvent::ThreadUpdated { thread: updated });
+        Ok(true)
+    }
+
     /// Returns `Some(latest_snoozed_until_ms)` when `group_id` has at least one listed unsettled
     /// member (other than `exclude_thread_id`) and every such member is currently snoozed past `now_ms`.
+    ///
+    /// A member waiting on the user (a pending approval or question) or in a failed state counts
+    /// as awake even if its stored deadline is still in the future, because the sidebar wakes such
+    /// threads early; the joining thread then does not inherit the snooze.
     async fn shared_snoozed_until_for_group(
         &self,
         group_id: &str,
@@ -294,7 +325,10 @@ impl CoreStore {
         now_ms: i64,
     ) -> Result<Option<i64>, CoreError> {
         let rows = match sqlx::query(
-            "SELECT snoozed_until_ms FROM threads \
+            "SELECT snoozed_until_ms, \
+               (pending_approval_count > 0 OR pending_user_input_count > 0 \
+                OR status IN ('waiting_approval', 'error', 'setup_failed')) AS woke_early \
+             FROM threads \
              WHERE group_id = ? \
                AND id != ? \
                AND archived = 0 \
@@ -321,6 +355,13 @@ impl CoreStore {
                 Ok(v) => v,
                 Err(err) => return Err(db_err("shared_snoozed_until_for_group row", err)),
             };
+            let woke_early: bool = match row.try_get("woke_early") {
+                Ok(v) => v,
+                Err(err) => return Err(db_err("shared_snoozed_until_for_group row", err)),
+            };
+            if woke_early {
+                return Ok(None);
+            }
             match until {
                 Some(ts) if ts > now_ms => {
                     latest = Some(match latest {
@@ -681,7 +722,10 @@ mod tests {
             panic!("set_group should apply");
         };
         assert_eq!(
-            grouped.group.as_ref().map(|g| (g.id.as_str(), g.name.as_str())),
+            grouped
+                .group
+                .as_ref()
+                .map(|g| (g.id.as_str(), g.name.as_str())),
             Some(("grp-a", "Release"))
         );
 

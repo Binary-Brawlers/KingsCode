@@ -502,10 +502,16 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+// The daemon caps group names at 80 Unicode scalar values; `isMaxLength` counts UTF-16 units,
+// so it would reject a valid name that contains emoji.
+const isAtMost80CodePoints = Schema.makeFilter((value: string) => [...value].length <= 80, {
+  expected: "at most 80 characters",
+});
+
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  name: TrimmedNonEmptyString.check(isAtMost80CodePoints, Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;

@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupEditTargets,
+  threadGroupName,
+} from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
@@ -10,9 +13,11 @@ import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
+import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import { useEnvironments } from "../state/environments";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
@@ -55,7 +60,12 @@ export function ThreadGroupDialogHost() {
   return <ThreadGroupDialog key={request.key} request={request} close={close} />;
 }
 
-export type ThreadGroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
+/** The fields a group change needs, so archived rows outside the live shell can be edited. */
+type GroupTarget = Pick<Thread, "environmentId" | "id" | "group">;
+export type ThreadGroupChange<T extends GroupTarget = Thread> = {
+  readonly thread: T;
+  readonly group: ThreadGroup | null;
+};
 
 /** The changes that take each grouped thread out of its group. */
 export function ungrouped(threads: readonly Thread[]): ThreadGroupChange[] {
@@ -84,7 +94,9 @@ export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly ThreadGroupChange[]): Promise<readonly ThreadGroupChange[]> => {
+  return async <T extends GroupTarget>(
+    changes: readonly ThreadGroupChange<T>[],
+  ): Promise<readonly ThreadGroupChange<T>[]> => {
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -142,6 +154,13 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       : undefined,
   );
   const [busy, setBusy] = useState(false);
+  // Rename and ungroup also cover archived members, which the live shell does not hold.
+  const { environments } = useEnvironments();
+  const archived = useArchivedThreadSnapshots(
+    request.kind === "add" ? [] : environments.map((environment) => environment.environmentId),
+  );
+  // A group this dialog created, so retrying the threads that failed puts them in the same group.
+  const [createdGroup, setCreatedGroup] = useState<ThreadGroup | null>(null);
   // After a partial failure, retry only the threads that did not move: the moved ones no longer
   // match their snapshot group, so resending them would fail the server's membership check.
   const [pendingThreads, setPendingThreads] = useState(
@@ -159,15 +178,29 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
-    const targets =
-      request.kind === "add"
-        ? pendingThreads
-        : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
-    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (request.kind !== "add") {
+      const archivedMembers = archived.snapshots.flatMap(({ environmentId, snapshot }) =>
+        snapshot.threads.flatMap((thread) =>
+          thread.group?.id === request.group.id
+            ? [{ environmentId, id: thread.id, group: thread.group }]
+            : [],
+        ),
+      );
+      const targets = threadGroupEditTargets(
+        [...readThreadShells(), ...archivedMembers],
+        request.group.id,
+      );
+      const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+      if (failed.length === 0) close();
+      else setBusy(false);
+      return;
+    }
+    const failed = await setGroups(pendingThreads.map((thread) => ({ thread, group: target })));
     if (failed.length === 0) {
       close();
       return;
     }
+    if (target && !groups.some((group) => group.id === target.id)) setCreatedGroup(target);
     setPendingThreads(failed.map((change) => change.thread));
     setBusy(false);
   };
@@ -185,7 +218,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     void apply(
       request.kind === "rename"
         ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
-        : (namedGroup ?? { id: randomUUID(), name: groupName }),
+        : (namedGroup ??
+            (createdGroup?.name === groupName ? createdGroup : { id: randomUUID(), name: groupName })),
     );
   };
 
@@ -278,7 +312,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             </Button>
             <Button
               type="submit"
-              disabled={busy || (!removing && (groupName === null || icon === null))}
+              disabled={
+                busy ||
+                // Wait for archived members so a rename or ungroup does not miss them.
+                (request.kind !== "add" && archived.isLoading) ||
+                (!removing && (groupName === null || icon === null))
+              }
             >
               {removing
                 ? title

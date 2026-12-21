@@ -190,10 +190,7 @@ pub(super) fn outbound_specs(write: bool, groups_enabled: bool) -> Vec<ToolSpec>
 }
 
 /// Lists the tools allowed by this inbound peer grant.
-pub(in crate::mcp) fn inbound_specs(
-    principal: &PeerPrincipal,
-    groups_enabled: bool,
-) -> Vec<Value> {
+pub(in crate::mcp) fn inbound_specs(principal: &PeerPrincipal, groups_enabled: bool) -> Vec<Value> {
     if !principal.has(AuthScope::OrchestrationRead) {
         return Vec::new();
     }
@@ -592,9 +589,7 @@ pub(in crate::mcp) async fn inbound_call(
         return None;
     };
     if matches!(tool, ThreadTool::Group)
-        && !UiSettingsView::load(&state.store)
-            .await
-            .thread_groups_enabled()
+        && !UiSettingsView::load_thread_groups_enabled(&state.store).await
     {
         return None;
     }

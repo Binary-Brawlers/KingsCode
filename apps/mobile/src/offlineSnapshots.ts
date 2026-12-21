@@ -35,6 +35,7 @@ const OfflineShell = Schema.Struct({
         "activityRunStatus",
         "pendingRuntimeRequest",
         "lastErrorClass",
+        "group",
       ]),
     ),
   ),

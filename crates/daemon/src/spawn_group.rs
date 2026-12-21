@@ -65,19 +65,20 @@ pub async fn join_local_spawn_group(
 ///
 /// If `once_key` is provided (used for linked peer launches that cannot distinguish retries), the
 /// grouping step runs at most once per unique key in this daemon's lifetime.
+///
+/// The batch work runs in its own task: if the caller's request is cancelled mid-way, the task
+/// still leaves the batch and finishes any undo, so later launches from the same parent never
+/// wait on a cleanup that will not run.
 pub async fn group_spawned_thread<F, Fut>(
     state: &Arc<DaemonState>,
     parent_id: &str,
     once_key: Option<&str>,
     join_child: F,
 ) where
-    F: FnOnce(ThreadGroup) -> Fut,
-    Fut: Future<Output = bool>,
+    F: FnOnce(ThreadGroup) -> Fut + Send + 'static,
+    Fut: Future<Output = bool> + Send + 'static,
 {
-    if !UiSettingsView::load(&state.store)
-        .await
-        .thread_groups_enabled()
-    {
+    if !UiSettingsView::load_thread_groups_enabled(&state.store).await {
         return;
     }
 
@@ -92,26 +93,37 @@ pub async fn group_spawned_thread<F, Fut>(
         seen.insert(key.to_string());
     }
 
-    // Wait for any previous batch's undo on this parent to finish, then enter the batch.
-    loop {
-        let wait_notify = {
-            let mut batches = state.spawn_groups.batches.lock().await;
-            let batch = batches.entry(parent_id.to_string()).or_default();
-            if let Some(notify) = batch.undoing.clone() {
-                Some(notify)
-            } else {
-                batch.launches += 1;
-                None
+    let state = Arc::clone(state);
+    let parent_id = parent_id.to_string();
+    let task = tokio::spawn(async move {
+        // Wait for any previous batch's undo on this parent to finish, then enter the batch.
+        loop {
+            let undo_finished = {
+                let mut batches = state.spawn_groups.batches.lock().await;
+                let batch = batches.entry(parent_id.clone()).or_default();
+                match batch.undoing.clone() {
+                    // Create the waiter while the lock is held: cleanup clears `undoing` under the
+                    // same lock before calling `notify_waiters`, which only wakes waiters that
+                    // already exist.
+                    Some(notify) => Some(notify.notified_owned()),
+                    None => {
+                        batch.launches += 1;
+                        None
+                    }
+                }
+            };
+            match undo_finished {
+                Some(notified) => notified.await,
+                None => break,
             }
-        };
-        match wait_notify {
-            Some(notify) => notify.notified().await,
-            None => break,
         }
-    }
 
-    let joined_group_id = run_in_batch(state, parent_id, join_child).await;
-    leave_batch(state, parent_id, joined_group_id).await;
+        let joined_group_id = run_in_batch(&state, &parent_id, join_child).await;
+        leave_batch(&state, &parent_id, joined_group_id).await;
+    });
+    if let Err(err) = task.await {
+        tracing::warn!(error = %err, "spawn grouping task failed");
+    }
 }
 
 async fn run_in_batch<F, Fut>(
@@ -222,16 +234,14 @@ async fn leave_batch(state: &Arc<DaemonState>, parent_id: &str, joined_group_id:
     };
 
     for group in empty_groups {
-        let _ = state
+        // Keep the group if another client already joined a thread to it.
+        if let Err(err) = state
             .store
-            .organize_thread(
-                parent_id,
-                ThreadOrganizeAction::SetGroup {
-                    group: None,
-                    expected_group: ExpectedThreadGroup::Expect(Some(group)),
-                },
-            )
-            .await;
+            .leave_group_if_sole_member(parent_id, &group)
+            .await
+        {
+            tracing::warn!(error = %err, "could not undo an empty spawn group");
+        }
     }
 
     {

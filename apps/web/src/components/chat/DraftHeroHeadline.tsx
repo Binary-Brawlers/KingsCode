@@ -23,6 +23,7 @@ import {
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -71,9 +72,14 @@ export function DraftHeroHeadline({
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
-  const groupName = useComposerDraftStore((store) =>
-    draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
+  const draftGroup = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group ?? null) : null,
   );
+  // Show the group's current name; the draft keeps the name it had when it opened.
+  const listedGroups = useAtomValue(environmentThreadShells.listedThreadGroupsAtom);
+  const groupName = draftGroup
+    ? (listedGroups.find((group) => group.id === draftGroup.id)?.name ?? draftGroup.name)
+    : null;
   // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
   const sendsToGroup =
     (environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
@@ -176,7 +182,12 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      // An empty group draft is not moved; open the destination's draft in the same group.
+      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      void openProjectDraft(
+        scopeProjectRef(project.environmentId, project.id),
+        group ? { group } : undefined,
+      );
     }
   };
   const startScratch = async (): Promise<boolean> => {

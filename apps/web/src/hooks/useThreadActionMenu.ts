@@ -210,11 +210,14 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        // Read again: the machine can turn Thread groups off while the menu is open.
         case "group":
-          openThreadGroupDialog({ kind: "add", threads: [thread] });
+          if (joinableGroups([thread]) !== null) {
+            openThreadGroupDialog({ kind: "add", threads: [thread] });
+          }
           return;
         case "ungroup":
-          void setThreadGroups(ungrouped([thread]));
+          if (joinableGroups([thread]) !== null) void setThreadGroups(ungrouped([thread]));
           return;
         case "find":
           onFind?.(threadRef);

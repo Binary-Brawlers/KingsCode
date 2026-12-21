@@ -262,12 +262,7 @@ pub(crate) fn wheel_notches(lines: i32) -> i32 {
 /// # Errors
 /// When the app cannot take input, the target is gone or belongs to another app, the user took
 /// over, or `stop` was set. The message says which, for the agent to read.
-pub fn act(
-    app_id: &str,
-    view: &AppView,
-    action: &Action,
-    stop: &AtomicBool,
-) -> Result<(), String> {
+pub fn act(app_id: &str, view: &AppView, action: &Action, stop: &AtomicBool) -> Result<(), String> {
     let empty = HashSet::new();
     match act_sequence(
         app_id,
@@ -807,11 +802,7 @@ impl GuardedInput<'_> {
         result
     }
 
-    fn wait_for_element(
-        &mut self,
-        query: &ElementQuery,
-        timeout: Duration,
-    ) -> Result<(), String> {
+    fn wait_for_element(&mut self, query: &ElementQuery, timeout: Duration) -> Result<(), String> {
         if self.remaining_wait.is_zero() {
             return Err(format!(
                 "Batch wait budget exceeded ({}ms max across wait and waitFor steps).",
@@ -830,8 +821,7 @@ impl GuardedInput<'_> {
                 Ok(elements) => {
                     if has_enabled_query_match(&elements, query) {
                         self.live_elements = Some(elements);
-                        self.remaining_wait =
-                            self.remaining_wait.saturating_sub(started.elapsed());
+                        self.remaining_wait = self.remaining_wait.saturating_sub(started.elapsed());
                         return Ok(());
                     }
                 }

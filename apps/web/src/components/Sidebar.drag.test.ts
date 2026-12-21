@@ -5,6 +5,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
+  restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
@@ -21,6 +22,18 @@ const thread = (key: string, section: SidebarSection): SidebarListItem => ({
   section,
 });
 const marker = (marker: SidebarListMarker): SidebarListItem => ({ kind: "marker", marker });
+const groupHeading = (group: string) => ({
+  kind: "group" as const,
+  key: `group:active:${group}`,
+  section: "active" as const,
+  group,
+});
+const groupMember = (key: string, group: string) => ({
+  kind: "thread" as const,
+  key,
+  section: "active" as const,
+  group,
+});
 const pinnedHeader = marker("pinned-header");
 const divider = marker("pinned-divider");
 const settledHeader = marker("settled-header");
@@ -681,6 +694,164 @@ describe("sidebar drag projection", () => {
     );
     expect(result.get(sidebarMarkerId("snoozed-header"))).toEqual({ ...stationary, y: 83 });
     expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(46);
+  });
+});
+
+describe("thread group drag", () => {
+  // Pointer-free collision check for a group heading lifted to `collisionTop`.
+  function collideGroup(items: readonly SidebarListItem[], activeId: string, collisionTop: number) {
+    const { rects, activeIndex } = layout(items, activeId, activeId);
+    const home = rects[activeIndex]!;
+    const collisionRect = { ...home, top: collisionTop, bottom: collisionTop + home.height };
+    return createSidebarCollisionDetection(() => true, { items })({
+      active: {
+        id: activeId,
+        data: { current: {} },
+        rect: { current: { initial: home, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: [],
+      pointerCoordinates: null,
+    });
+  }
+  const headingId = groupHeading("g").key;
+  const groupItems = [
+    pinnedHeader,
+    divider,
+    groupHeading("g"),
+    groupMember("m1", "g"),
+    groupMember("m2", "g"),
+    thread("x", "active"),
+    settledHeader,
+    marker("settled-placeholder"),
+  ];
+  const sortInput = { settledOrder: [], settledExpanded: true };
+
+  it("targets the row whose middle the block's leading edge crosses", () => {
+    expect(collideGroup(groupItems, headingId, 110)).toEqual([{ id: headingId }]);
+    expect(collideGroup(groupItems, headingId, 200)).toEqual([{ id: "x" }]);
+  });
+
+  it("projects a downward group block below another group, with its members", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      groupHeading("g"),
+      groupMember("m1", "g"),
+      groupMember("m2", "g"),
+      groupHeading("h"),
+      groupMember("n1", "h"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview({ ...sortInput, items }, headingId, "n1");
+    expect(result.get("group:active:h")?.y).toBe(-203);
+    expect(result.get("n1")?.y).toBe(-203);
+    expect(result.get("m1")?.y).toBe(120);
+    expect(result.get("m2")?.y).toBe(120);
+    expect(result.get(headingId)).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(0);
+  });
+
+  it("does not carry a group block below an ungrouped Active row", () => {
+    // Active lists groups above ungrouped threads, so the drop is refused and nothing moves.
+    const result = preview({ ...sortInput, items: groupItems }, headingId, "x");
+    for (const transform of result.values()) expect(transform).toEqual(stationary);
+  });
+
+  it("projects an upward group block above the row it passes, with its members", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("x", "active"),
+      groupHeading("g"),
+      groupMember("m1", "g"),
+      groupMember("m2", "g"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview({ ...sortInput, items }, headingId, "x");
+    expect(result.get("x")?.y).toBe(203);
+    expect(result.get("m1")?.y).toBe(-83);
+    expect(result.get("m2")?.y).toBe(-83);
+    expect(result.get(headingId)).toEqual(stationary);
+  });
+
+  it("stops a group at the Pinned divider instead of crossing into Pinned", () => {
+    const items = [
+      pinnedHeader,
+      thread("p", "pinned"),
+      divider,
+      thread("x", "active"),
+      groupHeading("g"),
+      groupMember("m1", "g"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    expect(collideGroup(items, headingId, 0)).toEqual([{ id: "x" }]);
+    const result = preview({ ...sortInput, items }, headingId, "p");
+    for (const transform of result.values()) expect(transform).toEqual(stationary);
+  });
+
+  it("projects a collapsed group as its heading only, leaving members hidden", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("x", "active"),
+      { ...groupHeading("g"), collapsed: true },
+      { ...groupMember("m1", "g"), hidden: true },
+      settledHeader,
+      marker("settled-placeholder"),
+    ] satisfies SidebarListItem[];
+    const result = preview({ ...sortInput, items }, headingId, "x");
+    expect(result.get("x")?.y).toBe(37);
+    expect(result.get("m1")?.scaleY).toBe(0);
+  });
+});
+
+describe("restrictCarriedRowsToScrollContent", () => {
+  // The scroller's content spans y 100 to 600 at pickup; the dragged block is 200px tall and
+  // its bottom edge sits at 300. So the carried rows may move 100px before they pass the content.
+  function clampY(
+    transformY: number,
+    scrollTop: number,
+    carried: { height: number; contentHeight: number } | null = { height: 200, contentHeight: 500 },
+  ) {
+    return restrictCarriedRowsToScrollContent(
+      {
+        transform: { ...stationary, y: transformY },
+        activatorEvent: null,
+        active: null,
+        activeNodeRect: null,
+        containerNodeRect: null,
+        draggingNodeRect: { top: 100, bottom: 300, height: 200, left: 0, right: 260, width: 260 },
+        over: null,
+        overlayNodeRect: null,
+        scrollableAncestors: [{ scrollTop } as unknown as Element],
+        scrollableAncestorRects: [
+          { top: 100, bottom: 600, height: 500, left: 0, right: 260, width: 260 },
+        ],
+        windowRect: null,
+      },
+      carried,
+    );
+  }
+
+  it.each([
+    { scrollTop: 0, requestedY: 150, clampedY: 100 },
+    { scrollTop: 0, requestedY: 50, clampedY: 50 },
+    { scrollTop: 60, requestedY: 150, clampedY: 40 },
+    { scrollTop: 60, requestedY: 10, clampedY: 10 },
+  ])(
+    "clamps carried rows to the scroll content at scrollTop $scrollTop",
+    ({ scrollTop, requestedY, clampedY }) => {
+      expect(clampY(requestedY, scrollTop).y).toBe(clampedY);
+    },
+  );
+
+  it("leaves the transform alone when no group is carried", () => {
+    expect(clampY(150, 0, null)).toEqual({ ...stationary, y: 150 });
   });
 });
 

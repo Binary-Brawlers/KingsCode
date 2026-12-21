@@ -2280,7 +2280,11 @@ impl CoreStore {
                     },
                     None => None,
                 };
-                (Some(group.id.as_str()), Some(group.name.as_str()), icon_json)
+                (
+                    Some(group.id.as_str()),
+                    Some(group.name.as_str()),
+                    icon_json,
+                )
             }
             None => (None, None, None),
         };

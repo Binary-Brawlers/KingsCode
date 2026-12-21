@@ -40,7 +40,11 @@ pub fn validate_thread_group(group: &ThreadGroup) -> Result<ThreadGroup, CoreErr
         ));
     }
 
-    let name = group.name.trim();
+    // Also strip U+FEFF: JavaScript's `trim()` removes it, so a stored name with it would never
+    // match the name clients echo back in `expected_group`.
+    let name = group
+        .name
+        .trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{FEFF}');
     if name.is_empty() {
         return Err(CoreError::InvalidInput(
             "thread group name must not be empty".to_string(),
@@ -163,7 +167,7 @@ pub fn sanitize_group_name(title: &str) -> String {
     let mut normalized = String::new();
     let mut last_was_space = false;
     for ch in title.chars() {
-        if ch.is_control() || ch.is_whitespace() {
+        if ch.is_control() || ch.is_whitespace() || ch == '\u{FEFF}' {
             if !normalized.is_empty() && !last_was_space {
                 normalized.push(' ');
                 last_was_space = true;
@@ -278,6 +282,18 @@ mod tests {
         };
         assert_eq!(normalized.id, "grp_123-abc");
         assert_eq!(normalized.name, "Release checks");
+
+        // A leading byte-order mark is trimmed like JavaScript's `trim()` does.
+        let with_bom = ThreadGroup {
+            id: "grp".to_string(),
+            name: "\u{FEFF}Release".to_string(),
+            icon: None,
+        };
+        match validate_thread_group(&with_bom) {
+            Ok(g) => assert_eq!(g.name, "Release"),
+            Err(err) => panic!("expected valid group: {err}"),
+        }
+        assert_eq!(sanitize_group_name("\u{FEFF}Fix login"), "Fix login");
 
         let bad_id = ThreadGroup {
             id: "has space".to_string(),

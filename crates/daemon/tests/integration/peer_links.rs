@@ -711,6 +711,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         names,
         [
             "project_list",
+            "thread_group",
             "thread_launch",
             "thread_list",
             "thread_read",

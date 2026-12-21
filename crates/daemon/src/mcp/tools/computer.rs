@@ -689,8 +689,8 @@ fn snapshot_result(
     previous_elements_view: Option<&AppView>,
     note: Option<&str>,
 ) -> ToolResult {
-    let screenshot_unchanged = options.screenshot
-        && previous_image_view.is_some_and(|prior| view.has_same_image(prior));
+    let screenshot_unchanged =
+        options.screenshot && previous_image_view.is_some_and(|prior| view.has_same_image(prior));
     let mut value = json!({
         "app": { "name": app.app_name, "appId": app.app_id },
         "screenshot": { "width": view.width, "height": view.height },
@@ -1208,12 +1208,14 @@ fn collect_risky_clicks_from_lookup<'a>(
                     None
                 }
             }
-            Target::Point { x, y } => at_point(*x, *y).into_iter().find_map(|el| {
-                match el.name.as_deref() {
-                    Some(name) if is_risky_click_target(&el.role, name) => Some(name),
-                    _ => None,
-                }
-            }),
+            Target::Point { x, y } => {
+                at_point(*x, *y)
+                    .into_iter()
+                    .find_map(|el| match el.name.as_deref() {
+                        Some(name) if is_risky_click_target(&el.role, name) => Some(name),
+                        _ => None,
+                    })
+            }
         };
         if let Some(name) = found {
             let desc = format!("click {}", sanitize_app_label(name));
@@ -1401,7 +1403,8 @@ fn parse_target(
         Err(message) => return Err(message),
     };
     let has_point = x.is_some() || y.is_some();
-    let count = usize::from(element.is_some()) + usize::from(query.is_some()) + usize::from(has_point);
+    let count =
+        usize::from(element.is_some()) + usize::from(query.is_some()) + usize::from(has_point);
     if count > 1 {
         return Err(format!(
             "Give only one of `{element_key}`, `{name_key}`/`{role_key}`, or `{x_key}`/`{y_key}`"
@@ -1696,7 +1699,8 @@ mod tests {
     }
 
     #[test]
-    fn risky_label_and_role_detection_catches_consequential_clicks_without_common_false_positives() {
+    fn risky_label_and_role_detection_catches_consequential_clicks_without_common_false_positives()
+    {
         assert!(has_risky_label("Delete Account"));
         assert!(has_risky_label("Send Message"));
         assert!(has_risky_label("Pay $19.99"));
@@ -1775,7 +1779,10 @@ mod tests {
         );
         assert_eq!(
             descriptions,
-            vec!["click \"Send\" (×2)".to_string(), "click \"Delete\"".to_string()]
+            vec![
+                "click \"Send\" (×2)".to_string(),
+                "click \"Delete\"".to_string()
+            ]
         );
         assert!(confirmed.contains("send"));
         assert!(confirmed.contains("delete"));
@@ -1783,7 +1790,8 @@ mod tests {
 
     #[test]
     fn step_label_sanitizes_and_truncates_app_names() {
-        let sanitized = sanitize_app_label("Delete\n\"all\"\tnow and then keep going forever beyond the cap");
+        let sanitized =
+            sanitize_app_label("Delete\n\"all\"\tnow and then keep going forever beyond the cap");
         assert!(!sanitized.contains('\n'));
         assert!(sanitized.starts_with('"'));
         assert!(sanitized.ends_with("…\""));

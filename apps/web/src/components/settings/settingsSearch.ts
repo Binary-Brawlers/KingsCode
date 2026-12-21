@@ -644,6 +644,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "thread-groups",
     title: msg("Thread groups"),
     to: "/settings/labs",
+    scope: "environment-defaults",
     searchTerms: [msg("beta group threads sidebar organize fork spawn")],
   },
   {

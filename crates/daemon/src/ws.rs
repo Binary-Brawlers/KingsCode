@@ -1847,16 +1847,21 @@ async fn dispatch_rpc_inner(
             serialize_result(result)
         }
         "thread.create" => {
-            let mut parsed: ThreadCreateParams = match parse_params(params) {
+            let parsed: ThreadCreateParams = match parse_params(params) {
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            // Refuse instead of silently dropping the group: a client that asked for a grouped
+            // thread would otherwise report success for a thread that landed ungrouped.
             if parsed.group.is_some()
-                && !crate::background::UiSettingsView::load(&state.store)
+                && !crate::background::UiSettingsView::load_thread_groups_enabled(&state.store)
                     .await
-                    .thread_groups_enabled()
             {
-                parsed.group = None;
+                return Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "Thread groups is off on this machine. Turn it on in Settings → Labs."
+                        .to_string(),
+                });
             }
             let thread = match create_thread_internal(state, parsed, None).await {
                 Ok(t) => t,
@@ -1987,10 +1992,8 @@ async fn dispatch_rpc_inner(
             if matches!(
                 parsed.action,
                 kingscode_protocol::ThreadOrganizeAction::SetGroup { .. }
-            )
-                && !crate::background::UiSettingsView::load(&state.store)
-                    .await
-                    .thread_groups_enabled()
+            ) && !crate::background::UiSettingsView::load_thread_groups_enabled(&state.store)
+                .await
             {
                 return Err(RpcError {
                     code: "invalid_state".to_string(),
@@ -2036,9 +2039,8 @@ async fn dispatch_rpc_inner(
                 Ok(t) => t,
                 Err(err) => return Err(map_core_error(err)),
             };
-            let auto_group = crate::background::UiSettingsView::load(&state.store)
-                .await
-                .thread_groups_enabled();
+            let auto_group =
+                crate::background::UiSettingsView::load_thread_groups_enabled(&state.store).await;
             let forked = match state
                 .store
                 .fork_thread(kingscode_core::ForkThreadRequest {

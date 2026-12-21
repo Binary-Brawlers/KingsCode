@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use kingscode_protocol::{
-    DurableEvent, Thread, ThreadCreateParams, ThreadOrganizeAction, ToolOutputImageRef, Turn,
-    TurnStatus,
+    DurableEvent, Thread, ThreadCreateParams, ThreadGroup, ThreadOrganizeAction,
+    ToolOutputImageRef, Turn, TurnStatus,
 };
 use uuid::Uuid;
 
@@ -95,6 +95,8 @@ impl CoreStore {
 
         // A visible fork of a listed thread shares its source's group, and an ungrouped source
         // joins a new group named after it. Side chats and non-listed threads stay ungrouped.
+        // Set when this fork minted the source's group, so a failed child creation can undo it.
+        let mut minted_source_group: Option<ThreadGroup> = None;
         let fork_group = if request.auto_group
             && !request.side_chat
             && crate::thread_groups::can_share_group(&source)
@@ -112,13 +114,17 @@ impl CoreStore {
                                 &source.id,
                                 ThreadOrganizeAction::SetGroup {
                                     group: Some(made.clone()),
-                                    expected_group:
-                                        kingscode_protocol::ExpectedThreadGroup::Expect(None),
+                                    expected_group: kingscode_protocol::ExpectedThreadGroup::Expect(
+                                        None,
+                                    ),
                                 },
                             )
                             .await
                         {
-                            Ok(_) => Some(made),
+                            Ok(_) => {
+                                minted_source_group = Some(made.clone());
+                                Some(made)
+                            }
                             Err(_) => {
                                 // A concurrent fork or user action grouped the source first; follow it.
                                 match self.get_thread(&source.id).await {
@@ -163,7 +169,15 @@ impl CoreStore {
             .await
         {
             Ok(thread) => thread,
-            Err(err) => return Err(err),
+            Err(err) => {
+                // Leave the source ungrouped again unless another thread joined the new group.
+                if let Some(group) = &minted_source_group
+                    && let Err(undo_err) = self.leave_group_if_sole_member(&source.id, group).await
+                {
+                    tracing::warn!(error = %undo_err, "could not undo a failed fork's source group");
+                }
+                return Err(err);
+            }
         };
 
         let mut turn_ids: HashMap<String, String> = HashMap::new();

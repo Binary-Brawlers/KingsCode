@@ -3790,8 +3790,18 @@ async fn thread_groups_preserve_updated_at_inherit_snooze_and_auto_group_forks()
         group: None,
     };
 
-    let t1 = ok_or_panic(store.create_thread(make_params("Primary thread"), "codex").await, "create t1");
-    let t2 = ok_or_panic(store.create_thread(make_params("Second thread"), "codex").await, "create t2");
+    let t1 = ok_or_panic(
+        store
+            .create_thread(make_params("Primary thread"), "codex")
+            .await,
+        "create t1",
+    );
+    let t2 = ok_or_panic(
+        store
+            .create_thread(make_params("Second thread"), "codex")
+            .await,
+        "create t2",
+    );
 
     let group = kingscode_protocol::ThreadGroup {
         id: "grp-1".to_string(),
@@ -3909,6 +3919,177 @@ async fn thread_groups_preserve_updated_at_inherit_snooze_and_auto_group_forks()
         .and_then(|org| org.group.as_ref());
     assert!(src_group.is_some());
     assert_eq!(src_group, fork_group);
+
+    db.close().await;
+}
+
+#[tokio::test]
+async fn thread_group_rollbacks_keep_joined_groups_and_awake_members_block_snooze_inheritance() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: Some("GroupRollbackProj".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let make_params = |title: &str| ThreadCreateParams {
+        id: None,
+        project_id: project.id.clone(),
+        title: Some(title.to_string()),
+        provider: None,
+        provider_agent_id: None,
+        model: Some("gpt-5.4".to_string()),
+        workspace_mode: None,
+        runtime_mode: Some(RuntimeMode::FullAccess),
+        interaction_mode: None,
+        branch: None,
+        base_ref: None,
+        worktree_path: None,
+        start_from_origin: None,
+        initial_message: None,
+        worktree_submodules: None,
+        group: None,
+    };
+    let group_of = |thread: &Thread| {
+        thread
+            .organization
+            .as_deref()
+            .and_then(|org| org.group.clone())
+    };
+
+    // A fork whose child creation fails leaves its source ungrouped again.
+    let source = ok_or_panic(
+        store.create_thread(make_params("Source"), "codex").await,
+        "source",
+    );
+    let taken = ok_or_panic(
+        store.create_thread(make_params("Taken"), "codex").await,
+        "taken",
+    );
+    let failed_fork = store
+        .fork_thread(kingscode_core::ForkThreadRequest {
+            source_thread_id: source.id.clone(),
+            target_thread_id: Some(taken.id.clone()),
+            up_to_turn_id: None,
+            up_to_turn_index: None,
+            title: None,
+            side_chat: false,
+            auto_group: true,
+        })
+        .await;
+    assert!(failed_fork.is_err());
+    let source_after = ok_or_panic(store.get_thread(&source.id).await, "source after");
+    assert_eq!(group_of(&source_after), None);
+
+    // Rolling back keeps a group another thread has joined, and removes a group nobody joined.
+    let group = kingscode_protocol::ThreadGroup {
+        id: "grp-rollback".to_string(),
+        name: "Rollback".to_string(),
+        icon: None,
+    };
+    let set_group = |thread_id: String, group: kingscode_protocol::ThreadGroup| {
+        let store = store.clone();
+        async move {
+            store
+                .organize_thread(
+                    &thread_id,
+                    kingscode_protocol::ThreadOrganizeAction::SetGroup {
+                        group: Some(group),
+                        expected_group: kingscode_protocol::ExpectedThreadGroup::Unchecked,
+                    },
+                )
+                .await
+        }
+    };
+    ok_or_panic(
+        set_group(source.id.clone(), group.clone()).await,
+        "group source",
+    );
+    ok_or_panic(
+        set_group(taken.id.clone(), group.clone()).await,
+        "group taken",
+    );
+    let left = ok_or_panic(
+        store.leave_group_if_sole_member(&source.id, &group).await,
+        "leave shared group",
+    );
+    assert!(!left);
+    let lonely = ok_or_panic(
+        store.create_thread(make_params("Lonely"), "codex").await,
+        "lonely",
+    );
+    let solo = kingscode_protocol::ThreadGroup {
+        id: "grp-solo".to_string(),
+        name: "Solo".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(lonely.id.clone(), solo.clone()).await,
+        "group lonely",
+    );
+    let left = ok_or_panic(
+        store.leave_group_if_sole_member(&lonely.id, &solo).await,
+        "leave solo group",
+    );
+    assert!(left);
+    let lonely_after = ok_or_panic(store.get_thread(&lonely.id).await, "lonely after");
+    assert_eq!(group_of(&lonely_after), None);
+
+    // A snoozed member that is waiting on an approval is awake, so a joiner is not snoozed.
+    let snoozed = ok_or_panic(
+        store.create_thread(make_params("Snoozed"), "codex").await,
+        "snoozed",
+    );
+    let awake_group = kingscode_protocol::ThreadGroup {
+        id: "grp-awake".to_string(),
+        name: "Awake".to_string(),
+        icon: None,
+    };
+    ok_or_panic(
+        set_group(snoozed.id.clone(), awake_group.clone()).await,
+        "group snoozed",
+    );
+    ok_or_panic(
+        store
+            .organize_thread(
+                &snoozed.id,
+                kingscode_protocol::ThreadOrganizeAction::Snooze {
+                    snoozed_until_ms: snoozed.created_at_ms + 3_600_000_000,
+                },
+            )
+            .await,
+        "snooze member",
+    );
+    ok_or_panic(
+        sqlx::query("UPDATE threads SET pending_approval_count = 1 WHERE id = ?")
+            .bind(&snoozed.id)
+            .execute(db.writer())
+            .await,
+        "raise member's hand",
+    );
+    let joiner = ok_or_panic(
+        store.create_thread(make_params("Joiner"), "codex").await,
+        "joiner",
+    );
+    let joined = ok_or_panic(
+        set_group(joiner.id.clone(), awake_group).await,
+        "join group",
+    );
+    assert_eq!(
+        joined
+            .organization
+            .as_deref()
+            .and_then(|org| org.snoozed_until_ms),
+        None
+    );
 
     db.close().await;
 }

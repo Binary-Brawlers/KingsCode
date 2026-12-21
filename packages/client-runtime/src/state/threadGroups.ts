@@ -14,7 +14,16 @@ type Grouped = { readonly group?: ThreadGroup | null | undefined };
 type Listed = Grouped & {
   readonly archivedAt: string | null;
   readonly settledOverride: "settled" | "active" | null;
+  readonly settledAt: string | null;
 };
+
+/** Settled by the user, or auto-settled (`settledAt` set) without the user reopening it. */
+function isEffectivelySettled(thread: Listed): boolean {
+  return (
+    thread.settledOverride === "settled" ||
+    (thread.settledOverride === null && thread.settledAt !== null)
+  );
+}
 
 /** Maps each group id to the first non-archived icon seen among its members. */
 export function threadGroupIcons(threads: readonly Listed[]) {
@@ -247,7 +256,7 @@ export function toggleThreadGroupCollapse(
 function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
   // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
-    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
+    .filter((members) => members.some((thread) => !isEffectivelySettled(thread)))
     .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -272,12 +281,22 @@ export function createListedThreadGroupsCache() {
   };
 }
 
-/** A rename or ungroup covers every member, including threads a filter hides. */
-export function threadGroupEditTargets<T extends Listed>(
-  threads: readonly T[],
-  groupId: string,
-): T[] {
-  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
+/**
+ * A rename or ungroup covers every member, including threads a filter or the archive hides.
+ * Each thread is counted once by environment and id; the first copy wins, so pass live rows
+ * before archived ones.
+ */
+export function threadGroupEditTargets<
+  T extends Grouped & { readonly environmentId: string; readonly id: string },
+>(threads: readonly T[], groupId: string): T[] {
+  const seen = new Set<string>();
+  return threads.filter((thread) => {
+    if (thread.group?.id !== groupId) return false;
+    const key = `${thread.environmentId}\u0000${thread.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** A typed group name the contract accepts, or null when nothing is left. */

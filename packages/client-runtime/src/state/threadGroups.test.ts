@@ -229,15 +229,29 @@ describe("threadGroups", () => {
     });
     const memberWithIcon = makeShell("a2", { group: groupA });
 
-    const first = cache([settledOnly, archived, memberNoIcon, memberWithIcon]);
+    const autoSettledOnly = makeShell("as1", {
+      group: { id: "grp-auto", name: "Auto settled" },
+      settledAt: "2026-03-17T19:12:28.000Z",
+    });
+    const first = cache([settledOnly, autoSettledOnly, archived, memberNoIcon, memberWithIcon]);
     expect(first).toEqual([groupA]);
+    // A group with one unsettled member stays joinable even if another member auto-settled.
+    const autoSettledA = makeShell("as2", {
+      group: groupA,
+      settledAt: "2026-03-17T19:12:28.000Z",
+    });
+    expect(createListedThreadGroupsCache()([autoSettledA, memberNoIcon])).toEqual([groupA]);
     const second = cache([memberNoIcon, memberWithIcon]);
     expect(second).toBe(first);
 
-    expect(threadGroupEditTargets([archived, memberNoIcon, memberWithIcon], groupA.id)).toEqual([
-      memberNoIcon,
-      memberWithIcon,
-    ]);
+    // Archived members are edited too; a thread listed both live and archived counts once.
+    const archivedMember = makeShell("a3", { group: groupA, archivedAt: "2026-03-17T19:12:28.000Z" });
+    expect(
+      threadGroupEditTargets(
+        [archived, memberNoIcon, memberWithIcon, archivedMember, { ...memberNoIcon }],
+        groupA.id,
+      ),
+    ).toEqual([memberNoIcon, memberWithIcon, archivedMember]);
   });
 
   it("formats headings with + suffix when a group has unloaded members below the current page", () => {

@@ -824,7 +824,7 @@ pub(crate) async fn call_peer_mcp(
 ) -> Result<Value, PeerLinkFailure> {
     match tool {
         "project_list" | "thread_list" | "thread_read" if mode_limit.is_none() => {}
-        "thread_launch" | "thread_send" if mode_limit.is_some() => {}
+        "thread_launch" | "thread_send" | "thread_group" if mode_limit.is_some() => {}
         _ => return Err(failure("rejected", "This peer tool call is not permitted.")),
     }
     let record = match load_link(state, environment_id).await.and_then(active) {

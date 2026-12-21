@@ -643,10 +643,7 @@ pub(super) async fn apply_thread_group_action(
     action: &str,
     group: Option<ThreadGroup>,
 ) -> ToolResult {
-    if !UiSettingsView::load(&state.store)
-        .await
-        .thread_groups_enabled()
-    {
+    if !UiSettingsView::load_thread_groups_enabled(&state.store).await {
         return ToolResult::Err(
             "Thread groups is off on this machine. Turn it on in Settings → Labs.".to_string(),
         );
@@ -698,7 +695,9 @@ pub(super) async fn apply_thread_group_action(
     }
 }
 
-pub(super) fn parse_thread_group_args(args: &Value) -> Result<(String, Option<ThreadGroup>), String> {
+pub(super) fn parse_thread_group_args(
+    args: &Value,
+) -> Result<(String, Option<ThreadGroup>), String> {
     let action = match required_text(args, "action", 16) {
         Ok(action) => action,
         Err(err) => return Err(err),
@@ -714,7 +713,9 @@ pub(super) fn parse_thread_group_args(args: &Value) -> Result<(String, Option<Th
         },
     };
     if action == "group" && group.is_none() {
-        return Err("`group` with `id` and `name` is required when `action` is \"group\".".to_string());
+        return Err(
+            "`group` with `id` and `name` is required when `action` is \"group\".".to_string(),
+        );
     }
     Ok((action, group))
 }
