@@ -34,9 +34,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRequestComputerUsePermission]: AuthSettingsWriteScope,
   [WS_METHODS.serverRevokeComputerUseApproval]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverStopComputerUse]: AuthOrchestrationOperateScope,
-  // The saved key deploys to, and manages, the owner's LingoQL account.
-  [WS_METHODS.serverConnectLingoql]: AuthSettingsWriteScope,
-  [WS_METHODS.serverDisconnectLingoql]: AuthSettingsWriteScope,
   // Signing in, out and paying change the KingsCode Cloud account every agent here deploys with.
   [WS_METHODS.serverCloudSignInGithub]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudSignInEmail]: AuthSettingsWriteScope,

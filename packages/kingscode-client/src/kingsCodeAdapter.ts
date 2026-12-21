@@ -92,10 +92,10 @@ import type {
   SystemInfo,
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
   ComputerUseStatus as DaemonComputerUseStatus,
-  LingoqlStatus as DaemonLingoqlStatus,
   CloudAccount as DaemonCloudAccount,
   CloudEmailSignIn as DaemonCloudEmailSignIn,
   CloudGithubSignIn as DaemonCloudGithubSignIn,
+  CloudRegion as DaemonCloudRegion,
   CloudSignInResult as DaemonCloudSignInResult,
   CloudStatus as DaemonCloudStatus,
   CloudTopUp as DaemonCloudTopUp,
@@ -251,8 +251,6 @@ import {
   type GitRunStackedActionResult,
   type ComputerUseRequestPermissionInput,
   type ComputerUseRevokeParams,
-  type LingoqlConnectInput,
-  LingoqlConnectionError,
   type CloudAttemptInput,
   type CloudCodeInput,
   CloudError,
@@ -12189,19 +12187,6 @@ export function createKingsCodeRpcSessionLayer(
               );
             case WS_METHODS.serverStopComputerUse:
               return runDaemonRpc<DaemonComputerUseStatus>("computer.stop", {});
-            case WS_METHODS.serverGetLingoqlStatus:
-              return runDaemonRpc<DaemonLingoqlStatus>("lingoql.status");
-            case WS_METHODS.serverConnectLingoql:
-              return runDaemonRpc<DaemonLingoqlStatus>(
-                "lingoql.connect",
-                payload as LingoqlConnectInput,
-              ).pipe(
-                Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
-              );
-            case WS_METHODS.serverDisconnectLingoql:
-              return runDaemonRpc<DaemonLingoqlStatus>("lingoql.disconnect").pipe(
-                Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
-              );
             case WS_METHODS.serverGetCloudStatus:
               return runDaemonRpc<DaemonCloudStatus>("cloud.status").pipe(
                 Effect.mapError((error) => cloudReadForbidden(error) ?? error),
@@ -12211,6 +12196,10 @@ export function createKingsCodeRpcSessionLayer(
                 Effect.mapError(
                   (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
                 ),
+              );
+            case WS_METHODS.serverGetCloudRegions:
+              return runDaemonRpc<DaemonCloudRegion[]>("cloud.regions").pipe(
+                Effect.mapError((error) => new CloudError({ message: error.message })),
               );
             case WS_METHODS.serverCloudSignInGithub:
               return runDaemonRpc<DaemonCloudGithubSignIn>("cloud.sign_in_github").pipe(

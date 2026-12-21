@@ -1221,18 +1221,18 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-    case "lingoql": {
+    case "cloud": {
       const count = selected.length;
       label = done
         ? resolve(
             msg(
-              "{count, plural, one {Used LingoQL {count} time} other {Used LingoQL {count} times}}",
+              "{count, plural, one {Used KingsCode Cloud {count} time} other {Used KingsCode Cloud {count} times}}",
               { count },
             ),
           )
         : resolve(
             msg(
-              "{count, plural, one {Tried to use LingoQL {count} time} other {Tried to use LingoQL {count} times}}",
+              "{count, plural, one {Tried to use KingsCode Cloud {count} time} other {Tried to use KingsCode Cloud {count} times}}",
               { count },
             ),
           );

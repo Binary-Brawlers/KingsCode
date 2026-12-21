@@ -1,0 +1,85 @@
+// KingsCode Cloud settings helpers, kept free of React for tests.
+
+/** The smallest and largest single top-up in naira, as KingsCode Cloud accepts them. */
+export const MIN_TOP_UP_NAIRA = 2_000;
+export const MAX_TOP_UP_NAIRA = 500_000;
+/** Amounts offered as one-click choices, as on the dashboard. */
+export const TOP_UP_PRESETS_NAIRA = [5_000, 10_000, 20_000, 50_000] as const;
+
+export const CLOUD_DASHBOARD_URL = "https://cloud.kingscode.dev";
+
+/** A wallet amount in millionths of a dollar, as `$12.40`. */
+export function formatUsdMicros(micros: number): string {
+  const dollars = micros / 1_000_000;
+  return dollars.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/** An amount in kobo, as `₦10,150`. */
+export function formatKobo(kobo: number): string {
+  return `₦${(kobo / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * The top-up typed into the amount field, in kobo, or `null` when it is not a whole naira amount
+ * KingsCode Cloud accepts. Commas and a leading ₦ are allowed, as people type them.
+ */
+export function topUpKobo(typed: string): number | null {
+  const cleaned = typed.trim().replace(/^₦/, "").replaceAll(",", "").trim();
+  if (!/^\d+$/.test(cleaned)) return null;
+  const naira = Number(cleaned);
+  if (naira < MIN_TOP_UP_NAIRA || naira > MAX_TOP_UP_NAIRA) return null;
+  return naira * 100;
+}
+
+/** Who is signed in, as the settings row names them. */
+export function accountLabel(account: {
+  readonly email: string | null;
+  readonly login: string | null;
+}): string | null {
+  return account.email ?? (account.login === null ? null : `@${account.login}`);
+}
+
+/** Renewals the balance won't cover, soonest first, as the settings page warns about them. */
+export function uncoveredRenewals<Renewal extends { readonly isCovered: boolean }>(account: {
+  readonly renewalsDue: ReadonlyArray<Renewal>;
+}): Renewal[] {
+  return account.renewalsDue.filter((renewal) => !renewal.isCovered);
+}
+
+/** A renewal date such as `Jan 20`, in the reader's time zone; the raw text if it can't be read. */
+export function formatRenewalDate(periodEnd: string): string {
+  const date = new Date(periodEnd);
+  if (Number.isNaN(date.getTime())) return periodEnd;
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/**
+ * Whether the daemon is signed in, from its status and its account lookup. Status only checks the
+ * saved session, while an account lookup that Cloud refuses forgets that session and answers
+ * `null`; so an empty account answer newer than the status means signed out.
+ */
+export function isCloudSignedIn(
+  status: { readonly data: { readonly signedIn: boolean } | null; readonly dataUpdatedAt: number },
+  account: { readonly isSuccess: boolean; readonly data: unknown; readonly dataUpdatedAt: number },
+): boolean {
+  if (status.data?.signedIn !== true) return false;
+  const isSignedOutByAccount =
+    account.isSuccess && account.data === null && account.dataUpdatedAt >= status.dataUpdatedAt;
+  return !isSignedOutByAccount;
+}
+
+/** Whether a top-up can start: the account has loaded, isn't suspended, and settings can change. */
+export function canTopUp(
+  account: { readonly isSuspended: boolean } | null,
+  canChangeSettings: boolean,
+): boolean {
+  return canChangeSettings && account !== null && !account.isSuspended;
+}
+
+/** The default-region choice that leaves the region to the agent, which asks the user. */
+export const ASK_FOR_REGION = "ask";

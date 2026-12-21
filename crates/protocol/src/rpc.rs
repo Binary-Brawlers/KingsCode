@@ -2804,22 +2804,6 @@ pub struct ComputerUseRequestPermissionParams {
     pub permission: ComputerUsePermission,
 }
 
-/// `lingoql.status`: whether projects can be deployed to the user's LingoQL account. The API key
-/// itself never leaves the daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LingoqlStatus {
-    /// An API key is saved. It worked when it was saved.
-    pub connected: bool,
-}
-
-/// `lingoql.connect` params: the API key to check and save. Not `Debug`, so it cannot be logged.
-#[derive(Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LingoqlConnectParams {
-    pub api_key: String,
-}
-
 /// `cloud.status`: whether this KingsCode is signed in to KingsCode Cloud, read from the saved
 /// session without asking Cloud. The session token itself never leaves the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2841,6 +2825,32 @@ pub struct CloudAccount {
     #[ts(type = "number")]
     pub balance_micros: i64,
     pub is_suspended: bool,
+    // Upcoming renewals of running apps, soonest first.
+    pub renewals_due: Vec<CloudRenewal>,
+    // Static deploys made this month, and how many are free each month.
+    pub static_deploys: u32,
+    pub deploy_limit: u32,
+}
+
+/// One app's next 30-day renewal, charged from the wallet when it is due.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudRenewal {
+    pub label: String,
+    // When the paid period ends and the renewal is charged, as an RFC 3339 time.
+    pub period_end: String,
+    #[ts(type = "number")]
+    pub price_micros: i64,
+    // The balance pays for this renewal and every one due before it.
+    pub is_covered: bool,
+}
+
+/// `cloud.regions`: one region apps can run in, for the default-region choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudRegion {
+    pub code: String,
+    pub name: String,
 }
 
 /// `cloud.sign_in_github`: the code the user enters on GitHub's device page. `attemptId` names

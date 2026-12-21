@@ -10,11 +10,11 @@
 
 mod background_tasks;
 mod bots;
+mod cloud;
 mod computer;
 mod delegation;
 mod html_render;
 mod html_render_bootstrap;
-mod lingoql;
 mod model_choice;
 pub(super) mod peers;
 mod preview;
@@ -32,8 +32,8 @@ use super::sessions::McpSessionInfo;
 use crate::DaemonState;
 
 pub(super) use background_tasks::BackgroundTaskRegistry;
+pub(super) use cloud::is_allowed as is_cloud_call_allowed;
 pub(super) use computer::read_decision;
-pub(super) use lingoql::is_allowed as is_lingoql_call_allowed;
 pub(super) use secrets::{AnswerError, SecretAnswer, SecretRequests};
 
 /// Who is calling and what they may do.
@@ -88,7 +88,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
         threads::specs(),
         delegation::specs(),
         background_tasks::specs(),
-        lingoql::specs(),
+        cloud::specs(),
     ]
     .into_iter()
     .flatten()
@@ -161,9 +161,9 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "task_status" => delegation::task_status(ctx, &args).await,
         "task_cancel" => delegation::task_cancel(ctx, &args).await,
         "report_background_task" => background_tasks::report_background_task(ctx, &args).await,
-        "deploy_to_lingoql" => lingoql::deploy_to_lingoql(ctx, &args).await,
-        "lingoql_tools" => lingoql::lingoql_tools(ctx, &args).await,
-        "lingoql_call" => lingoql::lingoql_call(ctx, &args).await,
+        "deploy_project" => cloud::deploy_project(ctx, &args).await,
+        "cloud_tools" => cloud::cloud_tools(ctx, &args).await,
+        "cloud_call" => cloud::cloud_call(ctx, &args).await,
         "computer_status" => computer::computer_status(ctx).await,
         "computer_apps" => computer::computer_apps(ctx, &args).await,
         "computer_snapshot" => computer::computer_snapshot(ctx, &args).await,

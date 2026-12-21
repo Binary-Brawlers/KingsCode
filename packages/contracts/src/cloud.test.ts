@@ -34,6 +34,16 @@ describe("KingsCode Cloud contracts", () => {
         plan: "payg",
         balanceMicros: 12_400_000,
         isSuspended: false,
+        renewalsDue: [
+          {
+            label: "api",
+            periodEnd: "2027-01-20T00:00:00Z",
+            priceMicros: 6_820_000,
+            isCovered: false,
+          },
+        ],
+        staticDeploys: 4,
+        deployLimit: 30,
       })?.balanceMicros,
     ).toBe(12_400_000);
     expect(decodeStatus({ signedIn: false, defaultRegion: null })).toEqual({

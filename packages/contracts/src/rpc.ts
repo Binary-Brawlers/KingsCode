@@ -406,7 +406,6 @@ import {
   ComputerUseRevokeParams,
   ComputerUseStatus,
 } from "./computerUse.ts";
-import { LingoqlConnectInput, LingoqlConnectionError, LingoqlStatus } from "./lingoql.ts";
 import {
   CloudAccountResult,
   CloudAttemptInput,
@@ -414,6 +413,7 @@ import {
   CloudEmailSignIn,
   CloudError,
   CloudGithubSignIn,
+  CloudRegionsResult,
   CloudSetDefaultRegionInput,
   CloudSignInEmailInput,
   CloudSignInResult,
@@ -656,11 +656,9 @@ export const WS_METHODS = {
   serverRequestComputerUsePermission: "server.requestComputerUsePermission",
   serverRevokeComputerUseApproval: "server.revokeComputerUseApproval",
   serverStopComputerUse: "server.stopComputerUse",
-  serverGetLingoqlStatus: "server.getLingoqlStatus",
-  serverConnectLingoql: "server.connectLingoql",
-  serverDisconnectLingoql: "server.disconnectLingoql",
   serverGetCloudStatus: "server.getCloudStatus",
   serverGetCloudAccount: "server.getCloudAccount",
+  serverGetCloudRegions: "server.getCloudRegions",
   serverCloudSignInGithub: "server.cloudSignInGithub",
   serverCloudSignInEmail: "server.cloudSignInEmail",
   serverCloudPoll: "server.cloudPoll",
@@ -1216,24 +1214,6 @@ const WsServerStopComputerUseRpc = Rpc.make(WS_METHODS.serverStopComputerUse, {
   error: EnvironmentAuthorizationError,
 });
 
-const WsServerGetLingoqlStatusRpc = Rpc.make(WS_METHODS.serverGetLingoqlStatus, {
-  payload: Schema.Struct({}),
-  success: LingoqlStatus,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsServerConnectLingoqlRpc = Rpc.make(WS_METHODS.serverConnectLingoql, {
-  payload: LingoqlConnectInput,
-  success: LingoqlStatus,
-  error: Schema.Union([LingoqlConnectionError, EnvironmentAuthorizationError]),
-});
-
-const WsServerDisconnectLingoqlRpc = Rpc.make(WS_METHODS.serverDisconnectLingoql, {
-  payload: Schema.Struct({}),
-  success: LingoqlStatus,
-  error: Schema.Union([LingoqlConnectionError, EnvironmentAuthorizationError]),
-});
-
 const WsServerGetCloudStatusRpc = Rpc.make(WS_METHODS.serverGetCloudStatus, {
   payload: Schema.Struct({}),
   success: CloudStatus,
@@ -1243,6 +1223,12 @@ const WsServerGetCloudStatusRpc = Rpc.make(WS_METHODS.serverGetCloudStatus, {
 const WsServerGetCloudAccountRpc = Rpc.make(WS_METHODS.serverGetCloudAccount, {
   payload: Schema.Struct({}),
   success: CloudAccountResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudRegionsRpc = Rpc.make(WS_METHODS.serverGetCloudRegions, {
+  payload: Schema.Struct({}),
+  success: CloudRegionsResult,
   error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
 });
 
@@ -2716,11 +2702,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRequestComputerUsePermissionRpc,
   WsServerRevokeComputerUseApprovalRpc,
   WsServerStopComputerUseRpc,
-  WsServerGetLingoqlStatusRpc,
-  WsServerConnectLingoqlRpc,
-  WsServerDisconnectLingoqlRpc,
   WsServerGetCloudStatusRpc,
   WsServerGetCloudAccountRpc,
+  WsServerGetCloudRegionsRpc,
   WsServerCloudSignInGithubRpc,
   WsServerCloudSignInEmailRpc,
   WsServerCloudPollRpc,

@@ -1570,37 +1570,13 @@ async fn dispatch_rpc_inner(
                 .background_policy();
             serialize_result(state.background.status(&policy, &state.sleep_inhibitor))
         }
-        "lingoql.status" => serialize_result(state.lingoql.status()),
-        "lingoql.connect" => {
-            let parsed: kingscode_protocol::LingoqlConnectParams =
-                match serde_json::from_value(params) {
-                    Ok(parsed) => parsed,
-                    // Serde's message could repeat the key.
-                    Err(_) => {
-                        return Err(RpcError {
-                            code: "invalid_params".to_string(),
-                            message: "Invalid lingoql.connect parameters".to_string(),
-                        });
-                    }
-                };
-            match state.lingoql.connect(&parsed.api_key).await {
-                Ok(()) => serialize_result(state.lingoql.status()),
-                Err(message) => Err(RpcError {
-                    code: "invalid_state".to_string(),
-                    message,
-                }),
-            }
-        }
-        "lingoql.disconnect" => match state.lingoql.disconnect() {
-            Ok(()) => serialize_result(state.lingoql.status()),
-            Err(message) => Err(RpcError {
-                code: "internal_error".to_string(),
-                message,
-            }),
-        },
         "cloud.status" => serialize_result(state.cloud.status()),
         "cloud.account" => match state.cloud.account().await {
             Ok(account) => serialize_result(account),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
+        "cloud.regions" => match state.cloud.regions().await {
+            Ok(regions) => serialize_result(regions),
             Err(message) => Err(rpc_error("invalid_state", message)),
         },
         "cloud.sign_in_github" => match state.cloud.sign_in_github().await {
@@ -2730,7 +2706,7 @@ async fn dispatch_rpc_inner(
             {
                 return serialize_value_result(result);
             }
-            if let Some(result) = crate::mcp::respond_lingoql(state, &parsed).await {
+            if let Some(result) = crate::mcp::respond_cloud(state, &parsed).await {
                 return serialize_value_result(result);
             }
             let res = match state
