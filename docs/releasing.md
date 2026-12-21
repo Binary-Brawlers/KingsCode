@@ -158,7 +158,9 @@ every update would come up without them. Gatekeeper still warns on first install
 isn't notarized. Never replace the certificate: a new one resets every user's permissions once.
 Keep its `.p12` backed up. The release workflow imports the certificate into its own keychain and
 Tauri signs by `APPLE_SIGNING_IDENTITY`: handed `APPLE_CERTIFICATE` directly, Tauri only accepts
-Apple-issued certificate names and fails with "failed to resolve signing identity".
+Apple-issued certificate names and fails with "failed to resolve signing identity". Set
+`APPLE_CERTIFICATE` and `APPLE_SIGNING_IDENTITY` together or not at all: the release stops before
+building if only one of them is set.
 
 Windows builds are not code-signed, so SmartScreen shows "More info → Run anyway" until the app
 builds reputation or a signing certificate is added.

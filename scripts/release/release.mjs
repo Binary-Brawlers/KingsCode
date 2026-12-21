@@ -115,8 +115,9 @@ function setVersion(args) {
 }
 
 /** Config merged into tauri.conf.json for release builds. Without the updater keys the build
- * still succeeds, just without updater artifacts; without an Apple certificate macOS builds are
- * ad-hoc signed so they launch on Apple Silicon. */
+ * still succeeds, just without updater artifacts; without a signing identity macOS builds are
+ * ad-hoc signed so they launch on Apple Silicon. The release workflow imports the certificate
+ * itself and only exports APPLE_SIGNING_IDENTITY, so that is the variable checked here. */
 function updaterConfig(args) {
   const { values } = parseArgs({ args, options: { out: { type: "string" } } });
   if (!values.out) fail("--out is required.");
@@ -133,7 +134,7 @@ function updaterConfig(args) {
       "::warning::TAURI_UPDATER_PUBKEY / TAURI_SIGNING_PRIVATE_KEY not set; building without in-app updates.",
     );
   }
-  if ((process.env.APPLE_CERTIFICATE?.trim() ?? "") === "") {
+  if ((process.env.APPLE_SIGNING_IDENTITY?.trim() ?? "") === "") {
     config.bundle.macOS = { signingIdentity: "-" };
   }
   writeJson(values.out, config);

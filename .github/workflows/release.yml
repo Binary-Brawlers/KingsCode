@@ -226,12 +226,18 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
-          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+          if [ -z "$APPLE_CERTIFICATE" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             echo "::notice::No macOS signing certificate set; the app is ad-hoc signed."
             exit 0
           fi
+          # Half a configuration would otherwise ship ad-hoc signed (certificate without identity)
+          # or fail late in codesign (identity without certificate), so stop before the build.
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "::error::Set both APPLE_CERTIFICATE and APPLE_SIGNING_IDENTITY, or neither."
+            exit 1
+          fi
           work="$RUNNER_TEMP/codesign"
-          mkdir -m 700 -p "$work"
+          mkdir -m 700 "$work"
           printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$work/original.p12"
           # Re-packed with 3DES, because `security import` can skip a certificate encrypted with
           # RC2-40 (LibreSSL's default) and keep only the key. Same certificate and key, so the
