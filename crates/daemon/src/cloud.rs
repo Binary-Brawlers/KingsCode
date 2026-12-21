@@ -45,6 +45,8 @@ struct Attempt {
     step: Step,
     interval_seconds: u32,
     expires_at: Instant,
+    /// The sign-out count when the sign-in started; a sign-out since then voids it.
+    epoch: u64,
 }
 
 /// The KingsCode Cloud session of this daemon, and the sign-ins in progress.
@@ -55,6 +57,9 @@ pub struct Cloud {
     device_label: String,
     client: Option<reqwest::Client>,
     attempts: Mutex<HashMap<String, Attempt>>,
+    /// How many times the user signed out. Held while the session file is read, compared, saved
+    /// or deleted, so a late sign-in or a stale 401 cannot replace or delete a newer session.
+    session: Mutex<u64>,
 }
 
 impl Cloud {
@@ -67,6 +72,7 @@ impl Cloud {
             device_label,
             client: build_client(),
             attempts: Mutex::new(HashMap::new()),
+            session: Mutex::new(0),
         }
     }
 
@@ -88,7 +94,12 @@ impl Cloud {
     /// Cloud's message, or what went wrong reaching it.
     pub async fn sign_in_github(&self) -> Result<CloudGithubSignIn, String> {
         let body = match self
-            .request(Method::POST, "/v1/auth/github/device", Some(json!({})), None)
+            .request(
+                Method::POST,
+                "/v1/auth/github/device",
+                Some(json!({})),
+                None,
+            )
             .await
         {
             Ok(Answer { status, body }) if status.is_success() => body,
@@ -108,6 +119,7 @@ impl Cloud {
             Step::GithubDevice { request_id },
             interval_seconds,
             expires_in_seconds,
+            self.epoch(),
         );
         Ok(CloudGithubSignIn {
             attempt_id,
@@ -120,8 +132,10 @@ impl Cloud {
 
     /// Asks Cloud whether the user finished a GitHub sign-in.
     pub async fn poll(&self, attempt_id: &str) -> CloudSignInResult {
-        let (request_id, interval_seconds) = match self.attempt(attempt_id) {
-            Ok((Step::GithubDevice { request_id }, interval)) => (request_id, interval),
+        let (request_id, interval_seconds, epoch) = match self.attempt(attempt_id) {
+            Ok((Step::GithubDevice { request_id }, interval, epoch)) => {
+                (request_id, interval, epoch)
+            }
             Ok(_) => return failed("That sign-in is not waiting for GitHub."),
             Err(result) => return result,
         };
@@ -130,7 +144,7 @@ impl Cloud {
             .request(Method::POST, "/v1/auth/github/poll", Some(body), None)
             .await;
         match answer {
-            Ok(answer) => self.finish_sign_in(attempt_id, interval_seconds, &answer, true),
+            Ok(answer) => self.finish_sign_in(attempt_id, interval_seconds, epoch, &answer, true),
             Err(message) => failed(&message),
         }
     }
@@ -161,7 +175,12 @@ impl Cloud {
             return Err("KingsCode Cloud sent a sign-in KingsCode cannot read.".to_string());
         };
         let expires_in_seconds = seconds(&body, "expires_in_seconds", 600);
-        let attempt_id = self.remember(Step::EmailCode { request_id }, 0, expires_in_seconds);
+        let attempt_id = self.remember(
+            Step::EmailCode { request_id },
+            0,
+            expires_in_seconds,
+            self.epoch(),
+        );
         Ok(CloudEmailSignIn {
             attempt_id,
             expires_in_seconds,
@@ -170,8 +189,8 @@ impl Cloud {
 
     /// Checks the emailed code. A wrong code can be typed again until the sign-in expires.
     pub async fn verify_email(&self, attempt_id: &str, code: &str) -> CloudSignInResult {
-        let request_id = match self.attempt(attempt_id) {
-            Ok((Step::EmailCode { request_id }, _)) => request_id,
+        let (request_id, epoch) = match self.attempt(attempt_id) {
+            Ok((Step::EmailCode { request_id }, _, epoch)) => (request_id, epoch),
             Ok(_) => return failed("That sign-in is not waiting for an email code."),
             Err(result) => return result,
         };
@@ -184,15 +203,15 @@ impl Cloud {
             .request(Method::POST, "/v1/auth/email/verify", Some(body), None)
             .await
         {
-            Ok(answer) => self.finish_sign_in(attempt_id, 0, &answer, false),
+            Ok(answer) => self.finish_sign_in(attempt_id, 0, epoch, &answer, false),
             Err(message) => failed(&message),
         }
     }
 
     /// Finishes a sign-in that asked for the code from the user's authenticator app.
     pub async fn verify_two_factor(&self, attempt_id: &str, code: &str) -> CloudSignInResult {
-        let challenge_id = match self.attempt(attempt_id) {
-            Ok((Step::TwoFactor { challenge_id }, _)) => challenge_id,
+        let (challenge_id, epoch) = match self.attempt(attempt_id) {
+            Ok((Step::TwoFactor { challenge_id }, _, epoch)) => (challenge_id, epoch),
             Ok(_) => return failed("That sign-in is not waiting for an authenticator code."),
             Err(result) => return result,
         };
@@ -201,26 +220,58 @@ impl Cloud {
             .request(Method::POST, "/v1/auth/2fa/verify", Some(body), None)
             .await
         {
-            Ok(answer) => self.finish_sign_in(attempt_id, 0, &answer, false),
+            Ok(answer) => self.finish_sign_in(attempt_id, 0, epoch, &answer, false),
             Err(message) => failed(&message),
         }
     }
 
-    /// Ends the session here and, when Cloud can be reached, there too.
+    /// Ends the session here and, when Cloud can be reached, there too. Sign-ins still in
+    /// progress are voided, so one that Cloud accepts later cannot sign this KingsCode back in.
     ///
     /// # Errors
-    /// When the saved session cannot be deleted, so nobody believes they signed out when not.
+    /// When the saved session cannot be deleted, so nobody believes they signed out when not; or,
+    /// after signing out here, when Cloud answered but did not confirm it ended the session.
     pub async fn sign_out(&self) -> Result<(), String> {
-        if let Ok(token) = self.token() {
+        let token = {
+            let mut epoch = self.session.lock();
+            *epoch += 1;
+            self.token()
+        };
+        self.attempts.lock().clear();
+        let mut unconfirmed = None;
+        if let Ok(token) = token {
             // Signing out here must not depend on Cloud answering.
-            if let Err(message) = self
-                .request(Method::POST, "/v1/auth/logout", Some(json!({})), Some(&token))
+            match self
+                .request(
+                    Method::POST,
+                    "/v1/auth/logout",
+                    Some(json!({})),
+                    Some(&token),
+                )
                 .await
             {
-                warn!(%message, "could not end the KingsCode Cloud session on the server");
+                Ok(answer)
+                    if answer.status.is_success() || answer.status == StatusCode::UNAUTHORIZED => {}
+                Ok(answer) => unconfirmed = Some(answer.error_message()),
+                Err(message) => {
+                    warn!(%message, "could not end the KingsCode Cloud session on the server");
+                }
             }
         }
-        self.forget_token()
+        let forgotten = {
+            let _session = self.session.lock();
+            self.forget_token()
+        };
+        if let Err(message) = forgotten {
+            return Err(message);
+        }
+        match unconfirmed {
+            None => Ok(()),
+            Some(message) => Err(format!(
+                "Signed out on this computer, but KingsCode Cloud did not confirm it ended the \
+                 session ({message}). Remove this device in the KingsCode Cloud dashboard."
+            )),
+        }
     }
 
     /// The signed-in account, or `None` when signed out. A session Cloud no longer accepts is
@@ -232,9 +283,12 @@ impl Cloud {
         let Ok(token) = self.token() else {
             return Ok(None);
         };
-        match self.request(Method::GET, "/v1/me", None, Some(&token)).await {
+        match self
+            .request(Method::GET, "/v1/me", None, Some(&token))
+            .await
+        {
             Ok(Answer { status, .. }) if status == StatusCode::UNAUTHORIZED => {
-                match self.forget_token() {
+                match self.forget_rejected_token(&token) {
                     Ok(()) => Ok(None),
                     Err(message) => Err(message),
                 }
@@ -263,8 +317,10 @@ impl Cloud {
             .await
         {
             Ok(Answer { status, .. }) if status == StatusCode::UNAUTHORIZED => {
-                let _ = self.forget_token();
-                return Err(SIGNED_OUT.to_string());
+                return match self.forget_rejected_token(&token) {
+                    Ok(()) => Err(SIGNED_OUT.to_string()),
+                    Err(message) => Err(message),
+                };
             }
             Ok(Answer { status, body }) if status.is_success() => body,
             Ok(answer) => return Err(answer.error_message()),
@@ -332,7 +388,19 @@ impl Cloud {
         }
     }
 
-    fn save_token(&self, token: &str) -> Result<(), String> {
+    /// The current sign-out count, for a sign-in that is starting now.
+    fn epoch(&self) -> u64 {
+        *self.session.lock()
+    }
+
+    /// Saves the session a sign-in returned, unless the user signed out after it started.
+    fn save_token(&self, token: &str, epoch: u64) -> Result<(), String> {
+        let session = self.session.lock();
+        if *session != epoch {
+            return Err(
+                "You signed out while this sign-in was waiting. Sign in again.".to_string(),
+            );
+        }
         if token.is_empty()
             || token.len() > MAX_TOKEN_CHARS
             || !token.chars().all(|c| c.is_ascii_graphic())
@@ -344,6 +412,7 @@ impl Cloud {
             .token_path
             .with_extension(uuid::Uuid::new_v4().to_string());
         let saved = kingscode_agents::mcp_access::write_private_file(&draft, token)
+            .and_then(|()| restrict_to_owner(&draft))
             .and_then(|()| std::fs::rename(&draft, &self.token_path));
         match saved {
             Ok(()) => Ok(()),
@@ -352,6 +421,16 @@ impl Cloud {
                 let _ = std::fs::remove_file(&draft);
                 Err("KingsCode could not save the KingsCode Cloud session.".to_string())
             }
+        }
+    }
+
+    /// Deletes the saved session only if it is still the one Cloud just rejected, so a 401 for an
+    /// old session never signs out a newer one saved while that request was in flight.
+    fn forget_rejected_token(&self, rejected: &str) -> Result<(), String> {
+        let _session = self.session.lock();
+        match self.token() {
+            Ok(current) if current == rejected => self.forget_token(),
+            _ => Ok(()),
         }
     }
 
@@ -366,7 +445,13 @@ impl Cloud {
         }
     }
 
-    fn remember(&self, step: Step, interval_seconds: u32, expires_in_seconds: u32) -> String {
+    fn remember(
+        &self,
+        step: Step,
+        interval_seconds: u32,
+        expires_in_seconds: u32,
+        epoch: u64,
+    ) -> String {
         let attempt_id = uuid::Uuid::new_v4().to_string();
         let mut attempts = self.attempts.lock();
         let now = Instant::now();
@@ -377,13 +462,14 @@ impl Cloud {
                 step,
                 interval_seconds,
                 expires_at: now + Duration::from_secs(u64::from(expires_in_seconds)),
+                epoch,
             },
         );
         attempt_id
     }
 
     /// A copy of a live attempt's step, or the result that ends a missing or expired one.
-    fn attempt(&self, attempt_id: &str) -> Result<(Step, u32), CloudSignInResult> {
+    fn attempt(&self, attempt_id: &str) -> Result<(Step, u32, u64), CloudSignInResult> {
         let mut attempts = self.attempts.lock();
         let Some(attempt) = attempts.get(attempt_id) else {
             return Err(failed(EXPIRED));
@@ -403,7 +489,7 @@ impl Cloud {
                 challenge_id: challenge_id.clone(),
             },
         };
-        Ok((step, attempt.interval_seconds))
+        Ok((step, attempt.interval_seconds, attempt.epoch))
     }
 
     /// Turns Cloud's answer to a poll or a code into where the sign-in stands. `ends_on_error`
@@ -412,6 +498,7 @@ impl Cloud {
         &self,
         attempt_id: &str,
         interval_seconds: u32,
+        epoch: u64,
         answer: &Answer,
         ends_on_error: bool,
     ) -> CloudSignInResult {
@@ -420,14 +507,14 @@ impl Cloud {
             && let Some(token) = text(body, "token")
         {
             self.attempts.lock().remove(attempt_id);
-            return match self.save_token(&token) {
+            return match self.save_token(&token, epoch) {
                 Ok(()) => CloudSignInResult::SignedIn,
                 Err(message) => failed(&message),
             };
         }
         if let Some(challenge_id) = text(body, "challenge_id") {
             self.attempts.lock().remove(attempt_id);
-            let attempt_id = self.remember(Step::TwoFactor { challenge_id }, 0, 600);
+            let attempt_id = self.remember(Step::TwoFactor { challenge_id }, 0, 600, epoch);
             return CloudSignInResult::TwoFactorRequired { attempt_id };
         }
         if answer.status.is_success() {
@@ -460,7 +547,9 @@ impl Cloud {
         token: Option<&str>,
     ) -> Result<Answer, String> {
         let Some(client) = &self.client else {
-            return Err("KingsCode could not set up a secure connection to KingsCode Cloud.".to_string());
+            return Err(
+                "KingsCode could not set up a secure connection to KingsCode Cloud.".to_string(),
+            );
         };
         if !is_allowed_origin(&self.origin) {
             return Err("KingsCode Cloud's address is not secure.".to_string());
@@ -490,8 +579,15 @@ impl Cloud {
             }
         };
         let status = response.status();
+        // A 401 must reach the caller even when its body is missing or not JSON (an HTML error
+        // page), or a revoked session would stay saved.
+        let unauthorized = Answer {
+            status,
+            body: Value::Null,
+        };
         let text = match response.text().await {
             Ok(text) => text,
+            Err(_) if status == StatusCode::UNAUTHORIZED => return Ok(unauthorized),
             Err(err) => {
                 return Err(format!(
                     "KingsCode Cloud's answer was cut off: {}",
@@ -507,6 +603,7 @@ impl Cloud {
         }
         match serde_json::from_str::<Value>(&text) {
             Ok(body) => Ok(Answer { status, body }),
+            Err(_) if status == StatusCode::UNAUTHORIZED => Ok(unauthorized),
             Err(_) => Err(format!(
                 "KingsCode Cloud sent an answer KingsCode cannot read (HTTP {}).",
                 status.as_u16()
@@ -547,9 +644,48 @@ fn failed(message: &str) -> CloudSignInResult {
     }
 }
 
-/// Only HTTPS carries a session, apart from a test server on this computer.
+/// Only HTTPS carries a session, apart from a test server on this computer. The origin is parsed,
+/// not prefix-matched, so `http://127.0.0.1:80@remote.example` (userinfo, host `remote.example`)
+/// is refused.
 fn is_allowed_origin(origin: &str) -> bool {
-    origin.starts_with("https://") || origin.starts_with("http://127.0.0.1:")
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match url.scheme() {
+        "https" => url.host_str().is_some(),
+        "http" => url.host_str() == Some("127.0.0.1"),
+        _ => false,
+    }
+}
+
+/// Keeps the session file readable by its owner only. Unix files are created `0600`; on Windows
+/// the file would inherit the data dir's ACL, so inheritance is removed and only the owner is
+/// granted access. Failing here refuses to save the session rather than leave it exposed.
+#[cfg(windows)]
+fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new("icacls");
+    // `*S-1-3-4` is OWNER RIGHTS: the file's owner, who just created it.
+    command
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", "*S-1-3-4:F"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    kingscode_env::shell::hide_std_console_window(&mut command);
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(std::io::Error::other(format!(
+            "icacls exited with {status}"
+        ))),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(not(windows))]
+fn restrict_to_owner(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 fn text(body: &Value, key: &str) -> Option<String> {
@@ -633,6 +769,8 @@ mod tests {
         assert!(is_allowed_origin("http://127.0.0.1:4000"));
         assert!(!is_allowed_origin("http://cloud.kingscode.dev"));
         assert!(!is_allowed_origin("http://localhost:4000"));
+        assert!(!is_allowed_origin("http://127.0.0.1:80@remote.example"));
+        assert!(!is_allowed_origin("https://user:pass@cloud.kingscode.dev"));
     }
 
     #[test]
@@ -703,10 +841,38 @@ mod tests {
             },
             0,
             0,
+            0,
         );
         assert!(matches!(
             cloud.attempt(&id),
             Err(CloudSignInResult::Failed { .. })
         ));
+    }
+
+    #[test]
+    fn a_sign_in_started_before_sign_out_cannot_save_its_session() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let cloud = Cloud::new(dir.path(), DEFAULT_ORIGIN.to_string(), "test".to_string());
+        let started = cloud.epoch();
+        *cloud.session.lock() += 1;
+        assert!(cloud.save_token("late-token", started).is_err());
+        assert!(!cloud.status().signed_in);
+        assert_eq!(cloud.save_token("fresh-token", cloud.epoch()), Ok(()));
+        assert!(cloud.status().signed_in);
+    }
+
+    #[test]
+    fn a_401_for_an_old_session_keeps_the_newer_one() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let cloud = Cloud::new(dir.path(), DEFAULT_ORIGIN.to_string(), "test".to_string());
+        assert_eq!(cloud.save_token("token-b", cloud.epoch()), Ok(()));
+        assert_eq!(cloud.forget_rejected_token("token-a"), Ok(()));
+        assert!(cloud.status().signed_in);
+        assert_eq!(cloud.forget_rejected_token("token-b"), Ok(()));
+        assert!(!cloud.status().signed_in);
     }
 }

@@ -2049,15 +2049,14 @@ mod lifecycle_tests {
         let base = Instant::now();
         let ttl = Duration::from_secs(60);
         let now = base + Duration::from_secs(120);
-        let candidate = |pty_id: &str, has_running_subprocess: bool, idle_since: u64| {
-            SessionReapCandidate {
+        let candidate =
+            |pty_id: &str, has_running_subprocess: bool, idle_since: u64| SessionReapCandidate {
                 pty_id: pty_id.to_string(),
                 is_running: true,
                 has_subscribers: false,
                 has_running_subprocess,
                 last_active_at: base + Duration::from_secs(idle_since),
-            }
-        };
+            };
 
         // A dev server nobody has looked at for longer than the idle limit keeps running.
         let candidates = vec![

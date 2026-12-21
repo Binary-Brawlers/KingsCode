@@ -1627,13 +1627,14 @@ async fn dispatch_rpc_inner(
             let parsed: kingscode_protocol::CloudAttemptParams =
                 match serde_json::from_value(params) {
                     Ok(parsed) => parsed,
-                    Err(_) => return Err(rpc_error("invalid_params", "Invalid cloud.poll parameters")),
+                    Err(_) => {
+                        return Err(rpc_error("invalid_params", "Invalid cloud.poll parameters"));
+                    }
                 };
             serialize_result(state.cloud.poll(&parsed.attempt_id).await)
         }
         "cloud.verify_email" | "cloud.verify_two_factor" => {
-            let parsed: kingscode_protocol::CloudCodeParams = match serde_json::from_value(params)
-            {
+            let parsed: kingscode_protocol::CloudCodeParams = match serde_json::from_value(params) {
                 Ok(parsed) => parsed,
                 // Serde's message could repeat the code.
                 Err(_) => {
@@ -1661,13 +1662,16 @@ async fn dispatch_rpc_inner(
             Err(message) => Err(rpc_error("internal_error", message)),
         },
         "cloud.top_up" => {
-            let parsed: kingscode_protocol::CloudTopUpParams =
-                match serde_json::from_value(params) {
-                    Ok(parsed) => parsed,
-                    Err(_) => {
-                        return Err(rpc_error("invalid_params", "Invalid cloud.top_up parameters"));
-                    }
-                };
+            let parsed: kingscode_protocol::CloudTopUpParams = match serde_json::from_value(params)
+            {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    return Err(rpc_error(
+                        "invalid_params",
+                        "Invalid cloud.top_up parameters",
+                    ));
+                }
+            };
             match state.cloud.top_up(parsed.amount_kobo).await {
                 Ok(top_up) => serialize_result(top_up),
                 Err(message) => Err(rpc_error("invalid_state", message)),

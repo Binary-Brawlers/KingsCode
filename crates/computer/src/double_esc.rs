@@ -54,9 +54,7 @@ pub struct DoubleEscGuard {
 ///
 /// Returns `None` on platforms without passive hardware-key monitoring (Linux) or when the OS
 /// refuses the listener. Never blocks or swallows normal Escape presses.
-pub fn start_double_esc_monitor(
-    on_trigger: Arc<dyn Fn() + Send + Sync>,
-) -> Option<DoubleEscGuard> {
+pub fn start_double_esc_monitor(on_trigger: Arc<dyn Fn() + Send + Sync>) -> Option<DoubleEscGuard> {
     backend::start_double_esc_monitor(on_trigger).map(|inner| DoubleEscGuard { _inner: inner })
 }
 
@@ -81,7 +79,9 @@ mod tests {
         let mut detector = DoubleEscDetector::default();
         let start = Instant::now();
         assert!(!detector.record_escape_press(start));
-        assert!(!detector.record_escape_press(start + DOUBLE_ESC_WINDOW + Duration::from_millis(1)));
+        assert!(
+            !detector.record_escape_press(start + DOUBLE_ESC_WINDOW + Duration::from_millis(1))
+        );
     }
 
     #[test]

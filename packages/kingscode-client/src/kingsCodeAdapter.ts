@@ -7543,6 +7543,19 @@ function decodeAuthAccessStreamEvent(raw: unknown): AuthAccessStreamEvent | null
   return isAuthAccessStreamEvent(raw) ? raw : null;
 }
 
+/**
+ * The daemon's `forbidden` reply to a Cloud read, as the authorization error those RPCs declare,
+ * so the client treats it as a permission block. Null for any other failure.
+ */
+function cloudReadForbidden(error: unknown): EnvironmentAuthorizationError | null {
+  return error instanceof DaemonRpcError && error.code === "forbidden"
+    ? new EnvironmentAuthorizationError({
+        ...authScopeRequiredResponse(AuthOrchestrationReadScope),
+        message: "This session lacks the permission to read KingsCode Cloud.",
+      })
+    : null;
+}
+
 function mapAuthAccessSubscribeError(error: unknown): AuthAccessStreamError {
   if (error instanceof DaemonRpcError && error.code === "forbidden") {
     return new AuthAccessStreamError({
@@ -12166,10 +12179,14 @@ export function createKingsCodeRpcSessionLayer(
                 Effect.mapError((error) => new LingoqlConnectionError({ message: error.message })),
               );
             case WS_METHODS.serverGetCloudStatus:
-              return runDaemonRpc<DaemonCloudStatus>("cloud.status");
+              return runDaemonRpc<DaemonCloudStatus>("cloud.status").pipe(
+                Effect.mapError((error) => cloudReadForbidden(error) ?? error),
+              );
             case WS_METHODS.serverGetCloudAccount:
               return runDaemonRpc<DaemonCloudAccount | null>("cloud.account").pipe(
-                Effect.mapError((error) => new CloudError({ message: error.message })),
+                Effect.mapError(
+                  (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
               );
             case WS_METHODS.serverCloudSignInGithub:
               return runDaemonRpc<DaemonCloudGithubSignIn>("cloud.sign_in_github").pipe(

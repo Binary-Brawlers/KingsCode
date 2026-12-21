@@ -117,7 +117,11 @@ async fn email_verify(
     fake.record("/v1/auth/email/verify", &headers, &body);
     let request: Value = ok(serde_json::from_str(&body), "verify body");
     if request.get("code") != Some(&json!("123456")) {
-        return error(StatusCode::BAD_REQUEST, "invalid_code", "That code is wrong.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_code",
+            "That code is wrong.",
+        );
     }
     let challenge = json!({ "status": "two_factor_required", "challenge_id": "challenge-1" });
     (StatusCode::ACCEPTED, challenge.to_string()).into_response()
@@ -135,12 +139,18 @@ async fn two_factor(
     {
         return signed_in(TWO_FACTOR_TOKEN);
     }
-    error(StatusCode::BAD_REQUEST, "invalid_code", "That code is wrong.")
+    error(
+        StatusCode::BAD_REQUEST,
+        "invalid_code",
+        "That code is wrong.",
+    )
 }
 
 async fn me(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> Response {
     fake.record("/v1/me", &headers, "");
-    if headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok())
+    if headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
         == Some(format!("Bearer {REVOKED_TOKEN}").as_str())
     {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in again.");
@@ -286,12 +296,18 @@ async fn email_sign_in_takes_a_retyped_code_then_an_authenticator_code() {
     assert!(harness.cloud.sign_in_email("not an address").await.is_err());
 
     assert_eq!(
-        harness.cloud.verify_email(&started.attempt_id, "000000").await,
+        harness
+            .cloud
+            .verify_email(&started.attempt_id, "000000")
+            .await,
         CloudSignInResult::Failed {
             message: "That code is wrong.".to_string()
         }
     );
-    let challenge = harness.cloud.verify_email(&started.attempt_id, "123456").await;
+    let challenge = harness
+        .cloud
+        .verify_email(&started.attempt_id, "123456")
+        .await;
     let CloudSignInResult::TwoFactorRequired { attempt_id } = challenge else {
         panic!("expected a two-factor step, got {challenge:?}");
     };
@@ -329,7 +345,10 @@ async fn the_account_top_ups_and_sign_out_carry_the_session_to_cloud_only() {
     assert!(harness.cloud.top_up(100_000).await.is_err());
     assert!(harness.cloud.top_up(60_000_000).await.is_err());
     let top_up = ok(harness.cloud.top_up(1_000_000).await, "top up");
-    assert_eq!(top_up.checkout_url, "https://checkout.example.com/pay/topup-1");
+    assert_eq!(
+        top_up.checkout_url,
+        "https://checkout.example.com/pay/topup-1"
+    );
     assert_eq!(top_up.total_kobo, 1_015_000);
     assert_eq!(
         harness.fake.requests_to("/v1/wallet/topups"),
