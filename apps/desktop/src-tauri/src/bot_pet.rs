@@ -2,6 +2,8 @@
 //! The page only shows state the main window broadcasts and calls no KingsCode commands.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -9,6 +11,10 @@ use tauri::{LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
 use crate::{navigation, preview};
 
 pub(crate) const BOT_PET_LABEL: &str = "bot-pet";
+
+/// Tracks whether `PetStage` has shown the pet window at least once, so `keep_pet_on_top`
+/// never flashes a hidden boot window before its first paint.
+static PET_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Room for the avatar and a speech bubble above it with a question and its answer buttons.
 const PET_SIZE: (f64, f64) = (240.0, 300.0);
@@ -57,6 +63,60 @@ fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn configure_macos_pet(window: &tauri::WebviewWindow) {
+    let window_for_main = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use objc2_app_kit::{NSFloatingWindowLevel, NSWindow, NSWindowCollectionBehavior};
+
+        let Ok(ptr) = window_for_main.ns_window() else {
+            return;
+        };
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: `ns_window()` returns a valid `NSWindow` pointer owned by Tauri, accessed
+        // here on the AppKit main thread.
+        let ns_window = unsafe { &*(ptr.cast::<NSWindow>()) };
+        ns_window.setHidesOnDeactivate(false);
+        ns_window.setHasShadow(false);
+        ns_window.setLevel(NSFloatingWindowLevel);
+        ns_window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+    });
+}
+
+fn apply_always_on_top(window: &tauri::WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    if !window.is_visible().unwrap_or(false) {
+        let _ = window.show();
+    }
+    let _ = window.set_always_on_top(true);
+    let _ = window.set_visible_on_all_workspaces(true);
+    #[cfg(target_os = "macos")]
+    configure_macos_pet(window);
+}
+
+/// Re-asserts that an already-shown desktop pet stays visible and topmost across main-window
+/// minimize and focus changes.
+pub(crate) fn keep_pet_on_top(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        PET_SHOWN.store(true, Ordering::SeqCst);
+    } else if !PET_SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    apply_always_on_top(&window);
+}
+
 /// Opens the pet in the bottom-right corner of the main window's screen. An open pet keeps the
 /// place it was dragged to.
 #[tauri::command]
@@ -65,11 +125,11 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
         return Err("Invalid pet channel".into());
     }
     if let Some(window) = app.get_webview_window(BOT_PET_LABEL) {
-        return match window.show() {
-            Ok(()) => Ok(()),
-            Err(err) => Err(format!("Failed to show the desktop pet: {err}")),
-        };
+        PET_SHOWN.store(true, Ordering::SeqCst);
+        apply_always_on_top(&window);
+        return Ok(());
     }
+    PET_SHOWN.store(false, Ordering::SeqCst);
     let builder = WebviewWindowBuilder::new(
         &app,
         BOT_PET_LABEL,
@@ -92,6 +152,8 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     // See-through on macOS relies on `macOSPrivateApi` in tauri.conf.json.
     .transparent(true)
     .on_new_window(|_url, _features| NewWindowResponse::Deny);
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
     let window = match builder.build() {
         Ok(window) => window,
         Err(err) => return Err(format!("Failed to open the desktop pet: {err}")),
@@ -100,6 +162,37 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
         let (x, y) = bottom_right_corner(work_area, PET_SIZE);
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
+    #[cfg(target_os = "macos")]
+    configure_macos_pet(&window);
+    let window_for_events = window.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Destroyed => {
+            PET_SHOWN.store(false, Ordering::SeqCst);
+        }
+        tauri::WindowEvent::Focused(false) => {
+            if PET_SHOWN.load(Ordering::SeqCst)
+                || window_for_events.is_visible().unwrap_or(false)
+            {
+                PET_SHOWN.store(true, Ordering::SeqCst);
+                apply_always_on_top(&window_for_events);
+            }
+        }
+        _ => {}
+    });
+    let app_for_ready = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..25 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let Some(pet) = app_for_ready.get_webview_window(BOT_PET_LABEL) else {
+                return;
+            };
+            if pet.is_visible().unwrap_or(false) {
+                PET_SHOWN.store(true, Ordering::SeqCst);
+                apply_always_on_top(&pet);
+                return;
+            }
+        }
+    });
     // The page shows the window once it has drawn the bot, so the boot screen never flashes.
     Ok(())
 }
@@ -107,6 +200,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
 /// Closes the pet if it is open.
 #[tauri::command]
 pub(crate) fn close_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
+    PET_SHOWN.store(false, Ordering::SeqCst);
     let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
         return Ok(());
     };

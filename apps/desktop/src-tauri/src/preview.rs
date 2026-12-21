@@ -893,6 +893,10 @@ fn spawn_child_webview(
     } else {
         builder = builder.incognito(true);
     }
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
+    }
 
     let Some(main_window) = app.get_window(MAIN_WEBVIEW_LABEL) else {
         return Err("Main window is not available".to_string());

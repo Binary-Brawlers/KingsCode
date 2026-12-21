@@ -23,7 +23,6 @@ export function PetStage() {
   const [snapshot, setSnapshot] = useState<PetSnapshot | null>(null);
   const bot = snapshot?.bot;
   const watched = snapshot?.mode === "thread" ? snapshot.watchedThread : null;
-  const usage = snapshot?.live?.contextUsage ?? 0;
   const question = snapshot?.question;
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
@@ -33,6 +32,14 @@ export function PetStage() {
   const pending = useRef<{ id: string; publisherId: string | undefined } | null>(null);
   const previousBot = useRef<string | null>(null);
   const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
+  const activeThread = watched ?? thread;
+  const activeLive = watched
+    ? (snapshot?.live ?? null)
+    : thread
+      ? (thread.live ?? null)
+      : (snapshot?.live ?? null);
+  const usage = activeLive?.contextUsage ?? 0;
+  const activeDetail = activeThread ? activeThread.detail : snapshot?.detail;
   const stale = destination !== null && !thread;
   const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
   const interrupted = gt("Delivery unknown. Check the destination before sending again.");
@@ -88,8 +95,10 @@ export function PetStage() {
     // The window opens hidden and is shown once the page has rendered and is see-through. Don't
     // wait for requestAnimationFrame: WebKit on macOS never fires it in a window that has not
     // been shown yet, so the pet would stay invisible.
-    void getCurrentWindow()
+    const currentWindow = getCurrentWindow();
+    void currentWindow
       .show()
+      .then(() => currentWindow.setAlwaysOnTop?.(true))
       .catch(() => undefined);
     return () => {
       channel.current = null;
@@ -165,7 +174,7 @@ export function PetStage() {
         <>
           {expanded ? (
             <form
-              className="mb-1 flex w-[96%] flex-col gap-1.5 rounded-2xl bg-[#10192a]/95 p-3 text-xs"
+              className="mb-1 flex w-[96%] flex-col gap-1 rounded-2xl bg-[#10192a]/95 px-2.5 py-2 text-xs"
               title={bot.name}
               onClick={(event) => event.stopPropagation()}
               onPointerDown={(event) => event.stopPropagation()}
@@ -221,14 +230,16 @@ export function PetStage() {
                   ? [feedback, gt("Chat changed. Choose a destination.")]
                       .filter(Boolean)
                       .join(" · ")
-                  : [
-                      feedback,
-                      watched?.status ?? thread?.status ?? bot.status,
-                      watched || thread ? null : snapshot?.detail,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                  : [feedback, activeThread?.status ?? bot.status].filter(Boolean).join(" · ")}
               </p>
+              {!stale && activeDetail && (
+                <p
+                  data-testid="pet-composer-detail"
+                  className="max-h-14 overflow-auto rounded-lg bg-white/5 px-2 py-1 text-[11px] leading-4 text-slate-200 [overflow-wrap:anywhere]"
+                >
+                  {activeDetail}
+                </p>
+              )}
               <textarea
                 autoFocus
                 rows={2}
@@ -255,7 +266,7 @@ export function PetStage() {
                 {busy ? gt("Sending…") : gt("Send")}
               </button>
             </form>
-          ) : watched ? (
+          ) : activeThread ? (
             <section
               role="status"
               className="mb-1 w-[94%] cursor-grab overflow-hidden rounded-2xl border border-white/15 bg-[#0e1727]/95 px-3 py-2.5 text-xs leading-4 shadow-lg backdrop-blur-xl active:cursor-grabbing"
@@ -265,24 +276,26 @@ export function PetStage() {
                   aria-hidden
                   className={
                     "size-1.5 shrink-0 rounded-full " +
-                    (watched.mood === "working"
+                    (activeThread.mood === "working"
                       ? "bg-emerald-400 motion-safe:animate-pulse"
-                      : watched.mood === "needs-you"
+                      : activeThread.mood === "needs-you"
                         ? "bg-amber-400 motion-safe:animate-pulse"
-                        : watched.mood === "failing"
+                        : activeThread.mood === "failing"
                           ? "bg-rose-400"
-                          : watched.mood === "celebrating"
+                          : activeThread.mood === "celebrating"
                             ? "bg-teal-200"
                             : "bg-slate-500")
                   }
                 />
-                <span className="truncate" title={watched.projectName ?? undefined}>
-                  {watched.title}
+                <span className="truncate" title={watched?.projectName ?? undefined}>
+                  {activeThread.title}
                 </span>
               </div>
-              <p className="mt-1 truncate font-semibold text-white">{watched.status}</p>
-              {watched.detail && (
-                <p className="truncate text-[11px] text-slate-400">{watched.detail}</p>
+              <p className="mt-1 truncate font-semibold text-white">{activeThread.status}</p>
+              {activeThread.detail && (
+                <p className="mt-0.5 line-clamp-3 break-words text-[11px] leading-4 text-slate-300">
+                  {activeThread.detail}
+                </p>
               )}
               {usage > 0 && (
                 <div
@@ -348,12 +361,12 @@ export function PetStage() {
             <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/30 blur-sm" />
             <BotAvatar
               avatar={bot.avatar}
-              avatarKey={watched ? "thread-pet" : bot.id}
+              avatarKey="desktop-pet"
               className="absolute inset-0 size-full"
-              mood={watched?.mood ?? thread?.mood ?? bot.mood}
+              mood={activeThread?.mood ?? bot.mood}
               interactive
               welcome
-              liveEvent={snapshot?.live ?? undefined}
+              liveEvent={activeLive ?? undefined}
               reaction="none"
               activity={watched ? bot.activity : thread ? undefined : bot.activity}
             />

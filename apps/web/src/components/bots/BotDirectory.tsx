@@ -24,7 +24,7 @@ import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { KINGSBOT } from "./botAvatar.logic";
 import { useKingsBotEvents } from "./kingsBotEvents";
-import { deriveThreadKingsBotState } from "./threadPet.logic";
+import { deriveThreadKingsBotState, threadPetTextItemId } from "./threadPet.logic";
 import {
   createContext,
   type ReactNode,
@@ -296,9 +296,20 @@ function ThreadPetPublisher({
   const canSend = !!shell && !deleted && permitted;
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [tick, refresh] = useReducer((v: number) => v + 1, 0);
+  const textItemId = useMemo(
+    () => threadPetTextItemId({ shell, projection }),
+    [shell, projection],
+  );
+  const assistantText = useAssistantMessageText(watchedRef, textItemId ?? undefined);
   const derived = useMemo(
-    () => deriveThreadKingsBotState({ shell, projection, nowMs: Date.now() }),
-    [shell, projection, tick],
+    () =>
+      deriveThreadKingsBotState({
+        shell,
+        projection,
+        assistantText,
+        nowMs: Date.now(),
+      }),
+    [shell, projection, assistantText, tick],
   );
   const { settleAtMs, event } = derived;
   useEffect(() => {
@@ -306,17 +317,8 @@ function ThreadPetPublisher({
     const timer = window.setTimeout(refresh, Math.max(0, settleAtMs - Date.now()));
     return () => window.clearTimeout(timer);
   }, [settleAtMs]);
-  const text = useAssistantMessageText(watchedRef, event?.messageId);
   const unavailable = deleted || (!shell && !projection);
-  const live = useMemo(
-    () =>
-      unavailable || !event
-        ? null
-        : event.messageId
-          ? { ...event, streamLength: text?.length }
-          : event,
-    [unavailable, event, text],
-  );
+  const live = unavailable ? null : (event ?? null);
   const status = deleted
     ? gt("Thread deleted")
     : unavailable

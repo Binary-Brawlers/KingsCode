@@ -33,6 +33,15 @@ use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
+/// Shared WebView2 browser arguments on Windows so minimizing the main window never throttles
+/// live updates to the desktop pet, while keeping every window on the same WebView2 environment.
+#[cfg(target_os = "windows")]
+pub(crate) const WINDOWS_WEBVIEW_ARGS: &str = concat!(
+    "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding ",
+    "--disable-background-timer-throttling --autoplay-policy=no-user-gesture-required ",
+    "--disable-features=CalculateNativeWinOcclusion,msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+);
+
 /// Loopback port returned when opening a desktop preview connection.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,7 +242,7 @@ async fn open_bot_companion(
     let (window, is_new) = if let Some(window) = app.get_webview_window(BOT_COMPANION_LABEL) {
         (window, false)
     } else {
-        match WebviewWindowBuilder::new(
+        let builder = WebviewWindowBuilder::new(
             &app,
             BOT_COMPANION_LABEL,
             WebviewUrl::App(PathBuf::from("index.html")),
@@ -243,9 +252,10 @@ async fn open_bot_companion(
         .resizable(true)
         .inner_size(900.0, 650.0)
         .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
-        .on_new_window(|_url, _features| NewWindowResponse::Deny)
-        .build()
-        {
+        .on_new_window(|_url, _features| NewWindowResponse::Deny);
+        #[cfg(target_os = "windows")]
+        let builder = builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
+        match builder.build() {
             Ok(window) => (window, true),
             Err(err) => return Err(format!("Failed to open companion window: {err}")),
         }
@@ -1860,6 +1870,9 @@ pub fn run() {
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true);
 
+            #[cfg(target_os = "windows")]
+            let window_builder = window_builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
+
             let window = match window_builder.build() {
                 Ok(window) => window,
                 Err(err) => return Err(Box::new(err)),
@@ -1883,8 +1896,26 @@ pub fn run() {
                         }
                     }
                 }
-                tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                    window_bounds::sync_webview_bounds(&window_for_events);
+                tauri::WindowEvent::Resized(size) => {
+                    if size.width > 0 && size.height > 0 {
+                        window_bounds::sync_webview_bounds(&window_for_events);
+                    }
+                    if (size.width == 0 && size.height == 0)
+                        || window_for_events.is_minimized().unwrap_or(false)
+                    {
+                        let app = window_for_events.app_handle().clone();
+                        bot_pet::keep_pet_on_top(&app);
+                        // Windows DWM minimize animation can lower topmost windows after the initial event.
+                        tauri::async_runtime::spawn(async move {
+                            for delay_ms in [150, 300] {
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                                bot_pet::keep_pet_on_top(&app);
+                            }
+                        });
+                    }
+                }
+                tauri::WindowEvent::Focused(false) => {
+                    bot_pet::keep_pet_on_top(window_for_events.app_handle());
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
                     window_bounds::sync_webview_bounds(&window_for_events);

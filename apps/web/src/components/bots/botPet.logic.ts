@@ -37,23 +37,24 @@ export interface PetWatchedThread {
   readonly canSend: boolean;
 }
 
+const mood = Schema.Literals([
+  "idle",
+  "waking",
+  "working",
+  "backup",
+  "needs-you",
+  "celebrating",
+  "quiet",
+  "paused",
+  "failing",
+]);
 const watched = Schema.Struct({
   key: Schema.NonEmptyString,
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
   projectName: Schema.optional(Schema.NullOr(Schema.String)),
-  mood: Schema.Literals([
-    "idle",
-    "waking",
-    "working",
-    "backup",
-    "needs-you",
-    "celebrating",
-    "quiet",
-    "paused",
-    "failing",
-  ]),
+  mood,
   status: Schema.String,
   detail: Schema.NullOr(Schema.String),
   canSend: Schema.Boolean,
@@ -66,6 +67,14 @@ const liveEvent = Schema.Struct({
   messageId: Schema.optional(Schema.String),
   streamLength: Schema.optional(Schema.Number),
   contextUsage: Schema.optional(Schema.Number),
+});
+const petThread = Schema.Struct({
+  key: Schema.NonEmptyString,
+  title: Schema.String,
+  status: Schema.String,
+  mood,
+  detail: Schema.optional(Schema.NullOr(Schema.String)),
+  live: Schema.optional(Schema.NullOr(liveEvent)),
 });
 
 export const PET_CHANNEL = "kingscode-bot-pet";
@@ -145,7 +154,8 @@ export function isPetSnapshot(data: unknown): data is PetSnapshot {
     (!("watchedThread" in data) ||
       data.watchedThread === null ||
       Schema.is(watched)(data.watchedThread)) &&
-    (!("live" in data) || data.live === null || Schema.is(liveEvent)(data.live))
+    (!("live" in data) || data.live === null || Schema.is(liveEvent)(data.live)) &&
+    (!("thread" in data) || data.thread === undefined || Schema.is(petThread)(data.thread))
   );
 }
 

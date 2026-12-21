@@ -155,3 +155,28 @@ it("validates watched destinations and live cues", () => {
     false,
   );
 });
+
+it("validates optional detail and live cues on bot-mode threads", () => {
+  const base = {
+    type: "snapshot",
+    mode: "bot",
+    bot: null,
+    question: null,
+    thread: { key: "env/chat", title: "Chat", status: "Ready", mood: "idle" },
+  };
+  expect(isPetSnapshot(base)).toBe(true);
+  expect(
+    isPetSnapshot({
+      ...base,
+      thread: {
+        ...base.thread,
+        status: "Writing reply…",
+        mood: "working",
+        detail: "Streaming text",
+        live: { activity: "Speaking", gesture: null, cueId: "run:reply", streamLength: 14 },
+      },
+    }),
+  ).toBe(true);
+  expect(isPetSnapshot({ ...base, thread: { ...base.thread, detail: 42 } })).toBe(false);
+  expect(isPetSnapshot({ ...base, thread: { ...base.thread, live: {} } })).toBe(false);
+});
