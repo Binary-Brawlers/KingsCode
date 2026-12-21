@@ -59,6 +59,9 @@ jobs:
       - name: Run release script tests
         run: node --test scripts/release/lib.test.mjs
 
+      - name: Check the retired provider name stays out
+        run: node --test scripts/branding.test.mjs
+
       - name: Run contracts unit tests
         run: pnpm --filter @t3tools/contracts exec vp test run
 
