@@ -12,7 +12,7 @@
 //! give other people access ask on a card too, without a price.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kingscode_protocol::{InteractionMode, Thread, UserInputStatus};
 use serde_json::{Map, Value, json};
@@ -261,8 +261,13 @@ async fn calling_thread(ctx: &ToolContext) -> Result<Thread, String> {
 }
 
 /// Cloud's price for a paid call, or the refusal to relay without asking the user anything.
-async fn quote(ctx: &ToolContext, tool: &str, arguments: &Value) -> Result<Quote, String> {
-    match ctx.state.cloud.quote(tool, arguments).await {
+async fn quote(
+    ctx: &ToolContext,
+    session: u64,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Quote, String> {
+    match ctx.state.cloud.quote(Some(session), tool, arguments).await {
         Ok(Quote {
             refusal: Some(refusal),
             ..
@@ -301,13 +306,15 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     }
     let arguments = Value::Object(arguments);
     let mut max_charge_micros = None;
+    // The quote and approval are for this account; the call is refused if it changes meanwhile.
+    let session = ctx.state.cloud.session_id();
     if needs_approval(&name, &tool) {
         let mut question = match call_question(&name, &arguments, &reason) {
             Ok(question) => question,
             Err(message) => return ToolResult::Err(message),
         };
         if is_paid(&name) {
-            let quote = match quote(ctx, &name, &arguments).await {
+            let quote = match quote(ctx, session, &name, &arguments).await {
                 Ok(quote) => quote,
                 Err(message) => return ToolResult::Err(message),
             };
@@ -322,7 +329,7 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     match ctx
         .state
         .cloud
-        .call(&name, arguments, max_charge_micros)
+        .call_in(Some(session), &name, arguments, max_charge_micros)
         .await
     {
         Ok(mut result) => {
@@ -339,12 +346,13 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     }
 }
 
-/// Repeats Cloud's short watch until the deployment ends, `MAX_WATCH` passes or the session ends,
-/// and returns the last answer.
+/// Repeats Cloud's short watch until the deployment ends, `MAX_WATCH` passes (even mid-request),
+/// `MAX_WATCHES` answers arrive or the session ends, and returns the last answer.
 async fn watch_deployment(ctx: &ToolContext, mut arguments: Map<String, Value>) -> ToolResult {
     arguments.insert("timeout_ms".to_string(), json!(WATCH_STEP_MS));
-    let started = Instant::now();
+    let deadline = tokio::time::Instant::now() + MAX_WATCH;
     let mut ended = ctx.ended.clone();
+    let mut last_running: Option<Value> = None;
     let mut watches = 0;
     loop {
         watches += 1;
@@ -354,6 +362,9 @@ async fn watch_deployment(ctx: &ToolContext, mut arguments: Map<String, Value>) 
                 .call("watch_deployment", Value::Object(arguments.clone()), None);
         let answer = tokio::select! {
             answer = watch => answer,
+            _ = tokio::time::sleep_until(deadline) => {
+                return still_running(last_running, "after 10 minutes");
+            }
             _ = ended.wait_for(|ended| *ended) => {
                 return ToolResult::Err(
                     "The session ended before the deployment finished.".to_string(),
@@ -365,16 +376,30 @@ async fn watch_deployment(ctx: &ToolContext, mut arguments: Map<String, Value>) 
             Err(message) => return ToolResult::Err(message),
         };
         remove_storage_urls(&mut answer, None);
-        let is_running = is_in_progress(&answer);
-        if !is_running {
+        if !is_in_progress(&answer) {
             return ToolResult::Ok(json!({ "result": answer }));
         }
-        if watches >= MAX_WATCHES || started.elapsed() >= MAX_WATCH {
-            return ToolResult::Ok(json!({
-                "result": answer,
-                "next": "The deployment is still running after 10 minutes. Call watch_deployment again to keep waiting, or read get_service_logs to see what it is doing.",
-            }));
+        // Cloud can answer well before its watch step ends, so the number of checks is capped
+        // too; say which limit stopped the watch.
+        if tokio::time::Instant::now() >= deadline {
+            return still_running(Some(answer), "after 10 minutes");
         }
+        if watches >= MAX_WATCHES {
+            return still_running(Some(answer), &format!("after {MAX_WATCHES} checks"));
+        }
+        last_running = Some(answer);
+    }
+}
+
+/// The watch's answer when it stops before the deployment ends: the last answer Cloud gave, if
+/// any, and what the agent can do next.
+fn still_running(last: Option<Value>, limit: &str) -> ToolResult {
+    let next = format!(
+        "The deployment is still running {limit}. Call watch_deployment again to keep waiting, or read get_service_logs to see what it is doing."
+    );
+    match last {
+        Some(answer) => ToolResult::Ok(json!({ "result": answer, "next": next })),
+        None => ToolResult::Ok(json!({ "next": next })),
     }
 }
 
@@ -756,9 +781,11 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(Err(message)) => return ToolResult::Err(message),
         Err(err) => return ToolResult::Err(format!("Packing the project failed: {err}")),
     };
-    // Priced before anything leaves the computer: the user approves the price first.
+    // Priced before anything leaves the computer: the user approves the price first. The quote,
+    // upload and deployment all run under this account, or not at all.
+    let session = ctx.state.cloud.session_id();
     let (tool, priced_arguments) = deploy_call(&deployment, PENDING_UPLOAD);
-    let quote = match quote(ctx, tool, &priced_arguments).await {
+    let quote = match quote(ctx, session, tool, &priced_arguments).await {
         Ok(quote) => quote,
         Err(message) => return ToolResult::Err(message),
     };
@@ -772,7 +799,12 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
         skipped_env_files,
     } = packed;
     let size_bytes = bytes.len();
-    let zip_url = match ctx.state.cloud.upload("project.zip", bytes).await {
+    let zip_url = match ctx
+        .state
+        .cloud
+        .upload(Some(session), "project.zip", bytes)
+        .await
+    {
         Ok(zip_url) => zip_url,
         Err(message) => return ToolResult::Err(message),
     };
@@ -780,7 +812,7 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     match ctx
         .state
         .cloud
-        .call(tool, arguments, Some(quote.price_micros))
+        .call_in(Some(session), tool, arguments, Some(quote.price_micros))
         .await
     {
         Ok(mut result) => {

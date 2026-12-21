@@ -2,9 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   accountLabel,
+  canTopUp,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
+  isCloudSignedIn,
   topUpKobo,
   uncoveredRenewals,
 } from "./cloudSettings.logic";
@@ -55,7 +57,45 @@ describe("renewals", () => {
   });
 
   it("shows the renewal day, or the raw text when it can't be read", () => {
-    expect(formatRenewalDate("2027-01-20T12:00:00Z")).toBe("Jan 20");
+    // Noon on the reader's own calendar, so the day is the same in every time zone.
+    expect(formatRenewalDate(new Date(2027, 0, 20, 12).toISOString())).toBe("Jan 20");
     expect(formatRenewalDate("soon")).toBe("soon");
+  });
+});
+
+describe("isCloudSignedIn", () => {
+  const signedInStatus = { data: { signedIn: true }, dataUpdatedAt: 100 };
+  const accountAnswer = (data: unknown, dataUpdatedAt: number) => ({
+    isSuccess: true,
+    data,
+    dataUpdatedAt,
+  });
+  const loadedAccount = accountAnswer({ email: "ada@example.com" }, 101);
+
+  it("follows the status while the account agrees or hasn't answered", () => {
+    const notAnswered = { isSuccess: false, data: null, dataUpdatedAt: 0 };
+    expect(isCloudSignedIn(signedInStatus, loadedAccount)).toBe(true);
+    expect(isCloudSignedIn(signedInStatus, notAnswered)).toBe(true);
+    expect(isCloudSignedIn({ data: { signedIn: false }, dataUpdatedAt: 100 }, loadedAccount)).toBe(
+      false,
+    );
+    expect(isCloudSignedIn({ data: null, dataUpdatedAt: 0 }, loadedAccount)).toBe(false);
+  });
+
+  it("signs out when a newer account lookup found the session revoked", () => {
+    expect(isCloudSignedIn(signedInStatus, accountAnswer(null, 101))).toBe(false);
+  });
+
+  it("keeps a fresh sign-in while the older empty account answer refreshes", () => {
+    expect(isCloudSignedIn(signedInStatus, accountAnswer(null, 50))).toBe(true);
+  });
+});
+
+describe("canTopUp", () => {
+  it("needs a loaded, active account and permission to change settings", () => {
+    expect(canTopUp({ isSuspended: false }, true)).toBe(true);
+    expect(canTopUp(null, true)).toBe(false);
+    expect(canTopUp({ isSuspended: true }, true)).toBe(false);
+    expect(canTopUp({ isSuspended: false }, false)).toBe(false);
   });
 });

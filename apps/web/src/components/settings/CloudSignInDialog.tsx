@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { type FormEvent, useEffect, useEffectEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -51,12 +51,15 @@ export function CloudSignInDialog({
   method,
   onClose,
   onSignedIn,
+  onLateSignIn,
 }: {
   readonly environmentId: EnvironmentId;
   /** The way the user chose to sign in; `null` keeps the dialog closed. */
   readonly method: CloudSignInMethod | null;
   readonly onClose: () => void;
   readonly onSignedIn: () => void;
+  /** A sign-in finished after the dialog was closed: the daemon is signed in anyway. */
+  readonly onLateSignIn: () => void;
 }) {
   return (
     <Dialog
@@ -73,6 +76,7 @@ export function CloudSignInDialog({
             method={method}
             onClose={onClose}
             onSignedIn={onSignedIn}
+            onLateSignIn={onLateSignIn}
           />
         )}
       </DialogPopup>
@@ -85,11 +89,13 @@ function SignInSteps({
   method,
   onClose,
   onSignedIn,
+  onLateSignIn,
 }: {
   readonly environmentId: EnvironmentId;
   readonly method: CloudSignInMethod;
   readonly onClose: () => void;
   readonly onSignedIn: () => void;
+  readonly onLateSignIn: () => void;
 }) {
   const gt = useGT();
   const formId = useId();
@@ -108,6 +114,14 @@ function SignInSteps({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
+  // False once this dialog closes, so a code checked after Cancel can't close the next dialog.
+  const isOpen = useRef(true);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
 
   const failureMessage = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const failure = squashAtomCommandFailure(result);
@@ -158,7 +172,11 @@ function SignInSteps({
 
   const pollGithub = useEffectEvent((attemptId: string, isCancelled: () => boolean) => {
     void poll({ environmentId, input: { attemptId } }).then((result) => {
-      if (isCancelled() || isAtomCommandInterrupted(result)) return;
+      if (isAtomCommandInterrupted(result)) return;
+      if (isCancelled()) {
+        if (result._tag === "Success" && result.value.status === "signed_in") onLateSignIn();
+        return;
+      }
       if (result._tag !== "Success") {
         setStep({ kind: "failed", message: failureMessage(result) });
       } else if (result.value.status === "pending") {
@@ -191,6 +209,7 @@ function SignInSteps({
     setError(null);
     if (step.kind === "email") {
       const result = await startEmail({ environmentId, input: { email: email.trim() } });
+      if (!isOpen.current) return;
       if (result._tag === "Success") {
         setStep({ kind: "emailCode", attemptId: result.value.attemptId, email: email.trim() });
       } else if (!isAtomCommandInterrupted(result)) {
@@ -202,6 +221,10 @@ function SignInSteps({
         step.kind === "emailCode"
           ? await verifyEmail({ environmentId, input })
           : await verifyTwoFactor({ environmentId, input });
+      if (!isOpen.current) {
+        if (result._tag === "Success" && result.value.status === "signed_in") onLateSignIn();
+        return;
+      }
       if (result._tag === "Success") follow(result.value, true);
       else if (!isAtomCommandInterrupted(result)) setError(failureMessage(result));
     }

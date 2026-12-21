@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -30,7 +30,13 @@ const account = {
   isSuspended: false,
   renewalsDue: [
     { label: "shop", periodEnd: "2027-01-05T12:00:00Z", priceMicros: 5_000_000, isCovered: true },
-    { label: "api", periodEnd: "2027-01-20T12:00:00Z", priceMicros: 9_000_000, isCovered: false },
+    // Noon on the reader's own calendar, so "Jan 20" shows in every time zone.
+    {
+      label: "api",
+      periodEnd: new Date(2027, 0, 20, 12).toISOString(),
+      priceMicros: 9_000_000,
+      isCovered: false,
+    },
   ],
   staticDeploys: 4,
   deployLimit: 30,
@@ -110,6 +116,7 @@ beforeEach(() => {
   cloud.signedIn = false;
 });
 
+// The dialog is driven by keyboard: in tests, Base UI's inert layer takes clicks on its footer.
 it("signs in by email, takes a retyped code, then an authenticator code", async () => {
   cloud.commands.signInEmail.mockResolvedValue(
     AsyncResult.success({ attemptId: "a1", expiresInSeconds: 600 }),
@@ -125,7 +132,7 @@ it("signs in by email, takes a retyped code, then an authenticator code", async 
   await expect.element(page.getByText("Not signed in")).toBeVisible();
   await page.getByRole("button", { name: "Sign in with email" }).click();
   await page.getByLabelText("Email address").fill(" ada@example.com ");
-  await page.getByRole("button", { name: "Send sign-in code" }).click();
+  await userEvent.keyboard("{Enter}");
   expect(cloud.commands.signInEmail).toHaveBeenCalledWith({
     environmentId,
     input: { email: "ada@example.com" },
@@ -133,17 +140,17 @@ it("signs in by email, takes a retyped code, then an authenticator code", async 
 
   const code = page.getByLabelText("Code sent to ada@example.com");
   await code.fill("000000");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await userEvent.keyboard("{Enter}");
   await expect.element(page.getByRole("alert")).toHaveTextContent("That code is wrong.");
   await code.fill("123456");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await userEvent.keyboard("{Enter}");
   expect(cloud.commands.verifyEmail).toHaveBeenLastCalledWith({
     environmentId,
     input: { attemptId: "a1", code: "123456" },
   });
 
   await page.getByLabelText("Authenticator code").fill("654321");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await userEvent.keyboard("{Enter}");
   expect(cloud.commands.verifyTwoFactor).toHaveBeenCalledWith({
     environmentId,
     input: { attemptId: "a2", code: "654321" },
@@ -162,14 +169,22 @@ it("shows GitHub's code, opens GitHub and waits for the sign-in there", async ()
       expiresInSeconds: 900,
     }),
   );
+  // The first poll waits for the test, so the code can't vanish before it is checked.
+  let answerFirstPoll: () => void = () => {};
   cloud.commands.poll
-    .mockResolvedValueOnce(AsyncResult.success({ status: "pending", intervalSeconds: 0 }))
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerFirstPoll = () =>
+          resolve(AsyncResult.success({ status: "pending", intervalSeconds: 0 }));
+      }),
+    )
     .mockResolvedValueOnce(AsyncResult.success({ status: "signed_in" }));
   await using _screen = await render(<DeploymentsSettingsPanel />);
 
   await page.getByRole("button", { name: "Sign in with GitHub" }).click();
   await expect.element(page.getByLabelText("GitHub sign-in code")).toHaveTextContent("ABCD-1234");
   expect(cloud.openExternal).toHaveBeenCalledWith("https://github.com/login/device");
+  answerFirstPoll();
   await vi.waitFor(() => expect(cloud.commands.poll).toHaveBeenCalledTimes(2));
   expect(cloud.commands.poll).toHaveBeenCalledWith({ environmentId, input: { attemptId: "g1" } });
   await expect.element(page.getByLabelText("GitHub sign-in code")).not.toBeInTheDocument();
@@ -210,6 +225,60 @@ it("shows the balance and opens checkout for a top-up", async () => {
 
   await page.getByRole("button", { name: "Sign out" }).click();
   expect(cloud.commands.signOut).toHaveBeenCalledWith({ environmentId, input: {} });
+});
+
+it("ignores an email code checked after the dialog was cancelled", async () => {
+  cloud.commands.signInEmail.mockResolvedValue(
+    AsyncResult.success({ attemptId: "a1", expiresInSeconds: 600 }),
+  );
+  let finishVerify: (result: unknown) => void = () => {};
+  cloud.commands.verifyEmail.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishVerify = resolve;
+    }),
+  );
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await page.getByRole("button", { name: "Sign in with email" }).click();
+  await page.getByLabelText("Email address").fill("ada@example.com");
+  await userEvent.keyboard("{Enter}");
+  await page.getByLabelText("Code sent to ada@example.com").fill("123456");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Escape}");
+
+  await page.getByRole("button", { name: "Sign in with email" }).click();
+  const email = page.getByLabelText("Email address");
+  await expect.element(email).toBeVisible();
+  finishVerify(AsyncResult.success({ status: "signed_in" }));
+  // The late sign-in refreshes the page but leaves the new dialog open.
+  await vi.waitFor(() => expect(cloud.refresh).toHaveBeenCalled());
+  await expect.element(email).toBeVisible();
+});
+
+it("keeps the checkout to retry when the browser can't open it", async () => {
+  cloud.signedIn = true;
+  cloud.commands.topUp.mockResolvedValue(
+    AsyncResult.success({
+      reference: "t1",
+      checkoutUrl: "https://checkout.example.com/pay/t1",
+      totalKobo: 1_015_000,
+      usdMicros: 6_250_000,
+    }),
+  );
+  cloud.openExternal
+    .mockRejectedValueOnce(new Error("No browser"))
+    .mockResolvedValueOnce(undefined);
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await page.getByRole("button", { name: "Top up" }).click();
+  await page.getByRole("button", { name: "₦10,000" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
+  const retry = page.getByRole("button", { name: "Open checkout page" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  expect(cloud.openExternal).toHaveBeenLastCalledWith("https://checkout.example.com/pay/t1");
+  expect(cloud.commands.topUp).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByLabelText("Amount in naira")).not.toBeInTheDocument();
 });
 
 it("warns about renewals the balance won't cover and saves a default region", async () => {

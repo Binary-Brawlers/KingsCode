@@ -28,9 +28,11 @@ import {
   MIN_TOP_UP_NAIRA,
   TOP_UP_PRESETS_NAIRA,
   accountLabel,
+  canTopUp,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
+  isCloudSignedIn,
   topUpKobo,
   uncoveredRenewals,
 } from "./cloudSettings.logic";
@@ -62,8 +64,9 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
   const [signInMethod, setSignInMethod] = useState<CloudSignInMethod | null>(null);
   const [toppingUp, setToppingUp] = useState(false);
   const [pending, setPending] = useState(false);
-  const isSignedIn = status.data?.signedIn === true;
+  const isSignedIn = isCloudSignedIn(status, account);
   const signedInAccount = isSignedIn ? (account.data ?? null) : null;
+  const isTopUpAllowed = canTopUp(signedInAccount, canChange);
 
   const refresh = () => {
     status.refresh();
@@ -173,7 +176,7 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canChange || signedInAccount?.isSuspended === true}
+                disabled={!isTopUpAllowed}
                 onClick={() => setToppingUp(true)}
               >
                 {gt("Top up")}
@@ -185,7 +188,7 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
       {isSignedIn && toppingUp ? (
         <TopUpRow
           environmentId={environmentId}
-          canChange={canChange}
+          canChange={isTopUpAllowed}
           onDone={() => setToppingUp(false)}
         />
       ) : null}
@@ -234,6 +237,7 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
           refresh();
           toastManager.add({ type: "success", title: gt("Signed in to KingsCode Cloud") });
         }}
+        onLateSignIn={refresh}
       />
     </SettingsSection>
   );
@@ -321,25 +325,47 @@ function TopUpRow({
   const topUp = useAtomCommand(serverEnvironment.cloudTopUp, { reportFailure: false });
   const [amount, setAmount] = useState("");
   const [pending, setPending] = useState(false);
+  // A checkout Cloud started but the browser didn't open, kept so the user can try again.
+  const [unopenedCheckout, setUnopenedCheckout] = useState<{
+    readonly url: string;
+    readonly totalKobo: number;
+  } | null>(null);
   const kobo = topUpKobo(amount);
+
+  const openCheckout = async (checkout: { readonly url: string; readonly totalKobo: number }) => {
+    try {
+      await ensureLocalApi().shell.openExternal(checkout.url);
+    } catch (error) {
+      setUnopenedCheckout(checkout);
+      toastManager.add({
+        type: "error",
+        title: gt("Could not open the checkout page"),
+        description: error instanceof Error ? error.message : gt("An error occurred."),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: gt("Finish paying in your browser"),
+      description: gt("{total} including the card fee. Your balance updates once it's paid.", {
+        total: formatKobo(checkout.totalKobo),
+      }),
+    });
+    onDone();
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (kobo === null) return;
     setPending(true);
     const result = await topUp({ environmentId, input: { amountKobo: kobo } });
-    setPending(false);
     if (result._tag === "Success") {
-      void ensureLocalApi().shell.openExternal(result.value.checkoutUrl);
-      toastManager.add({
-        type: "info",
-        title: gt("Finish paying in your browser"),
-        description: gt("{total} including the card fee. Your balance updates once it's paid.", {
-          total: formatKobo(result.value.totalKobo),
-        }),
-      });
-      onDone();
-    } else if (!isAtomCommandInterrupted(result)) {
+      await openCheckout({ url: result.value.checkoutUrl, totalKobo: result.value.totalKobo });
+      setPending(false);
+      return;
+    }
+    setPending(false);
+    if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -367,7 +393,7 @@ function TopUpRow({
               type="button"
               size="xs"
               variant="ghost"
-              disabled={pending || !canChange}
+              disabled={pending || !canChange || unopenedCheckout !== null}
               onClick={() => setAmount(String(naira))}
             >
               {`₦${naira.toLocaleString("en-US")}`}
@@ -379,12 +405,23 @@ function TopUpRow({
             inputMode="numeric"
             placeholder="₦10,000"
             value={amount}
-            disabled={pending || !canChange}
+            disabled={pending || !canChange || unopenedCheckout !== null}
             onChange={(event) => setAmount(event.target.value)}
           />
-          <Button type="submit" size="xs" disabled={pending || !canChange || kobo === null}>
-            {pending ? gt("Starting…") : gt("Continue to payment")}
-          </Button>
+          {unopenedCheckout === null ? (
+            <Button type="submit" size="xs" disabled={pending || !canChange || kobo === null}>
+              {pending ? gt("Starting…") : gt("Continue to payment")}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              disabled={pending}
+              onClick={() => void openCheckout(unopenedCheckout)}
+            >
+              {gt("Open checkout page")}
+            </Button>
+          )}
           <Button type="button" size="xs" variant="ghost" disabled={pending} onClick={onDone}>
             {gt("Cancel")}
           </Button>

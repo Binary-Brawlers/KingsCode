@@ -58,5 +58,28 @@ export function formatRenewalDate(periodEnd: string): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/**
+ * Whether the daemon is signed in, from its status and its account lookup. Status only checks the
+ * saved session, while an account lookup that Cloud refuses forgets that session and answers
+ * `null`; so an empty account answer newer than the status means signed out.
+ */
+export function isCloudSignedIn(
+  status: { readonly data: { readonly signedIn: boolean } | null; readonly dataUpdatedAt: number },
+  account: { readonly isSuccess: boolean; readonly data: unknown; readonly dataUpdatedAt: number },
+): boolean {
+  if (status.data?.signedIn !== true) return false;
+  const isSignedOutByAccount =
+    account.isSuccess && account.data === null && account.dataUpdatedAt >= status.dataUpdatedAt;
+  return !isSignedOutByAccount;
+}
+
+/** Whether a top-up can start: the account has loaded, isn't suspended, and settings can change. */
+export function canTopUp(
+  account: { readonly isSuspended: boolean } | null,
+  canChangeSettings: boolean,
+): boolean {
+  return canChangeSettings && account !== null && !account.isSuspended;
+}
+
 /** The default-region choice that leaves the region to the agent, which asks the user. */
 export const ASK_FOR_REGION = "ask";

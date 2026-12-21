@@ -1521,6 +1521,55 @@ export function createServerEnvironmentAtoms<R, E>(
     concurrency: configConcurrency,
   });
 
+  // The daemon pushes no Cloud session changes, so a sign-in, sign-out, top-up or region change
+  // from this client bumps this counter, and both Cloud queries read again.
+  const cloudSessionChangesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:cloud-session-changes:${environmentId}`),
+    ),
+  );
+  // Bumped when an account read finds no session: the daemon deletes a session Cloud rejects, so
+  // the status read before it is stale. Kept apart from the counter above so the account query
+  // does not re-read itself in a loop.
+  const cloudAccountSignedOutAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:cloud-account-signed-out:${environmentId}`),
+    ),
+  );
+  const noteCloudSessionChange = (
+    { environmentId }: { readonly environmentId: EnvironmentId },
+    registry: AtomRegistry.AtomRegistry,
+  ) => Effect.sync(() => registry.update(cloudSessionChangesAtom(environmentId), (n) => n + 1));
+  const cloudStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:cloud-status",
+    tag: WS_METHODS.serverGetCloudStatus,
+    // Cheap (the daemon only checks its session file), and catches other clients' changes.
+    refreshIntervalMs: 30_000,
+    refreshTrigger: ({ environmentId }) =>
+      Atom.make(
+        (get) =>
+          `${get(cloudSessionChangesAtom(environmentId))}:${get(cloudAccountSignedOutAtom(environmentId))}`,
+      ),
+  });
+  const cloudAccount = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:cloud-account",
+    tag: WS_METHODS.serverGetCloudAccount,
+    // Also read again when the status shows another client signed in or out.
+    refreshTrigger: ({ environmentId }) =>
+      Atom.make((get) => {
+        const status = get(cloudStatus({ environmentId, input: {} }));
+        const signedIn = AsyncResult.isSuccess(status) ? status.value.signedIn : null;
+        return `${get(cloudSessionChangesAtom(environmentId))}:${signedIn}`;
+      }),
+    onAnswer: ({ environmentId }, account, registry) =>
+      account === null
+        ? Effect.sync(() =>
+            registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1),
+          )
+        : Effect.void,
+  });
   return {
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -1667,14 +1716,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:computer-use-stop",
       tag: WS_METHODS.serverStopComputerUse,
     }),
-    cloudStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:cloud-status",
-      tag: WS_METHODS.serverGetCloudStatus,
-    }),
-    cloudAccount: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:cloud-account",
-      tag: WS_METHODS.serverGetCloudAccount,
-    }),
+    cloudStatus,
+    cloudAccount,
     cloudRegions: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:cloud-regions",
       tag: WS_METHODS.serverGetCloudRegions,
@@ -1690,26 +1733,32 @@ export function createServerEnvironmentAtoms<R, E>(
     cloudPoll: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-poll",
       tag: WS_METHODS.serverCloudPoll,
+      onSettled: noteCloudSessionChange,
     }),
     cloudVerifyEmail: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-verify-email",
       tag: WS_METHODS.serverCloudVerifyEmail,
+      onSettled: noteCloudSessionChange,
     }),
     cloudVerifyTwoFactor: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-verify-two-factor",
       tag: WS_METHODS.serverCloudVerifyTwoFactor,
+      onSettled: noteCloudSessionChange,
     }),
     cloudSignOut: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-sign-out",
       tag: WS_METHODS.serverCloudSignOut,
+      onSettled: noteCloudSessionChange,
     }),
     cloudTopUp: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-top-up",
       tag: WS_METHODS.serverCloudTopUp,
+      onSettled: noteCloudSessionChange,
     }),
     cloudSetDefaultRegion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-set-default-region",
       tag: WS_METHODS.serverCloudSetDefaultRegion,
+      onSettled: noteCloudSessionChange,
     }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
