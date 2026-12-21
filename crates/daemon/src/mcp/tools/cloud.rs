@@ -456,8 +456,15 @@ fn format_usd(micros: i64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
 }
 
-/// What the card says the call costs, from Cloud's quote.
+/// What the card says the call costs, from Cloud's quote, with what else the price includes.
 fn price_line(quote: &Quote) -> String {
+    match &quote.description {
+        Some(description) => format!("{} {}", base_price_line(quote), on_one_line(description)),
+        None => base_price_line(quote),
+    }
+}
+
+fn base_price_line(quote: &Quote) -> String {
     let price = format_usd(quote.price_micros);
     let balance = format_usd(quote.balance_micros);
     if quote.price_micros <= 0 {
@@ -799,6 +806,7 @@ mod tests {
             balance_micros: 12_400_000,
             refusal: None,
             static_deploy,
+            description: None,
         }
     }
 
@@ -891,6 +899,14 @@ mod tests {
             "$2.20 for this deploy, charged now from your balance of $12.40."
         );
         assert_eq!(price_line(&quote(0, "free", None)), "Free. Balance $12.40.");
+        let first_deploy = Quote {
+            description: Some("Includes the one-time\n$1.10 hosting setup fee.".to_string()),
+            ..quote(7_920_000, "per_30_days", None)
+        };
+        assert_eq!(
+            price_line(&first_deploy),
+            "$7.92 for 30 days, charged now from your balance of $12.40. Renews every 30 days while it runs. Includes the one-time $1.10 hosting setup fee."
+        );
         assert_eq!(zipped_size(1_258_291), "1.2 MB");
     }
 

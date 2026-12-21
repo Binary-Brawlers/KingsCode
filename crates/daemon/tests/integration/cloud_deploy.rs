@@ -62,17 +62,14 @@ struct FakeCloud {
 }
 
 impl FakeCloud {
-    fn authorize(&self, headers: &HeaderMap) -> Result<(), Response> {
+    /// Records the request's `Authorization` header and says whether it carries the session.
+    fn is_authorized(&self, headers: &HeaderMap) -> bool {
         let authorization = headers
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         self.authorizations.lock().push(authorization.clone());
-        if authorization.as_deref() == Some(format!("Bearer {SESSION}").as_str()) {
-            return Ok(());
-        }
-        let body = json!({ "error": { "code": "unauthorized", "message": "Sign in again." } });
-        Err((StatusCode::UNAUTHORIZED, body.to_string()).into_response())
+        authorization.as_deref() == Some(format!("Bearer {SESSION}").as_str())
     }
 
     fn calls_to(&self, tool: &str) -> Vec<Call> {
@@ -90,6 +87,11 @@ fn tool(name: &str, read_only: bool) -> Value {
         "inputSchema": { "type": "object" }, "annotations": { "readOnlyHint": read_only } })
 }
 
+fn unauthorized() -> Response {
+    let body = json!({ "error": { "code": "unauthorized", "message": "Sign in again." } });
+    (StatusCode::UNAUTHORIZED, body.to_string()).into_response()
+}
+
 fn answer(payload: Value, is_error: bool, text: &str) -> Response {
     let result = json!({ "content": [{ "type": "text", "text": text }],
         "structuredContent": payload, "isError": is_error });
@@ -103,8 +105,8 @@ async fn fake_mcp(
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    if let Err(refused) = fake.authorize(&headers) {
-        return refused;
+    if !fake.is_authorized(&headers) {
+        return unauthorized();
     }
     let request: Value = ok(serde_json::from_str(&body), "request");
     if request.get("method") == Some(&json!("tools/list")) {
@@ -177,8 +179,8 @@ async fn fake_quote(
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    if let Err(refused) = fake.authorize(&headers) {
-        return refused;
+    if !fake.is_authorized(&headers) {
+        return unauthorized();
     }
     let request: Value = ok(serde_json::from_str(&body), "quote request");
     let name = match request.get("name").and_then(Value::as_str) {

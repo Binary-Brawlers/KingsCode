@@ -92,6 +92,9 @@ pub struct Quote {
     pub refusal: Option<String>,
     /// For a static deploy: which free deploy of the month this would be, and the monthly limit.
     pub static_deploy: Option<(u64, u64)>,
+    /// What else the price includes, such as the one-time fee for setting up hosting on a first
+    /// deploy, written to be shown to the user.
+    pub description: Option<String>,
 }
 
 /// The KingsCode Cloud session of this daemon, the sign-ins in progress, and the approval cards
@@ -396,10 +399,14 @@ impl Cloud {
         arguments: Value,
         max_charge_micros: Option<i64>,
     ) -> Result<Value, String> {
-        let mut params = json!({ "name": tool, "arguments": arguments });
-        if let Some(cap) = max_charge_micros {
-            params["_meta"] = json!({ MAX_CHARGE_META: cap });
-        }
+        let params = match max_charge_micros {
+            Some(cap) => json!({
+                "name": tool,
+                "arguments": arguments,
+                "_meta": { MAX_CHARGE_META: cap },
+            }),
+            None => json!({ "name": tool, "arguments": arguments }),
+        };
         match self.send_mcp("tools/call", params, CALL_TIMEOUT).await {
             Ok(result) => Ok(tool_payload(&result)),
             Err(message) => Err(message),
@@ -539,7 +546,9 @@ impl Cloud {
                 url
             }
             _ => {
-                return Err("KingsCode Cloud sent an upload address that is not secure.".to_string());
+                return Err(
+                    "KingsCode Cloud sent an upload address that is not secure.".to_string()
+                );
             }
         };
         let Some(client) = &self.client else {
@@ -1060,6 +1069,7 @@ fn read_quote(body: &Value) -> Option<Quote> {
         balance_micros,
         refusal: text(body, "refusal"),
         static_deploy,
+        description: text(body, "description"),
     })
 }
 
@@ -1380,6 +1390,7 @@ mod tests {
                 balance_micros: 12_400_000,
                 refusal: None,
                 static_deploy: Some((4, 30)),
+                description: None,
             })
         );
         let refused = read_quote(&json!({
