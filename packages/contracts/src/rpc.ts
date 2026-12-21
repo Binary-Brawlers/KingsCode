@@ -406,7 +406,6 @@ import {
   ComputerUseRevokeParams,
   ComputerUseStatus,
 } from "./computerUse.ts";
-import { LingoqlConnectInput, LingoqlConnectionError, LingoqlStatus } from "./lingoql.ts";
 import {
   CloudAccountResult,
   CloudAttemptInput,
@@ -656,9 +655,6 @@ export const WS_METHODS = {
   serverRequestComputerUsePermission: "server.requestComputerUsePermission",
   serverRevokeComputerUseApproval: "server.revokeComputerUseApproval",
   serverStopComputerUse: "server.stopComputerUse",
-  serverGetLingoqlStatus: "server.getLingoqlStatus",
-  serverConnectLingoql: "server.connectLingoql",
-  serverDisconnectLingoql: "server.disconnectLingoql",
   serverGetCloudStatus: "server.getCloudStatus",
   serverGetCloudAccount: "server.getCloudAccount",
   serverCloudSignInGithub: "server.cloudSignInGithub",
@@ -1214,24 +1210,6 @@ const WsServerStopComputerUseRpc = Rpc.make(WS_METHODS.serverStopComputerUse, {
   payload: Schema.Struct({}),
   success: ComputerUseStatus,
   error: EnvironmentAuthorizationError,
-});
-
-const WsServerGetLingoqlStatusRpc = Rpc.make(WS_METHODS.serverGetLingoqlStatus, {
-  payload: Schema.Struct({}),
-  success: LingoqlStatus,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsServerConnectLingoqlRpc = Rpc.make(WS_METHODS.serverConnectLingoql, {
-  payload: LingoqlConnectInput,
-  success: LingoqlStatus,
-  error: Schema.Union([LingoqlConnectionError, EnvironmentAuthorizationError]),
-});
-
-const WsServerDisconnectLingoqlRpc = Rpc.make(WS_METHODS.serverDisconnectLingoql, {
-  payload: Schema.Struct({}),
-  success: LingoqlStatus,
-  error: Schema.Union([LingoqlConnectionError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetCloudStatusRpc = Rpc.make(WS_METHODS.serverGetCloudStatus, {
@@ -2716,9 +2694,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRequestComputerUsePermissionRpc,
   WsServerRevokeComputerUseApprovalRpc,
   WsServerStopComputerUseRpc,
-  WsServerGetLingoqlStatusRpc,
-  WsServerConnectLingoqlRpc,
-  WsServerDisconnectLingoqlRpc,
   WsServerGetCloudStatusRpc,
   WsServerGetCloudAccountRpc,
   WsServerCloudSignInGithubRpc,

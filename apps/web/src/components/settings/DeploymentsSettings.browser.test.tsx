@@ -5,41 +5,81 @@ import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
-const lingoql = vi.hoisted(() => ({
-  connected: false,
-  connect: vi.fn(),
-  disconnect: vi.fn(),
+const cloud = vi.hoisted(() => ({
+  signedIn: false,
   refresh: vi.fn(),
   navigate: vi.fn(),
+  openExternal: vi.fn(),
+  commands: {
+    signOut: vi.fn(),
+    signInGithub: vi.fn(),
+    poll: vi.fn(),
+    signInEmail: vi.fn(),
+    verifyEmail: vi.fn(),
+    verifyTwoFactor: vi.fn(),
+    topUp: vi.fn(),
+  },
 }));
 
+const account = {
+  email: "ada@example.com",
+  login: "ada",
+  plan: "payg",
+  balanceMicros: 12_400_000,
+  isSuspended: false,
+};
+
+// Queries and commands are named by markers, so the mocks below can tell them apart.
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      cloudStatus: (() => "status") as never,
+      cloudAccount: (() => "account") as never,
+      cloudSignOut: "signOut" as never,
+      cloudSignInGithub: "signInGithub" as never,
+      cloudPoll: "poll" as never,
+      cloudSignInEmail: "signInEmail" as never,
+      cloudVerifyEmail: "verifyEmail" as never,
+      cloudVerifyTwoFactor: "verifyTwoFactor" as never,
+      cloudTopUp: "topUp" as never,
+    },
+  };
+});
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: { connected: lingoql.connected },
+  useEnvironmentQuery: ((query: unknown) => ({
+    data:
+      query === "status"
+        ? { signedIn: cloud.signedIn, defaultRegion: null }
+        : cloud.signedIn
+          ? account
+          : null,
     error: null,
-    refresh: lingoql.refresh,
+    refresh: cloud.refresh,
   })) as never,
+}));
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: ((command: keyof typeof cloud.commands) => cloud.commands[command]) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (() => true) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => {
-  const { serverEnvironment } = await import("../../state/server");
-  return {
-    ...(await original()),
-    useAtomCommand: ((command: unknown) =>
-      command === serverEnvironment.connectLingoql ? lingoql.connect : lingoql.disconnect) as never,
-  };
-});
+vi.mock(import("../../localApi"), async (original) => ({
+  ...(await original()),
+  ensureLocalApi: (() => ({ shell: { openExternal: cloud.openExternal } })) as never,
+}));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => ({ environment: { environmentId: "environment" } })) as never,
 }));
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
-  useNavigate: (() => lingoql.navigate) as never,
+  useNavigate: (() => cloud.navigate) as never,
 }));
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -51,36 +91,112 @@ const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  lingoql.connected = false;
+  cloud.signedIn = false;
 });
 
-it("connects with a pasted key and clears the field", async () => {
-  lingoql.connect.mockResolvedValue(AsyncResult.success({ connected: true }));
+it("signs in by email, takes a retyped code, then an authenticator code", async () => {
+  cloud.commands.signInEmail.mockResolvedValue(
+    AsyncResult.success({ attemptId: "a1", expiresInSeconds: 600 }),
+  );
+  cloud.commands.verifyEmail
+    .mockResolvedValueOnce(
+      AsyncResult.success({ status: "failed", message: "That code is wrong." }),
+    )
+    .mockResolvedValueOnce(AsyncResult.success({ status: "two_factor_required", attemptId: "a2" }));
+  cloud.commands.verifyTwoFactor.mockResolvedValue(AsyncResult.success({ status: "signed_in" }));
   await using _screen = await render(<DeploymentsSettingsPanel />);
 
-  const connect = page.getByRole("button", { name: "Connect", exact: true });
-  await expect.element(connect).toBeDisabled();
-  const field = page.getByLabelText("LingoQL API key");
-  await expect.element(field).toHaveAttribute("type", "password");
-  await field.fill(" lql_key ");
-  await connect.click();
+  await expect.element(page.getByText("Not signed in")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in with email" }).click();
+  await page.getByLabelText("Email address").fill(" ada@example.com ");
+  await page.getByRole("button", { name: "Send sign-in code" }).click();
+  expect(cloud.commands.signInEmail).toHaveBeenCalledWith({
+    environmentId,
+    input: { email: "ada@example.com" },
+  });
 
-  expect(lingoql.connect).toHaveBeenCalledWith({ environmentId, input: { apiKey: "lql_key" } });
-  await expect.element(field).toHaveValue("");
-  expect(lingoql.refresh).toHaveBeenCalled();
+  const code = page.getByLabelText("Code sent to ada@example.com");
+  await code.fill("000000");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("That code is wrong.");
+  await code.fill("123456");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(cloud.commands.verifyEmail).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { attemptId: "a1", code: "123456" },
+  });
+
+  await page.getByLabelText("Authenticator code").fill("654321");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(cloud.commands.verifyTwoFactor).toHaveBeenCalledWith({
+    environmentId,
+    input: { attemptId: "a2", code: "654321" },
+  });
+  await expect.element(page.getByLabelText("Authenticator code")).not.toBeInTheDocument();
+  expect(cloud.refresh).toHaveBeenCalled();
 });
 
-it("offers only Disconnect once connected", async () => {
-  lingoql.connected = true;
-  lingoql.disconnect.mockResolvedValue(AsyncResult.success({ connected: false }));
+it("shows GitHub's code, opens GitHub and waits for the sign-in there", async () => {
+  cloud.commands.signInGithub.mockResolvedValue(
+    AsyncResult.success({
+      attemptId: "g1",
+      userCode: "ABCD-1234",
+      verificationUri: "https://github.com/login/device",
+      intervalSeconds: 0,
+      expiresInSeconds: 900,
+    }),
+  );
+  cloud.commands.poll
+    .mockResolvedValueOnce(AsyncResult.success({ status: "pending", intervalSeconds: 0 }))
+    .mockResolvedValueOnce(AsyncResult.success({ status: "signed_in" }));
   await using _screen = await render(<DeploymentsSettingsPanel />);
 
-  await expect.element(page.getByLabelText("LingoQL API key")).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Disconnect" }).click();
-  expect(lingoql.disconnect).toHaveBeenCalledWith({ environmentId, input: {} });
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+  await expect.element(page.getByLabelText("GitHub sign-in code")).toHaveTextContent("ABCD-1234");
+  expect(cloud.openExternal).toHaveBeenCalledWith("https://github.com/login/device");
+  await vi.waitFor(() => expect(cloud.commands.poll).toHaveBeenCalledTimes(2));
+  expect(cloud.commands.poll).toHaveBeenCalledWith({ environmentId, input: { attemptId: "g1" } });
+  await expect.element(page.getByLabelText("GitHub sign-in code")).not.toBeInTheDocument();
+  expect(cloud.refresh).toHaveBeenCalled();
 });
 
-it("drafts the deployment after existing text, or opens the settings when not connected", async () => {
+it("shows the balance and opens checkout for a top-up", async () => {
+  cloud.signedIn = true;
+  cloud.commands.topUp.mockResolvedValue(
+    AsyncResult.success({
+      reference: "t1",
+      checkoutUrl: "https://checkout.example.com/pay/t1",
+      totalKobo: 1_015_000,
+      usdMicros: 6_250_000,
+    }),
+  );
+  cloud.commands.signOut.mockResolvedValue(
+    AsyncResult.success({ signedIn: false, defaultRegion: null }),
+  );
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await expect.element(page.getByText("Signed in as ada@example.com")).toBeVisible();
+  await expect.element(page.getByText("$12.40")).toBeVisible();
+  await page.getByRole("button", { name: "Top up" }).click();
+
+  const pay = page.getByRole("button", { name: "Continue to payment" });
+  const amount = page.getByLabelText("Amount in naira");
+  await amount.fill("1,500");
+  await expect.element(pay).toBeDisabled();
+  await page.getByRole("button", { name: "₦10,000" }).click();
+  await expect.element(amount).toHaveValue("10000");
+  await pay.click();
+  expect(cloud.commands.topUp).toHaveBeenCalledWith({
+    environmentId,
+    input: { amountKobo: 1_000_000 },
+  });
+  expect(cloud.openExternal).toHaveBeenCalledWith("https://checkout.example.com/pay/t1");
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  expect(cloud.commands.signOut).toHaveBeenCalledWith({ environmentId, input: {} });
+});
+
+it("drafts the deployment after existing text, or opens the settings when signed out", async () => {
   const focusComposer = vi.fn();
   const button = (
     <ThreadDeployButton
@@ -92,18 +208,18 @@ it("drafts the deployment after existing text, or opens the settings when not co
   {
     await using _screen = await render(button);
     await page.getByRole("button", { name: "Set up deployments" }).click();
-    expect(lingoql.navigate).toHaveBeenCalledWith({ to: "/settings/deployments" });
+    expect(cloud.navigate).toHaveBeenCalledWith({ to: "/settings/deployments" });
   }
 
-  lingoql.connected = true;
+  cloud.signedIn = true;
   useComposerDraftStore.getState().setPrompt(threadRef, "Fix the title.");
   await using _screen = await render(button);
-  const deploy = page.getByRole("button", { name: "Deploy to LingoQL" });
+  const deploy = page.getByRole("button", { name: "Deploy to KingsCode Cloud" });
   await deploy.click();
   await deploy.click();
 
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-    "Fix the title.\n\nDeploy this project to LingoQL and give me the public link.",
+    "Fix the title.\n\nDeploy this project to KingsCode Cloud and give me the public link.",
   );
   expect(focusComposer).toHaveBeenCalledTimes(2);
 });

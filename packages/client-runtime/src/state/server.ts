@@ -1667,18 +1667,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:computer-use-stop",
       tag: WS_METHODS.serverStopComputerUse,
     }),
-    lingoqlStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:lingoql-status",
-      tag: WS_METHODS.serverGetLingoqlStatus,
-    }),
-    connectLingoql: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:connect-lingoql",
-      tag: WS_METHODS.serverConnectLingoql,
-    }),
-    disconnectLingoql: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:disconnect-lingoql",
-      tag: WS_METHODS.serverDisconnectLingoql,
-    }),
     cloudStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:cloud-status",
       tag: WS_METHODS.serverGetCloudStatus,

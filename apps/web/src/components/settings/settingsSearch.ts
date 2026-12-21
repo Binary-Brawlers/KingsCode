@@ -1294,10 +1294,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("screen recording accessibility macos privacy security system settings")],
   },
   {
-    id: "lingoql",
-    title: msg("LingoQL"),
+    id: "kingscode-cloud",
+    title: msg("KingsCode Cloud"),
     to: "/settings/deployments",
-    searchTerms: [msg("deploy host hosting publish website app online domain api key lingoql")],
+    searchTerms: [
+      msg(
+        "deploy host hosting publish website app online domain kingscode cloud wallet top up balance sign in region",
+      ),
+    ],
   },
   {
     id: "device-sources",

@@ -1,7 +1,7 @@
 /**
  * The thread details' Deploy row. It drafts the request in the composer, so the agent builds,
- * deploys and fixes failures in the thread; without a LingoQL account it opens the settings page
- * that connects one.
+ * deploys and fixes failures in the thread; signed out of KingsCode Cloud, it opens the settings
+ * page that signs in.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -28,10 +28,10 @@ export function ThreadDeployButton({
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const status = useEnvironmentQuery(serverEnvironment.lingoqlStatus({ environmentId, input: {} }));
+  const status = useEnvironmentQuery(serverEnvironment.cloudStatus({ environmentId, input: {} }));
 
   const draftDeployment = () => {
-    const request = gt("Deploy this project to LingoQL and give me the public link.");
+    const request = gt("Deploy this project to KingsCode Cloud and give me the public link.");
     const drafts = useComposerDraftStore.getState();
     const draft = drafts.getComposerDraft(composerTarget)?.prompt ?? "";
     if (!draft.includes(request)) {
@@ -44,13 +44,15 @@ export function ThreadDeployButton({
     <ThreadDetailsControl
       disabled={status.data === null}
       onClick={() => {
-        if (status.data?.connected) draftDeployment();
+        if (status.data?.signedIn) draftDeployment();
         else void navigate({ to: "/settings/deployments" });
       }}
     >
       <RocketIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
       <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
-        {status.data?.connected === false ? gt("Set up deployments") : gt("Deploy to LingoQL")}
+        {status.data?.signedIn === false
+          ? gt("Set up deployments")
+          : gt("Deploy to KingsCode Cloud")}
       </span>
     </ThreadDetailsControl>
   );
