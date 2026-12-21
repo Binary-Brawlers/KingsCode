@@ -9,7 +9,7 @@ import { useAssistantMessageText, useQuietThreadProjection } from "../../state/e
 import { useBotDirectory } from "./BotDirectory";
 import { activeBotRun } from "./botStatus.logic";
 
-interface KingsBotEvent {
+export interface KingsBotEvent {
   activity: string;
   gesture: string | null;
   cueId: string;

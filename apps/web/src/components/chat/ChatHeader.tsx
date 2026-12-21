@@ -12,7 +12,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { useBotDirectory } from "../bots/BotDirectory";
+import { ChevronDownIcon, PawPrintIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -200,7 +201,20 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const { petTarget, showThreadPet } = useBotDirectory();
+  const watching =
+    petTarget?.kind === "thread" &&
+    petTarget.environmentId === activeThreadEnvironmentId &&
+    petTarget.threadId === activeThreadId;
+  const pet =
+    isServerThread && showThreadPet
+      ? { active: watching, toggle: () => showThreadPet(watching ? null : activeThreadRef) }
+      : undefined;
+  const petLabel = watching
+    ? gt("Hide floating bot for this thread")
+    : gt("Float bot for this thread");
   const { openMenu, closeMenu } = useThreadActionMenu({
+    pet,
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -409,6 +423,25 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {pet && (
+        <SharedTooltipTrigger
+          label={petLabel}
+          render={
+            <button
+              type="button"
+              aria-label={petLabel}
+              aria-pressed={watching}
+              onClick={pet.toggle}
+              className="relative grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
+            ></button>
+          }
+        >
+          <PawPrintIcon aria-hidden className="size-3.5" />
+          {watching && (
+            <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-background" />
+          )}
+        </SharedTooltipTrigger>
+      )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

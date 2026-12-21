@@ -1,5 +1,6 @@
 import { m } from "../i18n/messages";
 import { PetThreadContext } from "./bots/PetThreadContext";
+import { deriveThreadKingsBotState, threadPetTextItemId } from "./bots/threadPet.logic";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -144,6 +145,8 @@ import {
   use,
   useEffect,
   useLayoutEffect,
+  useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -297,6 +300,7 @@ import {
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
+  useAssistantMessageText,
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
@@ -2079,19 +2083,50 @@ export default function ChatView(props: ChatViewProps) {
   const registerPetThread = use(PetThreadContext);
   const petThreadAvailable =
     isServerThread && canOperateThread && !activeEnvironmentUnavailable && !!activeThreadId;
+  const petThreadActive = Boolean(registerPetThread && petThreadAvailable);
   const sendPetMessage = useStableCallback(async (key: string, text: string) => {
     if (!petThreadAvailable || key !== routeThreadKey) {
       throw new Error(gt("The active chat changed. Choose a destination again."));
     }
     await sendAppMessage(text);
   });
-  const needsInput = pendingApprovals.length > 0 || pendingUserInputs.length > 0;
-  const petWorking = isWorking || phase === "connecting" || pendingBackgroundTasks.length > 0;
-  const petStatus = needsInput
-    ? gt("Needs your attention")
-    : petWorking
-      ? gt("Working now")
-      : gt("Ready");
+  const petTextItemId = useMemo(
+    () =>
+      petThreadActive
+        ? threadPetTextItemId({ shell: serverThread, projection: serverProjection })
+        : null,
+    [petThreadActive, serverThread, serverProjection],
+  );
+  const petAssistantText = useAssistantMessageText(
+    petThreadActive ? routeThreadDetailRef : null,
+    petTextItemId ?? undefined,
+  );
+  const [petTick, refreshPet] = useReducer((v: number) => v + 1, 0);
+  const petDerived = useMemo(
+    () =>
+      petThreadActive
+        ? deriveThreadKingsBotState({
+            shell: serverThread,
+            projection: serverProjection,
+            assistantText: petAssistantText,
+            nowMs: Date.now(),
+          })
+        : null,
+    [petThreadActive, serverThread, serverProjection, petAssistantText, petTick],
+  );
+  const petSettleAtMs = petDerived?.settleAtMs;
+  useEffect(() => {
+    if (!petThreadActive || petSettleAtMs === undefined) return;
+    const timer = window.setTimeout(refreshPet, Math.max(0, petSettleAtMs - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [petThreadActive, petSettleAtMs]);
+  const connectingFallback = phase === "connecting" && petDerived?.mood === "idle";
+  const petMood = connectingFallback ? "working" : (petDerived?.mood ?? "idle");
+  const petStatus = connectingFallback
+    ? gt("Working now")
+    : (petDerived?.status ?? gt("Ready"));
+  const petDetail = petDerived?.detail ?? null;
+  const petLive = petDerived?.event ?? null;
   const petTitle = activeThread?.title || gt("Untitled chat");
   useLayoutEffect(() => {
     if (!registerPetThread || !petThreadAvailable) return;
@@ -2100,7 +2135,9 @@ export default function ChatView(props: ChatViewProps) {
         key: routeThreadKey,
         title: petTitle,
         status: petStatus,
-        mood: needsInput ? "needs-you" : petWorking ? "working" : "idle",
+        mood: petMood,
+        detail: petDetail,
+        live: petLive,
       },
       send: sendPetMessage,
     });
@@ -2110,8 +2147,9 @@ export default function ChatView(props: ChatViewProps) {
     routeThreadKey,
     petTitle,
     petStatus,
-    needsInput,
-    petWorking,
+    petMood,
+    petDetail,
+    petLive,
     sendPetMessage,
   ]);
   useLayoutEffect(() => {

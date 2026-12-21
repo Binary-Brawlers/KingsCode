@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  threadActionRequiresOperate,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -88,4 +92,17 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+});
+
+it("allows local pet toggles on read-only threads", () => {
+  expect(threadActionRequiresOperate("toggle-pet")).toBe(false);
+  for (const active of [false, true]) {
+    const item = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      pet: { active },
+    }).find((i) => i.id === "toggle-pet");
+    expect(item?.label).toBe(active ? "Hide floating bot" : "Float bot on desktop");
+    expect(item?.disabled).not.toBe(true);
+  }
 });
