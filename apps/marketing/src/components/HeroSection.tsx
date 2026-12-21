@@ -1,10 +1,11 @@
 "use client";
 
 import { motion, useScroll, useTransform, type MotionStyle } from "framer-motion";
-import { ArrowDownToLine, ArrowRight, CirclePlay } from "./LineIcons";
+import { ArrowDownToLine, ArrowRight } from "./LineIcons";
 import { useRef, useState } from "react";
 import { HeroWorkspaceDemo } from "./HeroWorkspaceDemo";
 import { useReleases } from "./ReleaseProvider";
+import { SendToDesktop } from "./SendToDesktop";
 
 export function HeroSection() {
   const { latest } = useReleases();
@@ -47,13 +48,15 @@ export function HeroSection() {
           pull requests from one desktop app.
         </p>
         <div className="hero-actions">
-          <a href="#download" className="button primary">
+          <a href="#download" className="button primary hero-download">
             <ArrowDownToLine size={18} /> Download KingsCode
           </a>
-          <button type="button" className="button secondary" onClick={openTour}>
-            <CirclePlay size={19} /> Take a tour
-          </button>
+          <SendToDesktop />
+          <a href="#workflows" className="button secondary">
+            See how it works
+          </a>
         </div>
+        <p className="hero-note">Free and open source. Early alpha for macOS, Windows and Linux.</p>
       </div>
       <HeroWorkspaceDemo
         tour={tour}
