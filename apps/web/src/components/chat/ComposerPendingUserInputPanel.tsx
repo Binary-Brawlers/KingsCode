@@ -397,8 +397,9 @@ function CustomAnswerField({
   const suffixId = useId();
   const canSave = !disabled && value.trim().length > 0;
   return (
-    <div className="mt-2 flex min-w-0 items-center gap-2" dir="ltr">
-      <InputGroup className="flex-1">
+    <div className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2" dir="ltr">
+      {/* On a narrow screen Save moves to its own line, so the name is not cut off. */}
+      <InputGroup className="shrink grow basis-72">
         <InputGroupInput
           type="text"
           autoComplete="off"
