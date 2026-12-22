@@ -143,8 +143,12 @@ pub fn permission_subject(params: &Value, workspace_root: &Path) -> PermissionSu
     let title = tool_call
         .and_then(|tc| tc.get("title"))
         .and_then(Value::as_str);
-    let auto_allow_self_gated = title.is_some_and(is_self_gated_kingscode_mcp_tool)
-        || is_self_gated_kingscode_mcp_tool(&tool_kind);
+    // A command's title can be the command itself, so a script at `kingscode/computer_act` would
+    // look like the tool. MCP calls have kind `other`; anything that names a command is not one.
+    let names_command = raw_input.is_some_and(|input| input.get("command").is_some());
+    let auto_allow_self_gated = tool_kind == "other"
+        && !names_command
+        && title.is_some_and(is_self_gated_kingscode_mcp_tool);
 
     PermissionSubject {
         tool_kind,
@@ -1103,6 +1107,16 @@ mod tests {
                 !acp.auto_allow_self_gated,
                 "{name} must not auto-allow in ACP"
             );
+        }
+        for tool_call in [
+            json!({ "kind": "execute", "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "kind": "edit", "title": "kingscode.computer_act", "rawInput": {} }),
+        ] {
+            let disguised = permission_subject(&json!({ "toolCall": tool_call }), root);
+            assert!(!disguised.auto_allow_self_gated, "{tool_call}");
         }
     }
 
