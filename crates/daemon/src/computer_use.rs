@@ -268,6 +268,10 @@ struct Inner {
     pending: HashMap<String, PendingApproval>,
     active: Option<Active>,
     calls: u64,
+    /// Whether computer use was on and the blocked apps, as last saved.
+    policy: Option<(bool, Vec<String>)>,
+    /// Counts changes of `policy`.
+    policy_version: u64,
 }
 
 /// Ownership token returned by [`ComputerUse::begin`] for one active tool call.
@@ -434,6 +438,11 @@ impl ComputerUse {
             .map(str::to_owned)
             .collect();
         let mut inner = self.inner.lock();
+        let policy = Some((enabled, blocked.clone()));
+        if inner.policy != policy {
+            inner.policy = policy;
+            inner.policy_version += 1;
+        }
         let mut stop = false;
         let active = inner.active.as_ref().map(|active| active.thread_id.clone());
         for (id, thread) in &mut inner.threads {
@@ -634,6 +643,12 @@ impl ComputerUse {
             .get(thread_id)
             .and_then(|thread| thread.approvals.get(app_id))
             .map(|approval| Arc::clone(&approval.capture))
+    }
+
+    /// Changes whenever computer use is turned on or off or the blocked apps change. A call that
+    /// checked the settings under an earlier version must not go on.
+    pub fn policy_version(&self) -> u64 {
+        self.inner.lock().policy_version
     }
 
     /// The user's Revoke in Settings: takes the approval back and keeps the app off limits for
@@ -1222,7 +1237,11 @@ mod tests {
         ] {
             let computer = ComputerUse::default();
             let lease = begin(&computer, "a");
+            let version = computer.policy_version();
             computer.apply_settings(&settings);
+            assert_ne!(computer.policy_version(), version);
+            computer.apply_settings(&settings);
+            assert_eq!(computer.policy_version(), version + 1);
             assert!(lease.stop().load(Ordering::SeqCst));
             assert!(computer.begin("turn", "notes", activity("a")).is_err());
         }
