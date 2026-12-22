@@ -1398,8 +1398,8 @@ async fn run_native_claude_update(
     .await
     {
         Ok(Ok(output)) => parse_claude_cli_version(&String::from_utf8_lossy(&output.stdout)),
-        Ok(Err(StepError::Cancelled)) => return Err(StepError::Cancelled),
-        Ok(Err(StepError::Failed(_))) | Err(_) => None,
+        // The update itself already succeeded, so cancelling here only leaves the version unknown.
+        Ok(Err(StepError::Cancelled | StepError::Failed(_))) | Err(_) => None,
     };
     Ok(version)
 }
@@ -1981,19 +1981,27 @@ impl InstallManager {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::InstallEffects;
     use super::{
-        Distribution, InstallEffects, InstallManager, InstallSpec, RegistryRelease,
-        install_spec_for, is_archive_url, launcher_script, npm_bin_entry, npm_package_name,
-        parse_claude_cli_version, parse_claude_latest_version, parse_node_major,
-        parse_registry_release, safe_relative_path, search_registry,
+        Distribution, InstallManager, InstallSpec, RegistryRelease, install_spec_for,
+        is_archive_url, launcher_script, npm_bin_entry, npm_package_name, parse_claude_cli_version,
+        parse_claude_latest_version, parse_node_major, parse_registry_release, safe_relative_path,
+        search_registry,
     };
+    #[cfg(unix)]
     use crate::probe::ProbeCache;
+    #[cfg(unix)]
     use kingscode_env::EnvResolver;
-    use kingscode_protocol::{AcpAgentConfig, AgentInstallPhase, AgentProbe, ProviderKind};
+    use kingscode_protocol::{AcpAgentConfig, ProviderKind};
+    #[cfg(unix)]
+    use kingscode_protocol::{AgentInstallPhase, AgentProbe};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+    #[cfg(unix)]
     use std::sync::Arc;
+    #[cfg(unix)]
     use std::time::Duration;
     use tokio::sync::watch;
 
