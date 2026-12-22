@@ -217,22 +217,11 @@ impl Drop for RollbackGuard {
     }
 }
 
-/// A steer may need to interrupt first. Its hook applies only to its exact, unedited message and
-/// is not persisted; otherwise the message starts like any other queued one.
+/// A steer may need to interrupt first. Its hook applies only to its own message, also after an
+/// edit, and is not persisted; without it the message starts like any other queued one.
 struct PendingSteer {
     message: QueuedMessage,
     on_created: Option<TurnCreatedHook>,
-}
-
-impl PendingSteer {
-    /// Whether `queued` is still the steered message. Reordering the queue renumbers positions,
-    /// so the position is ignored.
-    fn is_unedited(&self, queued: &QueuedMessage) -> bool {
-        QueuedMessage {
-            position: queued.position,
-            ..self.message.clone()
-        } == *queued
-    }
 }
 
 /// Records the caller's permissions before a replacement turn reaches the provider.
@@ -2056,8 +2045,10 @@ impl AgentManager {
             Ok(can_operate_computer) => can_operate_computer,
             Err(err) => return Err(AgentError::Core(err)),
         };
+        // An edit must not swap the steer's hook, which checks for untrusted input, for the
+        // authorizer, which does not.
         let steer_hook = steer
-            .filter(|pending| pending.is_unedited(&queued))
+            .filter(|pending| pending.message.id == queued.id)
             .and_then(|pending| pending.on_created.as_ref());
         let turn = match self
             .send_turn_on_agent_signaled(
