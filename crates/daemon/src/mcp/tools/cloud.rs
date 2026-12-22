@@ -6,10 +6,10 @@
 //! Cloud tools work without a KingsCode release.
 //!
 //! The tools stay listed while this KingsCode is signed out, because agents read the list only
-//! once per session; calls then say how to sign in. Every call that can charge the wallet shows
-//! the user Cloud's price on a card and waits for approval, in every runtime mode and even at $0;
-//! the approved price goes with the call as a cap. Calls that could lose data, run commands or
-//! give other people access ask on a card too, without a price.
+//! once per session; calls then say how to sign in. Paid calls are quoted first and carry the
+//! quoted price as a cap: when the quote has a wallet charge (`price_micros > 0`), the user sees
+//! the price on a card and approves it; free (`$0`) calls proceed automatically without a card,
+//! except removing a custom domain, which takes a live site off its address.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -55,7 +55,8 @@ const IN_PROGRESS_STATES: [&str; 12] = [
     "in_progress",
 ];
 
-/// Cloud tools that can charge the wallet. Each shows its price and waits for the user.
+/// Cloud tools that can charge the wallet. Each is quoted first; calls with a charge (`> $0`)
+/// show their price on a card and wait for approval, while `$0` calls proceed with a `$0` cap.
 const PAID_TOOLS: [&str; 13] = [
     "backup_service_volume",
     "create_app",
@@ -72,20 +73,8 @@ const PAID_TOOLS: [&str; 13] = [
     "update_autoscaling_policy",
 ];
 
-/// Free Cloud tools that always need the user's approval, whatever Cloud's own hints say.
-const APPROVAL_TOOLS: [&str; 11] = [
-    "add_team_member",
-    "cancel_deployment",
-    "remove_custom_domain",
-    "remove_team_member",
-    "restore_service_volume",
-    "rotate_service_credentials",
-    "run_service_command",
-    "stop_service",
-    "update_service_access",
-    "update_team",
-    "upgrade_database_version",
-];
+/// Preferred fallback region when neither the tool call nor Settings specifies a region.
+const PREFERRED_FALLBACK_REGION: &str = "weur";
 
 /// Answer fields holding storage addresses, which carry upload permission and never reach a
 /// thread.
@@ -103,7 +92,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "deploy_project",
-            description: "Deploy the project to KingsCode Cloud, which hosts it at a public `*.kingscode.site` URL. This is KingsCode's default way to deploy: use it whenever the user asks to deploy, host, publish or put a project online without naming another provider. It packs a folder (following .gitignore; .env files are never sent, so pass needed values in `env`), shows the user the price and asks them to approve, uploads it and starts the deployment. Static sites are free within the account's monthly limit. Apps with a server are charged for 30 days up front from the user's KingsCode Cloud wallet. For a new app, pass `region` from cloud_call `list_regions` (ask the user if no default is set). To update an app deployed before, pass `appId` instead of creating another. Afterwards, call cloud_call `watch_deployment` (it waits until the deployment ends, up to 10 minutes), then `get_service_status` for the public URL, and give it to the user. If the deployment fails, read `get_service_logs`, fix the cause and deploy again. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Deploy the project to KingsCode Cloud, which hosts it at a public `*.kingscode.site` URL. This is KingsCode's default way to deploy: use it whenever the user asks to deploy, host, publish or put a project online without naming another provider. It packs a folder (following .gitignore; .env files are never sent, so pass needed values in `env`), quotes the price, asks the user only if there is a wallet charge (free deployments proceed automatically), uploads it and starts the deployment. Static sites are free within the account's monthly limit. Apps with a server are charged for 30 days up front from the user's KingsCode Cloud wallet. For a new app, omit `region` to use the default region unless the user asked for a specific one from cloud_call `list_regions`. To update an app deployed before, pass `appId` instead of creating another. Afterwards, call cloud_call `watch_deployment` (it waits until the deployment ends, up to 10 minutes), then `get_service_status` for the public URL, and give it to the user. If the deployment fails, read `get_service_logs`, fix the cause and deploy again. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -120,7 +109,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "region": {
                         "type": "string",
                         "maxLength": MAX_ID_CHARS,
-                        "description": "Region code from cloud_call `list_regions`. Needed for a new app unless the user set a default region.",
+                        "description": "Optional region code from cloud_call `list_regions`. Omit for a new app unless the user requested a specific region.",
                     },
                     "appId": {
                         "type": "string",
@@ -172,7 +161,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_call",
-            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. Use `set_site_address` for a free `<name>.kingscode.site` address. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that cost money show the user the price and ask first; so do calls that could lose data, run commands or change who has access. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. Use `set_site_address` for a free `<name>.kingscode.site` address. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that incur a wallet charge show the user the price and ask first; so does removing a custom domain; other free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -251,12 +240,11 @@ fn has_hint(tool: &Value, hint: &str) -> bool {
         == Some(true)
 }
 
+/// Free, but it takes a live site off the user's own address, so the user approves it on a card.
+const REMOVE_CUSTOM_DOMAIN: &str = "remove_custom_domain";
+
 fn is_paid(name: &str) -> bool {
     PAID_TOOLS.contains(&name)
-}
-
-fn needs_approval(name: &str, tool: &Value) -> bool {
-    is_paid(name) || APPROVAL_TOOLS.contains(&name) || has_hint(tool, "destructiveHint")
 }
 
 async fn calling_thread(ctx: &ToolContext) -> Result<Thread, String> {
@@ -314,20 +302,27 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     let mut max_charge_micros = None;
     // The quote and approval are for this account; the call is refused if it changes meanwhile.
     let session = ctx.state.cloud.session_id();
-    if needs_approval(&name, &tool) {
-        let mut question = match call_question(&name, &arguments, &reason) {
+    let title = format!("Let the agent run {name} on KingsCode Cloud?");
+    if is_paid(&name) {
+        let quote = match quote(ctx, session, &name, &arguments).await {
+            Ok(quote) => quote,
+            Err(message) => return ToolResult::Err(message),
+        };
+        max_charge_micros = Some(quote.price_micros);
+        if quote.price_micros > 0 {
+            let question = match call_question(&name, &arguments, &reason) {
+                Ok(question) => format!("{question} {}", price_line(&quote)),
+                Err(message) => return ToolResult::Err(message),
+            };
+            if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
+                return ToolResult::Err(message);
+            }
+        }
+    } else if name == REMOVE_CUSTOM_DOMAIN {
+        let question = match call_question(&name, &arguments, &reason) {
             Ok(question) => question,
             Err(message) => return ToolResult::Err(message),
         };
-        if is_paid(&name) {
-            let quote = match quote(ctx, session, &name, &arguments).await {
-                Ok(quote) => quote,
-                Err(message) => return ToolResult::Err(message),
-            };
-            question = format!("{question} {}", price_line(&quote));
-            max_charge_micros = Some(quote.price_micros);
-        }
-        let title = format!("Let the agent run {name} on KingsCode Cloud?");
         if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
             return ToolResult::Err(message);
         }
@@ -783,12 +778,36 @@ async fn resolve_folder(
     }
 }
 
+/// Chooses a region automatically for a new app when neither the call nor Settings provides one,
+/// preferring Western Europe (`weur`) when available and otherwise the first returned region.
+async fn fallback_region(ctx: &ToolContext) -> Option<String> {
+    let regions = match ctx.state.cloud.regions().await {
+        Ok(regions) => regions,
+        Err(_) => return None,
+    };
+    if let Some(preferred) = regions
+        .iter()
+        .find(|region| region.code == PREFERRED_FALLBACK_REGION)
+    {
+        return Some(preferred.code.clone());
+    }
+    regions.into_iter().next().map(|region| region.code)
+}
+
 pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResult {
     let status = ctx.state.cloud.status();
     if !status.signed_in {
         return ToolResult::Err(cloud::NOT_SET_UP.to_string());
     }
-    let deployment = match parse_deployment(args, status.default_region.as_deref()) {
+    let needs_fallback_region = matches!(optional_text(args, "appId", MAX_ID_CHARS), Ok(None))
+        && matches!(optional_text(args, "region", MAX_ID_CHARS), Ok(None))
+        && status.default_region.is_none();
+    let default_region = if needs_fallback_region {
+        fallback_region(ctx).await
+    } else {
+        status.default_region
+    };
+    let deployment = match parse_deployment(args, default_region.as_deref()) {
         Ok(deployment) => deployment,
         Err(message) => return ToolResult::Err(message),
     };
@@ -809,17 +828,20 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(Err(message)) => return ToolResult::Err(message),
         Err(err) => return ToolResult::Err(format!("Packing the project failed: {err}")),
     };
-    // Priced before anything leaves the computer: the user approves the price first. The quote,
-    // upload and deployment all run under this account, or not at all.
+    // Priced before anything leaves the computer: paid calls wait for user approval, while free
+    // calls proceed automatically with a $0 cap so nothing can charge unexpectedly.
     let session = ctx.state.cloud.session_id();
     let (tool, priced_arguments) = deploy_call(&deployment, PENDING_UPLOAD);
     let quote = match quote(ctx, session, tool, &priced_arguments).await {
         Ok(quote) => quote,
         Err(message) => return ToolResult::Err(message),
     };
-    let question = deploy_question(&deployment, &packed, &quote);
-    if let Err(message) = ask_user(ctx, &thread, "Deploy to KingsCode Cloud?", &question).await {
-        return ToolResult::Err(message);
+    if quote.price_micros > 0 {
+        let question = deploy_question(&deployment, &packed, &quote);
+        if let Err(message) = ask_user(ctx, &thread, "Deploy to KingsCode Cloud?", &question).await
+        {
+            return ToolResult::Err(message);
+        }
     }
     let ProjectZip {
         bytes,
@@ -830,7 +852,12 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     let zip_url = match ctx
         .state
         .cloud
-        .upload(Some(session), "project.zip", bytes)
+        .upload(
+            Some(session),
+            "project.zip",
+            bytes,
+            Some(quote.price_micros),
+        )
         .await
     {
         Ok(zip_url) => zip_url,
@@ -1001,16 +1028,17 @@ mod tests {
     }
 
     #[test]
-    fn paid_and_risky_tools_need_approval_even_without_a_hint() {
-        for tool in ["run_service_command", "deploy_from_repo", "restart_service"] {
-            assert!(needs_approval(tool, &json!({})));
+    fn paid_tool_classification_identifies_billable_calls() {
+        for tool in [
+            "deploy_from_repo",
+            "restart_service",
+            "backup_service_volume",
+        ] {
+            assert!(is_paid(tool), "{tool} should be classified as paid");
         }
-        assert!(needs_approval(
-            "wipe_everything",
-            &json!({ "annotations": { "destructiveHint": true } })
-        ));
-        assert!(!needs_approval("list_apps", &json!({})));
-        assert!(is_paid("backup_service_volume") && !is_paid("stop_service"));
+        for tool in ["list_apps", "stop_service", "run_service_command"] {
+            assert!(!is_paid(tool), "{tool} should not be classified as paid");
+        }
     }
 
     #[test]

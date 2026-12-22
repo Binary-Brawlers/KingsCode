@@ -151,6 +151,14 @@ async fn fake_mcp(
         meta: request.pointer("/params/_meta").cloned(),
     });
     match tool.as_str() {
+        "list_regions" => answer(
+            json!({ "regions": [
+                { "code": "us-east", "name": "US East" },
+                { "code": "weur", "name": "Western Europe" },
+            ] }),
+            false,
+            "Regions listed.",
+        ),
         "create_zip_upload" => {
             let address = fake.address.lock().clone();
             answer(
@@ -537,20 +545,19 @@ async fn signed_out_tools_say_how_to_sign_in_and_list_only_cloud_names() {
 }
 
 #[tokio::test]
-async fn deploying_prices_first_then_uploads_without_the_session_and_caps_the_charge() {
+async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge() {
     let h = Harness::start().await;
     h.sign_in_as(SESSION);
     let new_site = |directory: &str| json!({ "name": "site", "region": "eu-1", "isStatic": true, "directory": directory });
 
-    // Priced, then nothing leaves the computer before the user agrees.
-    let (card, (failed, text)) = h
-        .call_with_card("deploy_project", new_site("."), "deny")
-        .await;
-    assert!(failed && text.contains("does not allow"), "{text}");
-    assert!(card.contains("Deploy to KingsCode Cloud?"), "{card}");
+    // Free static deployment ($0 quote) proceeds automatically with no card and sends a $0 cap.
+    let project_root = h.project_dir.path().to_string_lossy().into_owned();
+    let (failed, text) = h.call_now("deploy_project", new_site(&project_root)).await;
+    assert!(!failed, "{text}");
+    assert!(text.contains("\"deployment_id\":\"d1\""), "{text}");
     assert!(
-        card.contains("as a new static site \\\"site\\\" in region eu-1. Free (static deploy 4 of 30 this month). Balance $12.40."),
-        "{card}"
+        !text.contains(STORED_ZIP) && !text.contains("permission=") && !text.contains(SESSION),
+        "{text}"
     );
     assert_eq!(
         h.fake.quotes.lock().clone(),
@@ -558,18 +565,6 @@ async fn deploying_prices_first_then_uploads_without_the_session_and_caps_the_ch
             "deploy_from_zip".to_string(),
             json!({ "name": "site", "az": ["eu-1"], "is_static": true, "zip_url": PENDING_UPLOAD })
         )]
-    );
-    assert!(h.fake.calls.lock().is_empty() && h.fake.uploads.lock().is_empty());
-
-    let project_root = h.project_dir.path().to_string_lossy().into_owned();
-    let (_, (failed, text)) = h
-        .call_with_card("deploy_project", new_site(&project_root), "allow")
-        .await;
-    assert!(!failed, "{text}");
-    assert!(text.contains("\"deployment_id\":\"d1\""), "{text}");
-    assert!(
-        !text.contains(STORED_ZIP) && !text.contains("permission=") && !text.contains(SESSION),
-        "{text}"
     );
     let deployed = h.fake.calls_to("deploy_from_zip");
     let [deployed] = deployed.as_slice() else {
@@ -581,6 +576,13 @@ async fn deploying_prices_first_then_uploads_without_the_session_and_caps_the_ch
     );
     assert_eq!(
         deployed.meta,
+        Some(json!({ "kingscode.cloud/maxChargeMicros": 0 }))
+    );
+    assert_eq!(
+        h.fake
+            .calls_to("create_zip_upload")
+            .first()
+            .and_then(|call| call.meta.clone()),
         Some(json!({ "kingscode.cloud/maxChargeMicros": 0 }))
     );
     {
@@ -600,7 +602,22 @@ async fn deploying_prices_first_then_uploads_without_the_session_and_caps_the_ch
         |authorization| authorization.as_deref() == Some(format!("Bearer {SESSION}").as_str())
     ));
 
+    // A paid deployment ($2.20) asks before uploading; denying stops before any upload.
+    h.fake.calls.lock().clear();
+    h.fake.uploads.lock().clear();
     let update = json!({ "appId": "a1", "buildCommand": "npm run build" });
+    let (card, (failed, text)) = h
+        .call_with_card("deploy_project", update.clone(), "deny")
+        .await;
+    assert!(failed && text.contains("does not allow"), "{text}");
+    assert!(card.contains("Deploy to KingsCode Cloud?"), "{card}");
+    assert!(
+        card.contains("as a new version of app a1. $2.20 for this deploy, charged now from your balance of $12.40."),
+        "{card}"
+    );
+    assert!(h.fake.calls.lock().is_empty() && h.fake.uploads.lock().is_empty());
+
+    // Allowing the paid deployment uploads and sends the approved cap.
     let (card, (failed, text)) = h.call_with_card("deploy_project", update, "allow").await;
     assert!(!failed, "{text}");
     assert!(
@@ -635,31 +652,35 @@ async fn deploying_prices_first_then_uploads_without_the_session_and_caps_the_ch
         let (failed, _) = h.call_now("deploy_project", new_site("link")).await;
         assert!(failed);
     }
-    // A new app needs a region when no default is set.
-    let (failed, text) = h
-        .call_now("deploy_project", json!({ "name": "site" }))
-        .await;
-    assert!(failed && text.contains("`region` is required"), "{text}");
     assert!(h.fake.calls.lock().is_empty() && h.fake.quotes.lock().is_empty());
+
+    // A new app without `region` or a saved default auto-selects the preferred region (`weur`).
+    let (failed, text) = h
+        .call_now(
+            "deploy_project",
+            json!({ "name": "site", "isStatic": true }),
+        )
+        .await;
+    assert!(!failed, "{text}");
+    let deployed = h.fake.calls_to("deploy_from_zip");
+    let [deployed] = deployed.as_slice() else {
+        panic!("expected one fallback-region deployment, got {deployed:?}");
+    };
+    assert_eq!(deployed.arguments.get("az"), Some(&json!(["weur"])));
     h.assert_never_branded_otherwise();
     h.handle.shutdown().await;
 }
 
 #[tokio::test]
-async fn paid_calls_show_their_price_even_when_free_and_refusals_skip_the_card() {
+async fn only_charged_calls_show_a_card_and_refusals_skip_the_card() {
     let h = Harness::start().await;
     h.sign_in_as(SESSION);
 
-    // A $0 restart still asks, and its cap is the approved $0.
+    // A $0 restart proceeds without a card, while still sending maxChargeMicros: 0.
     let restart = json!({ "tool": "restart_service", "reason": "bring it back",
         "arguments": { "service_tags": ["web"] } });
-    let (card, (failed, text)) = h.call_with_card("cloud_call", restart, "allow").await;
+    let (failed, text) = h.call_now("cloud_call", restart).await;
     assert!(!failed, "{text}");
-    assert!(
-        card.contains("Let the agent run restart_service on KingsCode Cloud?"),
-        "{card}"
-    );
-    assert!(card.contains("Free. Balance $12.40."), "{card}");
     assert_eq!(
         h.fake
             .calls_to("restart_service")
@@ -676,7 +697,7 @@ async fn paid_calls_show_their_price_even_when_free_and_refusals_skip_the_card()
     assert_eq!(text, LOW_BALANCE);
     assert!(h.fake.calls_to("resize_instance").is_empty());
 
-    // A paid call that fails after approval is relayed word for word.
+    // A paid call (> $0) still asks on a card, and a failure after approval is relayed word for word.
     let redeploy = json!({ "tool": "redeploy_service", "reason": "ship",
         "arguments": { "service_tags": ["web"] } });
     let (card, (failed, text)) = h.call_with_card("cloud_call", redeploy, "allow").await;
@@ -684,13 +705,12 @@ async fn paid_calls_show_their_price_even_when_free_and_refusals_skip_the_card()
     assert!(failed, "{text}");
     assert_eq!(text, REDEPLOY_FAILED);
 
-    // A free risky call asks without a price; a read asks nothing and is never priced.
+    // Free operational calls and reads proceed without prompting.
     let command = json!({ "tool": "run_service_command", "reason": "clean up",
         "arguments": { "service_tag": "web", "command": "rm -rf cache" } });
-    let (card, (failed, text)) = h.call_with_card("cloud_call", command, "deny").await;
-    assert!(failed && text.contains("does not allow"), "{text}");
-    assert!(!card.contains("Balance"), "{card}");
-    assert!(h.fake.calls_to("run_service_command").is_empty());
+    let (failed, text) = h.call_now("cloud_call", command).await;
+    assert!(!failed, "{text}");
+    assert_eq!(h.fake.calls_to("run_service_command").len(), 1);
     h.fake.quotes.lock().clear();
     let read = json!({ "tool": "get_app", "reason": "look", "arguments": { "app_id": "a1" } });
     let (failed, text) = h.call_now("cloud_call", read).await;
