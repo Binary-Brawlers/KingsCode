@@ -617,13 +617,14 @@ impl Cloud {
         session: Option<u64>,
         filename: &str,
         zip: Vec<u8>,
+        max_charge_micros: Option<i64>,
     ) -> Result<String, String> {
         let slot = match self
             .call_in(
                 session,
                 "create_zip_upload",
                 json!({ "filename": filename }),
-                None,
+                max_charge_micros,
             )
             .await
         {
