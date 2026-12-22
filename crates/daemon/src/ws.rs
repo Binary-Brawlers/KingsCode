@@ -1678,7 +1678,9 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
-            state.computer_use.revoke(&parsed.thread_id, &parsed.app_id);
+            state
+                .computer_use
+                .revoke_for_thread(&parsed.thread_id, &parsed.app_id);
             serialize_result(crate::computer_use::settings_status(state).await)
         }
         "computer.request_permission" => {
