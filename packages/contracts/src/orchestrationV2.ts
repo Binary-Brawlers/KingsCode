@@ -1622,6 +1622,10 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   inputType: Schema.optional(Schema.Literals(["boolean", "number", "integer"])),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  // Draws the custom answer as a one-line field with fixed text after it, such as a domain.
+  customAnswerField: Schema.optional(
+    Schema.Struct({ label: TrimmedNonEmptyString, suffix: TrimmedNonEmptyString }),
+  ),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
 

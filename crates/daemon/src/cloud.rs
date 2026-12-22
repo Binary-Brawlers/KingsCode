@@ -85,9 +85,21 @@ struct Attempt {
     epoch: u64,
 }
 
-struct PendingApproval {
+/// Reads what a client sent for a card: the answer to hand the waiting tool call, or `None` when
+/// it is not a clear yes.
+pub type ReadCardAnswer = fn(&Value) -> Option<Value>;
+
+struct PendingCard {
     thread_id: String,
-    reply: oneshot::Sender<bool>,
+    read_answer: ReadCardAnswer,
+    reply: oneshot::Sender<Option<Value>>,
+}
+
+/// An app `deploy_project` created, whose first deployment has not been seen to succeed yet.
+pub struct NewSite {
+    /// The [`Cloud::session_id`] it was deployed under.
+    pub session: u64,
+    pub service_tag: String,
 }
 
 /// What Cloud says a paid call would cost, before the user is asked to approve it.
@@ -114,8 +126,8 @@ struct SessionState {
     version: u64,
 }
 
-/// The KingsCode Cloud session of this daemon, the sign-ins in progress, and the approval cards
-/// open for Cloud calls.
+/// The KingsCode Cloud session of this daemon, the sign-ins in progress, the cards open for Cloud
+/// calls, and the new sites whose first deployment is running.
 pub struct Cloud {
     token_path: PathBuf,
     region_path: PathBuf,
@@ -126,7 +138,9 @@ pub struct Cloud {
     /// `tools/list` answers with the same catalogue until Cloud is updated, so it is kept until
     /// the session changes, with the [`Self::session_id`] it was fetched under.
     tools: Mutex<Option<(u64, Vec<Value>)>>,
-    pending: Mutex<HashMap<String, PendingApproval>>,
+    pending: Mutex<HashMap<String, PendingCard>>,
+    /// By deployment ID.
+    new_sites: Mutex<HashMap<String, NewSite>>,
     /// Held while the session file is read, compared, saved or deleted, so a late sign-in or a
     /// stale 401 cannot replace or delete a newer session.
     session: Mutex<SessionState>,
@@ -144,6 +158,7 @@ impl Cloud {
             attempts: Mutex::new(HashMap::new()),
             tools: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
+            new_sites: Mutex::new(HashMap::new()),
             session: Mutex::new(SessionState::default()),
         }
     }
@@ -694,35 +709,54 @@ impl Cloud {
         }
     }
 
-    /// Registers an approval card; the receiver gets the user's answer, or an error when the card
-    /// closes without one.
-    pub fn ask(&self, thread_id: &str, request_id: &str) -> oneshot::Receiver<bool> {
+    /// Registers a card; the receiver gets the user's answer as `read_answer` reads it (`None`
+    /// when they declined), or an error when the card closes without one.
+    pub fn ask(
+        &self,
+        thread_id: &str,
+        request_id: &str,
+        read_answer: ReadCardAnswer,
+    ) -> oneshot::Receiver<Option<Value>> {
         let (reply, answer) = oneshot::channel();
         self.pending.lock().insert(
             request_id.to_string(),
-            PendingApproval {
+            PendingCard {
                 thread_id: thread_id.to_string(),
+                read_answer,
                 reply,
             },
         );
         answer
     }
 
-    /// Whether `request_id` is an open approval card of `thread_id`.
-    pub fn is_pending(&self, thread_id: &str, request_id: &str) -> bool {
+    /// How to read answers to `request_id`, when it is an open card of `thread_id`.
+    pub fn pending_card(&self, thread_id: &str, request_id: &str) -> Option<ReadCardAnswer> {
         self.pending
             .lock()
             .get(request_id)
-            .is_some_and(|pending| pending.thread_id == thread_id)
+            .filter(|pending| pending.thread_id == thread_id)
+            .map(|pending| pending.read_answer)
     }
 
     /// Hands the user's answer to the waiting tool call.
-    pub fn answer(&self, request_id: &str, is_allowed: bool) {
+    pub fn answer(&self, request_id: &str, answer: Option<Value>) {
         let pending = self.pending.lock().remove(request_id);
         if let Some(pending) = pending {
             // The agent may have stopped waiting meanwhile.
-            let _ = pending.reply.send(is_allowed);
+            let _ = pending.reply.send(answer);
         }
+    }
+
+    /// Remembers that `deployment_id` is the first deployment of a new app.
+    pub fn remember_new_site(&self, deployment_id: &str, site: NewSite) {
+        self.new_sites
+            .lock()
+            .insert(deployment_id.to_string(), site);
+    }
+
+    /// The new app `deployment_id` created, handed out only once.
+    pub fn take_new_site(&self, deployment_id: &str) -> Option<NewSite> {
+        self.new_sites.lock().remove(deployment_id)
     }
 
     /// Forgets a card that closed without an answer.
