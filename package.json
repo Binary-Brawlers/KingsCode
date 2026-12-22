@@ -6,6 +6,7 @@
   "scripts": {
     "dev:web": "pnpm --filter @kingscode/web dev",
     "build:web": "pnpm --filter @kingscode/web build",
+    "typecheck:web": "effect-tsgo tsc -p apps/web/tsconfig.json --noEmit",
     "dev:marketing": "pnpm --dir apps/marketing dev",
     "build:marketing": "pnpm --dir apps/marketing build",
     "tauri:dev": "node scripts/prepare-pocket-tts.mjs dev",

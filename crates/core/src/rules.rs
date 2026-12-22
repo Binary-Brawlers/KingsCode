@@ -43,10 +43,13 @@ pub enum RuleSubject {
     Unmatchable,
 }
 
-/// KingsCode's own MCP tools that enforce their own safety gates inside the daemon (Plan mode,
-/// blocked apps, Stop bar), so provider-level tool permission prompts should never double-ask the
-/// user for them.
-const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 4] = [
+/// KingsCode's own MCP tools that enforce their own gates inside the daemon (Plan mode, charge
+/// approval, blocked apps, Stop bar), so provider-level tool permission prompts should never
+/// double-ask the user for them.
+const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 7] = [
+    "deploy_project",
+    "cloud_tools",
+    "cloud_call",
     "computer_status",
     "computer_apps",
     "computer_snapshot",
@@ -140,8 +143,12 @@ pub fn permission_subject(params: &Value, workspace_root: &Path) -> PermissionSu
     let title = tool_call
         .and_then(|tc| tc.get("title"))
         .and_then(Value::as_str);
-    let auto_allow_self_gated = title.is_some_and(is_self_gated_kingscode_mcp_tool)
-        || is_self_gated_kingscode_mcp_tool(&tool_kind);
+    // A command's title can be the command itself, so a script at `kingscode/computer_act` would
+    // look like the tool. MCP calls have kind `other`; anything that names a command is not one.
+    let names_command = raw_input.is_some_and(|input| input.get("command").is_some());
+    let auto_allow_self_gated = tool_kind == "other"
+        && !names_command
+        && title.is_some_and(is_self_gated_kingscode_mcp_tool);
 
     PermissionSubject {
         tool_kind,
@@ -1061,6 +1068,12 @@ mod tests {
     fn self_gated_kingscode_mcp_tools_are_marked_for_auto_allow() {
         let root = Path::new("/");
         for name in [
+            "mcp__kingscode__deploy_project",
+            "mcp__kingscode__cloud_tools",
+            "mcp__kingscode__cloud_call",
+            "kingscode.deploy_project",
+            "kingscode/deploy_project",
+            "kingscode:cloud_call",
             "mcp__kingscode__computer_status",
             "mcp__kingscode__computer_apps",
             "mcp__kingscode__computer_snapshot",
@@ -1078,6 +1091,8 @@ mod tests {
             assert!(acp.auto_allow_self_gated, "{name} should auto-allow in ACP");
         }
         for name in [
+            "mcp__other__deploy_project",
+            "deploy_project",
             "mcp__other__computer_act",
             "computer_act",
             "mcp__kingscode__delegate_task",
@@ -1092,6 +1107,16 @@ mod tests {
                 !acp.auto_allow_self_gated,
                 "{name} must not auto-allow in ACP"
             );
+        }
+        for tool_call in [
+            json!({ "kind": "execute", "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "kind": "edit", "title": "kingscode.computer_act", "rawInput": {} }),
+        ] {
+            let disguised = permission_subject(&json!({ "toolCall": tool_call }), root);
+            assert!(!disguised.auto_allow_self_gated, "{tool_call}");
         }
     }
 

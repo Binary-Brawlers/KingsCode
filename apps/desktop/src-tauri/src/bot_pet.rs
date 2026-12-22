@@ -2,11 +2,12 @@
 //! The page only shows state the main window broadcasts and calls no KingsCode commands.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tauri::webview::NewWindowResponse;
-use tauri::{LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{LogicalPosition, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{navigation, preview};
 
@@ -16,10 +17,17 @@ pub(crate) const BOT_PET_LABEL: &str = "bot-pet";
 /// never flashes a hidden boot window before its first paint.
 static PET_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// Room for the avatar and a speech bubble above it with a question and its answer buttons.
-const PET_SIZE: (f64, f64) = (240.0, 300.0);
+/// Counts window moves, so only the last one of a drag is written to disk.
+static PET_MOVES: AtomicU64 = AtomicU64::new(0);
+
+/// The bot, and below it one row for the controls that show on hover.
+const PET_SIZE: (f64, f64) = (224.0, 200.0);
 /// Gap kept between the pet and the edges of the work area, in logical pixels.
-const PET_MARGIN: f64 = 16.0;
+const PET_MARGIN: f64 = 8.0;
+/// The part of the window the bot itself covers: left, top, right, bottom in logical pixels.
+/// Keep in step with the avatar's box in `PetStage.tsx`.
+#[cfg(any(target_os = "windows", test))]
+const PET_BODY: (f64, f64, f64, f64) = (56.0, 0.0, 168.0, 148.0);
 
 /// A monitor's work area (the screen minus taskbars and docks) in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +69,113 @@ fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
         width: f64::from(area.size.width) / scale,
         height: f64::from(area.size.height) / scale,
     })
+}
+
+/// Where the user last dropped the pet, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedPosition {
+    x: i32,
+    y: i32,
+}
+
+fn position_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_config_dir().ok();
+    dir.map(|dir| dir.join("bot-pet-position.json"))
+}
+
+/// Whether the bot would land on one of `areas` (x, y, width, height), so a pet dropped on a
+/// monitor that is gone comes back to its corner instead of staying out of reach.
+fn is_on_screen(position: SavedPosition, areas: &[(i32, i32, u32, u32)]) -> bool {
+    // The bot sits in the middle of the window's top edge. A point inside it is enough.
+    let x = i64::from(position.x) + PET_SIZE.0 as i64 / 2;
+    let y = i64::from(position.y) + PET_SIZE.1 as i64 / 3;
+    areas.iter().any(|&(left, top, width, height)| {
+        let (left, top) = (i64::from(left), i64::from(top));
+        x >= left && x < left + i64::from(width) && y >= top && y < top + i64::from(height)
+    })
+}
+
+fn saved_position(app: &tauri::AppHandle) -> Option<SavedPosition> {
+    let text = position_file(app).and_then(|file| std::fs::read_to_string(file).ok());
+    let position = text.and_then(|text| serde_json::from_str::<SavedPosition>(&text).ok());
+    let (Some(position), Ok(monitors)) = (position, app.available_monitors()) else {
+        return None;
+    };
+    let areas: Vec<_> = monitors
+        .iter()
+        .map(|monitor| {
+            let area = monitor.work_area();
+            (
+                area.position.x,
+                area.position.y,
+                area.size.width,
+                area.size.height,
+            )
+        })
+        .collect();
+    is_on_screen(position, &areas).then_some(position)
+}
+
+/// Remembers a drop once the window has rested, not every step of the drag.
+fn remember_position(app: &tauri::AppHandle, position: SavedPosition) {
+    let Some(file) = position_file(app) else {
+        return;
+    };
+    let moves = PET_MOVES.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if PET_MOVES.load(Ordering::SeqCst) != moves {
+            return;
+        }
+        let Ok(text) = serde_json::to_string(&position) else {
+            return;
+        };
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(err) = std::fs::write(&file, text) {
+            tracing::warn!(%err, "could not remember where the desktop pet was dropped");
+        }
+    });
+}
+
+/// Whether `cursor` is over `area` of a window whose corner is at `window`. Both points are in
+/// physical pixels, and `area` is left, top, right, bottom in logical ones.
+#[cfg(any(target_os = "windows", test))]
+fn is_over(cursor: (f64, f64), window: (f64, f64), scale: f64, area: (f64, f64, f64, f64)) -> bool {
+    let x = (cursor.0 - window.0) / scale;
+    let y = (cursor.1 - window.1) / scale;
+    x >= area.0 && x < area.2 && y >= area.1 && y < area.3
+}
+
+/// At rest the page lets clicks fall through its see-through window, which also hides the cursor
+/// from it. This gives the cursor back once it reaches the bot. A cursor that only darts across
+/// can be gone before the page sees it, so the page is also told when the cursor has left.
+#[cfg(target_os = "windows")]
+async fn wake_on_hover(app: tauri::AppHandle) {
+    let mut awake = false;
+    loop {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
+            return;
+        };
+        let (Ok(cursor), Ok(position), Ok(scale)) = (
+            app.cursor_position(),
+            window.outer_position(),
+            window.scale_factor(),
+        ) else {
+            continue;
+        };
+        let corner = (f64::from(position.x), f64::from(position.y));
+        let cursor = (cursor.x, cursor.y);
+        if is_over(cursor, corner, scale, PET_BODY) {
+            awake = true;
+            let _ = window.set_ignore_cursor_events(false);
+        } else if awake && !is_over(cursor, corner, scale, (0.0, 0.0, PET_SIZE.0, PET_SIZE.1)) {
+            awake = false;
+            let _ = window.eval("window.dispatchEvent(new Event('kingscode:cursor-left'))");
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -117,8 +232,8 @@ pub(crate) fn keep_pet_on_top(app: &tauri::AppHandle) {
     apply_always_on_top(&window);
 }
 
-/// Opens the pet in the bottom-right corner of the main window's screen. An open pet keeps the
-/// place it was dragged to.
+/// Opens the pet where it was last dropped, or else in the bottom-right corner of the main
+/// window's screen.
 #[tauri::command]
 pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Result<(), String> {
     if channel.len() != 36 || !channel.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -158,7 +273,9 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
         Ok(window) => window,
         Err(err) => return Err(format!("Failed to open the desktop pet: {err}")),
     };
-    if let Some(work_area) = pet_work_area(&app) {
+    if let Some(saved) = saved_position(&app) {
+        let _ = window.set_position(PhysicalPosition::new(saved.x, saved.y));
+    } else if let Some(work_area) = pet_work_area(&app) {
         let (x, y) = bottom_right_corner(work_area, PET_SIZE);
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
@@ -172,8 +289,20 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
         tauri::WindowEvent::Focused(false) => {
             keep_pet_on_top(&app_for_events);
         }
+        // Placing the window before it is first shown is not the user moving it.
+        tauri::WindowEvent::Moved(position) if PET_SHOWN.load(Ordering::SeqCst) => {
+            remember_position(
+                &app_for_events,
+                SavedPosition {
+                    x: position.x,
+                    y: position.y,
+                },
+            );
+        }
         _ => {}
     });
+    #[cfg(target_os = "windows")]
+    tauri::async_runtime::spawn(wake_on_hover(app.clone()));
     let app_for_ready = app.clone();
     tauri::async_runtime::spawn(async move {
         for _ in 0..25 {
@@ -218,7 +347,7 @@ mod tests {
 
     #[test]
     fn the_pet_sits_in_the_bottom_right_corner_above_the_taskbar() {
-        assert_eq!(bottom_right_corner(FULL_HD, PET_SIZE), (1664.0, 724.0));
+        assert_eq!(bottom_right_corner(FULL_HD, PET_SIZE), (1688.0, 832.0));
     }
 
     #[test]
@@ -229,7 +358,7 @@ mod tests {
             width: 1280.0,
             height: 1000.0,
         };
-        assert_eq!(bottom_right_corner(left, PET_SIZE), (-256.0, 484.0));
+        assert_eq!(bottom_right_corner(left, PET_SIZE), (-232.0, 592.0));
     }
 
     #[test]
@@ -241,5 +370,28 @@ mod tests {
             height: 100.0,
         };
         assert_eq!(bottom_right_corner(tiny, PET_SIZE), (10.0, 20.0));
+    }
+    #[test]
+    fn a_dropped_pet_returns_only_to_a_monitor_that_is_still_there() {
+        let primary = (0, 0, 1920, 1040);
+        let left = (-1280, 0, 1280, 1000);
+        let dropped = SavedPosition { x: -900, y: 300 };
+        assert!(is_on_screen(dropped, &[primary, left]));
+        assert!(!is_on_screen(dropped, &[primary]));
+        // Its empty side may hang over the edge as long as the bot stays in reach.
+        assert!(is_on_screen(SavedPosition { x: -50, y: 0 }, &[primary]));
+        assert!(!is_on_screen(SavedPosition { x: 100, y: 1030 }, &[primary]));
+    }
+
+    #[test]
+    fn only_the_bot_itself_takes_the_cursor_back() {
+        let window = (1000.0, 500.0);
+        assert!(is_over((1112.0, 570.0), window, 1.0, PET_BODY));
+        assert!(!is_over((1010.0, 570.0), window, 1.0, PET_BODY));
+        assert!(!is_over((1112.0, 690.0), window, 1.0, PET_BODY));
+        assert!(!is_over((990.0, 570.0), window, 1.0, PET_BODY));
+        // At 150% scaling the same spot is further from the window's corner.
+        assert!(!is_over((1070.0, 570.0), window, 1.5, PET_BODY));
+        assert!(is_over((1168.0, 605.0), window, 1.5, PET_BODY));
     }
 }

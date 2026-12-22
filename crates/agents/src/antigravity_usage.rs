@@ -15,6 +15,7 @@ use kingscode_protocol::{
     AgentUsageWindowKind,
 };
 use serde_json::Value;
+use tokio::process::Command;
 use tokio::sync::watch;
 use tracing::debug;
 
@@ -27,12 +28,45 @@ const UNSUPPORTED_EXIT_CODE: i32 = 2;
 const SESSION_WINDOW_MINS: u32 = 5 * 60;
 const WEEK_WINDOW_MINS: u32 = 7 * 24 * 60;
 
+/// Turns off the Antigravity CLI's self-updater. It only accepts `true`; `1` is ignored.
+const DISABLE_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+
 /// Whether `agent` runs the Antigravity CLI.
 pub(crate) fn is_antigravity(agent: &AcpAgentConfig) -> bool {
-    Path::new(&agent.command)
+    is_antigravity_command(&agent.command)
+}
+
+fn is_antigravity_command(command: &str) -> bool {
+    Path::new(command)
         .file_stem()
         .and_then(|name| name.to_str())
         == Some("agy")
+}
+
+/// Keeps a background `agy` from updating itself on Windows; does nothing for other commands
+/// and platforms. Call it after the command's environment is set.
+///
+/// At most every 15 minutes `agy` starts an updater, which starts another `agy` in a console of
+/// its own. `CREATE_NO_WINDOW` on our process does not reach that one, so a terminal window
+/// flashed up. A value the user set themselves is kept.
+pub(crate) fn disable_background_auto_update(
+    cmd: &mut Command,
+    command: &str,
+    env: &BTreeMap<String, String>,
+) {
+    if let Some((key, value)) = auto_update_override(command, env, cfg!(windows)) {
+        cmd.env(key, value);
+    }
+}
+
+fn auto_update_override(
+    command: &str,
+    env: &BTreeMap<String, String>,
+    windows: bool,
+) -> Option<(&'static str, &'static str)> {
+    let (key, _) = DISABLE_AUTO_UPDATE;
+    let applies = windows && is_antigravity_command(command) && !env.contains_key(key);
+    applies.then_some(DISABLE_AUTO_UPDATE)
 }
 
 /// Runs the Antigravity CLI's `/usage` check for `agent`, or returns `None` for other agents.
@@ -55,6 +89,7 @@ pub(crate) async fn antigravity_usage_limits(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    disable_background_auto_update(&mut cmd, &agent.command, env);
     let output = tokio::select! {
         output = tokio::time::timeout(USAGE_TIMEOUT, cmd.output()) => output,
         _ = wait_for_cancel(cancel) => return None,
@@ -193,6 +228,24 @@ fn reset_time(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_background_agy_on_windows_skips_its_updater() {
+        let env = BTreeMap::new();
+        let expected = Some(("AGY_CLI_DISABLE_AUTO_UPDATE", "true"));
+        assert_eq!(auto_update_override("agy", &env, true), expected);
+        assert_eq!(auto_update_override("/bin/agy.exe", &env, true), expected);
+        assert_eq!(auto_update_override("agy", &env, false), None);
+        for other in ["claude", "codex", "opencode", "git", "agy-wrapper"] {
+            assert_eq!(auto_update_override(other, &env, true), None, "{other}");
+        }
+
+        let user_choice = BTreeMap::from([(
+            "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
+            "false".to_string(),
+        )]);
+        assert_eq!(auto_update_override("agy", &user_choice, true), None);
+    }
 
     /// `agy -p /usage --output-format json` from agy 1.5.13, trimmed.
     const SAMPLE: &str = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t38%\t2026-12-08T10:22:28Z\n","num_turns":0,"command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit and a 5-hour limit.","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.38414567708969116,"reset_time":"2026-12-08T10:22:28Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.9103169441223145,"reset_time":"2026-12-03T00:36:54Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.22111204266548157,"reset_time":"2026-12-05T11:56:50Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;

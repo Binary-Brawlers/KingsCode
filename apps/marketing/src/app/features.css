@@ -9,7 +9,7 @@
   background: var(--surface);
 }
 .session[data-pinned="true"] .session-track {
-  height: calc(100svh + var(--chapters) * 75svh);
+  height: calc(100svh + var(--chapters) * 40svh);
 }
 .session-pin {
   display: grid;
@@ -23,6 +23,15 @@
   top: 0;
   height: 100svh;
   padding-block: 88px 32px;
+}
+/* Night falls: a pixel treeline leads into the agents section below. */
+.session::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 72px;
+  pointer-events: none;
+  background: url("/treeline.svg") center bottom / auto 72px repeat-x;
 }
 /* The companion bot docks in the left gutter while the story is pinned. */
 .session[data-pinned="true"] .session-copy {
@@ -252,6 +261,8 @@
   letter-spacing: 0.02em;
 }
 .badge.ke { background: #422c06; color: #facc15; }
+.badge.st { background: #052e1a; color: #4ade80; }
+.badge.fn { background: #2e1065; color: #c4b5fd; }
 .badge.ag { background: #083344; color: #22d3ee; }
 
 /* Main column */
@@ -829,6 +840,14 @@
   margin-left: auto;
   font: 11px var(--font-code), monospace;
   color: #71717a;
+}
+.kc-page .page-nav .page-button {
+  margin-left: 4px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #18181b;
+  color: #fff;
+  font: 550 11.5px var(--font-geist), sans-serif;
 }
 .kc-page li {
   display: flex;

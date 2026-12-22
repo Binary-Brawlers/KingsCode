@@ -1311,8 +1311,7 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
 /// cannot make use of an approval the thread already has.
 fn note_untrusted_message(state: &DaemonState, method: &str, params: &Value) {
     let thread_key = match method {
-        "turn.send" | "turn.queue_add" | "turn.steer" | "turn.queue_edit"
-        | "user_input.respond" => "threadId",
+        "turn.send" | "turn.queue_add" | "turn.queue_edit" | "user_input.respond" => "threadId",
         "thread.merge_back" => "targetThreadId",
         _ => return,
     };
@@ -2520,7 +2519,23 @@ async fn dispatch_rpc_inner(
                 provider_agent_id: parsed.provider_agent_id,
             };
             let result = if method == "turn.steer" {
-                state.agent_manager.steer(&thread_id, message).await
+                let _steering = state.computer_use.steering_guard(&thread_id).await;
+                if !can_operate_computer {
+                    state.computer_use.note_untrusted_message(&thread_id);
+                }
+                let on_created = can_operate_computer
+                    .then(|| crate::computer_use::ComputerUse::steer_hook(state, &thread_id));
+                let result = state
+                    .agent_manager
+                    .steer_with_hook(&thread_id, message, on_created)
+                    .await;
+                if can_operate_computer
+                    && let Ok(follow_up) = &result
+                    && let Some(turn) = &follow_up.turn
+                {
+                    state.computer_use.resume_after_steer(&thread_id, &turn.id);
+                }
+                result
             } else {
                 state.agent_manager.queue_message(&thread_id, message).await
             };
@@ -4249,7 +4264,11 @@ async fn dispatch_agent_rpc(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
-            match state.agent_manager.install_latest(&parsed.agent_id).await {
+            match state
+                .agent_manager
+                .install_latest(&parsed.agent_id, parsed.refresh == Some(true))
+                .await
+            {
                 Ok(latest) => serialize_result(latest),
                 Err(err) => Err(map_agent_error(err)),
             }

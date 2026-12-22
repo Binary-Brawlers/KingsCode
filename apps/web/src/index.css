@@ -3032,13 +3032,13 @@ code {
 @keyframes bot-avatar-hop {
   0%,
   100% {
-    transform: translateY(0) scale(1, 1);
+    transform: translateY(0);
   }
   25% {
-    transform: translateY(1.5px) scale(1.05, 0.94);
+    transform: translateY(1.5px);
   }
   55% {
-    transform: translateY(-4px) scale(0.97, 1.05);
+    transform: translateY(-4px);
   }
 }
 @keyframes bot-avatar-glitch {

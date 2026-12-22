@@ -494,6 +494,11 @@ impl LoginManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        crate::antigravity_usage::disable_background_auto_update(
+            &mut command,
+            &launch.method.command,
+            &launch.env,
+        );
         #[cfg(unix)]
         command.process_group(0);
 

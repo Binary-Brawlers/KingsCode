@@ -88,6 +88,8 @@ const browserTestProject = {
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",
+      "@rive-app/webgl2",
+      "@rive-app/webgpu",
       "@tauri-apps/api/webview",
       "@tauri-apps/plugin-dialog",
       "effect/testing",

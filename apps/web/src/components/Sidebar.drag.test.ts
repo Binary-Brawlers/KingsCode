@@ -829,6 +829,13 @@ describe("thread drop group change", () => {
     expect(planThreadDropGroupChange({ ...drop, groupsEnabled: false })).toBeNull();
   });
 
+  it("carries the whole target group, so the drop can name it as well as its id", () => {
+    const group = { id: "grp-a", name: "Launch" };
+    const change = planThreadDropGroupChange({ ...drop, to: group });
+    expect(change).toEqual({ from: null, to: group });
+    expect(change?.to).toBe(group);
+  });
+
   it("still reorders an ungrouped thread among ungrouped rows without grouping", () => {
     const reorder = { ...drop, to: null, targetGroup: null, groupsEnabled: false };
     expect(planThreadDropGroupChange(reorder)).toBeUndefined();
