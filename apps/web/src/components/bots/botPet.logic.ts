@@ -1,6 +1,4 @@
 // The desktop pet's protocol with the main window, kept free of React and Tauri for tests.
-import type { BotItem } from "@kingscode/protocol";
-
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { KingsBotEvent } from "./kingsBotEvents";
@@ -80,18 +78,7 @@ const petThread = Schema.Struct({
 export const PET_CHANNEL = "kingscode-bot-pet";
 export const PET_WINDOW_LABEL = "bot-pet";
 
-/** Most answers the pet offers as buttons. A longer list is answered on the Bots page. */
-export const PET_MAX_OPTIONS = 4;
-
-/** A question the bot asked, with the answers it offered, as the pet shows it. */
-export interface PetQuestion {
-  readonly itemId: string;
-  readonly ask: string;
-  readonly options: ReadonlyArray<string>;
-  readonly recommended: string | null;
-}
-
-/** What the main window sends the pet: its bot, and the question to answer if there is one. */
+/** What the main window sends the pet. */
 export interface PetSnapshot {
   readonly type: "snapshot";
   readonly mode?: "bot" | "thread";
@@ -99,7 +86,6 @@ export interface PetSnapshot {
   readonly live?: KingsBotEvent | null;
   readonly publisherId?: string;
   readonly bot: CompanionBot | null;
-  readonly question: PetQuestion | null;
   readonly thread?: PetThread;
   readonly canSend?: boolean;
   readonly detail?: string | null;
@@ -111,7 +97,30 @@ export type PetRequest =
   | { readonly type: "ready" }
   | { readonly type: "open" }
   | { readonly type: "hide" }
-  | { readonly type: "answer"; readonly itemId: string; readonly answer: string };
+  | { readonly type: "voice"; readonly action: PetVoiceAction };
+
+/** The main window records for the pet: starting, finishing or dropping a voice note. */
+export type PetVoiceAction = "start" | "stop" | "cancel";
+
+const voiceState = Schema.Struct({
+  type: Schema.Literal("voice"),
+  phase: Schema.Literals(["idle", "starting", "recording", "transcribing", "error"]),
+  /** Microphone loudness from 0 to 1. */
+  level: Schema.Number,
+  error: Schema.NullOr(Schema.String),
+});
+/** How far the pet's voice note is, sent while the main window records it. */
+export type PetVoiceState = typeof voiceState.Type;
+export const isPetVoiceState = Schema.is(voiceState);
+export const NO_VOICE: PetVoiceState = { type: "voice", phase: "idle", level: 0, error: null };
+
+/** A finished voice note's words. The pet sends them the way it sends a typed message. */
+const transcript = Schema.Struct({
+  type: Schema.Literal("transcript"),
+  text: Schema.NonEmptyString,
+});
+export type PetTranscript = typeof transcript.Type;
+export const isPetTranscript = Schema.is(transcript);
 
 export function isPetRequest(data: unknown): data is PetRequest {
   if (typeof data !== "object" || data === null || !("type" in data)) return false;
@@ -128,12 +137,10 @@ export function isPetRequest(data: unknown): data is PetRequest {
       (data.threadKey === null || typeof data.threadKey === "string")
     );
   }
-  if (data.type === "answer") {
+  if (data.type === "voice") {
     return (
-      "itemId" in data &&
-      typeof data.itemId === "string" &&
-      "answer" in data &&
-      typeof data.answer === "string"
+      "action" in data &&
+      (data.action === "start" || data.action === "stop" || data.action === "cancel")
     );
   }
   return data.type === "ready" || data.type === "open" || data.type === "hide";
@@ -146,7 +153,6 @@ export function isPetSnapshot(data: unknown): data is PetSnapshot {
     "type" in data &&
     data.type === "snapshot" &&
     "bot" in data &&
-    "question" in data &&
     (!("mode" in data) || data.mode === "bot" || data.mode === "thread") &&
     (!("mode" in data) ||
       data.mode !== "thread" ||
@@ -160,46 +166,45 @@ export function isPetSnapshot(data: unknown): data is PetSnapshot {
 }
 
 /**
- * The question the pet offers to answer: the first item waiting on the user whose bot offered
- * between one and `PET_MAX_OPTIONS` answers. Open questions and long lists stay on the Bots page,
- * where there is room to type or read.
+ * What the bot acts out. The user comes first: it listens to a voice note and greets a hover, but
+ * a hover never covers up work, a question or a failure. Cues keep the run's own prefix, so going
+ * back to its activity does not replay a gesture it already made.
  */
-export function petQuestion(items: ReadonlyArray<BotItem>): PetQuestion | null {
-  for (const item of items) {
-    const question = item.question;
-    if (item.status !== "needs_you" || !question) continue;
-    if (question.options.length === 0 || question.options.length > PET_MAX_OPTIONS) continue;
-    const recommended = question.recommended;
+export function petLiveEvent(
+  live: KingsBotEvent | null,
+  user: {
+    readonly voice: PetVoiceState["phase"];
+    /** Whether the bot has no task on hand. A run's own activity decides when there is one. */
+    readonly idle: boolean;
+    /** Counts greetings while the pointer is over the bot, or null when it is not. */
+    readonly greeting: number | null;
+    /** Counts how often the bot has asked again for the user's answer. */
+    readonly reminder: number;
+  },
+): KingsBotEvent | undefined {
+  const run = live?.cueId.split(":")[0] ?? "pet";
+  if (user.voice === "starting" || user.voice === "recording")
     return {
-      itemId: item.id,
-      ask: question.ask,
-      options: question.options,
-      recommended: recommended && question.options.includes(recommended) ? recommended : null,
+      activity: "Listening",
+      expression: "WaveformEyes",
+      gesture: null,
+      cueId: run + ":voice",
     };
-  }
-  return null;
-}
-
-/**
- * Whether an answer from the pet may be sent: it must be one of the answers offered for the
- * question the main window is showing right now, so a stale or forged message changes nothing.
- */
-export function isOfferedAnswer(
-  question: PetQuestion | null,
-  request: { readonly itemId: string; readonly answer: string },
-): boolean {
-  return (
-    question !== null &&
-    question.itemId === request.itemId &&
-    question.options.includes(request.answer)
-  );
-}
-
-/**
- * Whether the pet raises a speech bubble with the bot's status. Only moments worth looking up for
- * do, so the corner of the screen stays calm while the bot simply works.
- */
-export function petSpeaks(bot: Pick<CompanionBot, "mood" | "activity">): boolean {
-  if (bot.activity === "Speaking") return true;
-  return bot.mood === "needs-you" || bot.mood === "celebrating" || bot.mood === "failing";
+  if (user.voice === "transcribing")
+    return {
+      activity: "Thinking",
+      expression: "LoadingDots",
+      gesture: null,
+      cueId: run + ":voice",
+    };
+  if (user.greeting !== null && (live ? live.activity === "Idle" : user.idle))
+    return {
+      ...live,
+      activity: "Idle",
+      expression: "Delighted",
+      gesture: "Wave",
+      cueId: run + ":hello:" + user.greeting,
+    };
+  if (live && user.reminder > 0) return { ...live, cueId: live.cueId + ":again:" + user.reminder };
+  return live ?? undefined;
 }

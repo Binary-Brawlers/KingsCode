@@ -1,6 +1,6 @@
 /* Agent handoffs: one sentence split across opposite corners ("Hand the
    thread" / "to Codex."), the thread between them, and the agent marks as the
-   only navigation. Pins on wide screens, ~60svh of scroll per handoff. */
+   only navigation. Pins on wide screens, ~32svh of scroll per handoff. */
 .agents {
   --text-primary: #f3f8ff;
   --text-secondary: #b9c9df;
@@ -10,7 +10,8 @@
   isolation: isolate;
   overflow: clip;
   color: var(--text-primary);
-  background: #0a1326;
+  --night: #040d32;
+  background: var(--night);
 }
 .agents::before {
   content: "";
@@ -21,8 +22,23 @@
   background: radial-gradient(ellipse 50% 45% at 50% 52%, #17477b55, transparent 70%);
 }
 
+/* The kingdom after dark, dimmed so the thread stays the subject. */
+.handoff-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.5;
+  mask-image: linear-gradient(transparent 12%, #000 60%);
+}
+.handoff[data-near="true"] .handoff-pin::before {
+  background: url("/kingdom-night.webp") right bottom / cover no-repeat;
+}
+.handoff[data-pinned="true"] {
+  padding-bottom: 0;
+}
 .handoff[data-pinned="true"] .handoff-track {
-  height: calc(100svh + var(--steps) * 60svh);
+  height: calc(100svh + var(--steps) * 32svh);
 }
 .handoff[data-pinned="true"] .handoff-pin {
   position: sticky;
@@ -31,6 +47,7 @@
   padding: 112px 0 36px;
 }
 .handoff-pin {
+  position: relative;
   display: flex;
 }
 .handoff-grid {
@@ -109,13 +126,13 @@
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  opacity: 0.38;
+  opacity: 0.62;
   transition:
     opacity 0.3s,
     transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .agent-marks button:hover {
-  opacity: 0.75;
+  opacity: 0.85;
   transform: translateY(-2px);
 }
 .agent-marks button[aria-pressed="true"] {
@@ -314,12 +331,12 @@
   }
 }
 
-/* Architecture: an exploded line drawing of the stack on a paper tone. The
+/* Architecture: an exploded line drawing of the stack on a pale sky tone. The
    plates pull apart with --explode (0–1); callouts track their plates. */
 .architecture {
   /* Extra room below gives the companion bot empty air to cross to Download. */
   padding-bottom: clamp(120px, 14vw, 260px);
-  --paper: #f2f1ec;
+  --paper: #e8f3fe;
   --ink: #1d2a44;
   --ink-soft: color-mix(in srgb, var(--ink) 38%, transparent);
   background: var(--paper);
@@ -690,8 +707,12 @@
   align-self: start;
   margin: 8px auto 0;
   max-width: 34ch;
+}
+.download-prompt p {
   font-size: 17px;
-  color: var(--text-secondary);
+}
+.download-prompt .button {
+  margin-top: 20px;
 }
 .download-note {
   margin: 20px auto 0;

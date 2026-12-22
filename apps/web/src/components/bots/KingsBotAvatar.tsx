@@ -1,6 +1,6 @@
 import type { BotAvatar } from "@kingscode/protocol";
 import type { Rive, ViewModelInstance } from "@rive-app/webgl2";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 
 import poster from "../../assets/kingscode-bot.webp";
 import { useKingsBotEvents, type KingsBotEvent } from "./kingsBotEvents";
@@ -8,9 +8,14 @@ import { bindKingsBotInputs, requestKingsBotGesture } from "./kingsBotInputs";
 import { BOT_SHAPES, BOT_FINISHES } from "./kingsBotSettings";
 import type { BotAvatarReaction, BotMood } from "./botAvatar.logic";
 import { type KingsBotActivity, kingsBotGesture, kingsBotPose } from "./kingsBot.logic";
+import { kingsBotCanvasSize } from "./kingsBotCanvas.logic";
+import type { KingsBotBackend } from "./kingsBotRuntime";
 
 // React Compiler cannot lower a dynamic import inside the component.
 const loadKingsBotRuntime = () => import("./kingsBotRuntime");
+
+/** A cold start on a busy integrated GPU can take over half a minute. */
+const LOAD_TIMEOUT_MS = 60_000;
 
 // Keep large grids from exhausting the webview's WebGL contexts. Visible avatars
 // beyond this budget retain the animated fallback until a canvas becomes free.
@@ -48,6 +53,8 @@ export function KingsBotAvatar(props: Props) {
   const host = useRef<HTMLSpanElement>(null);
   const [active, setActive] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A canvas keeps its first graphics context, so switching renderer needs a new one.
+  const [renderer, retryWithWebGl] = useReducer((count: number) => count + 1, 0);
 
   useEffect(() => {
     const element = host.current;
@@ -82,7 +89,9 @@ export function KingsBotAvatar(props: Props) {
           style={{ transform: `translate(${-20 * column}%, ${-20 * row}%)` }}
         />
       </span>
-      {props.animate && active && !failed && <LiveKingsBot {...props} onFail={setFailed} />}
+      {props.animate && active && !failed && (
+        <LiveKingsBot key={renderer} {...props} onFail={setFailed} onWebGpuFail={retryWithWebGl} />
+      )}
     </span>
   );
 }
@@ -100,8 +109,10 @@ function LiveKingsBot({
   gentle,
   dock,
   onFail,
+  onWebGpuFail,
 }: Props & {
   readonly onFail: (failed: boolean) => void;
+  readonly onWebGpuFail: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [model, setModel] = useState<ViewModelInstance | null>(null);
@@ -122,55 +133,70 @@ function LiveKingsBot({
     const element = canvas.current;
     if (!element) return;
     let disposed = false;
-    let frame = 0;
+    let confirmed = false;
     let readyModel: ViewModelInstance | undefined;
+    let player: Rive | undefined;
+    let backend: KingsBotBackend | undefined;
+    let rejectBackend: (() => void) | undefined;
+    let deadline: number | undefined;
+    let nextSample = 0;
     const sample = document.createElement("canvas");
     sample.width = sample.height = 16;
     const context = sample.getContext("2d", { willReadFrequently: true });
-    // Some graphics backends report ready while displaying a transparent stage.
+    function confirm() {
+      if (!readyModel) return;
+      window.clearTimeout(deadline);
+      confirmed = true;
+      setModel(readyModel);
+      readyModel = undefined;
+    }
+    // Some graphics backends report ready while displaying a transparent stage. This must run
+    // right after Rive draws: the browser clears the buffer once it has shown the frame.
     function verifyPixels() {
-      if (disposed || document.hidden || !element || !readyModel || !context) return;
+      if (disposed || confirmed || document.hidden || !element || !readyModel || !context) return;
+      // Reading a WebGPU canvas back can stall integrated GPUs for seconds, and WebGPU reports
+      // its failures before the artboard gets this far.
+      if (backend === "webgpu") return confirm();
+      if (performance.now() < nextSample) return;
+      nextSample = performance.now() + 100;
+      context.clearRect(0, 0, 16, 16);
       context.drawImage(element, 0, 0, 16, 16);
       const pixels = context.getImageData(0, 0, 16, 16).data;
-      if (pixels.some((value, index) => index % 4 !== 3 && value > 32)) {
-        window.clearTimeout(deadline);
-        confirmed = true;
-        setModel(readyModel);
-        readyModel = undefined;
-      } else {
-        frame = requestAnimationFrame(verifyPixels);
-      }
+      if (pixels.some((value, index) => index % 4 !== 3 && value > 32)) confirm();
     }
-    let player: Rive | undefined;
     const fail = () => {
-      if (!disposed) onFail(true);
+      if (disposed) return;
+      window.clearTimeout(deadline);
+      if (backend !== "webgpu") return onFail(true);
+      rejectBackend?.();
+      onWebGpuFail();
     };
+    function armDeadline() {
+      window.clearTimeout(deadline);
+      if (disposed || confirmed || document.hidden) return;
+      deadline = window.setTimeout(() => {
+        // Giving up while shaders compile would throw that work away. Keep the poster meanwhile.
+        if (player?.pendingShaderBuilds) armDeadline();
+        else fail();
+      }, LOAD_TIMEOUT_MS);
+    }
     const visibility = () => {
       const visible = player?.viewModelInstance?.boolean("visible");
       if (visible) visible.value = !document.hidden;
       if (document.hidden) {
         player?.stopRendering();
-        cancelAnimationFrame(frame);
         window.clearTimeout(deadline);
       } else {
         player?.startRendering();
-        if (!confirmed) {
-          deadline = window.setTimeout(fail, 15_000);
-          frame = requestAnimationFrame(verifyPixels);
-        }
+        armDeadline();
       }
     };
     element.addEventListener("webglcontextlost", fail);
     document.addEventListener("visibilitychange", visibility);
-    let confirmed = false;
-    let deadline = document.hidden ? undefined : window.setTimeout(fail, 15_000);
+    armDeadline();
     const resize = () => {
-      const pixels = Math.min(
-        1536,
-        Math.max(96, Math.ceil(element.clientWidth * devicePixelRatio)),
-      );
-      if (element.width === pixels && element.height === pixels) return;
-      if (element.width > 0 && pixels < element.width && pixels * 2 >= element.width) return;
+      const pixels = kingsBotCanvasSize(element, element.clientWidth, devicePixelRatio);
+      if (pixels === null) return;
       element.width = element.height = pixels;
       player?.resizeToCanvas();
       player?.drawFrame();
@@ -180,9 +206,11 @@ function LiveKingsBot({
     window.addEventListener("resize", resize);
 
     async function start(target: HTMLCanvasElement) {
-      const { loadKingsBot } = await loadKingsBotRuntime();
-      const { Rive, buffer } = await loadKingsBot();
+      const { loadKingsBot, rejectWebGpu } = await loadKingsBotRuntime();
+      const { Rive, buffer, ...loaded } = await loadKingsBot();
       if (disposed) return;
+      backend = loaded.backend;
+      rejectBackend = rejectWebGpu;
       resize();
       player = new Rive({
         canvas: target,
@@ -198,6 +226,10 @@ function LiveKingsBot({
         shouldDisableGamepad: true,
         shouldDisableRiveListeners: true,
         onLoadError: fail,
+        onAdvance() {
+          // Drawing follows in this same task, so a microtask sees the finished frame.
+          if (readyModel) queueMicrotask(verifyPixels);
+        },
         onLoad() {
           if (disposed) return;
           const vm = player?.viewModelInstance;
@@ -209,7 +241,6 @@ function LiveKingsBot({
           const bind = () => {
             if (disposed || !ready.value || confirmed || readyModel) return;
             readyModel = vm;
-            frame = requestAnimationFrame(verifyPixels);
           };
           ready.on(bind);
           bind();
@@ -220,7 +251,6 @@ function LiveKingsBot({
     void start(element).catch(fail);
     return () => {
       disposed = true;
-      cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", resize);
       window.clearTimeout(deadline);
@@ -228,7 +258,7 @@ function LiveKingsBot({
       element.removeEventListener("webglcontextlost", fail);
       player?.cleanup();
     };
-  }, [onFail]);
+  }, [onFail, onWebGpuFail]);
 
   const onModel = preview?.onModel;
   useEffect(() => {

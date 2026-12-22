@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { preload } from "react-dom";
+import { botAsset } from "@/lib/bot-assets";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 import "./hero.css";
@@ -69,13 +70,13 @@ const THEME_BOOT_SCRIPT = `
 `;
 
 const BOT_RUNTIME_PRELOAD = `
-if (navigator.gpu && matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)").matches) {
+if (matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)").matches) {
   var rivePreload = document.createElement("link");
   rivePreload.rel = "preload";
   rivePreload.as = "fetch";
   rivePreload.type = "application/wasm";
   rivePreload.crossOrigin = "anonymous";
-  rivePreload.href = "/kingsbot/rive-webgpu.wasm";
+  rivePreload.href = navigator.gpu ? "${botAsset("rive-webgpu.wasm")}" : "${botAsset("rive.wasm")}";
   document.head.append(rivePreload);
 }
 `;
@@ -86,7 +87,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   // Desktop motion gets the artboard while the rest of the page hydrates.
-  preload("/kingsbot/kingscode-bot.riv", {
+  preload(botAsset("kingscode-bot.riv.gz"), {
     as: "fetch",
     crossOrigin: "anonymous",
     media: "(min-width: 64rem) and (prefers-reduced-motion: no-preference)",

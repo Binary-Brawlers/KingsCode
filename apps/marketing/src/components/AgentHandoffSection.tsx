@@ -2,6 +2,7 @@
 
 import { ArrowUp, ArrowUpRight, GitBranch, Terminal } from "./LineIcons";
 import Image from "next/image";
+import { useInView } from "framer-motion";
 import { Fragment } from "react";
 import { ACP_SPEC_URL, AGENT_PROVIDERS } from "@/lib/kingscode-data";
 import { CopyCommand } from "./CopyCommand";
@@ -42,20 +43,22 @@ function Mark({ id, size }: { id: string; size: number }) {
 
 // One real tool row per agent, so each turn reads like the app's timeline.
 const TOOL_ROWS: Record<string, string> = {
-  claude: "cargo test -p kingscode-git -- worktree_lock · 4 failed",
-  codex: "cargo test -p kingscode-git · 18 passed, 0 failed",
-  antigravity: "Opened preview localhost:5173 · sidebar.png",
-  opencode: "git diff main -- crates/git/src/worktree.rs",
-  "custom-acp": "cargo test release_lock_after_crash · ok",
+  claude: "pnpm bench search · 840 ms per keystroke",
+  codex: "pnpm test search · 31 passed, 0 failed",
+  antigravity: "Opened preview localhost:5173 · results.png",
+  opencode: "git diff main -- src/search/index.ts",
+  "custom-acp": "pnpm test search/rename · 1 passed",
 };
 
 export function AgentHandoffSection() {
   const total = AGENT_PROVIDERS.length;
   const { section, track, index, pinned, jump } = useScrollStory(total, REACTIONS);
   const agent = AGENT_PROVIDERS[index];
+  // Fetch the night landscape only as the section approaches.
+  const near = useInView(section, { once: true, margin: "1200px 0px" });
 
   return (
-    <section id="agents" className="block-section agents handoff" ref={section} data-pinned={pinned}>
+    <section id="agents" className="block-section agents handoff" ref={section} data-pinned={pinned} data-near={near}>
       <div className="handoff-track" ref={track} style={{ ["--steps" as string]: total }}>
         <div className="handoff-pin">
           <div className="wrap handoff-grid">
@@ -108,15 +111,15 @@ export function AgentHandoffSection() {
               <div className="kc-app solo" aria-label="A KingsCode thread passed between agents">
                 <div className="kc-main">
                   <div className="kc-header">
-                    <span className="badge ke">KE</span>
-                    <span className="crumb">kingscode</span>
+                    <span className="badge fn">FN</span>
+                    <span className="crumb">fieldnotes</span>
                     <span className="sep">/</span>
-                    <b>Fix worktree lock teardown race</b>
-                    <span className="branch"><GitBranch size={12} /> fix/worktree-lock</span>
+                    <b>Speed up search in large notebooks</b>
+                    <span className="branch"><GitBranch size={12} /> perf/search-index</span>
                   </div>
                   <div className="handoff-thread">
                     <div className="handoff-turns">
-                      <div className="kc-user">The worktree lock still fails under load. Find out why.</div>
+                      <div className="kc-user">Search lags in large notebooks. Find out why and fix it.</div>
                       {AGENT_PROVIDERS.map((item, i) => i <= index && (
                         <Fragment key={item.id}>
                           {i > 0 && (
