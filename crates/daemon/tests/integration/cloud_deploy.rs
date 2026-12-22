@@ -58,6 +58,8 @@ struct FakeCloud {
     /// States `watch_deployment` answers in turn; the last one repeats.
     watch_states: parking_lot::Mutex<Vec<&'static str>>,
     watch_delay_ms: parking_lot::Mutex<u64>,
+    /// Lists no custom-domain tools, like a Cloud from before it had them.
+    is_before_custom_domains: parking_lot::Mutex<bool>,
     address: parking_lot::Mutex<String>,
 }
 
@@ -110,14 +112,28 @@ async fn fake_mcp(
     }
     let request: Value = ok(serde_json::from_str(&body), "request");
     if request.get("method") == Some(&json!("tools/list")) {
-        let tools = json!({ "tools": [
-            tool("list_regions", true), tool("get_app", true), tool("watch_deployment", true),
-            tool("run_service_command", false), tool("restart_service", false),
-            tool("resize_instance", false), tool("redeploy_service", false),
-            tool("deploy_from_zip", false), tool("update_app", false),
+        let mut tools = vec![
+            tool("list_regions", true),
+            tool("get_app", true),
+            tool("watch_deployment", true),
+            tool("run_service_command", false),
+            tool("restart_service", false),
+            tool("resize_instance", false),
+            tool("redeploy_service", false),
+            tool("deploy_from_zip", false),
+            tool("update_app", false),
             tool("create_zip_upload", false),
-        ] });
-        return json!({ "jsonrpc": "2.0", "id": 1, "result": tools })
+            tool("set_site_address", false),
+        ];
+        if !*fake.is_before_custom_domains.lock() {
+            tools.extend([
+                tool("list_custom_domains", true),
+                tool("add_custom_domain", false),
+                tool("verify_custom_domain", false),
+                tool("remove_custom_domain", false),
+            ]);
+        }
+        return json!({ "jsonrpc": "2.0", "id": 1, "result": { "tools": tools } })
             .to_string()
             .into_response();
     }
@@ -150,6 +166,43 @@ async fn fake_mcp(
             "Deployment started.",
         ),
         "redeploy_service" => answer(json!({}), true, REDEPLOY_FAILED),
+        "set_site_address" => answer(
+            json!({ "url": "https://shop.kingscode.site" }),
+            false,
+            "Address set.",
+        ),
+        "list_custom_domains" => answer(
+            json!({
+                "services": [{ "service_id": "s1", "service_tag": "web", "eligible": true }],
+                "max_domains_per_service": 1,
+                "domains": [],
+            }),
+            false,
+            "Custom domains listed.",
+        ),
+        "add_custom_domain" => answer(
+            json!({
+                "domain_id": "d1",
+                "hostname": "app.example.com",
+                "status": "pending",
+                "records": [
+                    { "type": "CNAME", "name": "app.example.com", "value": "edge.kingscode.site" },
+                    { "type": "TXT", "name": "_kingscode-cloud.app.example.com", "value": "kingscode-verify=token-1" },
+                ],
+            }),
+            false,
+            "Add the DNS records.",
+        ),
+        "verify_custom_domain" => answer(
+            json!({ "verified": true, "status": "verified", "message": "Connected." }),
+            false,
+            "Domain connected.",
+        ),
+        "remove_custom_domain" => answer(
+            json!({ "removed": true, "hostname": "app.example.com" }),
+            false,
+            "Domain removed.",
+        ),
         "watch_deployment" => {
             let delay_ms = *fake.watch_delay_ms.lock();
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
@@ -448,6 +501,22 @@ async fn signed_out_tools_say_how_to_sign_in_and_list_only_cloud_names() {
     }
     assert!(!listed.to_ascii_lowercase().contains(&HIDDEN_BRAND.concat()));
     assert!(!listed.contains("workspaceId"));
+    let initialized = h
+        .send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }))
+        .await
+        .to_string();
+    for guidance in [
+        "set_site_address",
+        "add_custom_domain",
+        "verify_custom_domain",
+        "DNS proxy turned off",
+    ] {
+        assert!(listed.contains(guidance), "{guidance} missing from tools");
+        assert!(
+            initialized.contains(guidance),
+            "{guidance} missing from instructions"
+        );
+    }
 
     let deploy = json!({ "name": "site", "region": "eu-1", "isStatic": true });
     for (tool, arguments) in [
@@ -657,6 +726,127 @@ async fn paid_calls_show_their_price_even_when_free_and_refusals_skip_the_card()
             .map(|call| call.tool.clone())
             .collect::<Vec<_>>(),
         ["get_app"]
+    );
+    h.assert_never_branded_otherwise();
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn custom_domain_tools_are_free_and_only_removal_needs_approval() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+
+    // Cloud gains the tools after KingsCode listed what it had; no restart is needed.
+    *h.fake.is_before_custom_domains.lock() = true;
+    let (failed, text) = h.call_now("cloud_tools", json!({})).await;
+    assert!(!failed && !text.contains("custom_domain"), "{text}");
+    *h.fake.is_before_custom_domains.lock() = false;
+
+    let list = json!({ "tool": "list_custom_domains", "reason": "find the service",
+        "arguments": { "service_id": "s1" } });
+    let (failed, text) = h.call_now("cloud_call", list).await;
+    assert!(!failed, "{text}");
+    assert!(text.contains("\"max_domains_per_service\":1"), "{text}");
+    let listed = h.fake.calls_to("list_custom_domains");
+    let [listed] = listed.as_slice() else {
+        panic!("expected one list call: {listed:?}");
+    };
+    assert_eq!(listed.arguments, json!({ "service_id": "s1" }));
+    assert_eq!(listed.meta, None);
+
+    let add = json!({ "tool": "add_custom_domain", "reason": "connect the customer's domain",
+        "arguments": { "hostname": "app.example.com", "service_tag": "web" } });
+    let (failed, text) = h.call_now("cloud_call", add).await;
+    assert!(!failed, "{text}");
+    assert!(text.contains("\"value\":\"edge.kingscode.site\""), "{text}");
+    assert!(
+        text.contains("\"value\":\"kingscode-verify=token-1\""),
+        "{text}"
+    );
+    let added = h.fake.calls_to("add_custom_domain");
+    let [added] = added.as_slice() else {
+        panic!("expected one add call: {added:?}");
+    };
+    assert_eq!(
+        added.arguments,
+        json!({ "hostname": "app.example.com", "service_tag": "web" })
+    );
+    assert_eq!(added.meta, None);
+
+    let verify = json!({ "tool": "verify_custom_domain", "reason": "check DNS propagation",
+        "arguments": { "domain_id": "d1" } });
+    let (failed, text) = h.call_now("cloud_call", verify).await;
+    assert!(!failed && text.contains("\"verified\":true"), "{text}");
+    let verified = h.fake.calls_to("verify_custom_domain");
+    let [verified] = verified.as_slice() else {
+        panic!("expected one verify call: {verified:?}");
+    };
+    assert_eq!(verified.arguments, json!({ "domain_id": "d1" }));
+    assert_eq!(verified.meta, None);
+
+    let address = json!({ "tool": "set_site_address", "reason": "use the free subdomain",
+        "arguments": { "service_tag": "web", "name": "shop" } });
+    let (failed, text) = h.call_now("cloud_call", address).await;
+    assert!(!failed && text.contains("shop.kingscode.site"), "{text}");
+    assert!(h.fake.quotes.lock().is_empty());
+
+    let remove = json!({ "tool": "remove_custom_domain", "reason": "the customer removed it",
+        "arguments": { "hostname": "app.example.com" } });
+    let (card, (failed, text)) = h.call_with_card("cloud_call", remove.clone(), "deny").await;
+    assert!(failed && text.contains("does not allow"), "{text}");
+    assert!(
+        card.contains("Let the agent run remove_custom_domain on KingsCode Cloud?"),
+        "{card}"
+    );
+    assert!(!card.contains("Balance"), "{card}");
+    assert!(h.fake.calls_to("remove_custom_domain").is_empty());
+
+    let (card, (failed, text)) = h.call_with_card("cloud_call", remove, "allow").await;
+    assert!(!failed && text.contains("\"removed\":true"), "{text}");
+    assert!(card.contains("app.example.com"), "{card}");
+    let removed = h.fake.calls_to("remove_custom_domain");
+    let [removed] = removed.as_slice() else {
+        panic!("expected one remove call: {removed:?}");
+    };
+    assert_eq!(removed.arguments, json!({ "hostname": "app.example.com" }));
+    assert_eq!(removed.meta, None);
+    assert!(h.fake.quotes.lock().is_empty());
+
+    // Plan mode may inspect domains, but it cannot register, verify or remove them.
+    ok(
+        h.handle
+            .state()
+            .store
+            .set_thread_interaction_mode(&h.thread.id, InteractionMode::Plan)
+            .await,
+        "plan mode",
+    );
+    h.fake.calls.lock().clear();
+    let list = json!({ "tool": "list_custom_domains", "reason": "find the service" });
+    assert!(!h.call_now("cloud_call", list).await.0);
+    for (tool, arguments) in [
+        (
+            "add_custom_domain",
+            json!({ "hostname": "app.example.com" }),
+        ),
+        ("verify_custom_domain", json!({ "domain_id": "d1" })),
+        ("remove_custom_domain", json!({ "domain_id": "d1" })),
+    ] {
+        let call = json!({ "tool": tool, "reason": "change DNS", "arguments": arguments });
+        let (failed, text) = h.call_now("cloud_call", call).await;
+        assert!(
+            failed && text.contains("Plan mode cannot change anything"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        h.fake
+            .calls
+            .lock()
+            .iter()
+            .map(|call| call.tool.clone())
+            .collect::<Vec<_>>(),
+        ["list_custom_domains"]
     );
     h.assert_never_branded_otherwise();
     h.handle.shutdown().await;
