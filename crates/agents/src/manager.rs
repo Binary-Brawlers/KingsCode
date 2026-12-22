@@ -1000,7 +1000,7 @@ impl AgentManager {
     }
 
     /// The saved config of `agent_id`, enabled or not, with every configured agent id that
-    /// runs the same command (they share one managed install).
+    /// shares its install (see [`crate::install::install_handle_key`]).
     async fn configured_agent(
         &self,
         agent_id: &str,
@@ -1020,8 +1020,8 @@ impl AgentManager {
             )));
         };
         let install_key =
-            |candidate: &AcpAgentConfig| match crate::install::install_spec_for(candidate) {
-                Some(spec) => spec.command,
+            |candidate: &AcpAgentConfig| match crate::install::install_handle_key(candidate) {
+                Some(key) => key,
                 None => candidate.command.trim().to_string(),
             };
         let target_key = install_key(&agent);
