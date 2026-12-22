@@ -729,6 +729,23 @@ fn deploy_call(deployment: &Deployment, zip_url: &str) -> (&'static str, Value) 
     }
 }
 
+const SKIPPED_DIRECTORY: &str =
+    "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
+
+/// Whether `folder`, inside `root`, is or sits in a folder the packer never uploads, such as
+/// `.git`: chosen as the root of the upload, it would otherwise be packed whole.
+fn inside_skipped_folder(root: &Path, folder: &Path) -> bool {
+    let Ok(relative) = folder.strip_prefix(root) else {
+        return false;
+    };
+    relative.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        cloud::SKIPPED_FOLDERS
+            .iter()
+            .any(|skipped| part.eq_ignore_ascii_case(skipped))
+    })
+}
+
 /// `directory` inside the thread's own checkout. Nothing outside it can be uploaded.
 async fn resolve_folder(
     ctx: &ToolContext,
@@ -748,7 +765,13 @@ async fn resolve_folder(
         tokio::fs::canonicalize(&root).await,
         tokio::fs::canonicalize(&folder).await,
     ) {
-        (Ok(root), Ok(folder)) if folder.starts_with(&root) && folder.is_dir() => Ok(folder),
+        (Ok(root), Ok(folder)) if folder.starts_with(&root) && folder.is_dir() => {
+            if inside_skipped_folder(&root, &folder) {
+                Err(SKIPPED_DIRECTORY.to_string())
+            } else {
+                Ok(folder)
+            }
+        }
         (Ok(_), Ok(_)) => Err("`directory` must be a folder inside this project.".to_string()),
         (Err(_), _) => Err("The project folder cannot be read.".to_string()),
         (_, Err(_)) => Err(format!("There is no folder `{directory}` in this project.")),
@@ -830,6 +853,23 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deploy_folders_inside_git_or_node_modules_are_refused() {
+        let root = Path::new("/work/site");
+        for refused in [".git", ".git/info", "node_modules", "web/node_modules/pkg", ".GIT"] {
+            assert!(
+                inside_skipped_folder(root, &root.join(refused)),
+                "{refused} should be refused"
+            );
+        }
+        for allowed in ["", "dist", "web/build", ".github", "git", "node_modules_backup"] {
+            assert!(
+                !inside_skipped_folder(root, &root.join(allowed)),
+                "{allowed} should be allowed"
+            );
+        }
+    }
 
     fn quote(price_micros: i64, unit: &str, static_deploy: Option<(u64, u64)>) -> Quote {
         Quote {
