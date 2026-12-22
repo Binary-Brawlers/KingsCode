@@ -3155,6 +3155,16 @@ describe("kingsCodeAdapter", () => {
           provider: "claude_code",
           env: [{ name: "CLAUDE_CONFIG_DIR", value: "/Users/test/.claude-account2" }],
         },
+        {
+          id: "claudeAgent_3",
+          displayName: "Claude Elsewhere",
+          command: "claude",
+          args: [],
+          defaultModel: "default",
+          enabled: true,
+          provider: "claude_code",
+          env: [{ name: "PATH", value: "/opt/without-claude" }],
+        },
       ],
     };
 
@@ -3180,8 +3190,11 @@ describe("kingsCodeAdapter", () => {
           } satisfies SystemUiSettingsGetResult as T;
         }
         if (method === "agent.install.latest") {
-          latestCalls.push(params as { readonly agentId: string; readonly refresh?: boolean });
-          return { agentId: "claude-code", latestVersion: "2.1.355" } as T;
+          const call = params as { readonly agentId: string; readonly refresh?: boolean };
+          latestCalls.push(call);
+          // The third account's own PATH has no Claude Code, so the daemon finds no version.
+          const latestVersion = call.agentId === "claudeAgent_3" ? null : "2.1.355";
+          return { agentId: call.agentId, latestVersion } as T;
         }
         if (method === "agent.probe") {
           const { agentId } = params as { readonly agentId: string };
@@ -3270,11 +3283,16 @@ describe("kingsCodeAdapter", () => {
     );
 
     // Two Claude accounts sharing `claude` only issue one `agent.install.latest` call on connect,
-    // and one with `refresh: true` on manual provider refresh.
+    // and one with `refresh: true` on manual provider refresh. The account with its own PATH is
+    // checked separately, and its missing version leaves the others alone.
     expect(latestCalls).toEqual([
       { agentId: "claude-code" },
+      { agentId: "claudeAgent_3" },
       { agentId: "claude-code", refresh: true },
+      { agentId: "claudeAgent_3", refresh: true },
     ]);
+    const initialSeparate = result.initial.providers.find((p) => p.instanceId === "claudeAgent_3");
+    expect(initialSeparate?.versionAdvisory).toBeUndefined();
 
     const initialPrimary = result.initial.providers.find((p) => p.instanceId === "claudeAgent");
     const initialSecondary = result.initial.providers.find((p) => p.instanceId === "claudeAgent_2");

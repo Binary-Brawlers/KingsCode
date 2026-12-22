@@ -202,15 +202,24 @@ fn is_native_claude_agent(agent: &AcpAgentConfig) -> bool {
 }
 
 /// Key identifying the in-flight install or update handle for `agent`. Agents sharing a command
-/// share one handle so concurrent updates deduplicate.
-fn install_handle_key(agent: &AcpAgentConfig) -> Option<String> {
+/// share one handle so concurrent updates deduplicate. A native CLI is found through `PATH`, so
+/// an agent that overrides `PATH` may run another copy and only shares with the same override.
+/// The resolved file is not used: an update replaces it while its status is being read.
+pub(crate) fn install_handle_key(agent: &AcpAgentConfig) -> Option<String> {
     if let Some(spec) = install_spec_for(agent) {
         return Some(spec.command);
     }
     if is_native_claude_agent(agent) {
         let command = agent.command.trim();
         if !command.is_empty() {
-            return Some(command.to_string());
+            let path_override = agent
+                .env
+                .iter()
+                .find(|var| var.name.eq_ignore_ascii_case("PATH"));
+            return Some(match path_override {
+                Some(var) => format!("{command}\0{}", var.value),
+                None => command.to_string(),
+            });
         }
     }
     None
@@ -1984,16 +1993,16 @@ mod tests {
     #[cfg(unix)]
     use super::InstallEffects;
     use super::{
-        Distribution, InstallManager, InstallSpec, RegistryRelease, install_spec_for,
-        is_archive_url, launcher_script, npm_bin_entry, npm_package_name, parse_claude_cli_version,
-        parse_claude_latest_version, parse_node_major, parse_registry_release, safe_relative_path,
-        search_registry,
+        Distribution, InstallManager, InstallSpec, RegistryRelease, install_handle_key,
+        install_spec_for, is_archive_url, launcher_script, npm_bin_entry, npm_package_name,
+        parse_claude_cli_version, parse_claude_latest_version, parse_node_major,
+        parse_registry_release, safe_relative_path, search_registry,
     };
     #[cfg(unix)]
     use crate::probe::ProbeCache;
     #[cfg(unix)]
     use kingscode_env::EnvResolver;
-    use kingscode_protocol::{AcpAgentConfig, ProviderKind};
+    use kingscode_protocol::{AcpAgentConfig, AcpAgentEnvVar, ProviderKind};
     #[cfg(unix)]
     use kingscode_protocol::{AgentInstallPhase, AgentProbe};
     use serde_json::json;
@@ -2331,6 +2340,39 @@ mod tests {
             Some("2.1.355".to_string())
         );
         assert_eq!(parse_claude_cli_version(""), None);
+    }
+
+    #[test]
+    fn native_updates_are_shared_only_by_agents_with_the_same_path_override() {
+        let native = |env: &[(&str, &str)]| AcpAgentConfig {
+            provider: ProviderKind::ClaudeCode,
+            env: env
+                .iter()
+                .map(|(name, value)| AcpAgentEnvVar {
+                    name: (*name).to_string(),
+                    value: (*value).to_string(),
+                })
+                .collect(),
+            ..agent("claude")
+        };
+        let default_key = install_handle_key(&native(&[]));
+        assert!(default_key.is_some());
+        assert_eq!(
+            install_handle_key(&native(&[("CLAUDE_CONFIG_DIR", "/work")])),
+            default_key
+        );
+        let other = install_handle_key(&native(&[("PATH", "/opt/a")]));
+        assert_ne!(other, default_key);
+        assert_eq!(install_handle_key(&native(&[("PATH", "/opt/a")])), other);
+        assert_ne!(install_handle_key(&native(&[("PATH", "/opt/b")])), other);
+
+        // A managed install is one folder whatever the agent's PATH is.
+        let managed = AcpAgentConfig {
+            provider: ProviderKind::Acp,
+            command: "opencode".to_string(),
+            ..native(&[("PATH", "/opt/a")])
+        };
+        assert_eq!(install_handle_key(&managed), Some("opencode".to_string()));
     }
 
     #[tokio::test]

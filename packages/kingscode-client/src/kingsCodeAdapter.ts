@@ -1590,6 +1590,18 @@ function isNativeClaudeCodeAgent(
   );
 }
 
+/**
+ * Identifies the installed program `agent` runs, matching the daemon's `install_handle_key`:
+ * agents with one command share it, except native Claude Code accounts whose own `PATH` may
+ * resolve another copy.
+ */
+function installedProgramKey(agent: AcpAgentConfig): string {
+  const command = agent.command.trim();
+  if (!isNativeClaudeCodeAgent(agent)) return command;
+  const pathOverride = agent.env.find((variable) => variable.name.toUpperCase() === "PATH");
+  return pathOverride ? `${command}\0${pathOverride.value}` : command;
+}
+
 /** Infers the provider driver from the configured agent's provider kind and launch command. */
 /**
  * Whether `agent` runs Claude through the `claude-agent-acp` adapter, the daemon's Claude
@@ -8556,16 +8568,16 @@ export function createKingsCodeRpcSessionLayer(
           selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
             .filter((agent) => agent.enabled)
             .map((agent) => agent.id);
-        /** Every configured agent sharing the same CLI command as `agentId` (including itself). */
+        /** Every configured agent running the same program as `agentId` (including itself). */
         const sharingAgentIds = (agentId: string): ReadonlyArray<string> => {
           const configured = selectConfiguredAgents(cachedAppSettings, cachedEnvHealth);
           const target = configured.find((agent) => agent.id === agentId);
           if (!target) return [agentId];
-          const targetCommand = target.command.trim();
+          const targetKey = installedProgramKey(target);
           const shared = configured
             .filter(
               (agent) =>
-                agent.command.trim() === targetCommand && (agent.id === agentId || agent.enabled),
+                installedProgramKey(agent) === targetKey && (agent.id === agentId || agent.enabled),
             )
             .map((agent) => agent.id);
           return shared.length > 0 ? shared : [agentId];
@@ -8629,15 +8641,15 @@ export function createKingsCodeRpcSessionLayer(
             const managedAgents = configured.filter((agent) =>
               MANAGED_INSTALL_COMMANDS.has(agent.command.trim()),
             );
-            // Group installed native Claude Code instances by command so multiple accounts
+            // Group installed native Claude Code instances by program so multiple accounts
             // sharing one binary trigger a single `agent.install.latest` check.
-            const nativeClaudeByCommand = new Map<string, Array<AcpAgentConfig>>();
+            const nativeClaudeByProgram = new Map<string, Array<AcpAgentConfig>>();
             for (const agent of configured) {
               if (isNativeClaudeCodeAgent(agent) && findToolStatusForAgent(agent.id)?.found) {
-                const key = agent.command.trim();
-                const group = nativeClaudeByCommand.get(key) ?? [];
+                const key = installedProgramKey(agent);
+                const group = nativeClaudeByProgram.get(key) ?? [];
                 group.push(agent);
-                nativeClaudeByCommand.set(key, group);
+                nativeClaudeByProgram.set(key, group);
               }
             }
             const latestParams = (agentId: string) =>
@@ -8673,7 +8685,7 @@ export function createKingsCodeRpcSessionLayer(
             );
 
             const checkNativeClaude = Effect.forEach(
-              [...nativeClaudeByCommand.values()],
+              [...nativeClaudeByProgram.values()],
               (group) => {
                 const representative = group[0];
                 if (!representative) return Effect.void;
