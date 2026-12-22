@@ -920,11 +920,7 @@ async fn drain_queued_after_setup(
         Ok(list) => !list.is_empty(),
         Err(_) => false,
     };
-    if has_queued
-        && let Err(err) = agent_manager
-            .start_queued_signaled(thread_id, None, None)
-            .await
-    {
+    if has_queued && let Err(err) = agent_manager.start_queued(thread_id, None).await {
         warn!(
             thread_id = %thread_id,
             error = %err,

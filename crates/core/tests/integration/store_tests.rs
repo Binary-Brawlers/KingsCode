@@ -1211,13 +1211,13 @@ async fn queue_keeps_order_through_front_inserts_moves_edits_and_removals() {
 
     let edited = ok_or_panic(
         store
-            .edit_queued_message(&thread.id, &a.id, "a2", None, None, None)
+            .edit_queued_message(&thread.id, &a.id, "a2", None, None, None, true)
             .await,
         "edit",
     );
     assert_eq!(texts(&edited), ["steer", "a2", "b"]);
     match store
-        .edit_queued_message(&thread.id, "missing", "x", None, None, None)
+        .edit_queued_message(&thread.id, "missing", "x", None, None, None, true)
         .await
     {
         Err(CoreError::NotFound(_)) => {}
@@ -1675,6 +1675,7 @@ async fn queued_messages_keep_provider_text_and_context() {
                 None,
                 Some("updated for agent"),
                 Some(&edited_context),
+                true,
             )
             .await,
         "edit",
@@ -1691,7 +1692,7 @@ async fn queued_messages_keep_provider_text_and_context() {
 
     let cleared = ok_or_panic(
         store
-            .edit_queued_message(&thread.id, &queued.id, "plain", None, None, None)
+            .edit_queued_message(&thread.id, &queued.id, "plain", None, None, None, true)
             .await,
         "edit clearing context",
     );
@@ -1710,6 +1711,7 @@ async fn queued_messages_keep_provider_text_and_context() {
                 None,
                 Some("final for agent"),
                 Some(&context),
+                true,
             )
             .await,
         "edit again",

@@ -8,15 +8,19 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use kingscode_core::{NewBot, ThreadBroadcastItem};
+use futures_util::{SinkExt, StreamExt};
+use kingscode_core::{NewAuthClient, NewBot, ThreadBroadcastItem};
+use kingscode_daemon::auth::sha256_hex;
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, build_router};
 use kingscode_protocol::{
-    AgentBackgroundTask, BotFallback, DurableEvent, EphemeralDelta, ProjectAddParams, RuntimeMode,
-    TaskModelSelection, Thread, ThreadCreateParams, ThreadStatus,
+    AgentBackgroundTask, BotFallback, ClientFrame, DurableEvent, EphemeralDelta, ProjectAddParams,
+    RuntimeMode, ServerFrame, TaskModelSelection, Thread, ThreadCreateParams, ThreadStatus,
 };
 use kingscode_test_fixtures::fake_acp_agent_bin_path;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -2361,6 +2365,281 @@ async fn only_callers_with_the_permission_can_approve_computer_use() {
         Some(&json!("answered"))
     );
     assert_eq!(decision.await, Ok(Decision::Allow(ApprovalLength::Turn)));
+    h.handle.shutdown().await;
+}
+
+/// A client's WebSocket connection to the daemon.
+struct Client {
+    ws: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+}
+
+impl Client {
+    async fn connect(h: &Harness, token: String) -> Self {
+        let mut request = ok_or_panic(
+            h.handle.bootstrap().ws_url.as_str().into_client_request(),
+            "ws request",
+        );
+        request.headers_mut().insert(
+            header::ORIGIN,
+            header::HeaderValue::from_static("tauri://localhost"),
+        );
+        let (ws, _) = ok_or_panic(tokio_tungstenite::connect_async(request).await, "connect");
+        let mut client = Self { ws };
+        client.send(&ClientFrame::Auth { token }).await;
+        assert!(matches!(client.next().await, ServerFrame::AuthOk { .. }));
+        client
+    }
+
+    /// The desktop app's own connection, which may operate the computer.
+    async fn permitted(h: &Harness) -> Self {
+        Self::connect(h, h.handle.bootstrap().token).await
+    }
+
+    /// A paired device that may chat but not operate the computer.
+    async fn without_permission(h: &Harness) -> Self {
+        let token = "paired-device-token";
+        ok_or_panic(
+            h.state()
+                .store
+                .insert_auth_client(NewAuthClient {
+                    id: "paired-device".to_string(),
+                    label: "Paired device".to_string(),
+                    client_surface: "web".to_string(),
+                    token_hash: sha256_hex(token),
+                    scopes_json: json!(["orchestration:read", "orchestration:operate"]).to_string(),
+                    peer_environment_id: None,
+                    mcp_access_json: None,
+                    created_at_ms: 1,
+                    expires_at_ms: None,
+                })
+                .await,
+            "pair device",
+        );
+        Self::connect(h, token.to_string()).await
+    }
+
+    async fn send(&mut self, frame: &ClientFrame) {
+        let raw = ok_or_panic(serde_json::to_string(frame), "serialize frame");
+        ok_or_panic(self.ws.send(WsMessage::Text(raw.into())).await, "send");
+    }
+
+    async fn next(&mut self) -> ServerFrame {
+        loop {
+            let message = ok_or_panic(some_or_panic(self.ws.next().await, "ws next"), "ws read");
+            if let WsMessage::Text(text) = message {
+                return ok_or_panic(serde_json::from_str(&text), "parse frame");
+            }
+        }
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.send(&ClientFrame::Req {
+            id: "call".to_string(),
+            method: method.to_string(),
+            params,
+        })
+        .await;
+        loop {
+            if let ServerFrame::Res {
+                ok, result, error, ..
+            } = self.next().await
+            {
+                assert!(ok, "{method} failed: {error:?}");
+                return some_or_panic(result, "RPC result");
+            }
+        }
+    }
+
+    /// Sends a message that keeps its turn running for a moment, so the turn can be inspected.
+    async fn message(&mut self, method: &str, thread_id: &str) -> Value {
+        self.call(
+            method,
+            json!({ "threadId": thread_id, "text": "trigger_slow" }),
+        )
+        .await
+    }
+}
+
+fn queued_id(result: &Value) -> String {
+    some_or_panic(
+        result.pointer("/queued/id").and_then(Value::as_str),
+        "the message must be queued",
+    )
+    .to_string()
+}
+
+async fn latest_turn_id(h: &Harness, thread_id: &str) -> Option<String> {
+    ok_or_panic(h.state().store.get_thread(thread_id).await, "get_thread").latest_turn_id
+}
+
+/// Waits for the turn after `previous` to run, and tells whether it may use the computer.
+async fn next_turn_is_authorized(h: &Harness, thread_id: &str, previous: Option<String>) -> bool {
+    let started = || async {
+        let thread = ok_or_panic(h.state().store.get_thread(thread_id).await, "get_thread");
+        thread.status == ThreadStatus::Running && thread.latest_turn_id != previous
+    };
+    wait_until("the next turn", started).await;
+    let turn_id = latest_turn_id(h, thread_id).await;
+    h.state()
+        .computer_use
+        .is_authorized(thread_id, turn_id.as_deref())
+}
+
+#[tokio::test]
+async fn queued_and_steered_messages_carry_their_authors_computer_use_permission() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let mut permitted = Client::permitted(&h).await;
+    let mut other = Client::without_permission(&h).await;
+
+    for method in ["turn.queue_add", "turn.steer"] {
+        for is_permitted in [true, false] {
+            let (author, first_sender) = if is_permitted {
+                (&mut permitted, &mut other)
+            } else {
+                (&mut other, &mut permitted)
+            };
+            // On an idle thread the message starts at once.
+            let idle = h.add_thread(&project, None).await;
+            author.message(method, &idle.id).await;
+            assert_eq!(
+                next_turn_is_authorized(&h, &idle.id, None).await,
+                is_permitted,
+                "{method} on an idle thread, permitted: {is_permitted}"
+            );
+
+            // During a turn someone else started, it starts from the queue.
+            let busy = h.add_thread(&project, None).await;
+            first_sender.message("turn.send", &busy.id).await;
+            let first_turn = latest_turn_id(&h, &busy.id).await;
+            queued_id(&author.message(method, &busy.id).await);
+            assert_eq!(
+                next_turn_is_authorized(&h, &busy.id, first_turn).await,
+                is_permitted,
+                "{method} during a turn, permitted: {is_permitted}"
+            );
+        }
+    }
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn agent_messages_after_a_permitted_turn_cannot_use_the_computer() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let thread = h.add_thread(&project, None).await;
+    let sender = h.add_thread(&project, None).await;
+    let mut permitted = Client::permitted(&h).await;
+
+    // Another thread's agent.
+    permitted.message("turn.send", &thread.id).await;
+    assert!(next_turn_is_authorized(&h, &thread.id, None).await);
+    let first_turn = latest_turn_id(&h, &thread.id).await;
+    let token = h.token_for(&sender.id).await;
+    let (is_error, sent) = h
+        .call_tool(
+            &token,
+            "thread_send",
+            json!({ "threadId": thread.id, "message": "trigger_slow" }),
+        )
+        .await;
+    assert!(!is_error, "{sent}");
+    assert!(!next_turn_is_authorized(&h, &thread.id, first_turn).await);
+
+    // A subagent reporting back to its parent.
+    let parent = h.add_thread(&project, None).await;
+    let token = h.token_for(&parent.id).await;
+    permitted.message("turn.send", &parent.id).await;
+    let first_turn = latest_turn_id(&h, &parent.id).await;
+    let (is_error, delegated) = h
+        .call_tool(
+            &token,
+            "delegate_task",
+            json!({ "task": "Say hello", "title": "trigger_slow" }),
+        )
+        .await;
+    assert!(!is_error, "{delegated}");
+    assert!(!next_turn_is_authorized(&h, &parent.id, first_turn).await);
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn editing_or_starting_a_queued_message_never_adds_computer_use_permission() {
+    let h = Harness::start().await;
+    let project = h.add_project("p").await;
+    let mut permitted = Client::permitted(&h).await;
+    let mut other = Client::without_permission(&h).await;
+
+    for method in ["turn.queue_edit", "turn.queue_start"] {
+        for (author_is_permitted, actor_is_permitted) in
+            [(true, true), (true, false), (false, true)]
+        {
+            let thread = h.add_thread(&project, None).await;
+            permitted.message("turn.send", &thread.id).await;
+            let first_turn = latest_turn_id(&h, &thread.id).await;
+            let author = if author_is_permitted {
+                &mut permitted
+            } else {
+                &mut other
+            };
+            let id = queued_id(&author.message("turn.queue_add", &thread.id).await);
+            let actor = if actor_is_permitted {
+                &mut permitted
+            } else {
+                &mut other
+            };
+            // `queue_start` ignores the text. It interrupts the running turn, so the message
+            // starts from the queue afterwards.
+            actor
+                .call(
+                    method,
+                    json!({
+                        "threadId": thread.id,
+                        "queuedMessageId": id,
+                        "text": "trigger_slow edited",
+                    }),
+                )
+                .await;
+            assert_eq!(
+                next_turn_is_authorized(&h, &thread.id, first_turn).await,
+                author_is_permitted && actor_is_permitted,
+                "{method}, author permitted: {author_is_permitted}, \
+                 actor permitted: {actor_is_permitted}"
+            );
+        }
+    }
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn steering_into_the_running_turn_keeps_its_computer_use_permission() {
+    let h = Harness::start().await;
+    let thread = add_claude_thread(&h).await;
+    let mut permitted = Client::permitted(&h).await;
+    permitted
+        .call(
+            "turn.send",
+            json!({ "threadId": thread.id, "text": "trigger_mid_turn" }),
+        )
+        .await;
+    let turn_id = latest_turn_id(&h, &thread.id).await;
+    let mut ends = h.state().store.subscribe_turn_ends();
+    let is_authorized = || {
+        h.state()
+            .computer_use
+            .is_authorized(&thread.id, turn_id.as_deref())
+    };
+    assert!(is_authorized());
+
+    let steered = permitted.message("turn.steer", &thread.id).await;
+    assert_eq!(
+        steered.pointer("/turn/id").and_then(Value::as_str),
+        turn_id.as_deref()
+    );
+    // The fixture ends the turn once it has the message, which ends the access too.
+    assert!(is_authorized() || ends.try_recv().is_ok());
     h.handle.shutdown().await;
 }
 

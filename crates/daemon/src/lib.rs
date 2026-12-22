@@ -203,7 +203,7 @@ pub struct DaemonState {
     /// KingsCode's own MCP server: per-session tokens and open secret requests.
     pub mcp: mcp::McpHub,
     /// Computer use approvals and the agent using the computer.
-    pub computer_use: computer_use::ComputerUse,
+    pub computer_use: Arc<computer_use::ComputerUse>,
     /// The user's KingsCode Cloud session, where projects are deployed.
     pub cloud: cloud::Cloud,
     /// Identity-checked peer transport and local credential-generation coordination.
@@ -632,6 +632,12 @@ impl DaemonHandle {
         );
         agent_manager.set_mcp_provider(mcp.provider());
 
+        let computer_use = Arc::new(computer_use::ComputerUse::default());
+        let turn_access = Arc::clone(&computer_use);
+        agent_manager.set_computer_use_authorizer(Box::new(move |turn| {
+            turn_access.authorize_turn(&turn.thread_id, &turn.id);
+        }));
+
         let telemetry =
             Arc::new(telemetry::TelemetryService::init(&store, &config.app_version).await);
 
@@ -705,7 +711,7 @@ impl DaemonHandle {
             sleep_inhibitor,
             background: background::BackgroundState::default(),
             mcp,
-            computer_use: computer_use::ComputerUse::default(),
+            computer_use,
             peer_links: peer_links::PeerLinks::new(),
             peer_identity,
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),

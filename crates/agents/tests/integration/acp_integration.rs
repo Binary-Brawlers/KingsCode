@@ -1642,7 +1642,10 @@ async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
         manager
             .steer_with_hook(
                 &thread.id,
-                follow_up("steer now"),
+                NewQueuedMessage {
+                    can_operate_computer: true,
+                    ..follow_up("steer now")
+                },
                 Some(Box::new(move |turn| {
                     let _ = created.send(turn.id.clone());
                 })),

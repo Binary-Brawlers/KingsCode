@@ -2517,6 +2517,7 @@ async fn dispatch_rpc_inner(
                 provider_text: parsed.provider_text,
                 context_json: parsed.context_json,
                 provider_agent_id: parsed.provider_agent_id,
+                can_operate_computer,
             };
             let result = if method == "turn.steer" {
                 let _steering = state.computer_use.steering_guard(&thread_id).await;
@@ -2562,6 +2563,7 @@ async fn dispatch_rpc_inner(
                         &thread_id,
                         queued_message_id.as_deref(),
                         Some(signal_tx.clone()),
+                        can_operate_computer,
                     )
                     .await
                 {
@@ -2633,6 +2635,7 @@ async fn dispatch_rpc_inner(
                     parsed.attachments,
                     parsed.provider_text.as_deref(),
                     parsed.context_json.as_ref(),
+                    can_operate_computer,
                 )
                 .await
             {
@@ -4473,6 +4476,8 @@ pub(crate) fn merge_back_message(title: &str, transcript: &str) -> Option<NewQue
         )),
         context_json: None,
         provider_agent_id: None,
+        // Most of it is what an agent wrote, whoever asked for the merge.
+        can_operate_computer: false,
     })
 }
 
