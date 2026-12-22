@@ -22,7 +22,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     installSnippet: "npm install -g @anthropic-ai/claude-code && claude auth login",
     summary:
       "Use your Claude Code login, choose the effort level, and follow subagents as they work.",
-    handoffNote: "I found the race in worktree.rs and added four tests that reproduce the failure.",
+    handoffNote: "Every keystroke rescans the whole notebook. I moved search onto an index that updates as notes change.",
   },
   {
     id: "codex",
@@ -31,7 +31,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     summary:
       "KingsCode runs the Codex CLI directly. Use your existing account and choose a model from the CLI.",
     handoffNote:
-      "I ran the tests against the patch Claude wrote. All four passed, so I opened a draft pull request.",
+      "I tested the index Claude wrote. All 31 search tests pass, and a keystroke now takes 12 ms.",
   },
   {
     id: "antigravity",
@@ -40,7 +40,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     summary:
       "Sign in with the Antigravity CLI to see tool calls, screenshots, and usage in your thread.",
     handoffNote:
-      "I opened the preview at localhost:5173 and attached a screenshot of the updated sidebar.",
+      "I searched a 5,000-note notebook in the preview and attached a screenshot of the results.",
   },
   {
     id: "opencode",
@@ -49,7 +49,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     summary:
       "Keep your OpenCode providers and models. Review each tool call alongside the conversation.",
     handoffNote:
-      "I checked the diff against the original bug report and ran the affected tests in the terminal.",
+      "I reviewed the diff. Renaming a note leaves its old title in the index, so that needs a fix.",
   },
   {
     id: "custom-acp",
@@ -58,7 +58,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     summary:
       "Add a local Agent Client Protocol command to use its models, modes, and slash commands.",
     handoffNote:
-      "I picked up the plan from the earlier thread and added a test for the remaining edge case.",
+      "I fixed the rename case OpenCode found and added a test for it.",
   },
 ];
 

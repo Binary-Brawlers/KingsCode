@@ -1,6 +1,5 @@
 // Share the daemon subscription and speech queue between the sidebar, Bots page and companion.
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useNavigate } from "@tanstack/react-router";
 import {
   scopeThreadRef,
@@ -54,17 +53,16 @@ import {
   decodePetTarget,
   PetSetting,
   type PetTarget,
-  isOfferedAnswer,
   isPetRequest,
   type PetRequest,
   type PetSnapshot,
-  petQuestion,
 } from "./botPet.logic";
 import { useBotVoice } from "./botVoice";
+import { PetVoice, showMainWindow } from "./PetVoice";
 import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
-import { answerBotItem, runBotNow, type BotsState, useBots } from "./useBots";
+import { runBotNow, type BotsState, useBots } from "./useBots";
 import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
@@ -228,7 +226,7 @@ function BotPetPublisher({
   readonly onHide: () => void;
 }) {
   const bots = useCompanionSnapshot(botId);
-  const { summaries, offline, bots: directory } = useBotDirectory();
+  const { summaries, offline, bots: directory, environmentId } = useBotDirectory();
   const gt = useGT();
   const live = useKingsBotEvents(botId);
   const summary = summaries.get(botId);
@@ -241,7 +239,6 @@ function BotPetPublisher({
       mode: "bot",
       live: live ?? null,
       bot: bots[0] ?? null,
-      question: petQuestion(summary?.items ?? []),
       ...(target ? { thread: target.thread } : {}),
       canSend,
       detail:
@@ -251,7 +248,7 @@ function BotPetPublisher({
     [bots, summary, target, canSend, run, live],
   );
   const navigate = useNavigate();
-  usePetChannel(
+  const channel = usePetChannel(
     snapshot,
     onHide,
     () => {
@@ -268,7 +265,7 @@ function BotPetPublisher({
       }
     },
   );
-  return null;
+  return environmentId && <PetVoice channel={channel} environmentId={environmentId} />;
 }
 
 function ThreadPetPublisher({
@@ -296,10 +293,7 @@ function ThreadPetPublisher({
   const canSend = !!shell && !deleted && permitted;
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [tick, refresh] = useReducer((v: number) => v + 1, 0);
-  const textItemId = useMemo(
-    () => threadPetTextItemId({ shell, projection }),
-    [shell, projection],
-  );
+  const textItemId = useMemo(() => threadPetTextItemId({ shell, projection }), [shell, projection]);
   const assistantText = useAssistantMessageText(watchedRef, textItemId ?? undefined);
   const derived = useMemo(
     () =>
@@ -333,7 +327,6 @@ function ThreadPetPublisher({
     (): PetSnapshot => ({
       type: "snapshot",
       mode: "thread",
-      question: null,
       live,
       canSend,
       bot: {
@@ -372,7 +365,7 @@ function ThreadPetPublisher({
       derived.detail,
     ],
   );
-  usePetChannel(
+  const channel = usePetChannel(
     snapshot,
     onHide,
     () => {
@@ -410,7 +403,14 @@ function ThreadPetPublisher({
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     },
   );
-  return null;
+  return (
+    <PetVoice
+      channel={channel}
+      environmentId={target.environmentId}
+      projectId={shell?.projectId}
+      projectName={projectName}
+    />
+  );
 }
 
 // Keep one listener through streaming updates. Only the main window executes commands.
@@ -435,18 +435,9 @@ function usePetChannel(
   }, [key]);
   const open = useEffectEvent(() => {
     onOpen();
-    const main = getCurrentWindow();
-    void main
-      .unminimize()
-      .then(() => main.show())
-      .then(() => main.setFocus())
-      .catch(() => undefined);
+    showMainWindow();
   });
   const hide = useEffectEvent(onHide);
-  const answer = useEffectEvent((itemId: string, text: string) => {
-    if (!isOfferedAnswer(snapshot.question, { itemId, answer: text })) return;
-    void answerBotItem(itemId, text).catch(() => open());
-  });
   const submit = useEffectEvent(async (request: Extract<PetRequest, { type: "send" }>) => {
     if (busy.current || request.id !== snapshot.bot?.id) return gt("Destination unavailable");
     busy.current = true;
@@ -473,8 +464,7 @@ function usePetChannel(
         );
       } else if (request.type === "ready") channel.postMessage(current());
       else if (request.type === "hide") hide();
-      else if (request.type === "answer") answer(request.itemId, request.answer);
-      else open();
+      else if (request.type === "open") open();
     };
     return () => {
       port.current = null;
@@ -484,6 +474,7 @@ function usePetChannel(
   useEffect(() => {
     port.current?.postMessage(snapshot);
   }, [snapshot]);
+  return key;
 }
 
 /** The shared bot snapshot, empty outside the workspace. */

@@ -69,7 +69,7 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-const SERVER_INSTRUCTIONS: &str = "KingsCode app tools. Use request_secret to ask the user for a credential instead of asking in chat, send_to_user to show the user a message in the thread, report_background_task to keep work you left running (a command, a watch, a subagent) visible in the background-work bar, and preview_open/preview_navigate/preview_snapshot/preview_act/preview_evaluate/preview_wait_for to inspect and test web apps in the shared preview browser. When the user wants to deploy, host or publish a project and names no provider, use deploy_project.";
+const SERVER_INSTRUCTIONS: &str = "KingsCode app tools. Use request_secret to ask the user for a credential instead of asking in chat, send_to_user to show the user a message in the thread, report_background_task to keep work you left running (a command, a watch, a subagent) visible in the background-work bar, and preview_open/preview_navigate/preview_snapshot/preview_act/preview_evaluate/preview_wait_for to inspect and test web apps in the shared preview browser. When the user wants to deploy, host or publish a project and names no provider, use deploy_project. For a free <name>.kingscode.site address, use cloud_call `set_site_address`. To put a deployed site or app on the user's own domain or subdomain, use cloud_call `add_custom_domain`, add the CNAME and TXT records it returns at their DNS provider with any DNS proxy turned off (with the computer_* tools if they ask you to do it on their computer), then cloud_call `verify_custom_domain`.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })

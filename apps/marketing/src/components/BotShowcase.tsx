@@ -48,6 +48,8 @@ export function BotShowcase() {
   // decides whether the bot can draw, so expression buttons below it still work.
   const visible = useInView(stage, { amount: 0.05 });
   const visited = useInView(section, { once: true });
+  // Phones start loading the bot a screen early, so it is awake on arrival.
+  const near = useInView(section, { once: true, margin: "900px 0px" });
   const [desktop, setDesktop] = useState(false);
   const [reduced, setReduced] = useState(true);
   const [tabActive, setTabActive] = useState(true);
@@ -114,7 +116,7 @@ export function BotShowcase() {
                   {current.updates[step]}
                 </span>
                 <span className="main-bot" ref={stage} data-state={states[step]}>
-                  {!desktop && visited && (
+                  {!desktop && near && (
                     <KingsBot index={job} state={states[step]} playing={running} visible={visible && tabActive} onStatus={setRenderStatus} />
                   )}
                 </span>

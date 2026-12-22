@@ -8,7 +8,8 @@
 //! The tools stay listed while this KingsCode is signed out, because agents read the list only
 //! once per session; calls then say how to sign in. Paid calls are quoted first and carry the
 //! quoted price as a cap: when the quote has a wallet charge (`price_micros > 0`), the user sees
-//! the price on a card and approves it; free (`$0`) calls proceed automatically without a card.
+//! the price on a card and approves it; free (`$0`) calls proceed automatically without a card,
+//! except removing a custom domain, which takes a live site off its address.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -145,7 +146,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_tools",
-            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups. Pass `tool` to get the arguments of one of them.",
+            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -160,7 +161,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_call",
-            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that incur a wallet charge show the user the price and ask first; free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. Use `set_site_address` for a free `<name>.kingscode.site` address. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that incur a wallet charge show the user the price and ask first; so does removing a custom domain; other free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -186,21 +187,27 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// One tool of Cloud's catalogue by name.
+/// One tool of Cloud's catalogue by name. Cloud can gain tools while KingsCode runs, so a name
+/// missing from the kept catalogue is looked up once more in a fresh one.
 async fn find_tool(ctx: &ToolContext, name: &str) -> Result<Value, String> {
-    let tools = match ctx.state.cloud.tools().await {
-        Ok(tools) => tools,
-        Err(message) => return Err(message),
-    };
-    match tools
-        .into_iter()
-        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
-    {
-        Some(tool) => Ok(tool),
-        None => Err(format!(
-            "KingsCode Cloud has no tool `{name}`. cloud_tools lists them."
-        )),
+    for is_retry in [false, true] {
+        if is_retry {
+            ctx.state.cloud.forget_tools();
+        }
+        let tools = match ctx.state.cloud.tools().await {
+            Ok(tools) => tools,
+            Err(message) => return Err(message),
+        };
+        if let Some(tool) = tools
+            .into_iter()
+            .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+        {
+            return Ok(tool);
+        }
     }
+    Err(format!(
+        "KingsCode Cloud has no tool `{name}`. cloud_tools lists them."
+    ))
 }
 
 pub(super) async fn cloud_tools(ctx: &ToolContext, args: &Value) -> ToolResult {
@@ -232,6 +239,9 @@ fn has_hint(tool: &Value, hint: &str) -> bool {
         .and_then(Value::as_bool)
         == Some(true)
 }
+
+/// Free, but it takes a live site off the user's own address, so the user approves it on a card.
+const REMOVE_CUSTOM_DOMAIN: &str = "remove_custom_domain";
 
 fn is_paid(name: &str) -> bool {
     PAID_TOOLS.contains(&name)
@@ -292,6 +302,7 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     let mut max_charge_micros = None;
     // The quote and approval are for this account; the call is refused if it changes meanwhile.
     let session = ctx.state.cloud.session_id();
+    let title = format!("Let the agent run {name} on KingsCode Cloud?");
     if is_paid(&name) {
         let quote = match quote(ctx, session, &name, &arguments).await {
             Ok(quote) => quote,
@@ -303,10 +314,17 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
                 Ok(question) => format!("{question} {}", price_line(&quote)),
                 Err(message) => return ToolResult::Err(message),
             };
-            let title = format!("Let the agent run {name} on KingsCode Cloud?");
             if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
                 return ToolResult::Err(message);
             }
+        }
+    } else if name == REMOVE_CUSTOM_DOMAIN {
+        let question = match call_question(&name, &arguments, &reason) {
+            Ok(question) => question,
+            Err(message) => return ToolResult::Err(message),
+        };
+        if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
+            return ToolResult::Err(message);
         }
     }
     match ctx
@@ -712,6 +730,22 @@ fn deploy_call(deployment: &Deployment, zip_url: &str) -> (&'static str, Value) 
     }
 }
 
+const SKIPPED_DIRECTORY: &str = "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
+
+/// Whether `folder`, inside `root`, is or sits in a folder the packer never uploads, such as
+/// `.git`: chosen as the root of the upload, it would otherwise be packed whole.
+fn inside_skipped_folder(root: &Path, folder: &Path) -> bool {
+    let Ok(relative) = folder.strip_prefix(root) else {
+        return false;
+    };
+    relative.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        cloud::SKIPPED_FOLDERS
+            .iter()
+            .any(|skipped| part.eq_ignore_ascii_case(skipped))
+    })
+}
+
 /// `directory` inside the thread's own checkout. Nothing outside it can be uploaded.
 async fn resolve_folder(
     ctx: &ToolContext,
@@ -731,7 +765,13 @@ async fn resolve_folder(
         tokio::fs::canonicalize(&root).await,
         tokio::fs::canonicalize(&folder).await,
     ) {
-        (Ok(root), Ok(folder)) if folder.starts_with(&root) && folder.is_dir() => Ok(folder),
+        (Ok(root), Ok(folder)) if folder.starts_with(&root) && folder.is_dir() => {
+            if inside_skipped_folder(&root, &folder) {
+                Err(SKIPPED_DIRECTORY.to_string())
+            } else {
+                Ok(folder)
+            }
+        }
         (Ok(_), Ok(_)) => Err("`directory` must be a folder inside this project.".to_string()),
         (Err(_), _) => Err("The project folder cannot be read.".to_string()),
         (_, Err(_)) => Err(format!("There is no folder `{directory}` in this project.")),
@@ -845,6 +885,36 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deploy_folders_inside_git_or_node_modules_are_refused() {
+        let root = Path::new("/work/site");
+        for refused in [
+            ".git",
+            ".git/info",
+            "node_modules",
+            "web/node_modules/pkg",
+            ".GIT",
+        ] {
+            assert!(
+                inside_skipped_folder(root, &root.join(refused)),
+                "{refused} should be refused"
+            );
+        }
+        for allowed in [
+            "",
+            "dist",
+            "web/build",
+            ".github",
+            "git",
+            "node_modules_backup",
+        ] {
+            assert!(
+                !inside_skipped_folder(root, &root.join(allowed)),
+                "{allowed} should be allowed"
+            );
+        }
+    }
 
     fn quote(price_micros: i64, unit: &str, static_deploy: Option<(u64, u64)>) -> Quote {
         Quote {

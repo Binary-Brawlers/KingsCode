@@ -467,6 +467,16 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 
+// `cloud_call` is one MCP tool, but the timeline should name the Cloud operation it ran. Keep
+// these out of `T3_MCP_TOOL_NAMES`: agents call them through `cloud_call`, not directly.
+const CLOUD_CALL_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+  set_site_address: tool(["Set", "Setting", "Set", "a free kingscode.site address"], "cloud"),
+  list_custom_domains: tool(["List", "Listing", "Listed", "custom domains"], "cloud"),
+  add_custom_domain: tool(["Add", "Adding", "Added", "a custom domain"], "cloud"),
+  verify_custom_domain: tool(["Verify", "Verifying", "Verified", "a custom domain"], "cloud"),
+  remove_custom_domain: tool(["Remove", "Removing", "Removed", "a custom domain"], "cloud"),
+};
+
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
 
 function normalizeT3McpToolLabel(value: string): string {
@@ -550,7 +560,12 @@ export function resolveT3McpToolDefinition(
 ): T3McpToolDefinition | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
-  const action = asSummaryInput(input)?.action;
+  const fields = asSummaryInput(input);
+  if (name === "cloud_call" && typeof fields?.tool === "string") {
+    const cloudTool = fields.tool;
+    if (Object.hasOwn(CLOUD_CALL_TOOLS, cloudTool)) return CLOUD_CALL_TOOLS[cloudTool]!;
+  }
+  const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
     ? T3_MCP_TOOLS[actionTool]!

@@ -764,7 +764,7 @@ pub fn spawn_restart_continuation(state: Arc<DaemonState>, thread_ids: Vec<Strin
             }
             match state
                 .agent_manager
-                .send_turn(
+                .send_turn_on_agent_signaled(
                     &thread_id,
                     RESTART_CONTINUATION_PROMPT.to_string(),
                     Vec::new(),
@@ -773,6 +773,13 @@ pub fn spawn_restart_continuation(state: Arc<DaemonState>, thread_ids: Vec<Strin
                     None,
                     None,
                     None,
+                    None,
+                    None,
+                    Some(&|turn| {
+                        if thread.bot_id.is_none() && thread.subagent.is_none() {
+                            state.computer_use.register_restart(&thread_id, &turn.id);
+                        }
+                    }),
                 )
                 .await
             {

@@ -50,10 +50,15 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_with_desktop(false).await
+    }
+
+    async fn start_with_desktop(runs_in_desktop_app: bool) -> Self {
         let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
         let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
         let listener = ok_or_panic(TcpListener::bind("127.0.0.1:0").await, "bind");
-        let cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+        let mut cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+        cfg.runs_in_desktop_app = runs_in_desktop_app;
         let handle = ok_or_panic(DaemonHandle::start(listener, cfg).await, "start daemon");
         let fake_bin = ok_or_panic(fake_acp_agent_bin_path(), "fake-acp-agent");
         handle.state().agent_manager.set_agent_override(
@@ -716,6 +721,14 @@ async fn pending_secret_id(h: &Harness, thread_id: &str) -> Option<String> {
     }
 }
 
+/// The pending secret card of `thread_id` once it can be answered. Its row is stored a moment
+/// before its request is registered, and an answer sent in between finds nothing to answer.
+async fn answerable_secret_id(h: &Harness, thread_id: &str) -> Option<String> {
+    pending_secret_id(h, thread_id)
+        .await
+        .filter(|request_id| h.state().mcp.secrets.is_pending(thread_id, request_id))
+}
+
 /// Whether the thread's events announce the card `request_id`. The card's row is stored before
 /// the call that shows it can clean it up, so tests that hang up wait for this instead.
 async fn is_card_announced(h: &Harness, thread_id: &str, request_id: &str) -> bool {
@@ -939,10 +952,10 @@ async fn request_secret_decline_cancel_and_hangup_close_the_card() {
         })
     };
     wait_until("pending request", || async {
-        pending_secret_id(&h, &thread.id).await.is_some()
+        answerable_secret_id(&h, &thread.id).await.is_some()
     })
     .await;
-    let request_id = some_or_panic(pending_secret_id(&h, &thread.id).await, "request id");
+    let request_id = some_or_panic(answerable_secret_id(&h, &thread.id).await, "request id");
     ok_or_panic(
         kingscode_daemon::mcp::respond_secret_rpc(
             h.state(),
@@ -1556,7 +1569,12 @@ async fn a_claude_session_calls_kingscode_tools_over_its_mcp_config_end_to_end()
                 Ok(pending) => pending,
                 Err(_) => Vec::new(),
             };
-            if let Some(request) = pending.first() {
+            // The card's row is stored a moment before its request is registered, and an
+            // answer sent in between finds nothing to answer, leaving the agent waiting for good.
+            // KingsCode's UI answers only after the card is announced; wait until it is ready.
+            if let Some(request) = pending.first()
+                && state.mcp.secrets.is_pending(&thread_id, &request.id)
+            {
                 return kingscode_daemon::mcp::respond_secret_rpc(
                     &state,
                     json!({ "threadId": thread_id, "requestId": request.id,
@@ -2053,6 +2071,65 @@ async fn stdio_bridge_relays_messages_to_the_server_over_loopback() {
         "bridge task",
     );
     assert_eq!(ended, Ok(()));
+}
+
+#[tokio::test]
+async fn computer_use_discovery_survives_a_session_start_without_turn_authority() {
+    let h = Harness::start_with_desktop(true).await;
+    let project = h.add_project("p").await;
+    let thread = h.add_thread(&project, None).await;
+    let token = h.token_for(&thread.id).await;
+    let (_, off) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(
+        !tool_names(&off)
+            .iter()
+            .any(|name| name.starts_with("computer_"))
+    );
+    ok_or_panic(
+        h.state()
+            .store
+            .set_ui_settings(&json!({"computerUseEnabled":true}))
+            .await,
+        "enable computer use",
+    );
+    kingscode_daemon::background::apply_ui_settings(h.state()).await;
+    let turn = ok_or_panic(
+        h.state().store.create_turn(&thread.id).await,
+        "restart turn",
+    );
+    let (_, initial) = h.rpc(&token, "tools/list", json!({})).await;
+    let names = tool_names(&initial);
+    for name in [
+        "computer_status",
+        "computer_apps",
+        "computer_snapshot",
+        "computer_act",
+    ] {
+        assert!(names.iter().any(|listed| listed == name));
+    }
+    for name in ["computer_status", "computer_apps"] {
+        let (error, body) = h.call_tool(&token, name, json!({})).await;
+        assert!(error, "{body}");
+        #[cfg(target_os = "macos")]
+        assert!(
+            body.as_str()
+                .is_some_and(|reason| reason.contains("directly in KingsCode")),
+            "{body}"
+        );
+    }
+    h.state().computer_use.authorize_turn(&thread.id, &turn.id);
+    let (_, authorized) = h.rpc(&token, "tools/list", json!({})).await;
+    assert_eq!(names, tool_names(&authorized));
+    #[cfg(target_os = "macos")]
+    {
+        let (error, body) = h.call_tool(&token, "computer_status", json!({})).await;
+        assert!(!error, "{body}");
+        assert_eq!(body.get("approvals"), Some(&json!([])));
+    }
+    h.state().computer_use.note_untrusted_message(&thread.id);
+    let (error, _) = h.call_tool(&token, "computer_apps", json!({})).await;
+    assert!(error);
+    h.handle.shutdown().await;
 }
 
 #[tokio::test]

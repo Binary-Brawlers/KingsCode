@@ -197,6 +197,62 @@ async fn send_and_wait(ws: &mut WsStream, handle: &DaemonHandle, thread_id: &str
 }
 
 #[tokio::test]
+async fn computer_use_needs_trusted_input_after_auto_restart() {
+    let (_data, project, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let (_, thread_id) = create_claude_thread(&mut ws, project.path()).await;
+    let state = handle.state();
+    // Keep the fake provider running while the user steers the automatic continuation.
+    ok_or_panic(
+        state
+            .store
+            .set_thread_pending_preamble(&thread_id, Some("trigger_slow"))
+            .await,
+        "set fixture trigger",
+    );
+    kingscode_daemon::background::spawn_restart_continuation(
+        Arc::clone(state),
+        vec![thread_id.clone()],
+    );
+    let turn_id = ok_or_panic(
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let thread = ok_or_panic(state.store.get_thread(&thread_id).await, "thread");
+                // Running is recorded before the provider can accept live input.
+                if thread.status == ThreadStatus::Running
+                    && thread.provider_session_id.is_some()
+                    && let Some(id) = thread.latest_turn_id
+                {
+                    break id;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await,
+        "restart",
+    );
+    assert!(!state.computer_use.is_authorized(&thread_id, Some(&turn_id)));
+    let result = call_ok(
+        &mut ws,
+        "turn.steer",
+        json!({"threadId":thread_id,"text":"Continue with computer use"}),
+    )
+    .await;
+    assert_eq!(
+        result.pointer("/turn/id").and_then(Value::as_str),
+        Some(turn_id.as_str())
+    );
+    assert!(state.computer_use.is_authorized(&thread_id, Some(&turn_id)));
+    assert!(
+        kingscode_daemon::computer_use::settings_status(state)
+            .await
+            .approvals
+            .is_empty()
+    );
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn approval_rules_rpcs_list_upsert_and_delete() {
     let (_data_dir, proj_dir, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
@@ -889,18 +945,6 @@ async fn install_latest_and_agent_env_settings_rpcs() {
     let (_data_dir, _proj_dir, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
 
-    // Native Claude Code has no managed install, so this answers without any network use.
-    let latest = call_ok(
-        &mut ws,
-        "agent.install.latest",
-        json!({ "agentId": "claude-code" }),
-    )
-    .await;
-    assert_eq!(
-        latest,
-        json!({ "agentId": "claude-code", "latestVersion": null })
-    );
-
     let mut settings = some_or_panic(
         call_ok(&mut ws, "system.settings_get", Value::Null)
             .await
@@ -908,6 +952,39 @@ async fn install_latest_and_agent_env_settings_rpcs() {
             .cloned(),
         "settings",
     );
+    let agents = some_or_panic(
+        settings.get_mut("acpAgents").and_then(Value::as_array_mut),
+        "acpAgents",
+    );
+    agents.push(json!({
+        "id": "fx-custom",
+        "displayName": "fx",
+        "command": "fx",
+        "args": ["acp"],
+        "defaultModel": null,
+        "enabled": true,
+        "provider": "acp",
+        "env": []
+    }));
+    call_ok(
+        &mut ws,
+        "system.settings_set",
+        json!({ "settings": settings }),
+    )
+    .await;
+
+    // An unmanaged agent without a native update source answers without any network use.
+    let latest = call_ok(
+        &mut ws,
+        "agent.install.latest",
+        json!({ "agentId": "fx-custom" }),
+    )
+    .await;
+    assert_eq!(
+        latest,
+        json!({ "agentId": "fx-custom", "latestVersion": null })
+    );
+
     let env = some_or_panic(settings.pointer_mut("/acpAgents/0/env"), "agent env");
     *env = json!([{ "name": "BAD NAME", "value": "x" }]);
     match call(
