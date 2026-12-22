@@ -44,6 +44,7 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   withdrawDisplacedCustomAnswerFromPrompt,
   derivePendingUserInputProgress,
+  isAnsweredInComposer,
   answerContextRecords,
   projectPendingUserInputAnswer,
   threadContextsReferencedByAnswer,
@@ -535,10 +536,13 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return;
     }
-    // The option replaces the custom answer. Anything typed there is the
+    // The option replaces the custom answer. Anything typed in the composer is the
     // user's text, so it goes back to the thread draft instead of vanishing.
-    const displacedAnswer =
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
+    const displacedAnswer = isAnsweredInComposer(
+      activePendingUserInput.questions.find((entry) => entry.id === questionId),
+    )
+      ? readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer
+      : undefined;
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);

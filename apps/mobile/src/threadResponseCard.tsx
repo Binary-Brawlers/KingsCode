@@ -168,7 +168,7 @@ function QuestionForm({
   return (
     <View style={styles.fields}>
       {questions.map((question) => {
-        const { id, header, question: prompt } = question;
+        const { id, header, question: prompt, customAnswerField: customField } = question;
         const fieldLabel = header === prompt ? prompt : `${header}. ${prompt}`;
         const input = questionInput(question);
         const draft = drafts[id];
@@ -212,34 +212,51 @@ function QuestionForm({
               </View>
             )}
             {input.acceptsText && (
-              <TextInput
-                accessibilityLabel={showOptions ? `${fieldLabel} Custom answer` : fieldLabel}
-                editable={!disabled}
-                multiline={!isNumeric}
-                keyboardType={
-                  isNumeric
-                    ? Platform.select({ ios: "numbers-and-punctuation", default: "numeric" })
-                    : "default"
-                }
-                placeholder={
-                  showOptions
-                    ? "Custom answer"
-                    : input.kind === "integer"
-                      ? "Whole number"
-                      : isNumeric
-                        ? "Number"
-                        : "Answer"
-                }
-                placeholderTextColor={colors.muted}
-                value={draft?.customAnswer ?? ""}
-                onChangeText={(value) =>
-                  setDrafts((current) => ({
-                    ...current,
-                    [id]: setPendingUserInputCustomAnswer(question, current[id], value),
-                  }))
-                }
-                style={[styles.input, { borderColor: colors.line, color: colors.text }]}
-              />
+              <View style={styles.inputRow}>
+                <TextInput
+                  accessibilityLabel={
+                    customField
+                      ? `${customField.label}, followed by ${customField.suffix}`
+                      : showOptions
+                        ? `${fieldLabel} Custom answer`
+                        : fieldLabel
+                  }
+                  editable={!disabled}
+                  multiline={!isNumeric && !customField}
+                  autoCapitalize={customField ? "none" : undefined}
+                  autoCorrect={customField ? false : undefined}
+                  keyboardType={
+                    isNumeric
+                      ? Platform.select({ ios: "numbers-and-punctuation", default: "numeric" })
+                      : "default"
+                  }
+                  placeholder={
+                    customField
+                      ? customField.label
+                      : showOptions
+                        ? "Custom answer"
+                        : input.kind === "integer"
+                          ? "Whole number"
+                          : isNumeric
+                            ? "Number"
+                            : "Answer"
+                  }
+                  placeholderTextColor={colors.muted}
+                  value={draft?.customAnswer ?? ""}
+                  onChangeText={(value) =>
+                    setDrafts((current) => ({
+                      ...current,
+                      [id]: setPendingUserInputCustomAnswer(question, current[id], value),
+                    }))
+                  }
+                  style={[
+                    styles.input,
+                    styles.rowInput,
+                    { borderColor: colors.line, color: colors.text },
+                  ]}
+                />
+                {customField && <Text style={{ color: colors.muted }}>{customField.suffix}</Text>}
+              </View>
             )}
           </View>
         );
@@ -355,6 +372,8 @@ const styles = StyleSheet.create({
   fields: { gap: 12 },
   field: { gap: 6 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  inputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  rowInput: { flex: 1 },
   input: {
     borderWidth: 1,
     borderRadius: 8,

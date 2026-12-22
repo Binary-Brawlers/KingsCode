@@ -97,6 +97,39 @@ describe("parseElicitationForm", () => {
     expect(form?.content({ targets: ["desktop"] })).toBeUndefined();
   });
 
+  it("draws a companion that names a suffix as its own field and starts it from its default", () => {
+    const schema = (nameField: Record<string, unknown>) => ({
+      type: "object",
+      properties: {
+        address: {
+          type: "string",
+          title: "Your site is live",
+          description: "Want a nicer address?",
+          oneOf: [{ const: "keep_current", title: "Keep the current address" }],
+        },
+        address_custom: { type: "string", title: "New address", ...nameField },
+      },
+    });
+    const suffix = { "x-kingscode-answer-suffix": ".kingscode.site" };
+    const first = parseElicitationForm(schema(suffix), "Address")?.questions;
+    expect(first).toHaveLength(1);
+    expect(first?.[0]).toMatchObject({
+      id: "address",
+      customAnswerField: { label: "New address", suffix: ".kingscode.site" },
+    });
+    expect(first?.[0]).not.toHaveProperty("initialAnswer");
+
+    const retry = parseElicitationForm(schema({ ...suffix, default: "taken" }), "Address");
+    expect(retry?.questions[0]?.initialAnswer).toBe("taken");
+    expect(retry?.content({ address: "derrick-koko" })).toEqual({ address_custom: "derrick-koko" });
+    expect(retry?.content({ address: "keep_current" })).toEqual({ address: "keep_current" });
+
+    // Other agents' forms keep the composer as their text field.
+    const plain = parseElicitationForm(schema({ default: "x" }), "Address")?.questions[0];
+    expect(plain).not.toHaveProperty("customAnswerField");
+    expect(plain).not.toHaveProperty("initialAnswer");
+  });
+
   it("folds _custom, _other, and __other companion fields for single-select only", () => {
     const form = parseElicitationForm(
       {

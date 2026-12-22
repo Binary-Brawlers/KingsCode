@@ -21,6 +21,9 @@ export type ElicitationResponse =
   | { readonly action: "decline" }
   | { readonly action: "cancel" };
 
+/** Key on a free-text companion field for the fixed text its input shows after the answer. */
+const ANSWER_SUFFIX_MARKER = "x-kingscode-answer-suffix";
+
 type Field =
   | { readonly kind: "text" }
   | { readonly kind: "number"; readonly integer: boolean }
@@ -261,6 +264,20 @@ function collectCompanions(
   return companions;
 }
 
+/** How a companion field that names a fixed suffix is drawn, with the answer to start from. */
+function customAnswerField(
+  companion: Readonly<Record<string, unknown>> | undefined,
+): Pick<OrchestrationV2UserInputQuestion, "customAnswerField" | "initialAnswer"> {
+  const label = text(companion?.title);
+  const suffix = text(companion?.[ANSWER_SUFFIX_MARKER]);
+  if (label === undefined || suffix === undefined) return {};
+  const initialAnswer = text(companion?.default);
+  return {
+    customAnswerField: { label, suffix },
+    ...(initialAnswer === undefined ? {} : { initialAnswer }),
+  };
+}
+
 /**
  * Parses an ACP form elicitation JSON Schema into UI questions and a typed content serializer.
  * Returns `undefined` when any property cannot be represented as a form field or has an untrimmed
@@ -299,6 +316,8 @@ export function parseElicitationForm(
     // the title and leave the prompt out: ask the title then, not the form's generic message.
     const title = text(property.title);
     const description = text(property.description);
+    const companion = unknownRecord(schema?.properties)?.[companions.get(id) ?? ""];
+    const customAnswer = customAnswerField(unknownRecord(companion));
     questions.push({
       id,
       header: (description !== undefined ? title : undefined) ?? `Question ${questions.length + 1}`,
@@ -318,6 +337,7 @@ export function parseElicitationForm(
         ? { required: true }
         : {}),
       ...(kind !== "multiChoice" && !required.has(id) ? { required: false } : {}),
+      ...customAnswer,
     });
   }
   return {

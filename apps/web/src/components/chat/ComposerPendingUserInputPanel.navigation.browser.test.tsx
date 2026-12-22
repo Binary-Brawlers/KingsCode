@@ -212,6 +212,30 @@ it("tells the user when an option click moves their typed answer into the hidden
   expect(draftPrompt()).toBe("foo");
 });
 
+it("leaves the composer draft alone when an option replaces a question's own answer field", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("answer-field-environment");
+  const projection = questionProjection(threadRef.threadId, ["first"]);
+  const withAnswerField = {
+    ...projection,
+    turnItems: projection.turnItems.map((item) => ({
+      ...item,
+      questions: item.questions.map((question) => ({
+        ...question,
+        initialAnswer: "taken",
+        customAnswerField: { label: "New address", suffix: ".kingscode.site" },
+      })),
+    })),
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={withAnswerField} />,
+  );
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(requests.activePendingProgress?.resolvedAnswer).toBe("Incremental");
+  const draftTarget = { environmentId, threadId: threadRef.threadId };
+  expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "").toBe("");
+});
+
 function QuestionPositionProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
   return (
