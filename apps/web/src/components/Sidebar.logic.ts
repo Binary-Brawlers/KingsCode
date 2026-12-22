@@ -576,14 +576,16 @@ export function planSidebarGroupMove(input: {
  * The group membership change a thread drop makes: `undefined` when it keeps the thread's group,
  * `null` when it needs a change the thread's environment cannot make, so the drop is rejected.
  */
-export function planThreadDropGroupChange(input: {
+export function planThreadDropGroupChange<Group>(input: {
+  /** The id of the group the thread is in now. */
   readonly from: string | null;
-  readonly to: string | null | undefined;
+  /** The group it would join, passed through as given (the sidebar passes the whole group). */
+  readonly to: Group | null | undefined;
   readonly targetGroup: string | null;
   readonly listed: SidebarSection;
   readonly isDraggable: boolean;
   readonly groupsEnabled: boolean;
-}): { readonly from: string | null; readonly to: string | null } | null | undefined {
+}): { readonly from: string | null; readonly to: Group | null } | null | undefined {
   const { from, to } = input;
   // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
   if (

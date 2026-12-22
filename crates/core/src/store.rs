@@ -4829,6 +4829,9 @@ impl CoreStore {
         if subject.touches_git {
             return Ok(RuleVerdict::Ask);
         }
+        if subject.auto_allow_self_gated {
+            return Ok(RuleVerdict::Allow);
+        }
         match runtime_mode {
             RuntimeMode::FullAccess | RuntimeMode::Auto => Ok(RuleVerdict::Allow),
             RuntimeMode::AutoAcceptEdits => {

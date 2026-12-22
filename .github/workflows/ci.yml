@@ -59,6 +59,9 @@ jobs:
       - name: Run release script tests
         run: node --test scripts/release/lib.test.mjs
 
+      - name: Check the retired provider name stays out
+        run: node --test scripts/branding.test.mjs
+
       - name: Run contracts unit tests
         run: pnpm --filter @t3tools/contracts exec vp test run
 
@@ -101,6 +104,31 @@ jobs:
 
       - name: Run web unit tests
         run: pnpm --filter @kingscode/web exec vp test run --project unit --shard=${{ matrix.shard }}/2
+
+  web-typecheck:
+    name: Web Type Check (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The web build bundles without type-checking, so type errors only show up here.
+      - name: Type-check web app
+        run: pnpm typecheck:web
 
   rust-macos:
     name: Rust & E2E (macOS)
@@ -162,7 +190,7 @@ jobs:
   # Preserve the required check for main after splitting up the old macOS job.
   verify:
     name: Verify (macOS)
-    needs: [js-ts, web-unit, rust-macos]
+    needs: [js-ts, web-unit, web-typecheck, rust-macos]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -170,6 +198,7 @@ jobs:
         run: |
           test "${{ needs.js-ts.result }}" = success
           test "${{ needs.web-unit.result }}" = success
+          test "${{ needs.web-typecheck.result }}" = success
           test "${{ needs.rust-macos.result }}" = success
 
   rust-linux:

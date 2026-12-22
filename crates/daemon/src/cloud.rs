@@ -27,6 +27,10 @@ use tracing::warn;
 pub const DEFAULT_ORIGIN: &str = "https://cloud.kingscode.dev";
 const TOKEN_FILE: &str = "kingscode-cloud-token";
 const REGION_FILE: &str = "kingscode-cloud-region";
+/// Where a new session is written before it replaces the saved one. The folder is locked to its
+/// owner first, so on Windows each draft is born owner-only instead of inheriting the data
+/// folder's access for the moment before it is locked.
+const DRAFTS_FOLDER: &str = "kingscode-cloud-drafts";
 const MAX_TOKEN_CHARS: usize = 512;
 const MAX_REGION_CHARS: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -54,10 +58,12 @@ const ZIP_MIME_TYPE: &str = "application/zip";
 /// What agents read when this KingsCode is not signed in.
 pub const NOT_SET_UP: &str = "KingsCode Cloud isn't set up yet. Ask the user to sign in under Settings → Deployments, then try again. Never ask for credentials in chat.";
 const ACCOUNT_CHANGED: &str = "The KingsCode Cloud account changed after the user approved this, so nothing was sent. Ask again so the user can approve it for the current account.";
+const TOOLS_SESSION_CHANGED: &str =
+    "The KingsCode Cloud sign-in changed while KingsCode was listing its tools. Try again.";
 const SESSION_ENDED: &str = "The KingsCode Cloud sign-in has ended. Ask the user to sign in again under Settings → Deployments, then try again. Never ask for credentials in chat.";
 
 /// Folders that are never part of a deployment, ignored by Git or not.
-const SKIPPED_FOLDERS: [&str; 2] = [".git", "node_modules"];
+pub(crate) const SKIPPED_FOLDERS: [&str; 2] = [".git", "node_modules"];
 /// Environment files that hold sample values rather than secrets.
 const SAMPLE_ENV_SUFFIXES: [&str; 3] = [".example", ".sample", ".template"];
 
@@ -130,8 +136,9 @@ pub struct Cloud {
     client: Option<reqwest::Client>,
     attempts: Mutex<HashMap<String, Attempt>>,
     /// `tools/list` answers with the same catalogue until Cloud is updated, so it is kept until
-    /// the session changes.
-    tools: Mutex<Option<Vec<Value>>>,
+    /// the session changes or [`Self::forget_tools`] is called, with the [`Self::session_id`] it
+    /// was fetched under.
+    tools: Mutex<Option<(u64, Vec<Value>)>>,
     pending: Mutex<HashMap<String, PendingCard>>,
     /// By deployment ID.
     new_sites: Mutex<HashMap<String, NewSite>>,
@@ -435,11 +442,19 @@ impl Cloud {
     /// # Errors
     /// When signed out, or Cloud refuses or cannot be reached.
     pub async fn tools(&self) -> Result<Vec<Value>, String> {
-        if let Some(tools) = self.tools.lock().clone() {
+        let fetched_under = self.session_id();
+        if let Some((session, tools)) = self.tools.lock().clone()
+            && session == fetched_under
+        {
             return Ok(tools);
         }
         let listed = match self
-            .send_mcp(None, "tools/list", json!({}), REQUEST_TIMEOUT)
+            .send_mcp(
+                Some(fetched_under),
+                "tools/list",
+                json!({}),
+                REQUEST_TIMEOUT,
+            )
             .await
         {
             Ok(listed) => listed,
@@ -448,8 +463,20 @@ impl Cloud {
         let Some(tools) = listed.get("tools").and_then(Value::as_array) else {
             return Err("KingsCode Cloud sent a tool list KingsCode cannot read.".to_string());
         };
-        *self.tools.lock() = Some(tools.clone());
+        // A list that arrives after a sign-out or another sign-in belongs to the old session, so
+        // it is neither kept nor returned.
+        let session = self.session.lock();
+        if session.version != fetched_under {
+            return Err(TOOLS_SESSION_CHANGED.to_string());
+        }
+        *self.tools.lock() = Some((fetched_under, tools.clone()));
+        drop(session);
         Ok(tools.clone())
+    }
+
+    /// Makes the next [`Self::tools`] ask Cloud again, for when Cloud was updated since.
+    pub fn forget_tools(&self) {
+        *self.tools.lock() = None;
     }
 
     /// Runs one Cloud tool and returns its payload. `max_charge_micros` is the most the user
@@ -632,13 +659,14 @@ impl Cloud {
         session: Option<u64>,
         filename: &str,
         zip: Vec<u8>,
+        max_charge_micros: Option<i64>,
     ) -> Result<String, String> {
         let slot = match self
             .call_in(
                 session,
                 "create_zip_upload",
                 json!({ "filename": filename }),
-                None,
+                max_charge_micros,
             )
             .await
         {
@@ -863,12 +891,14 @@ impl Cloud {
         {
             return Err("KingsCode Cloud sent a session KingsCode cannot use.".to_string());
         }
-        // Written beside the old session and moved over it, so a failed write keeps the old one.
-        // The draft is created empty and locked to its owner before the token goes in.
-        let draft = self
-            .token_path
-            .with_extension(uuid::Uuid::new_v4().to_string());
-        let saved = kingscode_agents::mcp_access::write_private_file(&draft, "")
+        // Written in the drafts folder and moved over the old session, so a failed write keeps
+        // the old one. The draft is created empty and locked to its owner before the token goes
+        // in.
+        let drafts = self.token_path.with_file_name(DRAFTS_FOLDER);
+        let draft = drafts.join(uuid::Uuid::new_v4().to_string());
+        let saved = std::fs::create_dir_all(&drafts)
+            .and_then(|()| restrict_folder_to_owner(&drafts))
+            .and_then(|()| kingscode_agents::mcp_access::write_private_file(&draft, ""))
             .and_then(|()| restrict_to_owner(&draft))
             .and_then(|()| std::fs::write(&draft, token))
             .and_then(|()| std::fs::rename(&draft, &self.token_path));
@@ -1162,6 +1192,33 @@ fn restrict_to_owner(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Locks `folder` to its owner and makes files created in it inherit that, so a file is
+/// owner-only from the moment it exists.
+#[cfg(windows)]
+fn restrict_folder_to_owner(folder: &Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new("icacls");
+    // `*S-1-3-4` is OWNER RIGHTS; `(OI)(CI)` passes it on to the files and folders created inside.
+    command
+        .arg(folder)
+        .args(["/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    kingscode_env::shell::hide_std_console_window(&mut command);
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(std::io::Error::other(format!(
+            "icacls exited with {status}"
+        ))),
+        Err(err) => Err(err),
+    }
+}
+
+/// Elsewhere each draft is created with mode 0600, owner-only from the start.
+#[cfg(not(windows))]
+fn restrict_folder_to_owner(_folder: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 fn text(body: &Value, key: &str) -> Option<String> {
     body.get(key)
         .and_then(Value::as_str)
@@ -1378,6 +1435,22 @@ pub fn pack_folder(folder: &Path) -> Result<ProjectZip, String> {
     }
 }
 
+const OVER_UPLOAD_LIMIT: &str = "The project is over the 300 MiB upload limit. Deploy only the build output folder, or add large files to .gitignore.";
+
+/// Reads up to `limit` bytes of the file at `path`.
+fn read_at_most(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) => return Err(err),
+    };
+    let mut contents = Vec::new();
+    match file.take(limit).read_to_end(&mut contents) {
+        Ok(_) => Ok(contents),
+        Err(err) => Err(err),
+    }
+}
+
 fn pack(folder: &Path, follows_parent_ignores: bool) -> Result<ProjectZip, String> {
     let walker = ignore::WalkBuilder::new(folder)
         .hidden(false)
@@ -1417,20 +1490,28 @@ fn pack(folder: &Path, follows_parent_ignores: bool) -> Result<ProjectZip, Strin
             continue;
         }
         // Checked before reading, so an enormous folder cannot fill the memory.
-        packed_bytes += match entry.metadata() {
+        let listed_bytes = match entry.metadata() {
             Ok(metadata) => metadata.len(),
             Err(err) => return Err(format!("Could not read {name}: {err}")),
         };
-        if packed_bytes > MAX_PROJECT_BYTES {
-            return Err(
-                "The project is over the 300 MiB upload limit. Deploy only the build output folder, or add large files to .gitignore."
-                    .to_string(),
-            );
+        let remaining = MAX_PROJECT_BYTES.saturating_sub(packed_bytes);
+        if listed_bytes > remaining {
+            return Err(OVER_UPLOAD_LIMIT.to_string());
         }
-        let contents = match std::fs::read(entry.path()) {
+        // A file a build is still writing can grow after that check: read one byte past the
+        // budget at most, and count what was read.
+        let contents = match read_at_most(entry.path(), remaining.saturating_add(1)) {
             Ok(contents) => contents,
             Err(err) => return Err(format!("Could not read {name}: {err}")),
         };
+        let read_bytes = match u64::try_from(contents.len()) {
+            Ok(read_bytes) => read_bytes,
+            Err(_) => u64::MAX,
+        };
+        if read_bytes > remaining {
+            return Err(OVER_UPLOAD_LIMIT.to_string());
+        }
+        packed_bytes = packed_bytes.saturating_add(read_bytes);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .unix_permissions(file_mode(entry.path()));
@@ -1491,6 +1572,20 @@ fn build_client() -> Option<reqwest::Client> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_stop_one_byte_past_the_limit() {
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let path = dir.path().join("growing.bin");
+        if let Err(err) = std::fs::write(&path, [7_u8; 10]) {
+            panic!("write: {err}");
+        }
+        assert_eq!(read_at_most(&path, 4).ok(), Some(vec![7_u8; 4]));
+        assert_eq!(read_at_most(&path, 64).ok(), Some(vec![7_u8; 10]));
+    }
 
     #[test]
     fn only_https_or_a_local_test_server_carries_the_session() {
@@ -1743,6 +1838,57 @@ mod tests {
         assert!(!cloud.status().signed_in);
         assert_eq!(cloud.save_token("fresh-token", cloud.epoch()), Ok(()));
         assert!(cloud.status().signed_in);
+    }
+
+    #[test]
+    fn a_saved_session_leaves_no_draft_behind() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let cloud = Cloud::new(dir.path(), DEFAULT_ORIGIN.to_string(), "test".to_string());
+        assert_eq!(cloud.save_token("token-a", cloud.epoch()), Ok(()));
+        assert_eq!(cloud.save_token("token-b", cloud.epoch()), Ok(()));
+        assert_eq!(cloud.token(), Ok("token-b".to_string()));
+        let drafts = dir.path().join(DRAFTS_FOLDER);
+        let Ok(mut left) = std::fs::read_dir(&drafts) else {
+            panic!("the drafts folder should exist");
+        };
+        assert!(left.next().is_none(), "a draft was left behind");
+        // Locked to its owner: nothing is inherited from the data folder.
+        #[cfg(windows)]
+        {
+            let Ok(listed) = std::process::Command::new("icacls").arg(&drafts).output() else {
+                panic!("icacls");
+            };
+            let listed = String::from_utf8_lossy(&listed.stdout);
+            assert!(!listed.contains("(I)"), "inherited access: {listed}");
+            assert!(
+                listed.contains("(OI)(CI)"),
+                "not passed on to drafts: {listed}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_list_is_reused_only_by_the_session_that_fetched_it() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        // Nothing listens on port 1, so any request fails fast instead of reaching Cloud.
+        let cloud = Cloud::new(
+            dir.path(),
+            "http://127.0.0.1:1".to_string(),
+            "test".to_string(),
+        );
+        assert_eq!(cloud.save_token("account-a", cloud.epoch()), Ok(()));
+        let listed = vec![json!({ "name": "deploy" })];
+        *cloud.tools.lock() = Some((cloud.session_id(), listed.clone()));
+        assert_eq!(cloud.tools().await, Ok(listed.clone()));
+        // A list kept from an earlier session is never handed to the current one.
+        let earlier = cloud.session_id();
+        assert_eq!(cloud.save_token("account-b", cloud.epoch()), Ok(()));
+        *cloud.tools.lock() = Some((earlier, listed));
+        assert!(cloud.tools().await.is_err());
     }
 
     #[test]

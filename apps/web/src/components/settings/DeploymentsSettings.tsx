@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
-import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
@@ -29,6 +29,7 @@ import {
   TOP_UP_PRESETS_NAIRA,
   accountLabel,
   canTopUp,
+  claimCheckoutTab,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
@@ -332,15 +333,37 @@ function TopUpRow({
   } | null>(null);
   const kobo = topUpKobo(amount);
 
-  const openCheckout = async (checkout: { readonly url: string; readonly totalKobo: number }) => {
-    try {
-      await ensureLocalApi().shell.openExternal(checkout.url);
-    } catch (error) {
+  // Cleared when the form closes (Cancel, sign-out, a suspension), so a top-up answered after
+  // that opens no checkout.
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  /** Claims a place for the checkout page. Call it in the click handler, before any await. */
+  const claimTab = () =>
+    claimCheckoutTab(
+      window.desktopBridge
+        ? { kind: "desktop", openExternal: (url) => ensureLocalApi().shell.openExternal(url) }
+        : { kind: "browser", open: () => window.open("about:blank", "_blank") },
+    );
+
+  const showCheckout = async (
+    tab: ReturnType<typeof claimCheckoutTab>,
+    checkout: { readonly url: string; readonly totalKobo: number },
+  ) => {
+    const outcome = await tab.show(checkout.url);
+    if (!outcome.opened) {
       setUnopenedCheckout(checkout);
       toastManager.add({
         type: "error",
         title: gt("Could not open the checkout page"),
-        description: error instanceof Error ? error.message : gt("An error occurred."),
+        description:
+          outcome.message ??
+          gt("Your browser may have blocked it. Allow pop-ups for KingsCode, then try again."),
       });
       return;
     }
@@ -357,13 +380,19 @@ function TopUpRow({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (kobo === null) return;
+    const tab = claimTab();
     setPending(true);
     const result = await topUp({ environmentId, input: { amountKobo: kobo } });
-    if (result._tag === "Success") {
-      await openCheckout({ url: result.value.checkoutUrl, totalKobo: result.value.totalKobo });
-      setPending(false);
+    if (!active.current) {
+      tab.cancel();
       return;
     }
+    if (result._tag === "Success") {
+      await showCheckout(tab, { url: result.value.checkoutUrl, totalKobo: result.value.totalKobo });
+      if (active.current) setPending(false);
+      return;
+    }
+    tab.cancel();
     setPending(false);
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -416,8 +445,8 @@ function TopUpRow({
             <Button
               type="button"
               size="xs"
-              disabled={pending}
-              onClick={() => void openCheckout(unopenedCheckout)}
+              disabled={pending || !canChange}
+              onClick={() => void showCheckout(claimTab(), unopenedCheckout)}
             >
               {gt("Open checkout page")}
             </Button>

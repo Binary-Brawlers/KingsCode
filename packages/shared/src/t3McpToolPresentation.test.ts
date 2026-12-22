@@ -53,6 +53,24 @@ describe("resolveT3McpToolDefinition", () => {
       "Used",
     );
   });
+
+  it("labels Cloud calls by the custom-domain operation they ran", () => {
+    for (const [tool, displayName] of [
+      ["set_site_address", "Set a free kingscode.site address"],
+      ["list_custom_domains", "List custom domains"],
+      ["add_custom_domain", "Add a custom domain"],
+      ["verify_custom_domain", "Verify a custom domain"],
+      ["remove_custom_domain", "Remove a custom domain"],
+    ] as const) {
+      expect(
+        resolveT3McpToolPresentation("mcp__kingscode__cloud_call", { tool })?.displayName,
+      ).toBe(displayName);
+      expect(resolveT3McpSummaryAction("mcp__kingscode__cloud_call", { tool })).toBe("cloud");
+    }
+    expect(
+      resolveT3McpToolPresentation("mcp__kingscode__cloud_call", { tool: "get_app" })?.displayName,
+    ).toBe("Use KingsCode Cloud");
+  });
 });
 
 describe("resolveT3McpSummaryAction", () => {

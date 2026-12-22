@@ -1,5 +1,7 @@
 // KingsCode Cloud settings helpers, kept free of React for tests.
 
+import { isWebUrl } from "../../browser/webUrl";
+
 /** The smallest and largest single top-up in naira, as KingsCode Cloud accepts them. */
 export const MIN_TOP_UP_NAIRA = 2_000;
 export const MAX_TOP_UP_NAIRA = 500_000;
@@ -83,3 +85,63 @@ export function canTopUp(
 
 /** The default-region choice that leaves the region to the agent, which asks the user. */
 export const ASK_FOR_REGION = "ask";
+
+/** The part of a browser window a checkout needs. */
+export interface CheckoutTab {
+  readonly closed: boolean;
+  opener: unknown;
+  readonly location: { href: string };
+  close(): void;
+}
+
+/** Where a checkout page opens: the desktop app's system browser, or a browser tab. */
+export type CheckoutOpener =
+  | { readonly kind: "desktop"; readonly openExternal: (url: string) => Promise<void> }
+  | { readonly kind: "browser"; readonly open: () => CheckoutTab | null };
+
+/** What became of a checkout page. `opened: false` keeps it so the user can try again. */
+export type CheckoutOutcome =
+  | { readonly opened: true }
+  | { readonly opened: false; readonly message: string | null };
+
+/**
+ * A place for the checkout page, claimed in the click handler. Browsers only allow a new tab
+ * from the click itself, so the tab is opened blank before the top-up request is awaited and
+ * pointed at the checkout once Cloud answers. `show` reports a blocked tab instead of treating
+ * it as opened; `cancel` closes it when the top-up fails or the form is gone.
+ */
+export function claimCheckoutTab(opener: CheckoutOpener): {
+  readonly show: (url: string) => Promise<CheckoutOutcome>;
+  readonly cancel: () => void;
+} {
+  if (opener.kind === "desktop") {
+    return {
+      show: async (url) => {
+        try {
+          await opener.openExternal(url);
+          return { opened: true };
+        } catch (error) {
+          return { opened: false, message: error instanceof Error ? error.message : null };
+        }
+      },
+      cancel: () => {},
+    };
+  }
+  const tab = opener.open();
+  return {
+    show: async (url) => {
+      if (tab === null || tab.closed) return { opened: false, message: null };
+      if (!isWebUrl(url)) {
+        tab.close();
+        return { opened: false, message: null };
+      }
+      // Opened without `noopener` so a blocked tab can be told apart; cut the link here instead.
+      tab.opener = null;
+      tab.location.href = url;
+      return { opened: true };
+    },
+    cancel: () => {
+      if (tab !== null && !tab.closed) tab.close();
+    },
+  };
+}

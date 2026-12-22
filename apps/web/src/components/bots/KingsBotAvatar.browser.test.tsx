@@ -1,8 +1,13 @@
-import { expect, it, vi } from "vite-plus/test";
+import { beforeAll, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import "../../index.css";
 import { BotAvatar } from "./BotAvatar";
 import { KINGSBOT } from "./botAvatar.logic";
+
+// Windows prefers WebGPU. Test the WebGL renderer everywhere, since context loss is specific to it.
+beforeAll(() => {
+  Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+});
 
 it("keeps a live sidebar canvas across state changes and releases it for a still", async () => {
   await using screen = await render(
@@ -104,4 +109,12 @@ it("shows KingsBot for the old security card, recap chip and bots without an ava
   );
   expect(screen.container.querySelectorAll(".bot-avatar[data-animate=false] img")).toHaveLength(2);
   expect(screen.container.querySelector(".bot-avatar-art")).toBeNull();
+});
+
+it("draws into a square buffer at sizes between half and all of a new canvas's width", async () => {
+  // Display scaling lands here: a 144px pet needs 180px at 125% and 216px at 150%.
+  await using screen = await render(<BotAvatar avatar={KINGSBOT} className="size-45" />);
+  const canvas = () => screen.container.querySelector("canvas");
+  await vi.waitFor(() => expect(canvas()?.width).toBe(180), { timeout: 12000 });
+  expect(canvas()?.height).toBe(180);
 });

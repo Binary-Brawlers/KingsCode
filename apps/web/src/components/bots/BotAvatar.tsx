@@ -40,6 +40,7 @@ export function BotAvatar({
   welcome = false,
   interactive = false,
   still = false,
+  badges = true,
   className,
 }: {
   readonly avatar: BotAvatarValue | null;
@@ -59,6 +60,8 @@ export function BotAvatar({
   readonly interactive?: boolean;
   /** Draws without motion, for dense lists where many avatars would be busy. */
   readonly still?: boolean;
+  /** Marks such as "!" over the bot. False leaves its face and gestures to tell its state. */
+  readonly badges?: boolean;
   readonly className?: string;
 }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -67,7 +70,7 @@ export function BotAvatar({
   const reduce = motion !== "system" ? motion === "reduced" : reducedMotion;
   const animate = !still && !reduce;
   const phase = ambientPhaseOffsetSeconds(resolved.seed);
-  const showDetailOverlays = size !== "xs";
+  const showDetailOverlays = badges && size !== "xs";
   const styleVars = {
     "--bot-avatar-phase": `${phase}s`,
   } as CSSProperties;

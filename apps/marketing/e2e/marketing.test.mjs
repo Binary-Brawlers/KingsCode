@@ -37,7 +37,7 @@ for (const width of [320, 390, 1440]) {
       });
     });
     // Keep layout checks independent of renderer startup on slower machines.
-    const rig = "**/kingsbot/kingscode-bot.riv";
+    const rig = "**/kingsbot/kingscode-bot.riv*";
     await page.route(rig, (route) => route.abort());
     await page.goto("http://localhost/");
     await page.getByText("v1.3.0-beta.1 is live").waitFor();
@@ -63,13 +63,14 @@ for (const width of [320, 390, 1440]) {
     await page.reload();
     await button("Switch to light mode").click();
 
-    await button("Take a tour").click();
+    await button("Expand workspace preview").click();
     await page.keyboard.press("ArrowRight");
     await page.getByRole("dialog").getByText("Choose what your agent can run").waitFor();
     await button("Zoom in").click();
     await button("Zoom out").click();
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("dialog").count(), 0);
+    await revealNav();
 
     if (width < 1024) await button("Open menu").click();
     await page
@@ -95,7 +96,7 @@ for (const width of [320, 390, 1440]) {
     const session = page.locator("#workflows");
     await button("Commands you approve.").click();
     await button("Approve").click();
-    await session.getByText("18 passed, 0 failed").waitFor();
+    await session.getByText("24 passed, 0 failed").waitFor();
     await button("A preview beside the code.").click();
     await button("Next.js").click();
     await session.locator(".kc-url", { hasText: "localhost:3000" }).waitFor();

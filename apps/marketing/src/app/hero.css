@@ -126,6 +126,10 @@
   background: var(--landscape) center / 100% 100% no-repeat;
   mask-image: linear-gradient(transparent, #000 16%);
 }
+/* The valley dissolves into mist behind the window instead of ending in a cut. */
+.hero-intro {
+  --mist: #000 72%, #000c 80%, #0006 89%, transparent;
+}
 .hero-intro::after {
   content: "";
   position: absolute;
@@ -189,6 +193,22 @@
   justify-content: center;
   margin-top: 30px;
 }
+/* Phones share the link; everything else downloads. */
+.send-to-desktop {
+  display: none;
+}
+@media (hover: none) and (pointer: coarse) and (width < 64rem) {
+  .send-to-desktop {
+    display: inline-flex;
+  }
+  .hero-download {
+    display: none;
+  }
+}
+.hero-intro .hero-note {
+  margin-top: 16px;
+  font-size: 14px;
+}
 .hero-actions .button {
   min-height: 52px;
   font-size: 16px;
@@ -211,7 +231,11 @@
   .kingdom {
     transform: none;
     background-size: cover;
-    mask-image: none;
+  }
+  .hero-intro::before,
+  .hero-intro::after,
+  .kingdom {
+    mask-image: linear-gradient(var(--mist));
   }
 
   .hero h1 {
@@ -280,6 +304,7 @@
 .window img {
   border-radius: 14px;
   width: 100%;
+  height: auto;
   display: block;
 }
 .workspace-switcher {
@@ -398,7 +423,7 @@
   }
   .kingdom {
     height: 55vw;
-    mask-image: linear-gradient(transparent, #000 24%);
+    mask-image: linear-gradient(transparent, #000 24%, var(--mist));
   }
 }
 @media (width < 48rem) {
@@ -427,10 +452,11 @@
   .kingdom {
     --kingdom-rest-y: 20%;
     height: 56vw;
-    mask-image: linear-gradient(transparent, #000 35%);
+    mask-image: linear-gradient(transparent, #000 35%, var(--mist));
   }
   .hero-intro::before {
     bottom: 8%;
+    mask-image: linear-gradient(#000 80%, transparent);
   }
   .workspace {
     width: 93%;

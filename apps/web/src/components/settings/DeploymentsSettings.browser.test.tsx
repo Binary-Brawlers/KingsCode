@@ -204,6 +204,9 @@ it("shows the balance and opens checkout for a top-up", async () => {
   cloud.commands.signOut.mockResolvedValue(
     AsyncResult.success({ signedIn: false, defaultRegion: null }),
   );
+  // In a browser the checkout tab is opened blank on the click and pointed at checkout later.
+  const tab = { closed: false, opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
   await using _screen = await render(<DeploymentsSettingsPanel />);
 
   await expect.element(page.getByText("Signed in as ada@example.com")).toBeVisible();
@@ -221,7 +224,11 @@ it("shows the balance and opens checkout for a top-up", async () => {
     environmentId,
     input: { amountKobo: 1_000_000 },
   });
-  expect(cloud.openExternal).toHaveBeenCalledWith("https://checkout.example.com/pay/t1");
+  expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+  await vi.waitFor(() => expect(tab.location.href).toBe("https://checkout.example.com/pay/t1"));
+  expect(tab.opener).toBe(null);
+  expect(cloud.openExternal).not.toHaveBeenCalled();
+  open.mockRestore();
 
   await page.getByRole("button", { name: "Sign out" }).click();
   expect(cloud.commands.signOut).toHaveBeenCalledWith({ environmentId, input: {} });
@@ -255,8 +262,10 @@ it("ignores an email code checked after the dialog was cancelled", async () => {
   await expect.element(email).toBeVisible();
 });
 
-it("keeps the checkout to retry when the browser can't open it", async () => {
+it("keeps the checkout to retry when the desktop app can't open it", async () => {
   cloud.signedIn = true;
+  // The desktop app opens checkout in the system browser.
+  window.desktopBridge = {} as never;
   cloud.commands.topUp.mockResolvedValue(
     AsyncResult.success({
       reference: "t1",
@@ -279,6 +288,35 @@ it("keeps the checkout to retry when the browser can't open it", async () => {
   expect(cloud.openExternal).toHaveBeenLastCalledWith("https://checkout.example.com/pay/t1");
   expect(cloud.commands.topUp).toHaveBeenCalledTimes(1);
   await expect.element(page.getByLabelText("Amount in naira")).not.toBeInTheDocument();
+  delete window.desktopBridge;
+});
+
+it("keeps the checkout to retry when the browser blocks the tab", async () => {
+  cloud.signedIn = true;
+  cloud.commands.topUp.mockResolvedValue(
+    AsyncResult.success({
+      reference: "t1",
+      checkoutUrl: "https://checkout.example.com/pay/t1",
+      totalKobo: 1_015_000,
+      usdMicros: 6_250_000,
+    }),
+  );
+  const tab = { closed: false, opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+  const open = vi
+    .spyOn(window, "open")
+    .mockReturnValueOnce(null)
+    .mockReturnValueOnce(tab as never);
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await page.getByRole("button", { name: "Top up" }).click();
+  await page.getByRole("button", { name: "₦10,000" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
+  const retry = page.getByRole("button", { name: "Open checkout page" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  await vi.waitFor(() => expect(tab.location.href).toBe("https://checkout.example.com/pay/t1"));
+  expect(cloud.commands.topUp).toHaveBeenCalledTimes(1);
+  open.mockRestore();
 });
 
 it("warns about renewals the balance won't cover and saves a default region", async () => {

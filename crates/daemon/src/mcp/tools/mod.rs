@@ -100,23 +100,24 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     }
     // Bot-only tools stay off the list for ordinary chats, so their agents never try them. A
     // thread that cannot be read is treated as an ordinary one.
-    let (is_bot_chat, peer_writes) = match ctx.state.store.get_thread(&ctx.session.thread_id).await
-    {
-        Ok(thread) => (
-            thread.bot_id.is_some(),
-            thread.interaction_mode != kingscode_protocol::InteractionMode::Plan,
-        ),
-        Err(_) => (false, false),
-    };
+    let (is_bot_chat, peer_writes, computer_tools) =
+        match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+            Ok(thread) => (
+                thread.bot_id.is_some(),
+                thread.interaction_mode != kingscode_protocol::InteractionMode::Plan,
+                thread.bot_id.is_none() && thread.subagent.is_none(),
+            ),
+            Err(_) => (false, false, false),
+        };
     specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
     if is_bot_chat {
         specs.extend(bots::specs());
     }
-    // Computer use reaches this computer's screen, so its tools appear only when the user
-    // turned it on and the thread may use it.
-    if ctx.state.runs_in_desktop_app
+    // Providers can cache this list for the whole session. Turn authority and Plan mode
+    // can change mid-session, so enforce them on each call, including computer_apps.
+    if computer_tools
+        && ctx.state.runs_in_desktop_app
         && crate::computer_use::is_enabled(&ctx.state).await
-        && computer::withheld_reason(ctx).await.is_none()
     {
         specs.extend(computer::specs());
     }

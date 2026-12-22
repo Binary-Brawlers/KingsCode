@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   accountLabel,
   canTopUp,
+  claimCheckoutTab,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
@@ -97,5 +98,67 @@ describe("canTopUp", () => {
     expect(canTopUp(null, true)).toBe(false);
     expect(canTopUp({ isSuspended: true }, true)).toBe(false);
     expect(canTopUp({ isSuspended: false }, false)).toBe(false);
+  });
+});
+
+describe("claimCheckoutTab", () => {
+  const checkout = "https://checkout.example.com/pay/t1";
+  const fakeTab = () => ({
+    closed: false,
+    opener: {} as unknown,
+    location: { href: "about:blank" },
+    close: vi.fn(),
+  });
+
+  it("points the tab opened on the click at checkout and cuts its link back", async () => {
+    const tab = fakeTab();
+    const open = vi.fn(() => tab);
+    const claimed = claimCheckoutTab({ kind: "browser", open });
+    // Opened at once, before Cloud answers, while the click still counts.
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(tab.location.href).toBe("about:blank");
+
+    expect(await claimed.show(checkout)).toEqual({ opened: true });
+    expect(tab.location.href).toBe(checkout);
+    expect(tab.opener).toBe(null);
+  });
+
+  it("reports a blocked or closed tab instead of treating it as opened", async () => {
+    expect(await claimCheckoutTab({ kind: "browser", open: () => null }).show(checkout)).toEqual({
+      opened: false,
+      message: null,
+    });
+    const closed = { ...fakeTab(), closed: true };
+    expect(await claimCheckoutTab({ kind: "browser", open: () => closed }).show(checkout)).toEqual({
+      opened: false,
+      message: null,
+    });
+  });
+
+  it("closes the tab when the top-up fails or the address is not a web page", async () => {
+    const cancelled = fakeTab();
+    claimCheckoutTab({ kind: "browser", open: () => cancelled }).cancel();
+    expect(cancelled.close).toHaveBeenCalled();
+
+    const refused = fakeTab();
+    const claimed = claimCheckoutTab({ kind: "browser", open: () => refused });
+    expect(await claimed.show("javascript:alert(1)")).toEqual({ opened: false, message: null });
+    expect(refused.close).toHaveBeenCalled();
+    expect(refused.location.href).toBe("about:blank");
+  });
+
+  it("opens checkout through the desktop app and passes on why it could not", async () => {
+    const openExternal = vi.fn(async () => {});
+    expect(await claimCheckoutTab({ kind: "desktop", openExternal }).show(checkout)).toEqual({
+      opened: true,
+    });
+    expect(openExternal).toHaveBeenCalledWith(checkout);
+
+    const failing = vi.fn(async () => {
+      throw new Error("Unable to open link.");
+    });
+    expect(
+      await claimCheckoutTab({ kind: "desktop", openExternal: failing }).show(checkout),
+    ).toEqual({ opened: false, message: "Unable to open link." });
   });
 });

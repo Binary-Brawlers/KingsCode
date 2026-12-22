@@ -27,6 +27,7 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::antigravity_usage::disable_background_auto_update;
 use crate::mcp_access::{McpLease, McpSessionProvider, lease_for_acp};
 use crate::network_retry::{
     NETWORK_RETRY_CONTINUATION_PROMPT, NetworkRetryPolicy, detect_inline_network_error,
@@ -810,6 +811,7 @@ pub(crate) async fn spawn_acp_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    disable_background_auto_update(&mut cmd, command, env);
 
     #[cfg(unix)]
     cmd.process_group(0);

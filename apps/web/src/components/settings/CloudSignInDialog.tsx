@@ -4,14 +4,22 @@
  * talks to Cloud and keeps the session; this dialog only shows codes and passes on what the user
  * types.
  */
-import type { CloudSignInResult, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { type FormEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -29,22 +37,17 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import {
+  type CloudSignInMethod,
+  type SignInEvent,
+  advanceSignIn,
+  canSubmitSignIn,
+  isLateSignIn,
+  pollDelayMs,
+  startSignIn,
+} from "./cloudSignIn.logic";
 
-export type CloudSignInMethod = "github" | "email";
-
-type Step =
-  | { readonly kind: "starting" }
-  | {
-      readonly kind: "github";
-      readonly attemptId: string;
-      readonly userCode: string;
-      readonly verificationUri: string;
-      readonly intervalSeconds: number;
-    }
-  | { readonly kind: "email" }
-  | { readonly kind: "emailCode"; readonly attemptId: string; readonly email: string }
-  | { readonly kind: "twoFactor"; readonly attemptId: string }
-  | { readonly kind: "failed"; readonly message: string };
+export type { CloudSignInMethod } from "./cloudSignIn.logic";
 
 export function CloudSignInDialog({
   environmentId,
@@ -106,12 +109,10 @@ function SignInSteps({
   const verifyTwoFactor = useAtomCommand(serverEnvironment.cloudVerifyTwoFactor, {
     reportFailure: false,
   });
-  const [step, setStep] = useState<Step>(
-    method === "github" ? { kind: "starting" } : { kind: "email" },
-  );
+  const [state, dispatch] = useReducer(advanceSignIn, method, startSignIn);
+  const { step, error } = state;
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   // False once this dialog closes, so a code checked after Cancel can't close the next dialog.
@@ -128,31 +129,27 @@ function SignInSteps({
     return failure instanceof Error ? failure.message : gt("An error occurred.");
   };
 
-  /** Moves on from Cloud's answer to a poll or a code. */
-  const follow = (result: CloudSignInResult, retypable: boolean) => {
-    setCode("");
-    if (result.status === "signed_in") {
-      onSignedIn();
-    } else if (result.status === "two_factor_required") {
-      setError(null);
-      setStep({ kind: "twoFactor", attemptId: result.attemptId });
-    } else if (result.status === "failed") {
-      if (retypable) setError(result.message);
-      else setStep({ kind: "failed", message: result.message });
-    }
+  /** Records Cloud's answer to a poll or a code. */
+  const answer = (event: SignInEvent) => {
+    if (event.type === "answered") setCode("");
+    dispatch(event);
   };
+  const signedIn = useEffectEvent(() => onSignedIn());
+  useEffect(() => {
+    if (state.signedIn) signedIn();
+  }, [state.signedIn]);
 
   // GitHub: get a device code, open GitHub's page once, then wait for the user to finish there.
   const beginGithub = useEffectEvent((isCancelled: () => boolean) => {
     void startGithub({ environmentId, input: {} }).then((result) => {
       if (isCancelled() || isAtomCommandInterrupted(result)) return;
       if (result._tag !== "Success") {
-        setStep({ kind: "failed", message: failureMessage(result) });
+        dispatch({ type: "requestFailed", message: failureMessage(result) });
         return;
       }
       const started = result.value;
-      setStep({
-        kind: "github",
+      dispatch({
+        type: "githubStarted",
         attemptId: started.attemptId,
         userCode: started.userCode,
         verificationUri: started.verificationUri,
@@ -174,29 +171,21 @@ function SignInSteps({
     void poll({ environmentId, input: { attemptId } }).then((result) => {
       if (isAtomCommandInterrupted(result)) return;
       if (isCancelled()) {
-        if (result._tag === "Success" && result.value.status === "signed_in") onLateSignIn();
+        if (result._tag === "Success" && isLateSignIn(result.value)) onLateSignIn();
         return;
       }
       if (result._tag !== "Success") {
-        setStep({ kind: "failed", message: failureMessage(result) });
-      } else if (result.value.status === "pending") {
-        const intervalSeconds = result.value.intervalSeconds;
-        // A new object, so the next wait starts even when the interval is unchanged.
-        setStep((current) =>
-          current.kind === "github" ? { ...current, intervalSeconds } : current,
-        );
+        dispatch({ type: "requestFailed", message: failureMessage(result) });
       } else {
-        follow(result.value, false);
+        answer({ type: "answered", result: result.value });
       }
     });
   });
   useEffect(() => {
-    if (step.kind !== "github") return;
+    const delay = pollDelayMs(step);
+    if (step.kind !== "github" || delay === null) return;
     let cancelled = false;
-    const timer = window.setTimeout(
-      () => pollGithub(step.attemptId, () => cancelled),
-      step.intervalSeconds * 1000,
-    );
+    const timer = window.setTimeout(() => pollGithub(step.attemptId, () => cancelled), delay);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -206,14 +195,14 @@ function SignInSteps({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setPending(true);
-    setError(null);
+    dispatch({ type: "submitted" });
     if (step.kind === "email") {
       const result = await startEmail({ environmentId, input: { email: email.trim() } });
       if (!isOpen.current) return;
       if (result._tag === "Success") {
-        setStep({ kind: "emailCode", attemptId: result.value.attemptId, email: email.trim() });
+        dispatch({ type: "emailSent", attemptId: result.value.attemptId, email: email.trim() });
       } else if (!isAtomCommandInterrupted(result)) {
-        setError(failureMessage(result));
+        dispatch({ type: "requestFailed", message: failureMessage(result) });
       }
     } else if (step.kind === "emailCode" || step.kind === "twoFactor") {
       const input = { attemptId: step.attemptId, code: code.trim() };
@@ -222,20 +211,19 @@ function SignInSteps({
           ? await verifyEmail({ environmentId, input })
           : await verifyTwoFactor({ environmentId, input });
       if (!isOpen.current) {
-        if (result._tag === "Success" && result.value.status === "signed_in") onLateSignIn();
+        if (result._tag === "Success" && isLateSignIn(result.value)) onLateSignIn();
         return;
       }
-      if (result._tag === "Success") follow(result.value, true);
-      else if (!isAtomCommandInterrupted(result)) setError(failureMessage(result));
+      if (result._tag === "Success") answer({ type: "answered", result: result.value });
+      else if (!isAtomCommandInterrupted(result)) {
+        dispatch({ type: "requestFailed", message: failureMessage(result) });
+      }
     }
     setPending(false);
   };
 
   const askingForCode = step.kind === "emailCode" || step.kind === "twoFactor";
-  const canSubmit =
-    !pending &&
-    ((step.kind === "email" && email.trim().includes("@")) ||
-      (askingForCode && code.trim().length > 0));
+  const canSubmit = canSubmitSignIn(step, { email, code, pending });
 
   return (
     <>
