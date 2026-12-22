@@ -52,8 +52,7 @@ pub fn normalize_role_token(role: &str) -> String {
 
 const STOPPED: &str = "The user stopped computer use.";
 const USER_TOOK_OVER: &str = "The user moved the mouse or typed, so the action stopped. Take a fresh snapshot before continuing; only ask the user if their intent is unclear.";
-const USER_BUSY: &str =
-    "The user is using the computer right now. Wait briefly and retry, or tell the user when you need control.";
+const USER_BUSY: &str = "The user is using the computer right now. Wait briefly and retry, or tell the user when you need control.";
 
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
