@@ -56,6 +56,7 @@ export function PetStage() {
   const [busy, setBusy] = useState(false);
   const pending = useRef<{ id: string; publisherId: string | undefined } | null>(null);
   const previousBot = useRef<string | null>(null);
+  const voiceRecipient = useRef<string | null>(null);
   const greetedAt = useRef(-GREETING_PAUSE_MS);
   const channel = useRef<BroadcastChannel | null>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
@@ -69,6 +70,7 @@ export function PetStage() {
   const stale = destination !== null && !thread;
   const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
   const recipient = activeThread?.title ?? bot?.name ?? "";
+  const recipientKey = `${bot?.id}:${watched?.key ?? destination ?? ""}`;
   const talking = voice.phase !== "idle";
   const interrupted = gt("Delivery unknown. Check the destination before sending again.");
   const unavailable = gt("This bot is unavailable");
@@ -119,7 +121,10 @@ export function PetStage() {
       // Join what was already typed, so neither replaces the other.
       const text = [draft.trim(), data.text].filter(Boolean).join(" ");
       setDraft(text);
-      submit(text);
+      // The pet may have moved to another chat since the recording started. Leave the words for
+      // the user to send, so they never reach a chat they were not meant for.
+      if (voiceRecipient.current === recipientKey) submit(text);
+      else setPanel("compose");
     } else if (
       data &&
       typeof data === "object" &&
@@ -425,7 +430,10 @@ export function PetStage() {
                   label={gt("Send a voice note")}
                   icon={MicIcon}
                   disabled={busy || !available}
-                  onClick={() => send({ type: "voice", action: "start" })}
+                  onClick={() => {
+                    voiceRecipient.current = recipientKey;
+                    send({ type: "voice", action: "start" });
+                  }}
                 />
                 <PetButton
                   label={gt("Open KingsCode")}
