@@ -157,7 +157,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_tools",
-            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups. Pass `tool` to get the arguments of one of them.",
+            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -172,7 +172,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_call",
-            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that cost money show the user the price and ask first; so do calls that could lose data, run commands or change who has access. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. Use `set_site_address` for a free `<name>.kingscode.site` address. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that cost money show the user the price and ask first; so do calls that could lose data, run commands or change who has access. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -198,21 +198,27 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// One tool of Cloud's catalogue by name.
+/// One tool of Cloud's catalogue by name. Cloud can gain tools while KingsCode runs, so a name
+/// missing from the kept catalogue is looked up once more in a fresh one.
 async fn find_tool(ctx: &ToolContext, name: &str) -> Result<Value, String> {
-    let tools = match ctx.state.cloud.tools().await {
-        Ok(tools) => tools,
-        Err(message) => return Err(message),
-    };
-    match tools
-        .into_iter()
-        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
-    {
-        Some(tool) => Ok(tool),
-        None => Err(format!(
-            "KingsCode Cloud has no tool `{name}`. cloud_tools lists them."
-        )),
+    for is_retry in [false, true] {
+        if is_retry {
+            ctx.state.cloud.forget_tools();
+        }
+        let tools = match ctx.state.cloud.tools().await {
+            Ok(tools) => tools,
+            Err(message) => return Err(message),
+        };
+        if let Some(tool) = tools
+            .into_iter()
+            .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+        {
+            return Ok(tool);
+        }
     }
+    Err(format!(
+        "KingsCode Cloud has no tool `{name}`. cloud_tools lists them."
+    ))
 }
 
 pub(super) async fn cloud_tools(ctx: &ToolContext, args: &Value) -> ToolResult {
@@ -729,8 +735,7 @@ fn deploy_call(deployment: &Deployment, zip_url: &str) -> (&'static str, Value) 
     }
 }
 
-const SKIPPED_DIRECTORY: &str =
-    "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
+const SKIPPED_DIRECTORY: &str = "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
 
 /// Whether `folder`, inside `root`, is or sits in a folder the packer never uploads, such as
 /// `.git`: chosen as the root of the upload, it would otherwise be packed whole.
@@ -857,13 +862,26 @@ mod tests {
     #[test]
     fn deploy_folders_inside_git_or_node_modules_are_refused() {
         let root = Path::new("/work/site");
-        for refused in [".git", ".git/info", "node_modules", "web/node_modules/pkg", ".GIT"] {
+        for refused in [
+            ".git",
+            ".git/info",
+            "node_modules",
+            "web/node_modules/pkg",
+            ".GIT",
+        ] {
             assert!(
                 inside_skipped_folder(root, &root.join(refused)),
                 "{refused} should be refused"
             );
         }
-        for allowed in ["", "dist", "web/build", ".github", "git", "node_modules_backup"] {
+        for allowed in [
+            "",
+            "dist",
+            "web/build",
+            ".github",
+            "git",
+            "node_modules_backup",
+        ] {
             assert!(
                 !inside_skipped_folder(root, &root.join(allowed)),
                 "{allowed} should be allowed"
