@@ -544,6 +544,13 @@ fn read_address(content: &Value) -> Option<Value> {
 /// as Cloud refuses the name. `None` when no card was shown: Cloud cannot rename sites, or did not
 /// say where this one is. Nothing that goes wrong here undoes the deployment, so it never fails.
 async fn offer_site_address(ctx: &ToolContext, site: &NewSite) -> Option<SiteAddress> {
+    let Ok(thread) = calling_thread(ctx).await else {
+        return None;
+    };
+    // The thread may have switched to Plan mode after the deployment started.
+    if thread.interaction_mode == InteractionMode::Plan {
+        return None;
+    }
     if find_tool(ctx, SET_SITE_ADDRESS).await.is_err() {
         return None;
     }
@@ -555,9 +562,6 @@ async fn offer_site_address(ctx: &ToolContext, site: &NewSite) -> Option<SiteAdd
     let url = match status.as_ref().map(site_url) {
         Ok(Some(url)) => url,
         _ => return None,
-    };
-    let Ok(thread) = calling_thread(ctx).await else {
-        return None;
     };
     // One limit for every try, so the agent's call cannot wait on the user for hours.
     let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
@@ -573,6 +577,11 @@ async fn offer_site_address(ctx: &ToolContext, site: &NewSite) -> Option<SiteAdd
         let Some(name) = name else {
             break;
         };
+        // The user may have switched to Plan mode while the card was open.
+        match calling_thread(ctx).await {
+            Ok(thread) if thread.interaction_mode != InteractionMode::Plan => {}
+            _ => break,
+        }
         let arguments = json!({ "service_tag": site.service_tag, "name": name });
         let message = match cloud
             .call_in(Some(site.session), SET_SITE_ADDRESS, arguments, None)

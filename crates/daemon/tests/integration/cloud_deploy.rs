@@ -1106,6 +1106,16 @@ async fn no_address_card_for_a_redeploy_a_failed_deployment_or_an_older_cloud() 
         let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
         assert!(!failed && !text.contains("addressChanged"), "{text}");
     }
+
+    // A thread that switched to Plan mode after deploying can watch, but not rename.
+    h.deploy_new_site().await;
+    *h.fake.watch_states.lock() = vec!["DEPLOYED"];
+    let store = &h.handle.state().store;
+    let planned = store.set_thread_interaction_mode(&h.thread.id, InteractionMode::Plan);
+    ok(planned.await, "plan mode");
+    let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
+    assert!(!failed && !text.contains("addressChanged"), "{text}");
+    assert!(h.fake.calls_to("set_site_address").is_empty());
     h.handle.shutdown().await;
 
     let h = Harness::start().await;
