@@ -1822,7 +1822,10 @@ mod tests {
             };
             let listed = String::from_utf8_lossy(&listed.stdout);
             assert!(!listed.contains("(I)"), "inherited access: {listed}");
-            assert!(listed.contains("(OI)(CI)"), "not passed on to drafts: {listed}");
+            assert!(
+                listed.contains("(OI)(CI)"),
+                "not passed on to drafts: {listed}"
+            );
         }
     }
 
@@ -1832,7 +1835,11 @@ mod tests {
             panic!("tempdir");
         };
         // Nothing listens on port 1, so any request fails fast instead of reaching Cloud.
-        let cloud = Cloud::new(dir.path(), "http://127.0.0.1:1".to_string(), "test".to_string());
+        let cloud = Cloud::new(
+            dir.path(),
+            "http://127.0.0.1:1".to_string(),
+            "test".to_string(),
+        );
         assert_eq!(cloud.save_token("account-a", cloud.epoch()), Ok(()));
         let listed = vec![json!({ "name": "deploy" })];
         *cloud.tools.lock() = Some((cloud.session_id(), listed.clone()));

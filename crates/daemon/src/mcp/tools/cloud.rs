@@ -712,8 +712,7 @@ fn deploy_call(deployment: &Deployment, zip_url: &str) -> (&'static str, Value) 
     }
 }
 
-const SKIPPED_DIRECTORY: &str =
-    "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
+const SKIPPED_DIRECTORY: &str = "`directory` cannot be `.git`, `node_modules` or a folder inside them. Deploy the project or its build output folder.";
 
 /// Whether `folder`, inside `root`, is or sits in a folder the packer never uploads, such as
 /// `.git`: chosen as the root of the upload, it would otherwise be packed whole.
@@ -835,7 +834,12 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     let zip_url = match ctx
         .state
         .cloud
-        .upload(Some(session), "project.zip", bytes, Some(quote.price_micros))
+        .upload(
+            Some(session),
+            "project.zip",
+            bytes,
+            Some(quote.price_micros),
+        )
         .await
     {
         Ok(zip_url) => zip_url,
@@ -867,13 +871,26 @@ mod tests {
     #[test]
     fn deploy_folders_inside_git_or_node_modules_are_refused() {
         let root = Path::new("/work/site");
-        for refused in [".git", ".git/info", "node_modules", "web/node_modules/pkg", ".GIT"] {
+        for refused in [
+            ".git",
+            ".git/info",
+            "node_modules",
+            "web/node_modules/pkg",
+            ".GIT",
+        ] {
             assert!(
                 inside_skipped_folder(root, &root.join(refused)),
                 "{refused} should be refused"
             );
         }
-        for allowed in ["", "dist", "web/build", ".github", "git", "node_modules_backup"] {
+        for allowed in [
+            "",
+            "dist",
+            "web/build",
+            ".github",
+            "git",
+            "node_modules_backup",
+        ] {
             assert!(
                 !inside_skipped_folder(root, &root.join(allowed)),
                 "{allowed} should be allowed"

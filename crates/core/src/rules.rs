@@ -43,9 +43,18 @@ pub enum RuleSubject {
     Unmatchable,
 }
 
-/// KingsCode's own MCP tools that enforce their own Plan-mode and charge-approval gates inside
-/// the daemon, so provider-level tool permission prompts should never double-ask the user.
-const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 3] = ["deploy_project", "cloud_tools", "cloud_call"];
+/// KingsCode's own MCP tools that enforce their own gates inside the daemon (Plan mode, charge
+/// approval, blocked apps, Stop bar), so provider-level tool permission prompts should never
+/// double-ask the user for them.
+const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 7] = [
+    "deploy_project",
+    "cloud_tools",
+    "cloud_call",
+    "computer_status",
+    "computer_apps",
+    "computer_snapshot",
+    "computer_act",
+];
 
 /// Returns `true` when `raw_name` explicitly targets one of KingsCode's self-gated MCP tools
 /// (prefixed with KingsCode's MCP server name). Bare or third-party server names return `false`.
@@ -1061,6 +1070,13 @@ mod tests {
             "kingscode.deploy_project",
             "kingscode/deploy_project",
             "kingscode:cloud_call",
+            "mcp__kingscode__computer_status",
+            "mcp__kingscode__computer_apps",
+            "mcp__kingscode__computer_snapshot",
+            "mcp__kingscode__computer_act",
+            "kingscode.computer_act",
+            "kingscode/computer_snapshot",
+            "kingscode:computer_apps",
         ] {
             let claude = permission_subject_from_claude_tool(name, &json!({}), root);
             assert!(claude.auto_allow_self_gated, "{name} should auto-allow");
@@ -1073,6 +1089,8 @@ mod tests {
         for name in [
             "mcp__other__deploy_project",
             "deploy_project",
+            "mcp__other__computer_act",
+            "computer_act",
             "mcp__kingscode__delegate_task",
         ] {
             let claude = permission_subject_from_claude_tool(name, &json!({}), root);

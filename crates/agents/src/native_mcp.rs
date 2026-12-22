@@ -49,9 +49,16 @@ const READ_ONLY_TOOLS: [&str; 7] = [
 ];
 /// Tools whose whole purpose is to involve the user, who answers them in the thread.
 const USER_FACING_TOOLS: [&str; 2] = ["send_to_user", "request_secret"];
-/// KingsCode tools that enforce their own Plan-mode and charge-approval gates inside the daemon,
-/// so provider-level prompts skip them.
-const SELF_GATED_TOOLS: [&str; 2] = ["deploy_project", "cloud_call"];
+/// KingsCode tools that enforce their own gates inside the daemon (Plan mode, charge approval,
+/// blocked apps, Stop bar), so provider-level prompts skip them.
+const SELF_GATED_TOOLS: [&str; 6] = [
+    "deploy_project",
+    "cloud_call",
+    "computer_status",
+    "computer_apps",
+    "computer_snapshot",
+    "computer_act",
+];
 
 /// One tool from the server's `tools/list`.
 #[derive(Debug, Clone, PartialEq)]
@@ -494,9 +501,16 @@ mod tests {
         for name in [
             "mcp__kingscode__deploy_project",
             "mcp__kingscode__cloud_call",
+            "mcp__kingscode__computer_status",
+            "mcp__kingscode__computer_apps",
+            "mcp__kingscode__computer_snapshot",
+            "mcp__kingscode__computer_act",
         ] {
             let shown = KingsCodeTools::present(name);
-            assert!(!shown.needs_approval, "{name} should skip provider approval");
+            assert!(
+                !shown.needs_approval,
+                "{name} should skip provider approval"
+            );
         }
         let delegate = KingsCodeTools::present("mcp__kingscode__delegate_task");
         assert_eq!(delegate.kind, "other");
