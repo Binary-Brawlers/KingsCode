@@ -187,7 +187,7 @@ pub struct AgentManager {
     /// Actors report finished turns here; one task started in `new` drains the queue for them.
     turn_ended_tx: mpsc::UnboundedSender<(String, TurnOutcome)>,
     /// Per thread, the queued message a steer interrupted the active turn to start.
-    pending_steers: Mutex<HashMap<String, String>>,
+    pending_steers: tokio::sync::Mutex<HashMap<String, PendingSteer>>,
     /// Snapshots the workspace before and after each turn; set once by the daemon.
     checkpoint_hook: OnceLock<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's own MCP server; set once by the daemon.
@@ -214,6 +214,16 @@ impl Drop for RollbackGuard {
         self.rolling_back_threads.lock().remove(&self.thread_id);
     }
 }
+
+/// A steer may need to interrupt first. Only its exact, unedited message may carry
+/// the caller's permissions to the replacement turn. Nothing is persisted.
+struct PendingSteer {
+    message: QueuedMessage,
+    on_created: Option<TurnCreatedHook>,
+}
+
+/// Records the caller's permissions before a replacement turn reaches the provider.
+pub type TurnCreatedHook = Box<dyn Fn(&Turn) + Send + Sync>;
 
 /// Result of offering a steering message to a running turn.
 enum SteerAttempt {
@@ -288,7 +298,7 @@ impl AgentManager {
             cancel_short_sessions: watch::Sender::new(false),
             short_sessions: RwLock::new(()),
             turn_ended_tx,
-            pending_steers: Mutex::new(HashMap::new()),
+            pending_steers: tokio::sync::Mutex::new(HashMap::new()),
             checkpoint_hook: OnceLock::new(),
             mcp_provider: OnceLock::new(),
             rolling_back_threads: Arc::new(Mutex::new(HashSet::new())),
@@ -1217,7 +1227,7 @@ impl AgentManager {
         context_json: Option<serde_json::Value>,
         provider_agent_id: Option<String>,
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
-        on_created: Option<&(dyn Fn(&Turn) + Sync)>,
+        on_created: Option<&(dyn Fn(&Turn) + Send + Sync)>,
     ) -> Result<Turn, AgentError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(AgentError::ShuttingDown);
@@ -1731,14 +1741,14 @@ impl AgentManager {
                 Err(err) => return Err(AgentError::Core(err)),
             };
             if queue_is_empty {
-                return self.start_message_now(thread_id, message).await;
+                return self.start_message_now(thread_id, message, None).await;
             }
         }
         self.enqueue(thread_id, message, false).await
     }
 
-    /// Redirects the active turn. Native Claude Code takes the message straight into the running
-    /// turn. ACP agents can't take input mid-turn (nor can a turn waiting on an approval), so
+    /// Redirects the active turn. Native Claude Code and Codex can take the message straight
+    /// into the running turn. ACP agents can't take input mid-turn (nor can a turn waiting on an approval), so
     /// the message goes to the front of the queue, the active turn is interrupted, and the
     /// message starts as soon as the interruption lands. With no active turn, the message
     /// simply starts. If the running turn ends before Claude Code takes the message, it falls
@@ -1746,7 +1756,17 @@ impl AgentManager {
     pub async fn steer(
         &self,
         thread_id: &str,
+        message: NewQueuedMessage,
+    ) -> Result<TurnFollowUpResult, AgentError> {
+        self.steer_with_hook(thread_id, message, None).await
+    }
+
+    /// Like [`Self::steer`], recording caller permissions only if this message starts a new turn.
+    pub async fn steer_with_hook(
+        &self,
+        thread_id: &str,
         mut message: NewQueuedMessage,
+        on_created: Option<TurnCreatedHook>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
@@ -1756,7 +1776,7 @@ impl AgentManager {
             Err(err) => return Err(AgentError::Core(err)),
         };
         if !is_thread_busy(&thread) {
-            return self.start_message_now(thread_id, message).await;
+            return self.start_message_now(thread_id, message, on_created).await;
         }
         let live = self.sessions.lock().get(thread_id).cloned();
         // A message for another agent can't go into this agent's turn: it interrupts the turn
@@ -1787,14 +1807,25 @@ impl AgentManager {
                 Err(err) => return Err(AgentError::Core(err)),
             };
             if !is_thread_busy(&thread) {
-                return self.start_message_now(thread_id, message).await;
+                return self.start_message_now(thread_id, message, on_created).await;
             }
         }
+        // A natural completion may drain the queue as soon as the row appears.
+        // Publish the steer and its one-shot hook together to the turn-end watcher.
+        let mut pending = self.pending_steers.lock().await;
         let result = match self.enqueue(thread_id, message, true).await {
             Ok(result) => result,
             Err(err) => return Err(err),
         };
         if let Some(ref queued) = result.queued {
+            pending.insert(
+                thread_id.to_string(),
+                PendingSteer {
+                    message: queued.clone(),
+                    on_created,
+                },
+            );
+            drop(pending);
             self.interrupt_to_start(thread_id, &queued.id).await;
         }
         Ok(result)
@@ -1887,6 +1918,17 @@ impl AgentManager {
         queued_message_id: Option<&str>,
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
     ) -> Result<TurnFollowUpResult, AgentError> {
+        self.start_queued_inner(thread_id, queued_message_id, start_signal, None)
+            .await
+    }
+
+    async fn start_queued_inner(
+        &self,
+        thread_id: &str,
+        queued_message_id: Option<&str>,
+        start_signal: Option<mpsc::Sender<TurnStartSignal>>,
+        steer: Option<&PendingSteer>,
+    ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
         }
@@ -1928,6 +1970,13 @@ impl AgentManager {
             if let Some(signal) = start_signal.as_ref() {
                 let _ = signal.send(TurnStartSignal::Queued(queued.clone())).await;
             }
+            self.pending_steers.lock().await.insert(
+                thread_id.to_string(),
+                PendingSteer {
+                    message: queued.clone(),
+                    on_created: None,
+                },
+            );
             self.interrupt_to_start(thread_id, &queued.id).await;
             return Ok(TurnFollowUpResult {
                 turn: None,
@@ -1947,7 +1996,9 @@ impl AgentManager {
                 queued.context_json.clone(),
                 queued.provider_agent_id.clone(),
                 start_signal,
-                None,
+                steer
+                    .filter(|pending| pending.message == queued)
+                    .and_then(|pending| pending.on_created.as_deref()),
             )
             .await
         {
@@ -2011,23 +2062,19 @@ impl AgentManager {
         if let Some(handle) = self.sessions.lock().get_mut(&thread_id) {
             handle.last_activity = Instant::now();
         }
-        let steered_id = self.pending_steers.lock().remove(&thread_id);
+        let steer = self.pending_steers.lock().await.remove(&thread_id);
         if self.shutting_down.load(Ordering::SeqCst) {
             return;
         }
         let next_id = match outcome {
             TurnOutcome::Completed => None,
-            TurnOutcome::Interrupted => match steered_id {
-                Some(id) => Some(id),
+            TurnOutcome::Interrupted => match &steer {
+                Some(pending) => Some(pending.message.id.as_str()),
                 None => return,
             },
             TurnOutcome::Failed => return,
         };
-        match self
-            .store
-            .get_queued_message(&thread_id, next_id.as_deref())
-            .await
-        {
+        match self.store.get_queued_message(&thread_id, next_id).await {
             Ok(Some(_)) => {}
             // Nothing queued, or the steered message was cancelled meanwhile.
             Ok(None) => return,
@@ -2036,7 +2083,10 @@ impl AgentManager {
                 return;
             }
         }
-        if let Err(err) = self.start_queued(&thread_id, next_id.as_deref()).await {
+        if let Err(err) = self
+            .start_queued_inner(&thread_id, next_id, None, steer.as_ref())
+            .await
+        {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
         }
     }
@@ -2045,9 +2095,10 @@ impl AgentManager {
         &self,
         thread_id: &str,
         message: NewQueuedMessage,
+        on_created: Option<TurnCreatedHook>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         match self
-            .send_turn_on_agent(
+            .send_turn_on_agent_signaled(
                 thread_id,
                 message.text,
                 message.attachments,
@@ -2057,6 +2108,8 @@ impl AgentManager {
                 message.provider_text,
                 message.context_json,
                 message.provider_agent_id,
+                None,
+                on_created.as_deref(),
             )
             .await
         {
@@ -2095,16 +2148,19 @@ impl AgentManager {
         }
     }
 
-    /// Interrupts the active turn and remembers which queued message to start once it ends.
+    /// Interrupts for a registered steer. A failed interrupt must not cancel a newer steer.
     async fn interrupt_to_start(&self, thread_id: &str, queued_message_id: &str) {
-        self.pending_steers
-            .lock()
-            .insert(thread_id.to_string(), queued_message_id.to_string());
         match self.interrupt_turn(thread_id).await {
             Ok(true) => {}
             // No live session to interrupt: the message stays queued for the user to resume.
             Ok(false) | Err(_) => {
-                self.pending_steers.lock().remove(thread_id);
+                let mut pending = self.pending_steers.lock().await;
+                if pending
+                    .get(thread_id)
+                    .is_some_and(|steer| steer.message.id == queued_message_id)
+                {
+                    pending.remove(thread_id);
+                }
             }
         }
     }
