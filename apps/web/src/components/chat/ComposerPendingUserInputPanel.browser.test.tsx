@@ -100,6 +100,7 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
           answers={{}}
           questionIndex={0}
           onToggleOption={onToggleOption}
+          onChangeCustomAnswer={vi.fn()}
           onAdvance={vi.fn()}
           onDismiss={vi.fn()}
         />
@@ -113,3 +114,58 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
+
+it("a question with its own answer field saves with a click or Enter and keeps its option", async () => {
+  const field = { label: "New address", suffix: ".kingscode.site" };
+  const address: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "address",
+        header: "Your site is live",
+        question: "That address is taken.",
+        options: [
+          { label: "Keep the current address", description: "Keep", value: "keep_current" },
+        ],
+        multiSelect: false,
+        required: false,
+        initialAnswer: "taken",
+        customAnswerField: field,
+      },
+    ],
+  };
+  const onAdvance = vi.fn();
+  const onChangeCustomAnswer = vi.fn();
+  const onToggleOption = vi.fn();
+  const panel = (customAnswer: string) => (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[address]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{ address: { customAnswer } }}
+      questionIndex={0}
+      onToggleOption={onToggleOption}
+      onChangeCustomAnswer={onChangeCustomAnswer}
+      onAdvance={onAdvance}
+      onDismiss={vi.fn()}
+    />
+  );
+  await using screen = await render(panel("taken"));
+  const input = screen.getByRole("textbox", { name: "New address" });
+  await expect.element(input).toHaveFocus();
+  await expect.element(input).toHaveAccessibleDescription(".kingscode.site That address is taken.");
+
+  await userEvent.keyboard("1");
+  expect(onChangeCustomAnswer).toHaveBeenCalledWith("address", "taken1");
+  expect(onToggleOption).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(onAdvance).toHaveBeenCalledTimes(1);
+  await screen.getByRole("button", { name: "Save" }).click();
+  expect(onAdvance).toHaveBeenCalledTimes(2);
+
+  await screen.rerender(panel(" "));
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await screen.getByRole("button", { name: /Keep the current address/ }).click();
+  expect(onToggleOption).toHaveBeenCalledWith("address", "keep_current");
+});

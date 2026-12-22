@@ -22,7 +22,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
-import type { PendingUserInputProgress } from "../../pendingUserInput";
+import { isAnsweredInComposer, type PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
@@ -135,7 +135,7 @@ export function useComposerAttachmentIntake(input: {
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
-        activePendingProgress?.activeQuestion?.allowCustomAnswer === false ||
+        !isAnsweredInComposer(activePendingProgress?.activeQuestion) ||
         activePendingIsResponding)
     ) {
       toastManager.add({
@@ -457,7 +457,7 @@ export function useComposerAttachmentIntake(input: {
     const questionCanAttach =
       pendingUserInputs.length === 0 ||
       (supportsQuestionAttachments &&
-        activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
+        isAnsweredInComposer(activePendingProgress?.activeQuestion) &&
         !activePendingIsResponding);
     const hasAttachmentSlot = countReservedAttachments() < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     const selection = selectionOverride ?? composerEditorRef.current?.readSelectionRange();

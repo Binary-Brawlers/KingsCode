@@ -88,6 +88,16 @@ export interface PendingUserInputProgress<Q extends UserInputQuestion = UserInpu
   canAdvance: boolean;
 }
 
+/** Whether the composer takes this question's own answer; one with its own field locks it. */
+export function isAnsweredInComposer(
+  question:
+    | { readonly allowCustomAnswer?: boolean | undefined; readonly customAnswerField?: unknown }
+    | null
+    | undefined,
+): boolean {
+  return question?.allowCustomAnswer !== false && question?.customAnswerField === undefined;
+}
+
 const DISPLACED_ANSWER_SEPARATOR = "\n\n";
 
 export function carryDisplacedCustomAnswerIntoPrompt(

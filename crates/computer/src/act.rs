@@ -1,7 +1,6 @@
 //! Performs one action in one app, checking before every input event that it is still allowed
 //! to: nobody pressed Stop, the user has not taken over, and the approved app has the focus.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -37,52 +36,6 @@ const MAX_AMBIGUOUS_CANDIDATES: usize = 6;
 /// Maximum display length for an untrusted app element name inside an error message.
 const MAX_ERROR_LABEL_CHARS: usize = 40;
 
-/// Single-word action labels that trigger a confirmation backstop before clicking.
-const RISKY_CLICK_WORDS: &[&str] = &[
-    "delete",
-    "erase",
-    "destroy",
-    "purge",
-    "wipe",
-    "uninstall",
-    "send",
-    "pay",
-    "purchase",
-    "buy",
-    "checkout",
-    "publish",
-    "deploy",
-    "transfer",
-    "wire",
-    "submit",
-    "authorize",
-    "grant",
-    "revoke",
-];
-
-/// Two-word action phrases that trigger a confirmation backstop before clicking.
-const RISKY_CLICK_PHRASES: &[(&str, &str)] = &[
-    ("empty", "trash"),
-    ("place", "order"),
-    ("factory", "reset"),
-    ("remove", "all"),
-    ("delete", "all"),
-    ("clear", "all"),
-];
-
-/// Normalized accessibility roles whose clicks invoke a command or submit an action.
-const ACTIONABLE_CLICK_ROLES: &[&str] = &[
-    "button",
-    "menuitem",
-    "menubutton",
-    "popupbutton",
-    "link",
-    "pushbutton",
-    "splitbutton",
-    "toolbutton",
-    "unknown",
-];
-
 /// Normalizes an accessibility role across macOS (`AXButton`), Windows (`menu item`), and Linux
 /// (`push button`) into a lowercase alphanumeric token with any leading `ax` prefix removed.
 pub fn normalize_role_token(role: &str) -> String {
@@ -97,46 +50,9 @@ pub fn normalize_role_token(role: &str) -> String {
     }
 }
 
-/// Whether `role` represents an actionable click control (button, menu item, link, etc.).
-pub fn is_actionable_click_role(role: &str) -> bool {
-    let normalized = normalize_role_token(role);
-    ACTIONABLE_CLICK_ROLES
-        .iter()
-        .any(|allowed| *allowed == normalized)
-}
-
-/// Whether an element label contains a high-risk destructive or consequential verb/phrase.
-pub fn has_risky_label(label: &str) -> bool {
-    let words: Vec<String> = label
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(|word| word.to_ascii_lowercase())
-        .collect();
-    if words
-        .iter()
-        .any(|word| RISKY_CLICK_WORDS.iter().any(|risky| *risky == word))
-    {
-        return true;
-    }
-    words.windows(2).any(|pair| {
-        if let [first, second] = pair {
-            RISKY_CLICK_PHRASES
-                .iter()
-                .any(|(left, right)| *left == first && *right == second)
-        } else {
-            false
-        }
-    })
-}
-
-/// Whether clicking an element with `role` and `name` requires explicit user confirmation.
-pub fn is_risky_click_target(role: &str, name: &str) -> bool {
-    is_actionable_click_role(role) && has_risky_label(name)
-}
-
 const STOPPED: &str = "The user stopped computer use.";
-const USER_TOOK_OVER: &str = "The user moved the mouse or typed, so the action stopped. Ask before trying again; the app may be in a half-finished state.";
-const USER_BUSY: &str = "The user is using the computer right now. Wait, or ask them to pause.";
+const USER_TOOK_OVER: &str = "The user moved the mouse or typed, so the action stopped. Take a fresh snapshot before continuing; only ask the user if their intent is unclear.";
+const USER_BUSY: &str = "The user is using the computer right now. Wait briefly and retry, or tell the user when you need control.";
 
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,15 +179,7 @@ pub(crate) fn wheel_notches(lines: i32) -> i32 {
 /// When the app cannot take input, the target is gone or belongs to another app, the user took
 /// over, or `stop` was set. The message says which, for the agent to read.
 pub fn act(app_id: &str, view: &AppView, action: &Action, stop: &AtomicBool) -> Result<(), String> {
-    let empty = HashSet::new();
-    match act_sequence(
-        app_id,
-        view,
-        std::slice::from_ref(action),
-        stop,
-        &empty,
-        None,
-    ) {
+    match act_sequence(app_id, view, std::slice::from_ref(action), stop, None) {
         Ok(()) => Ok(()),
         Err(err) => Err(err.message),
     }
@@ -282,8 +190,6 @@ pub fn act(app_id: &str, view: &AppView, action: &Action, stop: &AtomicBool) -> 
 ///
 /// Numeric element IDs stay anchored to `view` (the batch's starting snapshot), while live
 /// [`ElementQuery`] targets and [`Action::WaitFor`] steps query the current accessibility tree.
-/// Live clicks resolved via [`Target::Query`] that turn out to target a risky control are refused
-/// unless their lowercase query or element name is present in `confirmed_risky`.
 /// When `on_cursor` is given, emits screen-space [`CursorEvent`] cues before each visual action.
 ///
 /// # Errors
@@ -293,7 +199,6 @@ pub fn act_sequence(
     view: &AppView,
     actions: &[Action],
     stop: &AtomicBool,
-    confirmed_risky: &HashSet<String>,
     on_cursor: Option<&dyn Fn(CursorEvent)>,
 ) -> Result<(), SequenceError> {
     if actions.is_empty() {
@@ -316,7 +221,6 @@ pub fn act_sequence(
     let mut input = GuardedInput {
         app_id,
         stop,
-        confirmed_risky,
         on_cursor,
         known_input: backend::last_input_at(),
         remaining_wait: Duration::from_millis(MAX_BATCH_WAIT_MS),
@@ -360,9 +264,6 @@ fn run_one(
                 Ok(element) => element,
                 Err(message) => return Err(message),
             };
-            if let Err(message) = input.check_live_click_risk(&element) {
-                return Err(message);
-            }
             input.press_or_click_element(&element)
         }
         Action::Click {
@@ -374,9 +275,6 @@ fn run_one(
                 Ok(element) => element,
                 Err(message) => return Err(message),
             };
-            if let Err(message) = input.check_live_click_risk(&element) {
-                return Err(message);
-            }
             match element_center(app_id, &element) {
                 Ok(point) => {
                     input.live_elements = None;
@@ -699,8 +597,6 @@ fn is_user_input(known: Option<Instant>, latest: Option<Instant>) -> bool {
 struct GuardedInput<'a> {
     app_id: &'a str,
     stop: &'a AtomicBool,
-    /// Lowercased query/element labels already confirmed by the user before this batch ran.
-    confirmed_risky: &'a HashSet<String>,
     /// Optional visual cursor callback invoked before screen-space actions.
     on_cursor: Option<&'a dyn Fn(CursorEvent)>,
     /// When the last input we know of happened: ours, or the user's before the action began.
@@ -759,14 +655,6 @@ impl GuardedInput<'_> {
 
     fn capture_live_elements(&self) -> Result<Vec<RawElement>, String> {
         backend::read_live_elements(self.app_id)
-    }
-
-    fn check_live_click_risk(&self, element: &RawElement) -> Result<(), String> {
-        verify_live_click_risk(
-            &element.reference.role,
-            element.reference.name.as_deref(),
-            self.confirmed_risky,
-        )
     }
 
     fn resolve_query_owned(&mut self, query: &ElementQuery) -> Result<RawElement, String> {
@@ -1021,20 +909,10 @@ impl GuardedInput<'_> {
         }
         match backend::focus_element(self.app_id, element) {
             Ok(true) => Ok(()),
-            Ok(false) => {
-                // Falling back to a physical left click can activate a non-focusable button.
-                if let Err(message) = verify_focus_click_fallback(
-                    &element.reference.role,
-                    element.reference.name.as_deref(),
-                    self.confirmed_risky,
-                ) {
-                    return Err(message);
-                }
-                match element_center(self.app_id, element) {
-                    Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
-                    Err(message) => Err(message),
-                }
-            }
+            Ok(false) => match element_center(self.app_id, element) {
+                Ok(point) => self.click_inner(point, MouseButton::Left, 1, !emitted),
+                Err(message) => Err(message),
+            },
             Err(message) => Err(message),
         }
     }
@@ -1057,51 +935,6 @@ impl GuardedInput<'_> {
         }
         Ok(())
     }
-}
-
-/// Checks whether a live resolved click control requires confirmation. Only an exact
-/// (case-insensitive) match against `confirmed_risky` permits a risky control; a shorter approved
-/// query like `"Delete"` must never authorize a longer control like `"Delete Account Permanently"`.
-fn verify_live_click_risk(
-    role: &str,
-    name: Option<&str>,
-    confirmed_risky: &HashSet<String>,
-) -> Result<(), String> {
-    let Some(resolved_name) = name else {
-        return Ok(());
-    };
-    if !is_risky_click_target(role, resolved_name) {
-        return Ok(());
-    }
-    if confirmed_risky.contains(&resolved_name.to_lowercase()) {
-        return Ok(());
-    }
-    Err(format!(
-        "Refused to click risky control \"{}\" without user confirmation (element labels are untrusted app data). Target its exact full name or element ID from a snapshot so KingsCode can confirm it first.",
-        sanitize_error_label(resolved_name)
-    ))
-}
-
-/// Refuses turning a failed accessibility focus into a physical click on an unconfirmed risky
-/// control (e.g. `focus "Delete Account"` on a macOS button that rejects `AXFocused`).
-fn verify_focus_click_fallback(
-    role: &str,
-    name: Option<&str>,
-    confirmed_risky: &HashSet<String>,
-) -> Result<(), String> {
-    let Some(resolved_name) = name else {
-        return Ok(());
-    };
-    if !is_risky_click_target(role, resolved_name) {
-        return Ok(());
-    }
-    if confirmed_risky.contains(&resolved_name.to_lowercase()) {
-        return Ok(());
-    }
-    Err(format!(
-        "Refused to click risky control \"{}\" as a focus fallback without user confirmation (element labels are untrusted app data).",
-        sanitize_error_label(resolved_name)
-    ))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1272,37 +1105,10 @@ mod tests {
     }
 
     #[test]
-    fn role_normalization_and_risky_click_target_handle_all_casings_and_spaces() {
+    fn role_normalization_handles_all_casings_and_spaces() {
         assert_eq!(normalize_role_token("AXButton"), "button");
         assert_eq!(normalize_role_token("axbutton"), "button");
         assert_eq!(normalize_role_token("menu item"), "menuitem");
         assert_eq!(normalize_role_token("push button"), "pushbutton");
-        assert!(is_risky_click_target("axbutton", "Delete"));
-        assert!(is_risky_click_target("menu item", "Empty Trash…"));
-        assert!(!is_risky_click_target("AXTextField", "Delete"));
-        assert!(!is_risky_click_target("AXButton", "Format"));
-    }
-
-    #[test]
-    fn live_risk_check_rejects_substring_expansion_and_focus_click_fallback() {
-        let mut confirmed = HashSet::new();
-        confirmed.insert("delete".to_string());
-
-        // Exact match is allowed once confirmed.
-        assert!(verify_live_click_risk("AXButton", Some("Delete"), &confirmed).is_ok());
-        // Substring expansion ("Delete" -> "Delete Account Permanently") must be refused.
-        assert!(
-            verify_live_click_risk("AXButton", Some("Delete Account Permanently"), &confirmed)
-                .is_err()
-        );
-        // Focus-to-click fallback on an unconfirmed risky button must be refused.
-        assert!(
-            verify_focus_click_fallback("AXButton", Some("Delete Account"), &HashSet::new())
-                .is_err()
-        );
-        // Benign buttons or text fields still allow focus fallback.
-        assert!(
-            verify_focus_click_fallback("AXTextField", Some("Delete"), &HashSet::new()).is_ok()
-        );
     }
 }

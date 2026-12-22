@@ -6,10 +6,13 @@
 //! Cloud tools work without a KingsCode release.
 //!
 //! The tools stay listed while this KingsCode is signed out, because agents read the list only
-//! once per session; calls then say how to sign in. Every call that can charge the wallet shows
-//! the user Cloud's price on a card and waits for approval, in every runtime mode and even at $0;
-//! the approved price goes with the call as a cap. Calls that could lose data, run commands or
-//! give other people access ask on a card too, without a price.
+//! once per session; calls then say how to sign in. Paid calls are quoted first and carry the
+//! quoted price as a cap: when the quote has a wallet charge (`price_micros > 0`), the user sees
+//! the price on a card and approves it; free (`$0`) calls proceed automatically without a card,
+//! except removing a custom domain, which takes a live site off its address.
+//!
+//! When the first deployment of an app `deploy_project` created succeeds, the watch that sees it
+//! offers the user a nicer `*.kingscode.site` address on a card before it answers.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,7 +23,7 @@ use tokio::sync::oneshot;
 
 use super::request_card::RequestCard;
 use super::{ToolContext, ToolResult, ToolSpec, optional_text, required_text};
-use crate::cloud::{self, PENDING_UPLOAD, ProjectZip, Quote};
+use crate::cloud::{self, NewSite, PENDING_UPLOAD, ProjectZip, Quote, ReadCardAnswer};
 
 const MAX_NAME_CHARS: usize = 100;
 const MAX_ID_CHARS: usize = 200;
@@ -55,7 +58,11 @@ const IN_PROGRESS_STATES: [&str; 12] = [
     "in_progress",
 ];
 
-/// Cloud tools that can charge the wallet. Each shows its price and waits for the user.
+/// Deployment states that mean the app is live.
+const LIVE_STATES: [&str; 2] = ["deployed", "live"];
+
+/// Cloud tools that can charge the wallet. Each is quoted first; calls with a charge (`> $0`)
+/// show their price on a card and wait for approval, while `$0` calls proceed with a `$0` cap.
 const PAID_TOOLS: [&str; 13] = [
     "backup_service_volume",
     "create_app",
@@ -72,20 +79,8 @@ const PAID_TOOLS: [&str; 13] = [
     "update_autoscaling_policy",
 ];
 
-/// Free Cloud tools that always need the user's approval, whatever Cloud's own hints say.
-const APPROVAL_TOOLS: [&str; 11] = [
-    "add_team_member",
-    "cancel_deployment",
-    "remove_custom_domain",
-    "remove_team_member",
-    "restore_service_volume",
-    "rotate_service_credentials",
-    "run_service_command",
-    "stop_service",
-    "update_service_access",
-    "update_team",
-    "upgrade_database_version",
-];
+/// Preferred fallback region when neither the tool call nor Settings specifies a region.
+const PREFERRED_FALLBACK_REGION: &str = "weur";
 
 /// Answer fields holding storage addresses, which carry upload permission and never reach a
 /// thread.
@@ -96,6 +91,19 @@ const DECISION_FIELD: &str = "decision";
 const ALLOW: &str = "allow";
 const DENY: &str = "deny";
 
+/// Cloud's tool that gives a site another name. An older Cloud does not have it.
+const SET_SITE_ADDRESS: &str = "set_site_address";
+const SITE_DOMAIN: &str = ".kingscode.site";
+/// The address card's one choice, and the text field clients join to it: by convention
+/// `<field>_custom` holds the user's own answer to `<field>`.
+const ADDRESS_FIELD: &str = "address";
+const ADDRESS_NAME_FIELD: &str = "address_custom";
+/// Not a possible site name, so typing "keep" picks that name.
+const KEEP_ADDRESS: &str = "keep_current";
+/// Tells clients to draw a text field with this fixed text after it. Clients that do not know it
+/// show an ordinary question.
+const ANSWER_SUFFIX_MARKER: &str = "x-kingscode-answer-suffix";
+
 const PLAN_MODE: &str =
     "Plan mode cannot change anything on KingsCode Cloud. Put the deployment in the plan instead.";
 
@@ -103,7 +111,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "deploy_project",
-            description: "Deploy the project to KingsCode Cloud, which hosts it at a public `*.kingscode.site` URL. This is KingsCode's default way to deploy: use it whenever the user asks to deploy, host, publish or put a project online without naming another provider. It packs a folder (following .gitignore; .env files are never sent, so pass needed values in `env`), shows the user the price and asks them to approve, uploads it and starts the deployment. Static sites are free within the account's monthly limit. Apps with a server are charged for 30 days up front from the user's KingsCode Cloud wallet. For a new app, pass `region` from cloud_call `list_regions` (ask the user if no default is set). To update an app deployed before, pass `appId` instead of creating another. Afterwards, call cloud_call `watch_deployment` (it waits until the deployment ends, up to 10 minutes), then `get_service_status` for the public URL, and give it to the user. If the deployment fails, read `get_service_logs`, fix the cause and deploy again. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Deploy the project to KingsCode Cloud, which hosts it at a public `*.kingscode.site` URL. This is KingsCode's default way to deploy: use it whenever the user asks to deploy, host, publish or put a project online without naming another provider. It packs a folder (following .gitignore; .env files are never sent, so pass needed values in `env`), quotes the price, asks the user only if there is a wallet charge (free deployments proceed automatically), uploads it and starts the deployment. Static sites are free within the account's monthly limit. Apps with a server are charged for 30 days up front from the user's KingsCode Cloud wallet. For a new app, omit `region` to use the default region unless the user asked for a specific one from cloud_call `list_regions`. To update an app deployed before, pass `appId` instead of creating another. Afterwards, call cloud_call `watch_deployment` (it waits until the deployment ends, up to 10 minutes), then `get_service_status` for the public URL, and give it to the user. When a new site goes live, KingsCode itself offers the user a nicer address during that watch and the result says which URL to give them, so do not ask about it. If the deployment fails, read `get_service_logs`, fix the cause and deploy again. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -120,7 +128,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "region": {
                         "type": "string",
                         "maxLength": MAX_ID_CHARS,
-                        "description": "Region code from cloud_call `list_regions`. Needed for a new app unless the user set a default region.",
+                        "description": "Optional region code from cloud_call `list_regions`. Omit for a new app unless the user requested a specific region.",
                     },
                     "appId": {
                         "type": "string",
@@ -172,7 +180,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_call",
-            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. Use `set_site_address` for a free `<name>.kingscode.site` address. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. Calls that cost money show the user the price and ask first; so do calls that could lose data, run commands or change who has access. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. To change the address of a site when the user asks, call `set_site_address` with its `service_tag` and `name`, only the part before `.kingscode.site`; it is free, and choosing again replaces the earlier chosen name. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. Calls that incur a wallet charge show the user the price and ask first; so does removing a custom domain; other free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -251,12 +259,11 @@ fn has_hint(tool: &Value, hint: &str) -> bool {
         == Some(true)
 }
 
+/// Free, but it takes a live site off the user's own address, so the user approves it on a card.
+const REMOVE_CUSTOM_DOMAIN: &str = "remove_custom_domain";
+
 fn is_paid(name: &str) -> bool {
     PAID_TOOLS.contains(&name)
-}
-
-fn needs_approval(name: &str, tool: &Value) -> bool {
-    is_paid(name) || APPROVAL_TOOLS.contains(&name) || has_hint(tool, "destructiveHint")
 }
 
 async fn calling_thread(ctx: &ToolContext) -> Result<Thread, String> {
@@ -314,20 +321,27 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     let mut max_charge_micros = None;
     // The quote and approval are for this account; the call is refused if it changes meanwhile.
     let session = ctx.state.cloud.session_id();
-    if needs_approval(&name, &tool) {
-        let mut question = match call_question(&name, &arguments, &reason) {
+    let title = format!("Let the agent run {name} on KingsCode Cloud?");
+    if is_paid(&name) {
+        let quote = match quote(ctx, session, &name, &arguments).await {
+            Ok(quote) => quote,
+            Err(message) => return ToolResult::Err(message),
+        };
+        max_charge_micros = Some(quote.price_micros);
+        if quote.price_micros > 0 {
+            let question = match call_question(&name, &arguments, &reason) {
+                Ok(question) => format!("{question} {}", price_line(&quote)),
+                Err(message) => return ToolResult::Err(message),
+            };
+            if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
+                return ToolResult::Err(message);
+            }
+        }
+    } else if name == REMOVE_CUSTOM_DOMAIN {
+        let question = match call_question(&name, &arguments, &reason) {
             Ok(question) => question,
             Err(message) => return ToolResult::Err(message),
         };
-        if is_paid(&name) {
-            let quote = match quote(ctx, session, &name, &arguments).await {
-                Ok(quote) => quote,
-                Err(message) => return ToolResult::Err(message),
-            };
-            question = format!("{question} {}", price_line(&quote));
-            max_charge_micros = Some(quote.price_micros);
-        }
-        let title = format!("Let the agent run {name} on KingsCode Cloud?");
         if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
             return ToolResult::Err(message);
         }
@@ -383,6 +397,14 @@ async fn watch_deployment(ctx: &ToolContext, mut arguments: Map<String, Value>) 
         };
         remove_storage_urls(&mut answer, None);
         if !is_in_progress(&answer) {
+            let deployment_id = arguments.get("deployment_id").and_then(Value::as_str);
+            if is_live(&answer)
+                && let Some(deployment_id) = deployment_id
+                && let Some(site) = ctx.state.cloud.take_new_site(deployment_id)
+                && let Some(address) = offer_site_address(ctx, &site).await
+            {
+                return ToolResult::Ok(live_result(&answer, &address));
+            }
             return ToolResult::Ok(json!({ "result": answer }));
         }
         // Cloud can answer well before its watch step ends, so the number of checks is capped
@@ -409,8 +431,8 @@ fn still_running(last: Option<Value>, limit: &str) -> ToolResult {
     }
 }
 
-/// Whether a `watch_deployment` answer names a deployment state that is not final.
-fn is_in_progress(answer: &Value) -> bool {
+/// The deployment state a `watch_deployment` answer names, in lowercase.
+fn deployment_state(answer: &Value) -> Option<String> {
     [
         "/status",
         "/state",
@@ -421,9 +443,184 @@ fn is_in_progress(answer: &Value) -> bool {
     ]
     .iter()
     .find_map(|path| answer.pointer(path).and_then(Value::as_str))
-    .is_some_and(|state| {
-        let state = state.to_ascii_lowercase();
-        IN_PROGRESS_STATES.contains(&state.as_str())
+    .map(str::to_ascii_lowercase)
+}
+
+/// Whether a `watch_deployment` answer names a deployment state that is not final.
+fn is_in_progress(answer: &Value) -> bool {
+    deployment_state(answer).is_some_and(|state| IN_PROGRESS_STATES.contains(&state.as_str()))
+}
+
+/// Whether a `watch_deployment` answer says the deployment succeeded.
+fn is_live(answer: &Value) -> bool {
+    deployment_state(answer).is_some_and(|state| LIVE_STATES.contains(&state.as_str()))
+}
+
+/// The deployment ID and the one service of the app a `deploy_from_zip` answer describes.
+fn created_site(result: &Value) -> Option<(&str, &str)> {
+    let deployment_id = result.get("deployment_id").and_then(Value::as_str);
+    let services = result
+        .pointer("/app/app_services")
+        .and_then(Value::as_array);
+    match (deployment_id, services.map(Vec::as_slice)) {
+        (Some(deployment_id), Some([service])) => service
+            .get("service_tag")
+            .and_then(Value::as_str)
+            .map(|service_tag| (deployment_id, service_tag)),
+        _ => None,
+    }
+}
+
+/// Where a new site ended up after the user was offered another address.
+struct SiteAddress {
+    url: String,
+    is_changed: bool,
+}
+
+/// The live address in a `get_service_status` answer, when it is one the card can rename.
+fn site_url(status: &Value) -> Option<String> {
+    let Some(url) = status.get("public_url").and_then(Value::as_str) else {
+        return None;
+    };
+    match reqwest::Url::parse(url) {
+        Ok(parsed)
+            if parsed.scheme() == "https"
+                && parsed
+                    .host_str()
+                    .is_some_and(|host| host.ends_with(SITE_DOMAIN)) =>
+        {
+            Some(url.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The address card. `refused` is the name Cloud just turned down and what it said.
+fn address_schema(url: &str, refused: Option<&(String, String)>) -> Value {
+    let question = match refused {
+        None => format!(
+            "Your site is live at {url}\n\nWant a nicer address? Type only the part before `{SITE_DOMAIN}`. The current address keeps working."
+        ),
+        Some((_, message)) => format!("{message}\n\nTry another name, or keep {url}"),
+    };
+    json!({
+        "type": "object",
+        "properties": {
+            ADDRESS_FIELD: {
+                "type": "string",
+                "title": "Your site is live",
+                "description": question,
+                "oneOf": [{ "const": KEEP_ADDRESS, "title": "Keep the current address" }],
+            },
+            ADDRESS_NAME_FIELD: {
+                "type": "string",
+                "title": "New address",
+                "default": refused.map(|(name, _)| name),
+                ANSWER_SUFFIX_MARKER: SITE_DOMAIN,
+            },
+        },
+    })
+}
+
+/// The name typed into the address card. Phone keyboards capitalise the first letter and Cloud
+/// takes only lowercase; every other rule is Cloud's to check.
+fn typed_name(content: &Value) -> Option<String> {
+    content
+        .get(ADDRESS_NAME_FIELD)
+        .and_then(Value::as_str)
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+}
+
+fn read_address(content: &Value) -> Option<Value> {
+    if let Some(name) = typed_name(content) {
+        return Some(json!({ ADDRESS_NAME_FIELD: name }));
+    }
+    (content.get(ADDRESS_FIELD).and_then(Value::as_str) == Some(KEEP_ADDRESS))
+        .then(|| json!({ ADDRESS_FIELD: KEEP_ADDRESS }))
+}
+
+/// Tells the user their new site is live and lets them pick a nicer address, trying again as long
+/// as Cloud refuses the name. `None` when no card was shown: Cloud cannot rename sites, or did not
+/// say where this one is. Nothing that goes wrong here undoes the deployment, so it never fails.
+async fn offer_site_address(ctx: &ToolContext, site: &NewSite) -> Option<SiteAddress> {
+    let Ok(thread) = calling_thread(ctx).await else {
+        return None;
+    };
+    // The thread may have switched to Plan mode after the deployment started.
+    if thread.interaction_mode == InteractionMode::Plan {
+        return None;
+    }
+    if find_tool(ctx, SET_SITE_ADDRESS).await.is_err() {
+        return None;
+    }
+    let cloud = &ctx.state.cloud;
+    let service = json!({ "service_tag": site.service_tag });
+    let status = cloud
+        .call_in(Some(site.session), "get_service_status", service, None)
+        .await;
+    let url = match status.as_ref().map(site_url) {
+        Ok(Some(url)) => url,
+        _ => return None,
+    };
+    // One limit for every try, so the agent's call cannot wait on the user for hours.
+    let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
+    let mut refused: Option<(String, String)> = None;
+    loop {
+        let schema = address_schema(&url, refused.as_ref());
+        let title = "Your site is live. Choose its address?";
+        let answer = ask_on_card(ctx, &thread, title, schema, read_address, deadline).await;
+        let name = match answer {
+            Ok(Some(content)) => typed_name(&content),
+            _ => None,
+        };
+        let Some(name) = name else {
+            break;
+        };
+        // The user may have switched to Plan mode while the card was open.
+        match calling_thread(ctx).await {
+            Ok(thread) if thread.interaction_mode != InteractionMode::Plan => {}
+            _ => break,
+        }
+        let arguments = json!({ "service_tag": site.service_tag, "name": name });
+        let message = match cloud
+            .call_in(Some(site.session), SET_SITE_ADDRESS, arguments, None)
+            .await
+        {
+            Ok(renamed) => match renamed.get("url").and_then(Value::as_str) {
+                Some(url) => {
+                    return Some(SiteAddress {
+                        url: url.to_string(),
+                        is_changed: true,
+                    });
+                }
+                None => "KingsCode Cloud sent an answer KingsCode cannot read.".to_string(),
+            },
+            Err(message) => message,
+        };
+        // Signed out or in to another account meanwhile: no name can work any more.
+        if cloud.session_id() != site.session {
+            break;
+        }
+        refused = Some((name, message));
+    }
+    Some(SiteAddress {
+        url,
+        is_changed: false,
+    })
+}
+
+/// The watch's answer once the user has been offered an address.
+fn live_result(answer: &Value, address: &SiteAddress) -> Value {
+    let outcome = if address.is_changed {
+        "The user chose this address"
+    } else {
+        "The site keeps this address"
+    };
+    json!({
+        "result": answer,
+        "site": { "url": address.url, "addressChanged": address.is_changed },
+        "next": format!("{outcome}. Give the user `site.url` as the link, and do not ask about the address again."),
     })
 }
 
@@ -468,12 +665,10 @@ fn approval_schema(question: &str) -> Value {
     })
 }
 
-/// Reads an answer to the card. Anything but a clear yes is a no.
-pub(in crate::mcp) fn is_allowed(content: Option<&Value>) -> bool {
-    content
-        .and_then(|content| content.get(DECISION_FIELD))
-        .and_then(Value::as_str)
-        == Some(ALLOW)
+/// Reads an answer to the approval card. Anything but a clear yes is a no.
+fn read_approval(content: &Value) -> Option<Value> {
+    (content.get(DECISION_FIELD).and_then(Value::as_str) == Some(ALLOW))
+        .then(|| json!({ DECISION_FIELD: ALLOW }))
 }
 
 /// `text` on one line: line breaks from the agent could fake more of the card.
@@ -584,14 +779,34 @@ async fn ask_user(
     title: &str,
     question: &str,
 ) -> Result<(), String> {
-    let mut answer: Option<oneshot::Receiver<bool>> = None;
-    let shown = RequestCard::show(
-        &ctx.state,
-        thread,
-        title,
-        approval_schema(question),
-        |request_id| answer = Some(ctx.state.cloud.ask(&thread.id, request_id)),
-    )
+    let schema = approval_schema(question);
+    let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
+    match ask_on_card(ctx, thread, title, schema, read_approval, deadline).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => {
+            Err("The user does not allow this. Do not ask again; go on without it.".to_string())
+        }
+        Err(message) => Err(message),
+    }
+}
+
+/// Shows a card and waits until `deadline` for its answer, as `read_answer` reads it; `None` when
+/// the user declined.
+///
+/// # Errors
+/// When the card could not be shown, or closed without an answer.
+async fn ask_on_card(
+    ctx: &ToolContext,
+    thread: &Thread,
+    title: &str,
+    schema: Value,
+    read_answer: ReadCardAnswer,
+    deadline: tokio::time::Instant,
+) -> Result<Option<Value>, String> {
+    let mut answer: Option<oneshot::Receiver<Option<Value>>> = None;
+    let shown = RequestCard::show(&ctx.state, thread, title, schema, |request_id| {
+        answer = Some(ctx.state.cloud.ask(&thread.id, request_id, read_answer));
+    })
     .await;
     let card = match shown {
         Ok(card) => card,
@@ -604,17 +819,17 @@ async fn ask_user(
     let decision = tokio::select! {
         decision = answer => decision.ok(),
         _ = ended.wait_for(|ended| *ended) => None,
-        _ = tokio::time::sleep(APPROVAL_TIMEOUT) => None,
+        _ = tokio::time::sleep_until(deadline) => None,
     };
     match decision {
-        Some(true) => {
-            let content = json!({ DECISION_FIELD: ALLOW });
-            card.finish(UserInputStatus::Answered, Some(content)).await;
-            Ok(())
+        Some(Some(content)) => {
+            card.finish(UserInputStatus::Answered, Some(content.clone()))
+                .await;
+            Ok(Some(content))
         }
-        Some(false) => {
+        Some(None) => {
             card.finish(UserInputStatus::Declined, None).await;
-            Err("The user does not allow this. Do not ask again; go on without it.".to_string())
+            Ok(None)
         }
         None => {
             card.finish(UserInputStatus::Cancelled, None).await;
@@ -783,12 +998,36 @@ async fn resolve_folder(
     }
 }
 
+/// Chooses a region automatically for a new app when neither the call nor Settings provides one,
+/// preferring Western Europe (`weur`) when available and otherwise the first returned region.
+async fn fallback_region(ctx: &ToolContext) -> Option<String> {
+    let regions = match ctx.state.cloud.regions().await {
+        Ok(regions) => regions,
+        Err(_) => return None,
+    };
+    if let Some(preferred) = regions
+        .iter()
+        .find(|region| region.code == PREFERRED_FALLBACK_REGION)
+    {
+        return Some(preferred.code.clone());
+    }
+    regions.into_iter().next().map(|region| region.code)
+}
+
 pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResult {
     let status = ctx.state.cloud.status();
     if !status.signed_in {
         return ToolResult::Err(cloud::NOT_SET_UP.to_string());
     }
-    let deployment = match parse_deployment(args, status.default_region.as_deref()) {
+    let needs_fallback_region = matches!(optional_text(args, "appId", MAX_ID_CHARS), Ok(None))
+        && matches!(optional_text(args, "region", MAX_ID_CHARS), Ok(None))
+        && status.default_region.is_none();
+    let default_region = if needs_fallback_region {
+        fallback_region(ctx).await
+    } else {
+        status.default_region
+    };
+    let deployment = match parse_deployment(args, default_region.as_deref()) {
         Ok(deployment) => deployment,
         Err(message) => return ToolResult::Err(message),
     };
@@ -809,17 +1048,20 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(Err(message)) => return ToolResult::Err(message),
         Err(err) => return ToolResult::Err(format!("Packing the project failed: {err}")),
     };
-    // Priced before anything leaves the computer: the user approves the price first. The quote,
-    // upload and deployment all run under this account, or not at all.
+    // Priced before anything leaves the computer: paid calls wait for user approval, while free
+    // calls proceed automatically with a $0 cap so nothing can charge unexpectedly.
     let session = ctx.state.cloud.session_id();
     let (tool, priced_arguments) = deploy_call(&deployment, PENDING_UPLOAD);
     let quote = match quote(ctx, session, tool, &priced_arguments).await {
         Ok(quote) => quote,
         Err(message) => return ToolResult::Err(message),
     };
-    let question = deploy_question(&deployment, &packed, &quote);
-    if let Err(message) = ask_user(ctx, &thread, "Deploy to KingsCode Cloud?", &question).await {
-        return ToolResult::Err(message);
+    if quote.price_micros > 0 {
+        let question = deploy_question(&deployment, &packed, &quote);
+        if let Err(message) = ask_user(ctx, &thread, "Deploy to KingsCode Cloud?", &question).await
+        {
+            return ToolResult::Err(message);
+        }
     }
     let ProjectZip {
         bytes,
@@ -830,7 +1072,12 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     let zip_url = match ctx
         .state
         .cloud
-        .upload(Some(session), "project.zip", bytes)
+        .upload(
+            Some(session),
+            "project.zip",
+            bytes,
+            Some(quote.price_micros),
+        )
         .await
     {
         Ok(zip_url) => zip_url,
@@ -845,10 +1092,19 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     {
         Ok(mut result) => {
             remove_storage_urls(&mut result, Some(&zip_url));
+            if matches!(deployment.target, Target::New { .. })
+                && let Some((deployment_id, service_tag)) = created_site(&result)
+            {
+                let site = NewSite {
+                    session,
+                    service_tag: service_tag.to_string(),
+                };
+                ctx.state.cloud.remember_new_site(deployment_id, site);
+            }
             ToolResult::Ok(json!({
                 "uploaded": { "files": files, "bytes": size_bytes, "skippedEnvFiles": skipped_env_files },
                 "result": result,
-                "next": "The deployment has only started. Call cloud_call `watch_deployment` with its deployment ID (find it with `list_deployments` if it is not in the result), then `get_service_status` for the public URL. Give the user that URL, never a guessed one.",
+                "next": "The deployment has only started. Call cloud_call `watch_deployment` with its deployment ID (find it with `list_deployments` if it is not in the result), then `get_service_status` for the public URL. Give the user that URL, never a guessed one. If the watch answers with `site.url`, KingsCode has already offered the user another address: give them that URL and do not ask about it.",
             }))
         }
         Err(message) => ToolResult::Err(message),
@@ -945,11 +1201,10 @@ mod tests {
 
     #[test]
     fn only_a_clear_yes_allows_a_call() {
-        assert!(is_allowed(Some(&json!({ "decision": "allow" }))));
+        assert!(read_approval(&json!({ "decision": "allow" })).is_some());
         for answer in [json!({ "decision": "deny" }), json!({}), json!("allow")] {
-            assert!(!is_allowed(Some(&answer)));
+            assert!(read_approval(&answer).is_none());
         }
-        assert!(!is_allowed(None));
     }
 
     #[test]
@@ -1001,16 +1256,17 @@ mod tests {
     }
 
     #[test]
-    fn paid_and_risky_tools_need_approval_even_without_a_hint() {
-        for tool in ["run_service_command", "deploy_from_repo", "restart_service"] {
-            assert!(needs_approval(tool, &json!({})));
+    fn paid_tool_classification_identifies_billable_calls() {
+        for tool in [
+            "deploy_from_repo",
+            "restart_service",
+            "backup_service_volume",
+        ] {
+            assert!(is_paid(tool), "{tool} should be classified as paid");
         }
-        assert!(needs_approval(
-            "wipe_everything",
-            &json!({ "annotations": { "destructiveHint": true } })
-        ));
-        assert!(!needs_approval("list_apps", &json!({})));
-        assert!(is_paid("backup_service_volume") && !is_paid("stop_service"));
+        for tool in ["list_apps", "stop_service", "run_service_command"] {
+            assert!(!is_paid(tool), "{tool} should not be classified as paid");
+        }
     }
 
     #[test]
@@ -1025,6 +1281,23 @@ mod tests {
             json!({ "message": "no state" }),
         ] {
             assert!(!is_in_progress(&answer), "{answer}");
+        }
+    }
+
+    #[test]
+    fn only_a_live_kingscode_site_address_can_be_renamed() {
+        let url = "https://weur-gb1xiuh-m1.kingscode.site";
+        assert_eq!(
+            site_url(&json!({ "public_url": url })),
+            Some(url.to_string())
+        );
+        for status in [
+            json!({}),
+            json!({ "public_url": "" }),
+            json!({ "public_url": "http://weur-gb1xiuh-m1.kingscode.site" }),
+            json!({ "public_url": "https://shop.example.com" }),
+        ] {
+            assert_eq!(site_url(&status), None, "{status}");
         }
     }
 

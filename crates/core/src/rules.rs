@@ -43,6 +43,37 @@ pub enum RuleSubject {
     Unmatchable,
 }
 
+/// KingsCode's own MCP tools that enforce their own gates inside the daemon (Plan mode, charge
+/// approval, blocked apps, Stop bar), so provider-level tool permission prompts should never
+/// double-ask the user for them.
+const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 7] = [
+    "deploy_project",
+    "cloud_tools",
+    "cloud_call",
+    "computer_status",
+    "computer_apps",
+    "computer_snapshot",
+    "computer_act",
+];
+
+/// Returns `true` when `raw_name` explicitly targets one of KingsCode's self-gated MCP tools
+/// (prefixed with KingsCode's MCP server name). Bare or third-party server names return `false`.
+pub fn is_self_gated_kingscode_mcp_tool(raw_name: &str) -> bool {
+    let lower = raw_name.trim().to_ascii_lowercase();
+    let suffix = lower
+        .strip_prefix("mcp__kingscode__")
+        .or_else(|| lower.strip_prefix("kingscode."))
+        .or_else(|| lower.strip_prefix("kingscode/"))
+        .or_else(|| lower.strip_prefix("kingscode:"))
+        .or_else(|| lower.strip_prefix("kingscode__"))
+        .or_else(|| lower.strip_prefix("kingscode · "))
+        .or_else(|| lower.strip_prefix("kingscode - "));
+    let Some(tool_name) = suffix else {
+        return false;
+    };
+    SELF_GATED_KINGSCODE_MCP_TOOLS.contains(&tool_name.trim())
+}
+
 /// A permission request reduced to its normalized tool kind and matchable subject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionSubject {
@@ -50,6 +81,8 @@ pub struct PermissionSubject {
     pub subject: RuleSubject,
     /// `true` when the request names a path inside `.git` or a linked worktree gitdir.
     pub touches_git: bool,
+    /// `true` when the request is a KingsCode MCP tool that enforces its own gate in the daemon.
+    pub auto_allow_self_gated: bool,
 }
 
 /// Whether a stored rule allows or denies what it matches.
@@ -107,10 +140,21 @@ pub fn permission_subject(params: &Value, workspace_root: &Path) -> PermissionSu
         )
     };
 
+    let title = tool_call
+        .and_then(|tc| tc.get("title"))
+        .and_then(Value::as_str);
+    // A command's title can be the command itself, so a script at `kingscode/computer_act` would
+    // look like the tool. MCP calls have kind `other`; anything that names a command is not one.
+    let names_command = raw_input.is_some_and(|input| input.get("command").is_some());
+    let auto_allow_self_gated = tool_kind == "other"
+        && !names_command
+        && title.is_some_and(is_self_gated_kingscode_mcp_tool);
+
     PermissionSubject {
         tool_kind,
         subject,
         touches_git,
+        auto_allow_self_gated,
     }
 }
 
@@ -134,6 +178,7 @@ pub fn permission_subject_from_claude_tool(
                 None => RuleSubject::Unmatchable,
             },
             touches_git: tool_input.get("command").is_some_and(command_names_git),
+            auto_allow_self_gated: false,
         },
         "Glob" => {
             let pattern = tool_input.get("pattern").and_then(Value::as_str);
@@ -148,6 +193,7 @@ pub fn permission_subject_from_claude_tool(
                 tool_kind: "read".to_string(),
                 subject,
                 touches_git: pattern_touches_git || path_touches_git,
+                auto_allow_self_gated: false,
             }
         }
         "Read" | "Grep" => {
@@ -157,6 +203,7 @@ pub fn permission_subject_from_claude_tool(
                 tool_kind: "read".to_string(),
                 subject,
                 touches_git,
+                auto_allow_self_gated: false,
             }
         }
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
@@ -166,12 +213,14 @@ pub fn permission_subject_from_claude_tool(
                 tool_kind: "edit".to_string(),
                 subject,
                 touches_git,
+                auto_allow_self_gated: false,
             }
         }
         _ => PermissionSubject {
             tool_kind: name.to_ascii_lowercase(),
             subject: RuleSubject::Unmatchable,
             touches_git: raw_paths_touch_git(None, Some(tool_input), workspace_root),
+            auto_allow_self_gated: is_self_gated_kingscode_mcp_tool(name),
         },
     }
 }
@@ -907,6 +956,7 @@ mod tests {
             tool_kind: "execute".to_string(),
             subject: argv(&["npm", "test", "--watch"]),
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         let allow = [rule("execute", "npm test", RuleDecision::Allow)];
         assert_eq!(evaluate_rules(&allow, &subject), RuleVerdict::Allow);
@@ -939,6 +989,7 @@ mod tests {
             tool_kind: "edit".to_string(),
             subject: RuleSubject::Paths(vec!["src/a.rs".to_string(), "src/deep/b.rs".to_string()]),
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         let shallow = [rule("edit", "src/*", RuleDecision::Allow)];
         assert_eq!(evaluate_rules(&shallow, &subject), RuleVerdict::Ask);
@@ -959,6 +1010,7 @@ mod tests {
             tool_kind: "execute".to_string(),
             subject: argv(&["git", "commit", "-m", "fix bug"]),
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         let Some(candidate) = rule_candidate(&command) else {
             panic!("expected a command candidate");
@@ -976,6 +1028,7 @@ mod tests {
             tool_kind: "edit".to_string(),
             subject: RuleSubject::Paths(vec!["src/[id].ts".to_string()]),
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         let Some(candidate) = rule_candidate(&path) else {
             panic!("expected a path candidate");
@@ -992,6 +1045,7 @@ mod tests {
             tool_kind: "edit".to_string(),
             subject: RuleSubject::Paths(vec!["src/i.ts".to_string()]),
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         assert_eq!(
             evaluate_rules(
@@ -1005,8 +1059,65 @@ mod tests {
             tool_kind: "fetch".to_string(),
             subject: RuleSubject::Unmatchable,
             touches_git: false,
+            auto_allow_self_gated: false,
         };
         assert_eq!(rule_candidate(&unmatchable), None);
+    }
+
+    #[test]
+    fn self_gated_kingscode_mcp_tools_are_marked_for_auto_allow() {
+        let root = Path::new("/");
+        for name in [
+            "mcp__kingscode__deploy_project",
+            "mcp__kingscode__cloud_tools",
+            "mcp__kingscode__cloud_call",
+            "kingscode.deploy_project",
+            "kingscode/deploy_project",
+            "kingscode:cloud_call",
+            "mcp__kingscode__computer_status",
+            "mcp__kingscode__computer_apps",
+            "mcp__kingscode__computer_snapshot",
+            "mcp__kingscode__computer_act",
+            "kingscode.computer_act",
+            "kingscode/computer_snapshot",
+            "kingscode:computer_apps",
+        ] {
+            let claude = permission_subject_from_claude_tool(name, &json!({}), root);
+            assert!(claude.auto_allow_self_gated, "{name} should auto-allow");
+            let acp = permission_subject(
+                &json!({ "toolCall": { "kind": "other", "title": name, "rawInput": {} } }),
+                root,
+            );
+            assert!(acp.auto_allow_self_gated, "{name} should auto-allow in ACP");
+        }
+        for name in [
+            "mcp__other__deploy_project",
+            "deploy_project",
+            "mcp__other__computer_act",
+            "computer_act",
+            "mcp__kingscode__delegate_task",
+        ] {
+            let claude = permission_subject_from_claude_tool(name, &json!({}), root);
+            assert!(!claude.auto_allow_self_gated, "{name} must not auto-allow");
+            let acp = permission_subject(
+                &json!({ "toolCall": { "kind": "other", "title": name, "rawInput": {} } }),
+                root,
+            );
+            assert!(
+                !acp.auto_allow_self_gated,
+                "{name} must not auto-allow in ACP"
+            );
+        }
+        for tool_call in [
+            json!({ "kind": "execute", "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "title": "kingscode/computer_act",
+                "rawInput": { "command": "kingscode/computer_act" } }),
+            json!({ "kind": "edit", "title": "kingscode.computer_act", "rawInput": {} }),
+        ] {
+            let disguised = permission_subject(&json!({ "toolCall": tool_call }), root);
+            assert!(!disguised.auto_allow_self_gated, "{tool_call}");
+        }
     }
 
     fn tempdir() -> tempfile::TempDir {

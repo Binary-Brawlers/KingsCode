@@ -224,6 +224,17 @@ struct PendingSteer {
     on_created: Option<TurnCreatedHook>,
 }
 
+impl PendingSteer {
+    /// Whether `queued` is still the steered message. Reordering the queue renumbers positions,
+    /// so the position is ignored.
+    fn is_unedited(&self, queued: &QueuedMessage) -> bool {
+        QueuedMessage {
+            position: queued.position,
+            ..self.message.clone()
+        } == *queued
+    }
+}
+
 /// Records the caller's permissions before a replacement turn reaches the provider.
 pub type TurnCreatedHook = Box<dyn Fn(&Turn) + Send + Sync>;
 
@@ -2046,7 +2057,7 @@ impl AgentManager {
             Err(err) => return Err(AgentError::Core(err)),
         };
         let steer_hook = steer
-            .filter(|pending| pending.message == queued)
+            .filter(|pending| pending.is_unedited(&queued))
             .and_then(|pending| pending.on_created.as_ref());
         let turn = match self
             .send_turn_on_agent_signaled(

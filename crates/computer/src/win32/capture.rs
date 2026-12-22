@@ -1,5 +1,6 @@
 //! One-window Windows Graphics Capture with a CPU-readable Direct3D staging texture.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -13,6 +14,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::{
     Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
     Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -22,8 +24,22 @@ use windows::core::{Interface, factory};
 
 use crate::image::Pixels;
 
+/// Keeps the Windows runtime loaded until the app quits.
+///
+/// The `windows` crate remembers some capture objects for the whole process. When the last thread
+/// using the runtime leaves it, Windows can unload the code behind them, and the next call would
+/// crash the app.
+fn keep_runtime_loaded() -> bool {
+    static IS_KEPT: OnceLock<bool> = OnceLock::new();
+    // SAFETY: takes no input. The returned cookie is deliberately never given back.
+    *IS_KEPT.get_or_init(|| unsafe { CoIncrementMTAUsage() }.is_ok())
+}
+
 /// Balance each successful WinRT initialization on the same blocking worker.
 fn with_runtime<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
+    if !keep_runtime_loaded() {
+        return None;
+    }
     // SAFETY: these workers use the multithreaded apartment, with no WinRT objects
     // escaping the closure.
     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
@@ -182,4 +198,21 @@ fn read_frame(
     }
     unsafe { context.Unmap(&staging, 0) };
     Pixels::from_bgrx(desc.Width, desc.Height, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_supported;
+
+    /// Each check runs on its own thread and leaves the Windows runtime again, which used to
+    /// crash a later check. The answers may differ: Windows can refuse while it is busy.
+    #[test]
+    fn repeated_support_checks_do_not_crash() {
+        for _ in 0..50 {
+            let checks: Vec<_> = (0..4).map(|_| std::thread::spawn(is_supported)).collect();
+            for check in checks {
+                assert!(check.join().is_ok(), "a support check panicked");
+            }
+        }
+    }
 }
