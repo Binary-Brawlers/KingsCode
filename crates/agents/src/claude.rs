@@ -207,13 +207,12 @@ pub fn default_claude_effort(model: Option<&str>) -> Option<&'static str> {
     if base.is_empty() || base == "default" {
         return None;
     }
-    if base == "opus" || base == "fable" || base == "haiku" {
+    if base == "opus" || base == "sonnet" || base == "fable" || base == "haiku" {
         return Some("medium");
     }
-    if base == "sonnet" {
-        return Some("high");
-    }
-    const MEDIUM: [&str; 5] = [
+    const MEDIUM: [&str; 7] = [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5-5",
         "claude-fable-5-2",
         "claude-fable-5-1",
@@ -3870,8 +3869,10 @@ pub(crate) fn claude_model_options(models: &[Value]) -> BTreeMap<String, Vec<Age
         let mut options = Vec::new();
         if !levels.is_empty() {
             let resolved = string_field(model, "resolvedModel");
-            let default = default_claude_effort(Some(&value))
-                .or_else(|| default_claude_effort(resolved.as_deref()))
+            // Prefer the resolved concrete model over a moving alias like `sonnet` so older
+            // CLIs still keep their resolved model's default effort.
+            let default = default_claude_effort(resolved.as_deref())
+                .or_else(|| default_claude_effort(Some(&value)))
                 .filter(|effort| levels.contains(effort));
             options.push(AgentConfigOption {
                 id: "effort".to_string(),
@@ -4877,8 +4878,16 @@ mod tests {
         // No model, or `default`: the account picks the model, so the table cannot say.
         assert_eq!(default_claude_effort(None), None);
         assert_eq!(default_claude_effort(Some("default")), None);
-        assert_eq!(default_claude_effort(Some("sonnet[1m]")), Some("high"));
+        assert_eq!(default_claude_effort(Some("sonnet[1m]")), Some("medium"));
         // Vertex and Bedrock ids name the same models.
+        assert_eq!(
+            default_claude_effort(Some("claude-opus-5-6@20260101")),
+            Some("medium")
+        );
+        assert_eq!(
+            default_claude_effort(Some("us.anthropic.claude-sonnet-5-6-v1:0")),
+            Some("medium")
+        );
         assert_eq!(
             default_claude_effort(Some("claude-opus-5-5@20260101")),
             Some("medium")
@@ -4888,6 +4897,10 @@ mod tests {
             Some("high")
         );
         assert_eq!(default_claude_effort(Some("opus")), Some("medium"));
+        assert_eq!(
+            default_claude_effort(Some("claude-opus-5-6[1m]")),
+            Some("medium")
+        );
         assert_eq!(
             default_claude_effort(Some("claude-opus-5-5[1m]")),
             Some("medium")
@@ -4901,7 +4914,11 @@ mod tests {
             Some("medium")
         );
         assert_eq!(default_claude_effort(Some("haiku")), Some("medium"));
-        assert_eq!(default_claude_effort(Some("sonnet")), Some("high"));
+        assert_eq!(default_claude_effort(Some("sonnet")), Some("medium"));
+        assert_eq!(
+            default_claude_effort(Some("claude-sonnet-5-6")),
+            Some("medium")
+        );
         assert_eq!(
             default_claude_effort(Some("claude-sonnet-5-5")),
             Some("high")
@@ -4946,15 +4963,15 @@ mod tests {
         assert_eq!(launch_effort(Some("claude-opus-4-7"), None, &probed), None);
         assert_eq!(
             launch_effort(Some("sonnet"), None, &probed).as_deref(),
-            Some("high")
+            Some("medium")
         );
     }
 
     #[test]
     fn each_model_marks_its_default_effort() {
         let options = claude_model_options(&[
-            json!({ "value": "default", "resolvedModel": "claude-opus-5-5", "supportedEffortLevels": ["low", "medium", "high"] }),
-            json!({ "value": "sonnet", "supportedEffortLevels": ["low", "medium", "high"] }),
+            json!({ "value": "default", "resolvedModel": "claude-opus-5-6", "supportedEffortLevels": ["low", "medium", "high"] }),
+            json!({ "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "supportedEffortLevels": ["low", "medium", "high"] }),
             json!({ "value": "claude-opus-4-7", "supportedEffortLevels": ["low", "high"] }),
             json!({ "value": "claude-haiku-4-5-20251001" }),
         ]);
@@ -4965,19 +4982,33 @@ mod tests {
                 .and_then(|option| option.current_value.clone())
         };
         assert_eq!(current("default").as_deref(), Some("medium"));
-        assert_eq!(current("sonnet").as_deref(), Some("high"));
+        assert_eq!(current("sonnet").as_deref(), Some("medium"));
         // A default the model does not offer is not marked.
         assert_eq!(current("claude-opus-4-7"), None);
         assert!(options.contains_key("claude-opus-4-7"));
         assert!(!options.contains_key("claude-haiku-4-5-20251001"));
 
-        // `default` takes the default of the model it resolves to.
-        let sonnet_default = claude_model_options(&[json!({
-            "value": "default", "resolvedModel": "claude-sonnet-5-5",
-            "supportedEffortLevels": ["low", "medium", "high"] })]);
+        // `default` and aliases take the default of the concrete model they resolve to.
+        let sonnet_55 = claude_model_options(&[
+            json!({
+                "value": "default", "resolvedModel": "claude-sonnet-5-5",
+                "supportedEffortLevels": ["low", "medium", "high"]
+            }),
+            json!({
+                "value": "sonnet", "resolvedModel": "claude-sonnet-5-5",
+                "supportedEffortLevels": ["low", "medium", "high"]
+            }),
+        ]);
         assert_eq!(
-            sonnet_default
+            sonnet_55
                 .get("default")
+                .and_then(|options| options.first())
+                .and_then(|option| option.current_value.as_deref()),
+            Some("high")
+        );
+        assert_eq!(
+            sonnet_55
+                .get("sonnet")
                 .and_then(|options| options.first())
                 .and_then(|option| option.current_value.as_deref()),
             Some("high")

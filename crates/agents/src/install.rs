@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 
 use kingscode_env::EnvResolver;
 use kingscode_env::shell::resolve_command_in_env;
-use kingscode_protocol::{AcpAgentConfig, AgentInstall, AgentInstallPhase, AgentRegistryAgent};
+use kingscode_protocol::{
+    AcpAgentConfig, AgentInstall, AgentInstallPhase, AgentRegistryAgent, ProviderKind,
+};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -35,6 +37,12 @@ use crate::process::truncate_to_tail;
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 const REGISTRY_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// Anthropic's plain-text pointer to the latest native Claude Code release (e.g. `2.1.355`).
+const CLAUDE_LATEST_URL: &str = "https://downloads.claude.ai/claude-code-releases/latest";
+const CLAUDE_LATEST_MAX_BYTES: u64 = 128;
+/// How long `claude update` may run before KingsCode aborts it.
+const CLAUDE_UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
+const CLAUDE_VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// First line after the shebang of every launcher, so removal never deletes a user's file.
 const LAUNCHER_MARKER: &str = "# Installed by KingsCode.";
 const MANIFEST_FILE: &str = "install.json";
@@ -185,6 +193,58 @@ pub(crate) fn install_spec_for(agent: &AcpAgentConfig) -> Option<InstallSpec> {
             configured_args: Vec::new(),
         }),
         _ => None,
+    }
+}
+
+/// True when `agent` runs the native Claude Code CLI directly (rather than `claude-agent-acp`).
+fn is_native_claude_agent(agent: &AcpAgentConfig) -> bool {
+    agent.provider == ProviderKind::ClaudeCode
+}
+
+/// Key identifying the in-flight install or update handle for `agent`. Agents sharing a command
+/// share one handle so concurrent updates deduplicate. A native CLI is found through `PATH`, so
+/// an agent that overrides `PATH` may run another copy and only shares with the same override.
+/// The resolved file is not used: an update replaces it while its status is being read.
+pub(crate) fn install_handle_key(agent: &AcpAgentConfig) -> Option<String> {
+    if let Some(spec) = install_spec_for(agent) {
+        return Some(spec.command);
+    }
+    if is_native_claude_agent(agent) {
+        let command = agent.command.trim();
+        if !command.is_empty() {
+            let path_override = agent
+                .env
+                .iter()
+                .find(|var| var.name.eq_ignore_ascii_case("PATH"));
+            return Some(match path_override {
+                Some(var) => format!("{command}\0{}", var.value),
+                None => command.to_string(),
+            });
+        }
+    }
+    None
+}
+
+/// Parses a plain-text Claude Code release version such as `2.1.355`.
+fn parse_claude_latest_version(raw: &str) -> Option<String> {
+    let raw_trimmed = raw.trim();
+    let trimmed = match raw_trimmed.strip_prefix('v') {
+        Some(rest) => rest,
+        None => raw_trimmed,
+    };
+    if is_safe_version(trimmed) && trimmed.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Parses `claude --version` output such as `2.1.355 (Claude Code)`.
+fn parse_claude_cli_version(stdout: &str) -> Option<String> {
+    let first = stdout.split_whitespace().next();
+    match first {
+        Some(token) => parse_claude_latest_version(token),
+        None => None,
     }
 }
 
@@ -652,7 +712,11 @@ impl InstallContext {
                     if output.status.success() {
                         return Ok(output);
                     }
-                    let mut detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let mut detail = stderr.trim().to_string();
+                    if detail.is_empty() {
+                        detail = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    }
                     truncate_to_tail(&mut detail, ERROR_TAIL_BYTES);
                     return Err(StepError::Failed(if detail.is_empty() {
                         format!("{what} failed with {}", output.status)
@@ -785,6 +849,29 @@ impl InstallContext {
             Some(registry) => Ok(registry),
             None => Err(StepError::Failed(
                 "The agent registry could not be read.".to_string(),
+            )),
+        }
+    }
+
+    /// Downloads Anthropic's latest native Claude Code version pointer into `staging`.
+    async fn fetch_claude_latest(&mut self, staging: &Path) -> Result<String, StepError> {
+        let latest_file = staging.join("claude-latest");
+        if let Err(err) = self.download(CLAUDE_LATEST_URL, &latest_file).await {
+            return Err(err);
+        }
+        let version = match tokio::fs::metadata(&latest_file).await {
+            Ok(metadata) if metadata.len() <= CLAUDE_LATEST_MAX_BYTES => {
+                match tokio::fs::read_to_string(&latest_file).await {
+                    Ok(text) => parse_claude_latest_version(&text),
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
+        match version {
+            Some(version) => Ok(version),
+            None => Err(StepError::Failed(
+                "The latest Claude Code version could not be read.".to_string(),
             )),
         }
     }
@@ -1258,6 +1345,74 @@ async fn download_registry(ctx: &mut InstallContext) -> Result<Value, StepError>
     registry
 }
 
+/// Downloads Anthropic's latest Claude Code release version, using a throwaway folder.
+async fn download_claude_latest(ctx: &mut InstallContext) -> Result<String, StepError> {
+    let staging = ctx
+        .agents_dir()
+        .join(format!(".staging-claude-latest-{}", Uuid::new_v4()));
+    if let Err(err) = tokio::fs::create_dir_all(&staging).await {
+        return Err(io_failure("create the version check folder", &err));
+    }
+    let version = ctx.fetch_claude_latest(&staging).await;
+    let _ = tokio::fs::remove_dir_all(&staging).await;
+    version
+}
+
+/// Updates an existing native Claude Code installation via `<claude> update`, then reads its
+/// new version with `--version`.
+async fn run_native_claude_update(
+    ctx: &mut InstallContext,
+    program: &Path,
+    extra_args: &[String],
+) -> Result<Option<String>, StepError> {
+    ctx.set_phase(
+        AgentInstallPhase::Downloading,
+        Some("Updating Claude Code.".to_string()),
+    );
+    let mut update_cmd = Command::new(program);
+    update_cmd
+        .env_clear()
+        .envs(&ctx.env)
+        .args(extra_args)
+        .arg("update");
+    match tokio::time::timeout(
+        CLAUDE_UPDATE_TIMEOUT,
+        ctx.run(update_cmd, "Claude Code update", None),
+    )
+    .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => return Err(err),
+        Err(_) => {
+            return Err(StepError::Failed(
+                "Timed out updating Claude Code.".to_string(),
+            ));
+        }
+    }
+
+    ctx.set_phase(
+        AgentInstallPhase::Extracting,
+        Some("Checking the updated Claude Code version.".to_string()),
+    );
+    let mut version_cmd = Command::new(program);
+    version_cmd
+        .env_clear()
+        .envs(&ctx.env)
+        .args(extra_args)
+        .arg("--version");
+    let version = match tokio::time::timeout(
+        CLAUDE_VERSION_TIMEOUT,
+        ctx.run(version_cmd, "Claude Code version check", None),
+    )
+    .await
+    {
+        Ok(Ok(output)) => parse_claude_cli_version(&String::from_utf8_lossy(&output.stdout)),
+        // The update itself already succeeded, so cancelling here only leaves the version unknown.
+        Ok(Err(StepError::Cancelled | StepError::Failed(_))) | Err(_) => None,
+    };
+    Ok(version)
+}
+
 fn optional_text(agent: &Value, key: &str) -> Option<String> {
     agent
         .get(key)
@@ -1407,7 +1562,7 @@ impl InstallEffects {
     }
 }
 
-/// Owns managed installs, allowing one running install per command.
+/// Owns managed installs and native CLI updates, allowing one running task per command.
 #[derive(Default)]
 pub(crate) struct InstallManager {
     installs: Mutex<HashMap<String, InstallHandle>>,
@@ -1418,24 +1573,31 @@ pub(crate) struct InstallManager {
     registry: Mutex<Option<(Instant, Arc<Value>)>>,
     /// Serializes registry downloads so concurrent lookups share one.
     registry_fetch: tokio::sync::Mutex<()>,
+    /// Latest native Claude Code release version, reused for [`REGISTRY_TTL`].
+    claude_latest: Mutex<Option<(Instant, String)>>,
+    /// Serializes native Claude Code version lookups so concurrent checks share one.
+    claude_latest_fetch: tokio::sync::Mutex<()>,
 }
 
 impl InstallManager {
     pub(crate) fn status(&self, agent: &AcpAgentConfig, data_dir: &Path) -> AgentInstall {
         let spec = install_spec_for(agent);
-        if let Some(spec) = &spec
-            && let Some(handle) = self.installs.lock().get(&spec.command)
+        if let Some(key) = install_handle_key(agent)
+            && let Some(handle) = self.installs.lock().get(&key)
         {
             let mut snapshot = handle.snapshot_for(&agent.id);
             if !handle.is_running() {
-                snapshot.installed_version = installed_version(data_dir, spec);
+                snapshot.installed_version = spec
+                    .as_ref()
+                    .and_then(|spec| installed_version(data_dir, spec));
             }
             return snapshot;
         }
         idle_install(&agent.id, data_dir, spec.as_ref())
     }
 
-    /// The ACP registry, fetched at most once per [`REGISTRY_TTL`]. Failures are not cached.
+    /// The ACP registry, fetched at most once per [`REGISTRY_TTL`] unless `refresh` is true.
+    /// Failures are not cached.
     ///
     /// # Errors
     /// [`AgentError::Install`] when the registry can't be fetched or read, and
@@ -1445,9 +1607,11 @@ impl InstallManager {
         data_dir: &Path,
         env: BTreeMap<String, String>,
         cancel: watch::Receiver<bool>,
+        refresh: bool,
     ) -> Result<Arc<Value>, AgentError> {
         let _fetching = self.registry_fetch.lock().await;
-        if let Some((fetched_at, registry)) = self.registry.lock().as_ref()
+        if !refresh
+            && let Some((fetched_at, registry)) = self.registry.lock().as_ref()
             && fetched_at.elapsed() < REGISTRY_TTL
         {
             return Ok(Arc::clone(registry));
@@ -1474,6 +1638,41 @@ impl InstallManager {
         }
     }
 
+    /// Latest native Claude Code release version, cached for [`REGISTRY_TTL`] unless `refresh`
+    /// is true. Failures are not cached.
+    async fn cached_claude_latest(
+        &self,
+        data_dir: &Path,
+        env: BTreeMap<String, String>,
+        cancel: watch::Receiver<bool>,
+        refresh: bool,
+    ) -> Result<String, AgentError> {
+        let _fetching = self.claude_latest_fetch.lock().await;
+        if !refresh
+            && let Some((fetched_at, version)) = self.claude_latest.lock().as_ref()
+            && fetched_at.elapsed() < REGISTRY_TTL
+        {
+            return Ok(version.clone());
+        }
+        let mut ctx = InstallContext {
+            data_dir: data_dir.to_path_buf(),
+            env,
+            state: Arc::new(Mutex::new(idle_install("", data_dir, None))),
+            cancel,
+        };
+        match tokio::time::timeout(LATEST_LOOKUP_TIMEOUT, download_claude_latest(&mut ctx)).await {
+            Ok(Ok(version)) => {
+                *self.claude_latest.lock() = Some((Instant::now(), version.clone()));
+                Ok(version)
+            }
+            Ok(Err(StepError::Failed(message))) => Err(AgentError::Install(message)),
+            Ok(Err(StepError::Cancelled)) => Err(AgentError::ShuttingDown),
+            Err(_) => Err(AgentError::Install(
+                "Timed out checking the latest Claude Code version.".to_string(),
+            )),
+        }
+    }
+
     /// Registry agents installable on this computer that match `query`, at most `limit`.
     ///
     /// # Errors
@@ -1491,17 +1690,18 @@ impl InstallManager {
                 "KingsCode can't install agents on this computer yet.".to_string(),
             ));
         };
-        match self.cached_registry(data_dir, env, cancel).await {
+        match self.cached_registry(data_dir, env, cancel, false).await {
             Ok(registry) => Ok(search_registry(&registry, query, limit, platform)),
             Err(err) => Err(err),
         }
     }
 
-    /// The newest released version of `agent`'s managed install, or `None` when KingsCode
-    /// has none for it, from the registry cached for [`REGISTRY_TTL`].
+    /// The newest released version of `agent`'s install, or `None` when KingsCode has no update
+    /// source for it (or when native Claude Code is not installed). Cached for [`REGISTRY_TTL`]
+    /// unless `refresh` is true.
     ///
     /// # Errors
-    /// [`AgentError::Install`] when the registry can't be fetched or lists no usable
+    /// [`AgentError::Install`] when the release source can't be fetched or lists no usable
     /// release, and [`AgentError::ShuttingDown`] when `cancel` turns true.
     pub(crate) async fn latest_version(
         &self,
@@ -1509,115 +1709,216 @@ impl InstallManager {
         data_dir: &Path,
         env: BTreeMap<String, String>,
         cancel: watch::Receiver<bool>,
+        refresh: bool,
     ) -> Result<Option<String>, AgentError> {
-        let Some(spec) = install_spec_for(agent) else {
-            return Ok(None);
-        };
-        let Some(platform) = registry_platform() else {
-            return Err(AgentError::Install(
-                "KingsCode can't install agents on this computer yet.".to_string(),
-            ));
-        };
-        match self.cached_registry(data_dir, env, cancel).await {
-            Ok(registry) => match parse_registry_release(&registry, &spec.registry_id, platform) {
-                Ok(release) => Ok(Some(release.version)),
-                Err(message) => Err(AgentError::Install(message)),
-            },
-            Err(err) => Err(err),
+        if let Some(spec) = install_spec_for(agent) {
+            let Some(platform) = registry_platform() else {
+                return Err(AgentError::Install(
+                    "KingsCode can't install agents on this computer yet.".to_string(),
+                ));
+            };
+            return match self.cached_registry(data_dir, env, cancel, refresh).await {
+                Ok(registry) => {
+                    match parse_registry_release(&registry, &spec.registry_id, platform) {
+                        Ok(release) => Ok(Some(release.version)),
+                        Err(message) => Err(AgentError::Install(message)),
+                    }
+                }
+                Err(err) => Err(err),
+            };
         }
+        if is_native_claude_agent(agent) {
+            if resolve_command_in_env(&agent.command, &env).is_none() {
+                return Ok(None);
+            }
+            return match self
+                .cached_claude_latest(data_dir, env, cancel, refresh)
+                .await
+            {
+                Ok(version) => Ok(Some(version)),
+                Err(err) => Err(err),
+            };
+        }
+        Ok(None)
     }
 
-    /// Starts installing `agent`'s command, or returns the install already running.
+    /// Starts installing `agent`'s command (or running `claude update` for an installed native
+    /// Claude Code CLI), or returns the task already running for it.
     pub(crate) async fn start(
         &self,
         agent: &AcpAgentConfig,
         env: BTreeMap<String, String>,
         effects: InstallEffects,
     ) -> Result<AgentInstall, AgentError> {
-        let Some(spec) = install_spec_for(agent) else {
-            return Err(AgentError::Install(format!(
-                "KingsCode can't install '{}'. Install it yourself, then refresh.",
-                agent.command
-            )));
-        };
-        if registry_platform().is_none() {
-            return Err(AgentError::Install(
-                "KingsCode can't install agents on this computer yet.".to_string(),
-            ));
-        }
-        let is_closed = self.is_closed.lock().await;
-        if *is_closed {
-            return Err(AgentError::ShuttingDown);
-        }
-        if let Some(handle) = self.installs.lock().get(&spec.command)
-            && handle.is_running()
-        {
-            return Ok(handle.snapshot_for(&agent.id));
-        }
-
-        let data_dir = effects.env_resolver.data_dir().to_path_buf();
-        let state = Arc::new(Mutex::new(AgentInstall {
-            install_id: Some(Uuid::new_v4().to_string()),
-            phase: AgentInstallPhase::Downloading,
-            message: Some("Starting the install.".to_string()),
-            ..idle_install(&agent.id, &data_dir, Some(&spec))
-        }));
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (finished_tx, finished_rx) = watch::channel(false);
-        let handle = InstallHandle {
-            state: Arc::clone(&state),
-            cancel_tx: Arc::new(cancel_tx),
-            finished_rx,
-        };
-        let snapshot = handle.snapshot_for(&agent.id);
-        self.installs.lock().insert(spec.command.clone(), handle);
-
-        let mut ctx = InstallContext {
-            data_dir,
-            env,
-            state,
-            cancel: cancel_rx,
-        };
-        tokio::spawn(async move {
-            let outcome = run_install(&mut ctx, &spec).await;
-            if outcome.is_ok() {
-                ctx.set_phase(
-                    AgentInstallPhase::Extracting,
-                    Some("Checking the installed agent.".to_string()),
-                );
-                // Refreshed before success is published, so a client that sees it re-probes.
-                effects.apply().await;
+        if let Some(spec) = install_spec_for(agent) {
+            if registry_platform().is_none() {
+                return Err(AgentError::Install(
+                    "KingsCode can't install agents on this computer yet.".to_string(),
+                ));
             }
+            let is_closed = self.is_closed.lock().await;
+            if *is_closed {
+                return Err(AgentError::ShuttingDown);
+            }
+            if let Some(handle) = self.installs.lock().get(&spec.command)
+                && handle.is_running()
             {
-                let mut state = ctx.state.lock();
-                match outcome {
-                    Ok(version) => {
-                        state.phase = AgentInstallPhase::Succeeded;
-                        state.installed_version = Some(version.clone());
-                        state.version = Some(version);
-                        state.message = None;
-                    }
-                    Err(StepError::Cancelled) => {
-                        state.phase = AgentInstallPhase::Cancelled;
-                        state.message = Some("Install cancelled.".to_string());
-                    }
-                    Err(StepError::Failed(message)) => {
-                        state.phase = AgentInstallPhase::Failed;
-                        state.message = Some(message);
+                return Ok(handle.snapshot_for(&agent.id));
+            }
+
+            let data_dir = effects.env_resolver.data_dir().to_path_buf();
+            let state = Arc::new(Mutex::new(AgentInstall {
+                install_id: Some(Uuid::new_v4().to_string()),
+                phase: AgentInstallPhase::Downloading,
+                message: Some("Starting the install.".to_string()),
+                ..idle_install(&agent.id, &data_dir, Some(&spec))
+            }));
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            let (finished_tx, finished_rx) = watch::channel(false);
+            let handle = InstallHandle {
+                state: Arc::clone(&state),
+                cancel_tx: Arc::new(cancel_tx),
+                finished_rx,
+            };
+            let snapshot = handle.snapshot_for(&agent.id);
+            self.installs.lock().insert(spec.command.clone(), handle);
+
+            let mut ctx = InstallContext {
+                data_dir,
+                env,
+                state,
+                cancel: cancel_rx,
+            };
+            tokio::spawn(async move {
+                let outcome = run_install(&mut ctx, &spec).await;
+                if outcome.is_ok() {
+                    ctx.set_phase(
+                        AgentInstallPhase::Extracting,
+                        Some("Checking the installed agent.".to_string()),
+                    );
+                    // Refreshed before success is published, so a client that sees it re-probes.
+                    effects.apply().await;
+                }
+                {
+                    let mut state = ctx.state.lock();
+                    match outcome {
+                        Ok(version) => {
+                            state.phase = AgentInstallPhase::Succeeded;
+                            state.installed_version = Some(version.clone());
+                            state.version = Some(version);
+                            state.message = None;
+                        }
+                        Err(StepError::Cancelled) => {
+                            state.phase = AgentInstallPhase::Cancelled;
+                            state.message = Some("Install cancelled.".to_string());
+                        }
+                        Err(StepError::Failed(message)) => {
+                            state.phase = AgentInstallPhase::Failed;
+                            state.message = Some(message);
+                        }
                     }
                 }
-            }
-            let _ = finished_tx.send(true);
-        });
+                let _ = finished_tx.send(true);
+            });
 
-        drop(is_closed);
-        Ok(snapshot)
+            drop(is_closed);
+            return Ok(snapshot);
+        }
+
+        if is_native_claude_agent(agent) {
+            let Some(program) = resolve_command_in_env(&agent.command, &env) else {
+                return Err(AgentError::Install(format!(
+                    "KingsCode can't install '{}'. Install it yourself, then refresh.",
+                    agent.command
+                )));
+            };
+            let Some(key) = install_handle_key(agent) else {
+                return Err(AgentError::Install(format!(
+                    "KingsCode can't update '{}'.",
+                    agent.command
+                )));
+            };
+            let is_closed = self.is_closed.lock().await;
+            if *is_closed {
+                return Err(AgentError::ShuttingDown);
+            }
+            if let Some(handle) = self.installs.lock().get(&key)
+                && handle.is_running()
+            {
+                return Ok(handle.snapshot_for(&agent.id));
+            }
+
+            let data_dir = effects.env_resolver.data_dir().to_path_buf();
+            let state = Arc::new(Mutex::new(AgentInstall {
+                install_id: Some(Uuid::new_v4().to_string()),
+                phase: AgentInstallPhase::Downloading,
+                message: Some("Updating Claude Code.".to_string()),
+                ..idle_install(&agent.id, &data_dir, None)
+            }));
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            let (finished_tx, finished_rx) = watch::channel(false);
+            let handle = InstallHandle {
+                state: Arc::clone(&state),
+                cancel_tx: Arc::new(cancel_tx),
+                finished_rx,
+            };
+            let snapshot = handle.snapshot_for(&agent.id);
+            self.installs.lock().insert(key, handle);
+
+            let extra_args = agent.args.clone();
+            let mut ctx = InstallContext {
+                data_dir,
+                env,
+                state,
+                cancel: cancel_rx,
+            };
+            tokio::spawn(async move {
+                let outcome = run_native_claude_update(&mut ctx, &program, &extra_args).await;
+                if outcome.is_ok() {
+                    ctx.set_phase(
+                        AgentInstallPhase::Extracting,
+                        Some("Refreshing Claude Code.".to_string()),
+                    );
+                    effects.apply().await;
+                }
+                {
+                    let mut state = ctx.state.lock();
+                    match outcome {
+                        Ok(version) => {
+                            state.phase = AgentInstallPhase::Succeeded;
+                            // Keep `installed_version` unset so native Claude stays `local`
+                            // and never offers KingsCode's managed-install uninstall button.
+                            state.installed_version = None;
+                            state.version = version;
+                            state.message = None;
+                        }
+                        Err(StepError::Cancelled) => {
+                            state.phase = AgentInstallPhase::Cancelled;
+                            state.message = Some("Update cancelled.".to_string());
+                        }
+                        Err(StepError::Failed(message)) => {
+                            state.phase = AgentInstallPhase::Failed;
+                            state.message = Some(message);
+                        }
+                    }
+                }
+                let _ = finished_tx.send(true);
+            });
+
+            drop(is_closed);
+            return Ok(snapshot);
+        }
+
+        Err(AgentError::Install(format!(
+            "KingsCode can't install '{}'. Install it yourself, then refresh.",
+            agent.command
+        )))
     }
 
-    /// Stops a running install; finished ones are returned unchanged.
+    /// Stops a running install or native CLI update; finished ones are returned unchanged.
     pub(crate) async fn cancel(&self, agent: &AcpAgentConfig, data_dir: &Path) -> AgentInstall {
-        let handle = install_spec_for(agent)
-            .and_then(|spec| self.installs.lock().get(&spec.command).cloned());
+        let handle =
+            install_handle_key(agent).and_then(|key| self.installs.lock().get(&key).cloned());
         if let Some(handle) = handle
             && handle.is_running()
         {
@@ -1689,14 +1990,29 @@ impl InstallManager {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::InstallEffects;
     use super::{
-        Distribution, InstallSpec, RegistryRelease, install_spec_for, is_archive_url,
-        launcher_script, npm_bin_entry, npm_package_name, parse_node_major, parse_registry_release,
-        safe_relative_path, search_registry,
+        Distribution, InstallManager, InstallSpec, RegistryRelease, install_handle_key,
+        install_spec_for, is_archive_url, launcher_script, npm_bin_entry, npm_package_name,
+        parse_claude_cli_version, parse_claude_latest_version, parse_node_major,
+        parse_registry_release, safe_relative_path, search_registry,
     };
-    use kingscode_protocol::{AcpAgentConfig, ProviderKind};
+    #[cfg(unix)]
+    use crate::probe::ProbeCache;
+    #[cfg(unix)]
+    use kingscode_env::EnvResolver;
+    use kingscode_protocol::{AcpAgentConfig, AcpAgentEnvVar, ProviderKind};
+    #[cfg(unix)]
+    use kingscode_protocol::{AgentInstallPhase, AgentProbe};
     use serde_json::json;
+    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::sync::Arc;
+    #[cfg(unix)]
+    use std::time::Duration;
+    use tokio::sync::watch;
 
     fn registry() -> serde_json::Value {
         json!({ "agents": [
@@ -2004,5 +2320,293 @@ mod tests {
         assert_eq!(npm_bin_entry(&json!({ "bin": "../escape.js" }), "x"), None);
         assert_eq!(parse_node_major("v24.11.0\n"), Some(24));
         assert_eq!(parse_node_major("garbage"), None);
+    }
+
+    #[test]
+    fn parses_native_claude_versions() {
+        assert_eq!(
+            parse_claude_latest_version("2.1.355\n"),
+            Some("2.1.355".to_string())
+        );
+        assert_eq!(
+            parse_claude_latest_version("v2.1.355"),
+            Some("2.1.355".to_string())
+        );
+        assert_eq!(parse_claude_latest_version(""), None);
+        assert_eq!(parse_claude_latest_version("not-a-version"), None);
+        assert_eq!(parse_claude_latest_version("../2.1.355"), None);
+        assert_eq!(
+            parse_claude_cli_version("2.1.355 (Claude Code)\n"),
+            Some("2.1.355".to_string())
+        );
+        assert_eq!(parse_claude_cli_version(""), None);
+    }
+
+    #[test]
+    fn native_updates_are_shared_only_by_agents_with_the_same_path_override() {
+        let native = |env: &[(&str, &str)]| AcpAgentConfig {
+            provider: ProviderKind::ClaudeCode,
+            env: env
+                .iter()
+                .map(|(name, value)| AcpAgentEnvVar {
+                    name: (*name).to_string(),
+                    value: (*value).to_string(),
+                })
+                .collect(),
+            ..agent("claude")
+        };
+        let default_key = install_handle_key(&native(&[]));
+        assert!(default_key.is_some());
+        assert_eq!(
+            install_handle_key(&native(&[("CLAUDE_CONFIG_DIR", "/work")])),
+            default_key
+        );
+        let other = install_handle_key(&native(&[("PATH", "/opt/a")]));
+        assert_ne!(other, default_key);
+        assert_eq!(install_handle_key(&native(&[("PATH", "/opt/a")])), other);
+        assert_ne!(install_handle_key(&native(&[("PATH", "/opt/b")])), other);
+
+        // A managed install is one folder whatever the agent's PATH is.
+        let managed = AcpAgentConfig {
+            provider: ProviderKind::Acp,
+            command: "opencode".to_string(),
+            ..native(&[("PATH", "/opt/a")])
+        };
+        assert_eq!(install_handle_key(&managed), Some("opencode".to_string()));
+    }
+
+    #[tokio::test]
+    async fn native_claude_latest_returns_none_without_network_when_missing() {
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let manager = InstallManager::default();
+        let claude = AcpAgentConfig {
+            id: "claude-code".to_string(),
+            display_name: "Claude Code".to_string(),
+            command: "definitely-not-installed-claude-binary".to_string(),
+            args: Vec::new(),
+            default_model: Some("default".to_string()),
+            enabled: true,
+            provider: ProviderKind::ClaudeCode,
+            env: Vec::new(),
+        };
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        let latest = manager
+            .latest_version(&claude, dir.path(), BTreeMap::new(), cancel_rx, true)
+            .await;
+        match latest {
+            Ok(None) => {}
+            other => panic!("expected Ok(None), got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn native_claude_update_runs_cli_update_and_invalidates_shared_probes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let bin_dir = dir.path().join("bin");
+        if let Err(err) = std::fs::create_dir_all(&bin_dir) {
+            panic!("create bin dir: {err}");
+        }
+        let marker = dir.path().join("updated");
+        let fake_claude = bin_dir.join("claude");
+        let script = format!(
+            "#!/bin/sh\n\
+if [ \"$1\" = \"update\" ]; then\n\
+  touch '{}'\n\
+  echo 'Updated to 2.1.355'\n\
+  exit 0\n\
+fi\n\
+if [ \"$1\" = \"--version\" ]; then\n\
+  echo '2.1.355 (Claude Code)'\n\
+  exit 0\n\
+fi\n\
+exit 1\n",
+            marker.display()
+        );
+        if let Err(err) = std::fs::write(&fake_claude, script) {
+            panic!("write fake claude: {err}");
+        }
+        if let Err(err) =
+            std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
+        {
+            panic!("chmod fake claude: {err}");
+        }
+
+        let claude = AcpAgentConfig {
+            id: "claude-code".to_string(),
+            display_name: "Claude Code".to_string(),
+            command: "claude".to_string(),
+            args: Vec::new(),
+            default_model: Some("default".to_string()),
+            enabled: true,
+            provider: ProviderKind::ClaudeCode,
+            env: Vec::new(),
+        };
+        let env_resolver = EnvResolver::new(dir.path().to_path_buf(), Vec::new());
+        let probe_cache = Arc::new(ProbeCache::default());
+        for id in ["claude-code", "claudeAgent_2"] {
+            let generation = probe_cache.generation(id);
+            probe_cache.store_if_current(
+                generation,
+                &AgentProbe {
+                    agent_id: id.to_string(),
+                    probed_at_ms: 1,
+                    agent_name: Some("Claude Code".to_string()),
+                    agent_version: Some("2.1.351".to_string()),
+                    config_options: Vec::new(),
+                    model_config_options: BTreeMap::new(),
+                    slash_commands: Vec::new(),
+                    auth_state: kingscode_protocol::AgentAuthState::Authenticated,
+                    account: None,
+                    auth_methods: Vec::new(),
+                    can_logout: true,
+                    error: None,
+                    usage_limits: None,
+                },
+            );
+        }
+
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin_dir.display()),
+        );
+        let manager = InstallManager::default();
+        let started = match manager
+            .start(
+                &claude,
+                env,
+                InstallEffects {
+                    env_resolver: Arc::clone(&env_resolver),
+                    probe_cache: Arc::clone(&probe_cache),
+                    agent_ids: vec!["claude-code".to_string(), "claudeAgent_2".to_string()],
+                },
+            )
+            .await
+        {
+            Ok(install) => install,
+            Err(err) => panic!("start native claude update: {err}"),
+        };
+        assert_eq!(started.phase, AgentInstallPhase::Downloading);
+        assert!(!started.can_install);
+        assert_eq!(started.installed_version, None);
+
+        let mut final_state = started;
+        for _ in 0..750 {
+            let current = manager.status(&claude, dir.path());
+            let done = current.phase == AgentInstallPhase::Succeeded
+                || current.phase == AgentInstallPhase::Failed;
+            final_state = current;
+            if done {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(final_state.phase, AgentInstallPhase::Succeeded);
+        assert_eq!(final_state.version.as_deref(), Some("2.1.355"));
+        assert_eq!(final_state.installed_version, None);
+        assert!(!final_state.can_install);
+        assert!(marker.is_file());
+        assert!(probe_cache.get("claude-code").is_none());
+        assert!(probe_cache.get("claudeAgent_2").is_none());
+
+        // Native Claude installs remain user-managed and cannot be removed by KingsCode.
+        let remove = manager
+            .remove(
+                &claude,
+                InstallEffects {
+                    env_resolver,
+                    probe_cache,
+                    agent_ids: vec!["claude-code".to_string()],
+                },
+            )
+            .await;
+        assert!(remove.is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn native_claude_update_reports_failure_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let bin_dir = dir.path().join("bin");
+        if let Err(err) = std::fs::create_dir_all(&bin_dir) {
+            panic!("create bin dir: {err}");
+        }
+        let fake_claude = bin_dir.join("claude");
+        let script =
+            "#!/bin/sh\necho 'Package manager install; run brew upgrade claude-code'\nexit 1\n";
+        if let Err(err) = std::fs::write(&fake_claude, script) {
+            panic!("write fake claude: {err}");
+        }
+        if let Err(err) =
+            std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
+        {
+            panic!("chmod fake claude: {err}");
+        }
+
+        let claude = AcpAgentConfig {
+            id: "claude-code".to_string(),
+            display_name: "Claude Code".to_string(),
+            command: "claude".to_string(),
+            args: Vec::new(),
+            default_model: Some("default".to_string()),
+            enabled: true,
+            provider: ProviderKind::ClaudeCode,
+            env: Vec::new(),
+        };
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin_dir.display()),
+        );
+        let manager = InstallManager::default();
+        if let Err(err) = manager
+            .start(
+                &claude,
+                env,
+                InstallEffects {
+                    env_resolver: EnvResolver::new(dir.path().to_path_buf(), Vec::new()),
+                    probe_cache: Arc::new(ProbeCache::default()),
+                    agent_ids: vec!["claude-code".to_string()],
+                },
+            )
+            .await
+        {
+            panic!("start native claude update: {err}");
+        }
+
+        let mut final_state = manager.status(&claude, dir.path());
+        for _ in 0..100 {
+            let current = manager.status(&claude, dir.path());
+            if current.phase == AgentInstallPhase::Succeeded
+                || current.phase == AgentInstallPhase::Failed
+            {
+                final_state = current;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(final_state.phase, AgentInstallPhase::Failed);
+        let message = match final_state.message {
+            Some(message) => message,
+            None => panic!("expected failure message"),
+        };
+        assert!(
+            message.contains("brew upgrade claude-code"),
+            "unexpected failure message: {message}"
+        );
     }
 }

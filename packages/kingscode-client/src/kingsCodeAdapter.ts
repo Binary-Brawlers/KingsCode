@@ -455,6 +455,7 @@ import {
   type ComposerContextThreadReadTool,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { resolveComposerContextInline } from "./kingsCodeContextInline.ts";
 import {
   patchTouchesProjectScripts,
@@ -1589,6 +1590,18 @@ function isNativeClaudeCodeAgent(
   );
 }
 
+/**
+ * Identifies the installed program `agent` runs, matching the daemon's `install_handle_key`:
+ * agents with one command share it, except native Claude Code accounts whose own `PATH` may
+ * resolve another copy.
+ */
+function installedProgramKey(agent: AcpAgentConfig): string {
+  const command = agent.command.trim();
+  if (!isNativeClaudeCodeAgent(agent)) return command;
+  const pathOverride = agent.env.find((variable) => variable.name.toUpperCase() === "PATH");
+  return pathOverride ? `${command}\0${pathOverride.value}` : command;
+}
+
 /** Infers the provider driver from the configured agent's provider kind and launch command. */
 /**
  * Whether `agent` runs Claude through the `claude-agent-acp` adapter, the daemon's Claude
@@ -2508,6 +2521,24 @@ export function appendSkillLocations(
   return lines.length === 0 ? providerText : `${providerText}\n\n${[...new Set(lines)].join("\n")}`;
 }
 
+/** Extracts the leading version token from CLI strings such as `"2.1.351 (Claude Code)"`. */
+function leadingVersionToken(raw: string): string {
+  return raw.trim().split(/\s+/, 1)[0]?.replace(/^v/, "") ?? "";
+}
+
+function versionAdvisoryStatus(
+  currentVersion: string,
+  latestVersion: string | null,
+): "unknown" | "current" | "behind_latest" {
+  if (latestVersion === null) return "unknown";
+  const currentToken = leadingVersionToken(currentVersion);
+  const latestToken = leadingVersionToken(latestVersion);
+  if (parseSemver(currentToken) && parseSemver(latestToken)) {
+    return compareSemverVersions(currentToken, latestToken) < 0 ? "behind_latest" : "current";
+  }
+  return latestToken === currentToken ? "current" : "behind_latest";
+}
+
 export function mapSystemToServerConfig(
   info: SystemInfo,
   envHealth: EnvHealth,
@@ -2573,6 +2604,31 @@ export function mapSystemToServerConfig(
 
     const managedVersion = trimInstallString(install?.installedVersion);
     const latestVersion = latestVersionsByAgentId.get(agent.id) ?? null;
+    const nativeClaudeVersion =
+      isNativeClaude && found && version !== null ? leadingVersionToken(version) || version : null;
+    // KingsCode manages updates for its own installs and for installed native Claude Code
+    // (`claude update`); other user-installed CLIs are left for the user to update.
+    const versionAdvisory = managedVersion
+      ? {
+          status: versionAdvisoryStatus(managedVersion, latestVersion),
+          currentVersion: managedVersion,
+          latestVersion,
+          updateCommand: null,
+          canUpdate: true,
+          checkedAt,
+          message: null,
+        }
+      : nativeClaudeVersion !== null && latestVersion !== null
+        ? {
+            status: versionAdvisoryStatus(nativeClaudeVersion, latestVersion),
+            currentVersion: nativeClaudeVersion,
+            latestVersion,
+            updateCommand: "claude update",
+            canUpdate: true,
+            checkedAt,
+            message: null,
+          }
+        : undefined;
     // The accent color lives only in the UI overlay; the picker and composer read it from here.
     const accentColor =
       serverSettings.providerInstances[instanceIdForAgentId(agent.id)]?.accentColor;
@@ -2585,26 +2641,7 @@ export function mapSystemToServerConfig(
       enabled: agent.enabled,
       installed: found,
       version,
-      // Only KingsCode's own installs can be updated from here; a copy the user installed
-      // is theirs to update.
-      ...(managedVersion
-        ? {
-            versionAdvisory: {
-              status:
-                latestVersion === null
-                  ? ("unknown" as const)
-                  : latestVersion === managedVersion
-                    ? ("current" as const)
-                    : ("behind_latest" as const),
-              currentVersion: managedVersion,
-              latestVersion,
-              updateCommand: null,
-              canUpdate: true,
-              checkedAt,
-              message: null,
-            },
-          }
-        : {}),
+      ...(versionAdvisory ? { versionAdvisory } : {}),
       status: found && !probeError ? "ready" : "warning",
       availability: found ? "available" : "unavailable",
       ...(found
@@ -8531,6 +8568,20 @@ export function createKingsCodeRpcSessionLayer(
           selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
             .filter((agent) => agent.enabled)
             .map((agent) => agent.id);
+        /** Every configured agent running the same program as `agentId` (including itself). */
+        const sharingAgentIds = (agentId: string): ReadonlyArray<string> => {
+          const configured = selectConfiguredAgents(cachedAppSettings, cachedEnvHealth);
+          const target = configured.find((agent) => agent.id === agentId);
+          if (!target) return [agentId];
+          const targetKey = installedProgramKey(target);
+          const shared = configured
+            .filter(
+              (agent) =>
+                installedProgramKey(agent) === targetKey && (agent.id === agentId || agent.enabled),
+            )
+            .map((agent) => agent.id);
+          return shared.length > 0 ? shared : [agentId];
+        };
         if (!platform.skipHostMaintenance) {
           const reprobeErroredAgentsOnOnline = () => {
             for (const agentId of enabledAgentIds()) {
@@ -8553,19 +8604,123 @@ export function createKingsCodeRpcSessionLayer(
           onInstallChanged: (agentId, removed) =>
             refreshEnvHealth.pipe(
               Effect.andThen(() => {
-                if (removed) {
-                  probesByAgentId.delete(agentId);
-                  signIn.notifyListeners(instanceIdForAgentId(agentId));
-                  return findToolStatusForAgent(agentId)?.found
-                    ? probeAgent(agentId, true)
-                    : Effect.void;
-                }
-                return probeAgent(agentId, true);
+                const affectedIds = sharingAgentIds(agentId);
+                return Effect.forEach(
+                  affectedIds,
+                  (affectedId) => {
+                    if (removed) {
+                      probesByAgentId.delete(affectedId);
+                      signIn.notifyListeners(instanceIdForAgentId(affectedId));
+                      return findToolStatusForAgent(affectedId)?.found
+                        ? probeAgent(affectedId, true)
+                        : Effect.void;
+                    }
+                    return probeAgent(affectedId, true);
+                  },
+                  { concurrency: "unbounded", discard: true },
+                );
               }),
               Effect.tap(() => Effect.sync(publishServerConfig)),
               Effect.asVoid,
             ),
         });
+
+        /**
+         * Reads each managed install (and installed native Claude Code agents) and checks for
+         * newer releases so Settings → Providers and the sidebar update pill can surface updates.
+         * The daemon caches lookups for an hour unless `refresh` is true.
+         */
+        const managedVersionsSnapshot = () =>
+          JSON.stringify([[...installsByAgentId], [...latestVersionsByAgentId]]);
+        const refreshManagedVersions = (refresh = false) =>
+          Effect.suspend(() => {
+            // Checking asks remote release endpoints, so it follows the user's setting.
+            if (!cachedServerSettings.enableProviderUpdateChecks) return Effect.void;
+            const before = managedVersionsSnapshot();
+            const configured = selectConfiguredAgents(cachedAppSettings, cachedEnvHealth);
+            const managedAgents = configured.filter((agent) =>
+              MANAGED_INSTALL_COMMANDS.has(agent.command.trim()),
+            );
+            // Group installed native Claude Code instances by program so multiple accounts
+            // sharing one binary trigger a single `agent.install.latest` check.
+            const nativeClaudeByProgram = new Map<string, Array<AcpAgentConfig>>();
+            for (const agent of configured) {
+              if (isNativeClaudeCodeAgent(agent) && findToolStatusForAgent(agent.id)?.found) {
+                const key = installedProgramKey(agent);
+                const group = nativeClaudeByProgram.get(key) ?? [];
+                group.push(agent);
+                nativeClaudeByProgram.set(key, group);
+              }
+            }
+            const latestParams = (agentId: string) =>
+              refresh ? { agentId, refresh: true } : { agentId };
+
+            const checkManaged = Effect.forEach(
+              managedAgents,
+              (agent) =>
+                runDaemonRpc<AgentInstallResult>("agent.install.status", {
+                  agentId: agent.id,
+                }).pipe(
+                  Effect.flatMap(({ install }) => {
+                    installsByAgentId.set(agent.id, install);
+                    if (!trimInstallString(install.installedVersion)) return Effect.void;
+                    return runDaemonRpc<AgentInstallLatest>(
+                      "agent.install.latest",
+                      latestParams(agent.id),
+                    ).pipe(
+                      Effect.map(({ latestVersion }) => {
+                        const latest = trimInstallString(latestVersion);
+                        if (latest) latestVersionsByAgentId.set(agent.id, latest);
+                        else latestVersionsByAgentId.delete(agent.id);
+                      }),
+                    );
+                  }),
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      `Could not check for a newer ${agent.displayName}: ${error.message}`,
+                    ),
+                  ),
+                ),
+              { concurrency: "unbounded", discard: true },
+            );
+
+            const checkNativeClaude = Effect.forEach(
+              [...nativeClaudeByProgram.values()],
+              (group) => {
+                const representative = group[0];
+                if (!representative) return Effect.void;
+                return runDaemonRpc<AgentInstallLatest>(
+                  "agent.install.latest",
+                  latestParams(representative.id),
+                ).pipe(
+                  Effect.map(({ latestVersion }) => {
+                    const latest = trimInstallString(latestVersion);
+                    for (const member of group) {
+                      if (latest) latestVersionsByAgentId.set(member.id, latest);
+                      else latestVersionsByAgentId.delete(member.id);
+                    }
+                  }),
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      `Could not check for a newer ${representative.displayName}: ${error.message}`,
+                    ),
+                  ),
+                );
+              },
+              { concurrency: "unbounded", discard: true },
+            );
+
+            return Effect.all([checkManaged, checkNativeClaude], {
+              concurrency: "unbounded",
+              discard: true,
+            }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (managedVersionsSnapshot() !== before) publishServerConfig();
+                }),
+              ),
+            );
+          });
 
         // Each client needs provider data. Prefer the daemon's cached probes and let connecting
         // proceed in case a cache miss has to start an agent process.
@@ -8595,6 +8750,7 @@ export function createKingsCodeRpcSessionLayer(
                 const stored = yield* Effect.forEach(enabledAgentIds(), (agentId) =>
                   probeAgent(agentId, true),
                 );
+                yield* refreshManagedVersions(false);
                 if (stored.some(Boolean)) publishServerConfig();
               }
             }),
@@ -8602,51 +8758,7 @@ export function createKingsCodeRpcSessionLayer(
           );
         }
 
-        /**
-         * Reads each managed install and, for installed ones, the registry's newest release, so
-         * Settings → Providers can offer an update. The daemon caches the registry for an hour.
-         */
-        const managedVersionsSnapshot = () =>
-          JSON.stringify([[...installsByAgentId], [...latestVersionsByAgentId]]);
-        const refreshManagedVersions = Effect.suspend(() => {
-          // Checking asks the registry about every managed install, so it follows the setting.
-          if (!cachedServerSettings.enableProviderUpdateChecks) return Effect.void;
-          const before = managedVersionsSnapshot();
-          return Effect.forEach(
-            selectConfiguredAgents(cachedAppSettings, cachedEnvHealth).filter((agent) =>
-              MANAGED_INSTALL_COMMANDS.has(agent.command.trim()),
-            ),
-            (agent) =>
-              runDaemonRpc<AgentInstallResult>("agent.install.status", { agentId: agent.id }).pipe(
-                Effect.flatMap(({ install }) => {
-                  installsByAgentId.set(agent.id, install);
-                  if (!trimInstallString(install.installedVersion)) return Effect.void;
-                  return runDaemonRpc<AgentInstallLatest>("agent.install.latest", {
-                    agentId: agent.id,
-                  }).pipe(
-                    Effect.map(({ latestVersion }) => {
-                      const latest = trimInstallString(latestVersion);
-                      if (latest) latestVersionsByAgentId.set(agent.id, latest);
-                      else latestVersionsByAgentId.delete(agent.id);
-                    }),
-                  );
-                }),
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    `Could not check for a newer ${agent.displayName}: ${error.message}`,
-                  ),
-                ),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (managedVersionsSnapshot() !== before) publishServerConfig();
-              }),
-            ),
-          );
-        });
-        yield* Effect.forkIn(refreshManagedVersions, sessionScope);
+        yield* Effect.forkIn(refreshManagedVersions(false), sessionScope);
 
         // Pull requests and issues through the GitHub CLI; linked open pull requests are
         // re-read on a timer so merged threads settle ("Auto-settle merged threads").
@@ -12127,7 +12239,7 @@ export function createKingsCodeRpcSessionLayer(
                         concurrency: "unbounded",
                         discard: true,
                       }).pipe(
-                        Effect.andThen(refreshManagedVersions),
+                        Effect.andThen(refreshManagedVersions(true)),
                         Effect.andThen(() => refreshSkills()),
                       )
                     : refreshSkills(cwd);
@@ -12396,7 +12508,7 @@ export function createKingsCodeRpcSessionLayer(
                   // Turning checks back on looks for updates now rather than at the next connect.
                   return (
                     checksTurnedOn
-                      ? Effect.forkIn(refreshManagedVersions, sessionScope)
+                      ? Effect.forkIn(refreshManagedVersions(false), sessionScope)
                       : Effect.void
                   ).pipe(Effect.as(latestServerConfig.settings));
                 }),
@@ -12524,7 +12636,18 @@ export function createKingsCodeRpcSessionLayer(
                   updateFailure("KingsCode installs the newest release; it can't pick a version."),
                 );
               }
-              if (!trimInstallString(installsByAgentId.get(agentId)?.installedVersion)) {
+              const configuredAgent = selectConfiguredAgents(
+                cachedAppSettings,
+                cachedEnvHealth,
+              ).find((candidate) => candidate.id === agentId);
+              const isUpdatableNativeClaude =
+                configuredAgent !== undefined &&
+                isNativeClaudeCodeAgent(configuredAgent) &&
+                findToolStatusForAgent(agentId)?.found === true;
+              if (
+                !isUpdatableNativeClaude &&
+                !trimInstallString(installsByAgentId.get(agentId)?.installedVersion)
+              ) {
                 return Effect.fail(
                   updateFailure(
                     "KingsCode didn't install this provider, so update it the way you installed it.",
@@ -12532,10 +12655,22 @@ export function createKingsCodeRpcSessionLayer(
                 );
               }
               return installs.update({ instanceId } as ProviderSetupInput).pipe(
-                Effect.tap(({ installedVersion }) =>
+                Effect.tap((install) =>
                   Effect.sync(() => {
-                    const installed = trimInstallString(installedVersion);
-                    if (installed) latestVersionsByAgentId.set(agentId, installed);
+                    const updatedVersion = trimInstallString(
+                      install.installedVersion ?? install.version,
+                    );
+                    if (updatedVersion) {
+                      for (const sharedId of sharingAgentIds(agentId)) {
+                        const existingLatest = latestVersionsByAgentId.get(sharedId);
+                        if (
+                          !existingLatest ||
+                          versionAdvisoryStatus(updatedVersion, existingLatest) === "current"
+                        ) {
+                          latestVersionsByAgentId.set(sharedId, updatedVersion);
+                        }
+                      }
+                    }
                     publishServerConfig();
                   }),
                 ),

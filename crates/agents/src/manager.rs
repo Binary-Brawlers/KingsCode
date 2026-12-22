@@ -979,7 +979,7 @@ impl AgentManager {
     }
 
     /// The saved config of `agent_id`, enabled or not, with every configured agent id that
-    /// runs the same command (they share one managed install).
+    /// shares its install (see [`crate::install::install_handle_key`]).
     async fn configured_agent(
         &self,
         agent_id: &str,
@@ -999,8 +999,8 @@ impl AgentManager {
             )));
         };
         let install_key =
-            |candidate: &AcpAgentConfig| match crate::install::install_spec_for(candidate) {
-                Some(spec) => spec.command,
+            |candidate: &AcpAgentConfig| match crate::install::install_handle_key(candidate) {
+                Some(key) => key,
                 None => candidate.command.trim().to_string(),
             };
         let target_key = install_key(&agent);
@@ -1042,22 +1042,24 @@ impl AgentManager {
             Ok(found) => found,
             Err(err) => return Err(err),
         };
+        let env = self.agent_env(&agent);
         self.installs
-            .start(
-                &agent,
-                self.env_resolver.current_env(),
-                self.install_effects(sharing_ids),
-            )
+            .start(&agent, env, self.install_effects(sharing_ids))
             .await
     }
 
-    /// Looks up the newest release of `agent_id`'s managed install. `latest_version` is
-    /// `None`, without any network use, when KingsCode can't install the agent's command.
-    /// Registry answers are reused for an hour.
+    /// Looks up the newest release of `agent_id`'s install. `latest_version` is `None`,
+    /// without any network use, when KingsCode has no update source for the agent (or when
+    /// native Claude Code is not installed). Answers are reused for an hour unless `refresh`
+    /// is true.
     ///
     /// # Errors
-    /// Fails for an unknown agent, during shutdown, or when the registry can't be fetched.
-    pub async fn install_latest(&self, agent_id: &str) -> Result<AgentInstallLatest, AgentError> {
+    /// Fails for an unknown agent, during shutdown, or when the release source can't be fetched.
+    pub async fn install_latest(
+        &self,
+        agent_id: &str,
+        refresh: bool,
+    ) -> Result<AgentInstallLatest, AgentError> {
         let (agent, _) = match self.configured_agent(agent_id).await {
             Ok(found) => found,
             Err(err) => return Err(err),
@@ -1067,13 +1069,15 @@ impl AgentManager {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(AgentError::ShuttingDown);
         }
+        let env = self.agent_env(&agent);
         let latest = self
             .installs
             .latest_version(
                 &agent,
                 self.env_resolver.data_dir(),
-                self.env_resolver.current_env(),
+                env,
                 self.cancel_short_sessions.subscribe(),
+                refresh,
             )
             .await;
         match latest {

@@ -4249,7 +4249,11 @@ async fn dispatch_agent_rpc(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
-            match state.agent_manager.install_latest(&parsed.agent_id).await {
+            match state
+                .agent_manager
+                .install_latest(&parsed.agent_id, parsed.refresh == Some(true))
+                .await
+            {
                 Ok(latest) => serialize_result(latest),
                 Err(err) => Err(map_agent_error(err)),
             }
