@@ -1,10 +1,9 @@
 //! `computer_status`, `computer_apps`, `computer_snapshot` and `computer_act`: desktop computer
 //! use.
 //!
-//! They are offered only when [`crate::computer_use::withheld_reason`] allows the calling
-//! thread, and each call checks again, since the setting can change after the tool list was
-//! sent. Once enabled in Settings, agents may autonomously inspect and control any non-blocked
-//! app while the Stop bar and global Stop shortcut / double-Escape stay active.
+//! Tool discovery can outlive a turn. Each call checks the current permissions before
+//! returning desktop data. Once enabled in Settings, agents may autonomously inspect and control
+//! any non-blocked app while the Stop bar and global Stop shortcut / double-Escape stay active.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -23,6 +22,8 @@ use tracing::debug;
 use super::{ToolContext, ToolImage, ToolResult, ToolSpec, optional_text, required_text};
 use crate::computer_use::{self, Access, ApprovalLength, Decision};
 
+const SUBAGENT_DENIED: &str = "Computer use is unavailable to delegated subagents.";
+const NO_TURN_PERMISSION: &str = "This turn has no permission to use the computer. The user can send a new message directly in KingsCode. Do not retry unattended.";
 const MAX_APP_ID_CHARS: usize = 1_024;
 const MAX_REASON_CHARS: usize = 300;
 const MAX_KEYS_CHARS: usize = 40;
@@ -188,7 +189,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "computer_status",
-            description: "Check computer use on the user's computer: whether it is supported there, what it cannot do there, and which operating system permissions it needs (on macOS, Screen Recording and Accessibility) and whether each is granted. Call it before other computer_* tools. If a permission is missing, ask the user to grant it in KingsCode Settings → Computer use.",
+            description: "Check this turn's access before using other computer_* tools. Reports platform support, limitations and OS permissions. If an OS permission is missing, ask the user to grant it in KingsCode Settings → Computer use.",
             input_schema: json!({
                 "type": "object",
                 "properties": {},
@@ -250,13 +251,21 @@ pub(super) fn specs() -> Vec<ToolSpec> {
 
 /// Why the calling thread may not use computer use, or `None` when it may. A thread that cannot
 /// be read gets no access.
-pub(super) async fn withheld_reason(ctx: &ToolContext) -> Option<String> {
+async fn withheld_reason(ctx: &ToolContext) -> Option<String> {
+    let _steering = ctx
+        .state
+        .computer_use
+        .steering_guard(&ctx.session.thread_id)
+        .await;
     let thread = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
         Ok(thread) => thread,
         Err(_) => {
             return Some("Computer use is unavailable: this thread could not be read.".to_string());
         }
     };
+    if thread.subagent.is_some() {
+        return Some(SUBAGENT_DENIED.to_string());
+    }
     let status = computer_use::read_status(&ctx.state).await;
     computer_use::withheld_reason(&status, thread.bot_id.is_some(), thread.interaction_mode)
         .or_else(|| {
@@ -264,7 +273,7 @@ pub(super) async fn withheld_reason(ctx: &ToolContext) -> Option<String> {
                 .state
                 .computer_use
                 .is_authorized(&thread.id, thread.latest_turn_id.as_deref()))
-            .then(|| "This turn has no permission to use the computer.".to_string())
+            .then(|| NO_TURN_PERMISSION.to_string())
         })
 }
 
@@ -694,6 +703,7 @@ fn snapshot_result(
 /// approving the app when computer use is enabled and the turn is authorized.
 async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, String> {
     let computer = &ctx.state.computer_use;
+    let steering = computer.steering_guard(&ctx.session.thread_id).await;
     let thread = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
         Ok(thread) => thread,
         Err(_) => {
@@ -718,14 +728,18 @@ async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, St
                 .to_string(),
         );
     }
+    if thread.subagent.is_some() {
+        return Err(SUBAGENT_DENIED.to_string());
+    }
     // Work an agent left running in the background may not use the computer unnoticed.
     let turn_id = match (&thread.status, &thread.latest_turn_id) {
         (ThreadStatus::Running | ThreadStatus::WaitingApproval, Some(turn_id)) => turn_id.clone(),
         _ => return Err("Computer use only works while a turn is running.".to_string()),
     };
     if !computer.is_authorized(&thread.id, Some(&turn_id)) {
-        return Err("This turn has no permission to use the computer.".to_string());
+        return Err(NO_TURN_PERMISSION.to_string());
     }
+    drop(steering);
     let blocked = computer_use::blocked_apps(&ctx.state).await;
     if let Some(reason) = kingscode_computer::blocked_reason(&app_id, &blocked) {
         return Err(reason);
