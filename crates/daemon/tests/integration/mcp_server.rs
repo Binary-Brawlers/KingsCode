@@ -716,6 +716,14 @@ async fn pending_secret_id(h: &Harness, thread_id: &str) -> Option<String> {
     }
 }
 
+/// The pending secret card of `thread_id` once it can be answered. Its row is stored a moment
+/// before its request is registered, and an answer sent in between finds nothing to answer.
+async fn answerable_secret_id(h: &Harness, thread_id: &str) -> Option<String> {
+    pending_secret_id(h, thread_id)
+        .await
+        .filter(|request_id| h.state().mcp.secrets.is_pending(thread_id, request_id))
+}
+
 /// Whether the thread's events announce the card `request_id`. The card's row is stored before
 /// the call that shows it can clean it up, so tests that hang up wait for this instead.
 async fn is_card_announced(h: &Harness, thread_id: &str, request_id: &str) -> bool {
@@ -939,10 +947,10 @@ async fn request_secret_decline_cancel_and_hangup_close_the_card() {
         })
     };
     wait_until("pending request", || async {
-        pending_secret_id(&h, &thread.id).await.is_some()
+        answerable_secret_id(&h, &thread.id).await.is_some()
     })
     .await;
-    let request_id = some_or_panic(pending_secret_id(&h, &thread.id).await, "request id");
+    let request_id = some_or_panic(answerable_secret_id(&h, &thread.id).await, "request id");
     ok_or_panic(
         kingscode_daemon::mcp::respond_secret_rpc(
             h.state(),
@@ -1556,7 +1564,12 @@ async fn a_claude_session_calls_kingscode_tools_over_its_mcp_config_end_to_end()
                 Ok(pending) => pending,
                 Err(_) => Vec::new(),
             };
-            if let Some(request) = pending.first() {
+            // The card's row is stored a moment before its request is registered, and an
+            // answer sent in between finds nothing to answer, leaving the agent waiting for good.
+            // KingsCode's UI answers only after the card is announced; wait until it is ready.
+            if let Some(request) = pending.first()
+                && state.mcp.secrets.is_pending(&thread_id, &request.id)
+            {
                 return kingscode_daemon::mcp::respond_secret_rpc(
                     &state,
                     json!({ "threadId": thread_id, "requestId": request.id,
