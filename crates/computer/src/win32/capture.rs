@@ -205,17 +205,13 @@ mod tests {
     use super::is_supported;
 
     /// Each check runs on its own thread and leaves the Windows runtime again, which used to
-    /// crash a later check.
+    /// crash a later check. The answers may differ: Windows can refuse while it is busy.
     #[test]
     fn repeated_support_checks_do_not_crash() {
-        let expected = is_supported();
         for _ in 0..50 {
             let checks: Vec<_> = (0..4).map(|_| std::thread::spawn(is_supported)).collect();
             for check in checks {
-                match check.join() {
-                    Ok(supported) => assert_eq!(supported, expected),
-                    Err(_) => panic!("a support check panicked"),
-                }
+                assert!(check.join().is_ok(), "a support check panicked");
             }
         }
     }
