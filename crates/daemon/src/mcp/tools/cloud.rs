@@ -812,7 +812,12 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     let zip_url = match ctx
         .state
         .cloud
-        .upload(Some(session), "project.zip", bytes, Some(quote.price_micros))
+        .upload(
+            Some(session),
+            "project.zip",
+            bytes,
+            Some(quote.price_micros),
+        )
         .await
     {
         Ok(zip_url) => zip_url,

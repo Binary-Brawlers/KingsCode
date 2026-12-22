@@ -587,7 +587,10 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
 
     // A new app without `region` or a saved default auto-selects the preferred region (`weur`).
     let (failed, text) = h
-        .call_now("deploy_project", json!({ "name": "site", "isStatic": true }))
+        .call_now(
+            "deploy_project",
+            json!({ "name": "site", "isStatic": true }),
+        )
         .await;
     assert!(!failed, "{text}");
     let deployed = h.fake.calls_to("deploy_from_zip");

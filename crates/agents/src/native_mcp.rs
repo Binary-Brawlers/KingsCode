@@ -496,7 +496,10 @@ mod tests {
             "mcp__kingscode__cloud_call",
         ] {
             let shown = KingsCodeTools::present(name);
-            assert!(!shown.needs_approval, "{name} should skip provider approval");
+            assert!(
+                !shown.needs_approval,
+                "{name} should skip provider approval"
+            );
         }
         let delegate = KingsCodeTools::present("mcp__kingscode__delegate_task");
         assert_eq!(delegate.kind, "other");
