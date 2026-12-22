@@ -420,7 +420,7 @@ function CustomAnswerField({
           }}
         />
         <InputGroupAddon align="inline-end">
-          <span id={suffixId} className="text-muted-foreground">
+          <span id={suffixId} className="whitespace-nowrap text-muted-foreground">
             {field.suffix}
           </span>
         </InputGroupAddon>

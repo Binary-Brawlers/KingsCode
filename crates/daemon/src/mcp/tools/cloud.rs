@@ -496,19 +496,11 @@ fn site_url(status: &Value) -> Option<String> {
 
 /// The address card. `refused` is the name Cloud just turned down and what it said.
 fn address_schema(url: &str, refused: Option<&(String, String)>) -> Value {
-    let mut name_field = json!({
-        "type": "string",
-        "title": "New address",
-        ANSWER_SUFFIX_MARKER: SITE_DOMAIN,
-    });
     let question = match refused {
         None => format!(
             "Your site is live at {url}\n\nWant a nicer address? Type only the part before `{SITE_DOMAIN}`. The current address keeps working."
         ),
-        Some((name, message)) => {
-            name_field["default"] = json!(name);
-            format!("{message}\n\nTry another name, or keep {url}")
-        }
+        Some((_, message)) => format!("{message}\n\nTry another name, or keep {url}"),
     };
     json!({
         "type": "object",
@@ -519,7 +511,12 @@ fn address_schema(url: &str, refused: Option<&(String, String)>) -> Value {
                 "description": question,
                 "oneOf": [{ "const": KEEP_ADDRESS, "title": "Keep the current address" }],
             },
-            ADDRESS_NAME_FIELD: name_field,
+            ADDRESS_NAME_FIELD: {
+                "type": "string",
+                "title": "New address",
+                "default": refused.map(|(name, _)| name),
+                ANSWER_SUFFIX_MARKER: SITE_DOMAIN,
+            },
         },
     })
 }

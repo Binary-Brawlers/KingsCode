@@ -124,9 +124,7 @@ async fn fake_mcp(
         if *fake.can_rename_sites.lock()
             && let Some(Value::Array(listed)) = tools.get_mut("tools")
         {
-            let mut rename = tool("set_site_address", false);
-            rename["annotations"]["destructiveHint"] = json!(false);
-            listed.push(rename);
+            listed.push(tool("set_site_address", false));
         }
         return json!({ "jsonrpc": "2.0", "id": 1, "result": tools })
             .to_string()
