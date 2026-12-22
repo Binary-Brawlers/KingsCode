@@ -889,18 +889,6 @@ async fn install_latest_and_agent_env_settings_rpcs() {
     let (_data_dir, _proj_dir, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
 
-    // Native Claude Code has no managed install, so this answers without any network use.
-    let latest = call_ok(
-        &mut ws,
-        "agent.install.latest",
-        json!({ "agentId": "claude-code" }),
-    )
-    .await;
-    assert_eq!(
-        latest,
-        json!({ "agentId": "claude-code", "latestVersion": null })
-    );
-
     let mut settings = some_or_panic(
         call_ok(&mut ws, "system.settings_get", Value::Null)
             .await
@@ -908,6 +896,39 @@ async fn install_latest_and_agent_env_settings_rpcs() {
             .cloned(),
         "settings",
     );
+    let agents = some_or_panic(
+        settings.get_mut("acpAgents").and_then(Value::as_array_mut),
+        "acpAgents",
+    );
+    agents.push(json!({
+        "id": "fx-custom",
+        "displayName": "fx",
+        "command": "fx",
+        "args": ["acp"],
+        "defaultModel": null,
+        "enabled": true,
+        "provider": "acp",
+        "env": []
+    }));
+    call_ok(
+        &mut ws,
+        "system.settings_set",
+        json!({ "settings": settings }),
+    )
+    .await;
+
+    // An unmanaged agent without a native update source answers without any network use.
+    let latest = call_ok(
+        &mut ws,
+        "agent.install.latest",
+        json!({ "agentId": "fx-custom" }),
+    )
+    .await;
+    assert_eq!(
+        latest,
+        json!({ "agentId": "fx-custom", "latestVersion": null })
+    );
+
     let env = some_or_panic(settings.pointer_mut("/acpAgents/0/env"), "agent env");
     *env = json!([{ "name": "BAD NAME", "value": "x" }]);
     match call(
