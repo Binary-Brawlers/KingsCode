@@ -378,12 +378,24 @@ async fn acp_happy_path_permission_interrupt_unknown_malformed_and_hang() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     manager.shutdown_all().await;
-    assert_eq!(manager.active_turn_count(), 0);
-    let turns = ok_or_panic(store.list_turns(&thread.id).await, "list_turns");
-    assert_eq!(
-        turns.last().map(|t| t.status),
-        Some(TurnStatus::Interrupted)
-    );
+    // `shutdown_all` stops waiting on sessions after five seconds so quitting is never held up.
+    // Killing an agent that ignores `session/cancel` can take longer than that on a loaded
+    // runner (a 2 s grace, then the process tree kill and reap), so the hung turn may still be
+    // finishing when it returns. Wait, within a deadline, for it to end as interrupted.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let turns = ok_or_panic(store.list_turns(&thread.id).await, "list_turns");
+        let last = turns.last().map(|t| t.status);
+        if manager.active_turn_count() == 0 && last == Some(TurnStatus::Interrupted) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the hung turn did not end as interrupted: {} active, last turn {last:?}",
+            manager.active_turn_count()
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 #[tokio::test]
