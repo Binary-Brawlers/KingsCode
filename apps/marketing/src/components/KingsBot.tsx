@@ -2,6 +2,7 @@
 
 import type { Rive as GLPlayer } from "@rive-app/webgl2";
 import type { Rive as GPUPlayer } from "@rive-app/webgpu";
+import { botAsset } from "@/lib/bot-assets";
 import { createRotation } from "@/lib/companion";
 import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
@@ -101,7 +102,7 @@ async function loadRenderer(webglOnly: boolean) {
     if (adapter && webgpu) {
       const { Rive, RuntimeLoader } = webgpu;
       RuntimeLoader.setWasmThreadsUrl(null);
-      RuntimeLoader.setWasmUrl("/kingsbot/rive-webgpu.wasm");
+      RuntimeLoader.setWasmUrl(botAsset("rive-webgpu.wasm"));
       return { Rive, backend: "webgpu", warmup: RuntimeLoader.awaitInstance() };
     }
   }
@@ -109,20 +110,28 @@ async function loadRenderer(webglOnly: boolean) {
   if (!probe) throw new Error("No compatible graphics renderer for KingsBot");
   probe.getExtension("WEBGL_lose_context")?.loseContext();
   const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
-  RuntimeLoader.setWasmUrl("/kingsbot/rive.wasm");
-  RuntimeLoader.setWasmFallbackUrl("/kingsbot/rive_fallback.wasm");
+  RuntimeLoader.setWasmUrl(botAsset("rive.wasm"));
+  RuntimeLoader.setWasmFallbackUrl(botAsset("rive_fallback.wasm"));
   return { Rive, backend: "webgl2", warmup: RuntimeLoader.awaitInstance() };
 }
 
 // The companion and the demo need independent GPU canvases but use the same file.
 let artboard: Promise<ArrayBuffer> | undefined;
 
+async function fetchArtboard() {
+  const packed = typeof DecompressionStream !== "undefined";
+  const response = await fetch(botAsset(packed ? "kingscode-bot.riv.gz" : "kingscode-bot.riv"));
+  if (!response.ok) throw new Error("Could not load KingsBot");
+  const buffer = await response.arrayBuffer();
+  // Some servers unpack .gz files in transit, so check for the gzip signature.
+  const [first, second] = new Uint8Array(buffer, 0, 2);
+  if (first !== 0x1f || second !== 0x8b) return buffer;
+  const unpacked = new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(unpacked).arrayBuffer();
+}
+
 function loadArtboard() {
-  artboard ??= fetch("/kingsbot/kingscode-bot.riv")
-    .then((response) => {
-      if (!response.ok) throw new Error("Could not load KingsBot");
-      return response.arrayBuffer();
-    })
+  artboard ??= fetchArtboard()
     .catch((error: unknown) => {
       artboard = undefined;
       throw error;

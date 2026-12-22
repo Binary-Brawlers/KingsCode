@@ -1,0 +1,1 @@
+KingsCode: run every coding agent in one native workspace

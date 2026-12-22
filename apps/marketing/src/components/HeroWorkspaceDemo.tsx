@@ -13,7 +13,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "./LineIcons";
-import Image from "next/image";
 import { useState, type RefObject } from "react";
 
 const views = [
@@ -81,16 +80,16 @@ export function HeroWorkspaceDemo({
     setIndex((index + direction + views.length) % views.length);
   }
 
-  const screenshot = (
-    <Image
-      key={view.id}
-      src={`/screenshots/${view.id}.png`}
-      alt={view.alt}
-      width={2880}
-      height={1800}
-      loading="eager"
-      decoding="async"
-    />
+  // Lossless WebP. Phones get a close crop at a readable size instead of the
+  // whole desktop window; the dialog always shows the full screenshot.
+  const screenshot = (crop: boolean) => (
+    <picture key={view.id}>
+      {crop && (
+        <source media="(width < 48rem)" srcSet={`/screenshots/${view.id}-mobile.webp`} width={860} height={800} />
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/screenshots/${view.id}.webp`} alt={view.alt} width={2880} height={1800} decoding="async" />
+    </picture>
   );
 
   return (
@@ -105,7 +104,7 @@ export function HeroWorkspaceDemo({
           <span className="window-expand" aria-hidden="true">
             <Expand size={14} />
           </span>
-          {screenshot}
+          {screenshot(true)}
         </button>
       </motion.div>
       <figcaption className="workspace-switcher" aria-label="Workspace screenshots">
@@ -184,7 +183,7 @@ export function HeroWorkspaceDemo({
             className={`tour-image ${zoom ? "zoom" : ""}`}
             tabIndex={zoom ? 0 : undefined}
           >
-            {tourOpen ? screenshot : null}
+            {tourOpen ? screenshot(false) : null}
           </div>
         </div>
       </dialog>

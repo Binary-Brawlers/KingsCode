@@ -28,7 +28,7 @@ import { useScrollStory } from "./useScrollStory";
  * and each chapter takes a share of the scroll (see useScrollStory).
  */
 
-const TASK = "Fix worktree lock teardown race";
+const TASK = "Add CSV export to invoices";
 
 type Status = "Working" | "Approval" | "Request" | "Waiting" | "Done";
 
@@ -55,8 +55,8 @@ function ClaudeMark({ size = 14 }: { size?: number }) {
   return <img src="/claude.svg" width={size} height={size} alt="" aria-hidden="true" />;
 }
 
-/* A tiny Rust highlighter, enough for the diff. */
-const TOKEN = /(\/\/\/.*$|"[^"]*"|\b(?:pub|fn|let|if|match|return|mod|use)\b|\b[A-Z]\w*\b|\b\w+(?=\()|&\w+)/g;
+/* A tiny TypeScript highlighter, enough for the diff. */
+const TOKEN = /("[^"]*"|\b(?:import|from|export|function|const|return)\b|\b[A-Z]\w*\b|\b\w+(?=\())/g;
 function highlight(source: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -64,9 +64,9 @@ function highlight(source: string): ReactNode[] {
     const [text] = match;
     const at = match.index ?? 0;
     if (at > last) out.push(source.slice(last, at));
-    const kind = text.startsWith("///") ? "c" : text.startsWith('"') ? "s"
-      : /^(pub|fn|let|if|match|return|mod|use)$/.test(text) ? "k"
-      : text.startsWith("&") ? "p" : /^[A-Z]/.test(text) ? "t" : "f";
+    const kind = text.startsWith('"') ? "s"
+      : /^(import|from|export|function|const|return)$/.test(text) ? "k"
+      : /^[A-Z]/.test(text) ? "t" : "f";
     out.push(<i key={at} className={`tk-${kind}`}>{text}</i>);
     last = at + text.length;
   }
@@ -92,21 +92,19 @@ function WorktreeScene() {
   return (
     <div className="kc-scene">
       <UserTurn>
-        Fix the worktree lock teardown race in crates/git/src/worktree.rs without using unwrap(),
-        then run the crate tests.
+        Add a CSV export button to the invoices page, then run the web tests.
       </UserTurn>
       <div className="kc-tool">
         <GitBranch size={14} />
-        <span>Created worktree <code>fix/worktree-lock</code></span>
+        <span>Created worktree <code>feat/invoice-export</code></span>
       </div>
-      <Worked time="503ms" />
+      <Worked time="1m 48s" />
       <p className="kc-assistant">
-        Fixed the lock teardown race in <span className="kc-file">worktree.rs</span> without
-        using <code>unwrap()</code>:
+        Added the export to <span className="kc-file">InvoicesPage.tsx</span>:
       </p>
       <ul className="kc-list">
-        <li>Removed the <code>fs::metadata</code> pre-check before unlinking <code>.kingscode.lock</code>.</li>
-        <li>Matched <code>ErrorKind::NotFound</code> as an idempotent <code>Ok(())</code>.</li>
+        <li>Put an <code>Export CSV</code> button in the page header.</li>
+        <li>Each row has the invoice number, customer and formatted total.</li>
       </ul>
       <p className="kc-assistant">The full diff is open on the right, ready for a pull request.</p>
     </div>
@@ -124,23 +122,23 @@ function ApprovalScene() {
   };
   return (
     <div className="kc-scene">
-      <UserTurn>Run the concurrent lock stress suite</UserTurn>
-      <div className="kc-worked">Working for 0s</div>
+      <UserTurn>Run the invoice tests</UserTurn>
+      <div className="kc-worked">Working for 6s</div>
       <div className="kc-tool">
         <Terminal size={14} />
-        <span>Running cargo</span>
+        <span>Running pnpm</span>
       </div>
       <div className="kc-call">
         <div className="kc-tool">
           <Glyph d={WRENCH} />
-          <span className="mono">Run cargo test -p kingscode-git -- worktree_lock</span>
+          <span className="mono">Run pnpm --filter web test invoices</span>
         </div>
         <pre className="kc-raw">
           <span className="label">Raw input</span>
-          {`{\n  "command": "cargo test -p kingscode-git -- worktree_lock"\n}`}
+          {`{\n  "command": "pnpm --filter web test invoices"\n}`}
         </pre>
         <p className="kc-rule">
-          Project rule pattern: <code>execute: cargo test -p kingscode-git</code>
+          Project rule pattern: <code>execute: pnpm --filter web test</code>
         </p>
         {decision === "pending" ? (
           <div className="kc-approval">
@@ -164,7 +162,7 @@ function ApprovalScene() {
               <span className="declined">Declined. Send a message to redirect the agent.</span>
             ) : (
               <span className="approved">
-                <Check size={13} /> {decision === "always" ? "Rule saved · " : ""}18 passed, 0 failed
+                <Check size={13} /> {decision === "always" ? "Rule saved · " : ""}24 passed, 0 failed
               </span>
             )}
             <button type="button" data-reaction="Reset" onClick={reset}><RotateCcw size={12} /> Reset</button>
@@ -177,7 +175,7 @@ function ApprovalScene() {
 
 const SERVERS = {
   5173: { label: "Vite", cmd: "pnpm --filter web dev", ready: "VITE v7 ready in 312 ms", app: "apps/web" },
-  3000: { label: "Next.js", cmd: "pnpm --filter marketing dev", ready: "▲ Next.js ready in 1.8s", app: "apps/marketing" },
+  3000: { label: "Next.js", cmd: "pnpm --filter admin dev", ready: "▲ Next.js ready in 1.8s", app: "apps/admin" },
 } as const;
 type Port = keyof typeof SERVERS;
 
@@ -185,9 +183,9 @@ function PreviewScene({ port, setPort }: { port: Port; setPort: (port: Port) => 
   const server = SERVERS[port];
   return (
     <div className="kc-scene">
-      <UserTurn>Start the web app so I can check the sidebar.</UserTurn>
+      <UserTurn>Start the web app so I can check the button.</UserTurn>
       <div className="kc-term" aria-label="Terminal">
-        <div><span className="cwd">~/kingscode</span> {server.cmd}</div>
+        <div><span className="cwd">~/storefront</span> {server.cmd}</div>
         <div className="ok">{server.ready}</div>
         <div>  ➜  Local:   <span className="link">http://localhost:{port}/</span></div>
       </div>
@@ -212,7 +210,7 @@ function SecretScene() {
   return (
     <div className="kc-scene">
       <p className="kc-assistant">
-        The release integration tests need a <code>GITHUB_TOKEN</code>. I’ve sent a private request so
+        The payment tests need a <code>STRIPE_TEST_KEY</code>. I’ve sent a private request so
         the value never enters this chat.
       </p>
       <div className="kc-request">
@@ -222,8 +220,8 @@ function SecretScene() {
         </div>
         <div className="kc-field">
           <KeyRound size={14} />
-          <span className="mono">GITHUB_TOKEN</span>
-          <span className="value mono">{saved ? "••••••••••••••••" : "ghp_demo_•••••3c1e"}</span>
+          <span className="mono">STRIPE_TEST_KEY</span>
+          <span className="value mono">{saved ? "••••••••••••••••" : "sk_test_•••••3c1e"}</span>
         </div>
         <div className="kc-request-actions">
           {saved ? (
@@ -242,7 +240,7 @@ function SecretScene() {
       </div>
       <div className="kc-tool">
         <Glyph d={WRENCH} />
-        <span>The agent sees <code>GITHUB_TOKEN={saved ? "[withheld]" : "…"}</code></span>
+        <span>The agent sees <code>STRIPE_TEST_KEY={saved ? "[withheld]" : "…"}</code></span>
       </div>
     </div>
   );
@@ -252,10 +250,10 @@ function ResumeScene({ resumed, setResumed }: { resumed: boolean; setResumed: (v
   return (
     <div className="kc-scene">
       <Worked time="1m 02s" />
-      <p className="kc-assistant">Tests pass locally. Running the workspace lints before I open the pull request.</p>
+      <p className="kc-assistant">Tests pass locally. Running the type checker before I open the pull request.</p>
       <div className="kc-tool">
         <Terminal size={14} />
-        <span className="mono">cargo clippy --workspace -- -D warnings</span>
+        <span className="mono">pnpm typecheck</span>
       </div>
       <div className="kc-limit">
         <Clock3 size={14} />
@@ -272,8 +270,8 @@ function ResumeScene({ resumed, setResumed }: { resumed: boolean; setResumed: (v
           <div className="kc-pr">
             <GitPullRequest size={15} />
             <div>
-              <b>#142 Idempotent worktree lock teardown</b>
-              <span>fix/worktree-lock → main · +17 −4 · checks passed</span>
+              <b>#318 Add CSV export to invoices</b>
+              <span>feat/invoice-export → main · +{ADDED} −{REMOVED} · checks passed</span>
             </div>
           </div>
         </>
@@ -284,31 +282,44 @@ function ResumeScene({ resumed, setResumed }: { resumed: boolean; setResumed: (v
 
 /* ── Right panel: the app's Diff panel, or the browser preview ─────────── */
 
-const DIFF: readonly { n: number; kind: "ctx" | "add" | "del"; text: string }[] = [
-  { n: 12, kind: "ctx", text: "    worktree_root.join(\".kingscode.lock\")" },
-  { n: 13, kind: "ctx", text: "}" },
-  { n: 15, kind: "add", text: "/// Releases a managed worktree lock idempotently." },
-  { n: 16, kind: "ctx", text: "pub fn release_worktree_lock(root: &Path) -> Result<(), GitError> {" },
-  { n: 17, kind: "ctx", text: "    let lock_path = lock_file_path(root);" },
-  { n: 17, kind: "del", text: "    if fs::metadata(&lock_path).is_ok() {" },
-  { n: 18, kind: "del", text: "        if let Err(err) = fs::remove_file(&lock_path) {" },
-  { n: 19, kind: "del", text: "            return Err(GitError::LockRelease(err));" },
-  { n: 18, kind: "add", text: "    match fs::remove_file(&lock_path) {" },
-  { n: 19, kind: "add", text: "        Ok(()) => Ok(())," },
-  { n: 20, kind: "add", text: "        Err(err) if err.kind() == ErrorKind::NotFound => Ok(())," },
-  { n: 21, kind: "add", text: "        Err(err) => Err(GitError::LockRelease(err))," },
-  { n: 22, kind: "ctx", text: "    }" },
-  { n: 23, kind: "ctx", text: "}" },
-  { n: 25, kind: "add", text: "#[cfg(test)]" },
-  { n: 26, kind: "add", text: "mod tests {" },
-  { n: 27, kind: "add", text: "    use super::*;" },
-  { n: 29, kind: "add", text: "    #[test]" },
-  { n: 30, kind: "add", text: "    fn release_lock_idempotent() {" },
-  { n: 31, kind: "add", text: "        let tmp = std::env::temp_dir().join(\"kc-lock-test\");" },
-  { n: 32, kind: "add", text: "        assert!(release_worktree_lock(&tmp).is_ok());" },
-  { n: 33, kind: "add", text: "        assert!(release_worktree_lock(&tmp).is_ok());" },
-  { n: 34, kind: "add", text: "    }" },
+type Line = readonly ["ctx" | "add" | "del", string];
+const CHANGES: readonly Line[] = [
+  ["add", 'import { downloadCsv } from "./downloadCsv";'],
+  ["add", 'import { formatMoney } from "./money";'],
+  ["ctx", 'import { useInvoices } from "./useInvoices";'],
+  ["ctx", ""],
+  ["ctx", "export function InvoicesPage() {"],
+  ["ctx", "  const invoices = useInvoices();"],
+  ["add", ""],
+  ["add", "  function exportCsv() {"],
+  ["add", "    const rows = invoices.map((invoice) => ["],
+  ["add", "      invoice.number,"],
+  ["add", "      invoice.customer,"],
+  ["add", "      formatMoney(invoice.total),"],
+  ["add", "    ]);"],
+  ["add", '    downloadCsv("invoices.csv", rows);'],
+  ["add", "  }"],
+  ["ctx", ""],
+  ["ctx", "  return ("],
+  ["del", '    <Page title="Invoices">'],
+  ["add", "    <Page"],
+  ["add", '      title="Invoices"'],
+  ["add", "      action={<Button onClick={exportCsv}>Export CSV</Button>}"],
+  ["add", "    >"],
+  ["ctx", "      <InvoiceTable rows={invoices} />"],
+  ["ctx", "    </Page>"],
+  ["ctx", "  );"],
+  ["ctx", "}"],
 ];
+const count = (skip: Line[0], end = CHANGES.length) =>
+  CHANGES.slice(0, end).filter(([kind]) => kind !== skip).length;
+const only = (wanted: Line[0]) => CHANGES.filter(([kind]) => kind === wanted).length;
+const ADDED = only("add");
+const REMOVED = only("del");
+// Removed lines are numbered in the old file, the rest in the new one.
+const DIFF = CHANGES.map(([kind, text], i) => ({
+  kind, text, n: count(kind === "del" ? "add" : "del", i + 1),
+}));
 
 function DiffPanel() {
   return (
@@ -321,11 +332,11 @@ function DiffPanel() {
         <span>Changes ⌄</span>
         <span className="muted">vs</span>
         <span>Automatic ⌄</span>
-        <span className="stat"><i className="plus">+17</i> <i className="minus">−4</i></span>
+        <span className="stat"><i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i></span>
       </div>
       <div className="kc-file-row">
-        <span className="file-dot" aria-hidden="true" /> crates/git/src/worktree.rs
-        <span className="stat"><i className="plus">+17</i> <i className="minus">−4</i></span>
+        <span className="file-dot" aria-hidden="true" /> apps/web/src/InvoicesPage.tsx
+        <span className="stat"><i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i></span>
       </div>
       <div className="kc-diff-body">
         {DIFF.map(({ n, kind, text }, i) => (
@@ -353,15 +364,15 @@ function BrowserPanel({ port }: { port: Port }) {
         </div>
         <div className="kc-page">
           <div className="page-nav">
-            <KingsCodeCrown className="w-4" tone="brand" aria-hidden="true" />
-            <b>Worktrees</b>
+            <b>Invoices</b>
             <span>{SERVERS[port].app}</span>
+            <span className="page-button">Export CSV</span>
           </div>
           <ul>
-            <li><i className="on" />fix/worktree-lock <em>lock released</em></li>
-            <li><i />feat/live-preview <em>idle</em></li>
-            <li><i />feat/oauth-pkce <em>idle</em></li>
-            <li><i />chore/pty-credits <em>idle</em></li>
+            <li><i className="on" />INV-1042 Northwind <em>$1,240.00</em></li>
+            <li><i className="on" />INV-1041 Alder Studio <em>$860.00</em></li>
+            <li><i />INV-1040 Field &amp; Co <em>$2,115.50</em></li>
+            <li><i className="on" />INV-1039 Marlow <em>$430.00</em></li>
           </ul>
         </div>
       </div>
@@ -432,8 +443,8 @@ const CHAPTERS: readonly Chapter[] = [
 const REACTIONS = CHAPTERS.map((chapter) => chapter.reaction);
 
 const OTHER_THREADS = [
-  { badge: "KE", project: "kingscode", title: "Auto-discover Vite preview ports" },
-  { badge: "KE", project: "kingscode", title: "PTY credit flow control" },
+  { badge: "ST", project: "storefront", title: "Fix cart total rounding" },
+  { badge: "FN", project: "fieldnotes", title: "Import notes from Markdown" },
   { badge: "AG", project: "api-gateway", title: "Verify Stripe webhook signatures" },
 ] as const;
 
@@ -537,7 +548,7 @@ export function WorkflowSection() {
                     <span className="tools"><Glyph d={FOLDER} /><Glyph d={COMPOSE} /></span>
                   </div>
                   <div className="kc-threads">
-                    <ThreadCard badge="KE" project="kingscode" title={TASK} status={status} current />
+                    <ThreadCard badge="ST" project="storefront" title={TASK} status={status} current />
                     {OTHER_THREADS.map((thread) => <ThreadCard key={thread.title} {...thread} />)}
                   </div>
                   <div className="kc-groups">
@@ -548,8 +559,8 @@ export function WorkflowSection() {
 
                 <div className="kc-main">
                   <div className="kc-header">
-                    <span className="badge ke">KE</span>
-                    <span className="crumb">kingscode</span>
+                    <span className="badge st">ST</span>
+                    <span className="crumb">storefront</span>
                     <span className="sep">/</span>
                     <b>{TASK}</b>
                   </div>
@@ -568,7 +579,7 @@ export function WorkflowSection() {
                     <span className="placeholder">{composer.placeholder}</span>
                     <div className="kc-composer-bar">
                       <Glyph d={CLIP} />
-                      <span className="model"><ClaudeMark size={13} /> Opus 4.6 High</span>
+                      <span className="model"><ClaudeMark size={13} /> Opus 5.5 High</span>
                       <Glyph d={MIC} />
                       <span className={composer.working ? "send stop" : "send"} aria-hidden="true">
                         {composer.working ? <i /> : <ArrowUp size={13} />}

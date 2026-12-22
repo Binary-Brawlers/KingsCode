@@ -108,6 +108,9 @@ export function useGitHubStars(): StarsState {
   return useContext(StarsContext);
 }
 
+/** A small count reads as a warning, so the badge waits until it helps. */
+const MIN_STARS_SHOWN = 100;
+
 /**
  * Compact "★ 1.2k" badge for GitHub CTAs. Renders nothing until a live count
  * is available, so buttons never show an empty placeholder.
@@ -120,7 +123,7 @@ export function StarsBadge({
   readonly starClassName?: string;
 }) {
   const { stars } = useGitHubStars();
-  if (stars === null) return null;
+  if (stars === null || stars < MIN_STARS_SHOWN) return null;
   return (
     <span className={`inline-flex items-center gap-1 tabular-nums ${className}`}>
       <Star

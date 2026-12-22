@@ -17,6 +17,7 @@ import {
 import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
 import { useReleases } from "./ReleaseProvider";
+import { SendToDesktop } from "./SendToDesktop";
 
 // Fixed to UTC so the server and browser print the same date.
 const published = new Intl.DateTimeFormat("en-US", {
@@ -83,9 +84,10 @@ export function DownloadHub() {
           ))}
         </div>
         <div className="download-options" aria-live="polite">
-          <p className="download-option download-prompt" inert={platformId !== null}>
-            KingsCode runs on desktop. Choose a platform to see its installer and setup instructions.
-          </p>
+          <div className="download-option download-prompt" inert={platformId !== null}>
+            <p>KingsCode runs on desktop. Choose a platform to see its installer and setup instructions.</p>
+            <SendToDesktop />
+          </div>
           {PLATFORM_DOWNLOADS.map((platform) =>
             (platform.id === "source" ? [releases.latest] : versions).map((version) => (
               <DownloadOption key={platform.id + version.version} platform={platform} release={version}

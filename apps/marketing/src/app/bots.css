@@ -122,20 +122,25 @@
   align-items: flex-start;
   gap: 4px;
   text-align: left;
-  opacity: 0.4;
-  transition: opacity 0.3s;
 }
-.job-cols button:hover {
-  opacity: 0.75;
+/* Resting jobs step back in tone, not opacity, so their text stays readable. */
+.job-cols button:not([aria-pressed="true"]) :is(b, small, .job-line) {
+  color: var(--text-muted);
 }
-.job-cols button[aria-pressed="true"] {
-  opacity: 1;
+.job-cols button:not([aria-pressed="true"]) .job-bot {
+  opacity: 0.6;
+}
+.job-cols button:not([aria-pressed="true"]):hover b {
+  color: var(--accent);
 }
 .job-bot {
   position: relative;
   width: 64px;
   height: 64px;
   margin-bottom: 16px;
+}
+.job-cols :is(b, .job-line) {
+  transition: color 0.3s;
 }
 .job-cols b {
   font-size: clamp(22px, 2vw, 28px);
@@ -381,7 +386,7 @@
 }
 @media (width < 40rem) {
   .bots {
-    padding-block: 65px 40px;
+    padding-block: 116px 40px;
   }
   .bot-speech {
     max-width: min(180px, 40vw);

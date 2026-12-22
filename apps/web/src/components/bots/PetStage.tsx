@@ -1,95 +1,153 @@
-// The desktop pet: one bot in a see-through, always-on-top window. Like the companion display it
-// only shows what the main window broadcasts, and asks the main window to act for it.
+// The desktop pet: one bot in a see-through, always-on-top window. The bot's face and gestures
+// tell what KingsCode is doing. Everything else stays out of sight until the user hovers it.
+// It only shows what the main window broadcasts, and asks the main window to act for it.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { MessageCircleIcon, XIcon } from "lucide-react";
-import { randomUUID } from "../../lib/utils";
-import { useEffect, useRef, useState } from "react";
+import {
+  AppWindowIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  EyeOffIcon,
+  KeyboardIcon,
+  type LucideIcon,
+  MessagesSquareIcon,
+  MicIcon,
+  XIcon,
+} from "lucide-react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { cn, randomUUID } from "../../lib/utils";
+import { VoiceWaveform } from "../chat/VoiceInputPill";
 import { BotAvatar } from "./BotAvatar";
 import {
   isPetSnapshot,
+  isPetTranscript,
+  isPetVoiceState,
+  NO_VOICE,
   PET_CHANNEL,
   type PetRequest,
   type PetSnapshot,
-  petSpeaks,
+  petLiveEvent,
 } from "./botPet.logic";
 
 /** How far the pointer moves before a press becomes a drag instead of a click. */
 const DRAG_THRESHOLD_PX = 4;
+/** A wave greets the pointer, but not every time it brushes past. */
+const GREETING_PAUSE_MS = 10_000;
+/** How often the bot asks again while KingsCode waits for the user. */
+const REMINDER_MS = 20_000;
+// Only the Windows shell can tell when the pointer is back over a window that ignores it.
+const CLICKS_FALL_THROUGH = navigator.userAgent.includes("Windows");
+
+const CAPSULE =
+  "pointer-events-auto flex items-center gap-0.5 rounded-[20px] bg-[#1b1c1f] p-1 text-white shadow-[0_2px_8px_rgb(0_0_0/0.35)]";
 
 export function PetStage() {
   const gt = useGT();
   const [snapshot, setSnapshot] = useState<PetSnapshot | null>(null);
-  const bot = snapshot?.bot;
-  const watched = snapshot?.mode === "thread" ? snapshot.watchedThread : null;
-  const question = snapshot?.question;
-  const [expanded, setExpanded] = useState(false);
+  const [voice, setVoice] = useState(NO_VOICE);
+  const [panel, setPanel] = useState<"compose" | "menu" | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [greeting, setGreeting] = useState(0);
+  const [reminder, setReminder] = useState(0);
   const [draft, setDraft] = useState("");
   const [destination, setDestination] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef<{ id: string; publisherId: string | undefined } | null>(null);
   const previousBot = useRef<string | null>(null);
-  const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
-  const activeThread = watched ?? thread;
-  const activeLive = watched
-    ? (snapshot?.live ?? null)
-    : thread
-      ? (thread.live ?? null)
-      : (snapshot?.live ?? null);
-  const usage = activeLive?.contextUsage ?? 0;
-  const activeDetail = activeThread ? activeThread.detail : snapshot?.detail;
-  const stale = destination !== null && !thread;
-  const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
-  const interrupted = gt("Delivery unknown. Check the destination before sending again.");
-  const sent = gt("Sent to KingsCode");
-  // The item answered from the pet, so its buttons stay off until the bot takes the answer.
-  const [answered, setAnswered] = useState<string | null>(null);
+  const greetedAt = useRef(-GREETING_PAUSE_MS);
   const channel = useRef<BroadcastChannel | null>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+
+  const bot = snapshot?.bot;
+  const watched = snapshot?.mode === "thread" ? snapshot.watchedThread : null;
+  const thread = destination === snapshot?.thread?.key ? snapshot?.thread : null;
+  const activeThread = watched ?? thread;
+  const activeLive = (!watched && thread ? thread.live : snapshot?.live) ?? null;
+  const mood = activeThread?.mood ?? bot?.mood;
+  const stale = destination !== null && !thread;
+  const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
+  const recipient = activeThread?.title ?? bot?.name ?? "";
+  const talking = voice.phase !== "idle";
+  const interrupted = gt("Delivery unknown. Check the destination before sending again.");
+  const unavailable = gt("This bot is unavailable");
+
+  function send(request: PetRequest) {
+    channel.current?.postMessage(request);
+  }
+
+  function submit(text: string) {
+    if (!bot || pending.current) return;
+    if (!available) {
+      // A voice note can finish after its destination went away. Keep the words.
+      setPanel("compose");
+      setProblem(stale ? null : unavailable);
+      return;
+    }
+    const requestId = randomUUID();
+    pending.current = { id: requestId, publisherId: snapshot?.publisherId };
+    setBusy(true);
+    setProblem(null);
+    send({ type: "send", id: bot.id, threadKey: watched?.key ?? destination, text, requestId });
+  }
+
+  const receive = useEffectEvent((data: unknown) => {
+    if (isPetSnapshot(data)) {
+      const identity =
+        data.mode === "thread"
+          ? "thread:" + data.watchedThread?.key
+          : data.bot && "bot:" + data.bot.id;
+      if (identity && previousBot.current && previousBot.current !== identity) {
+        setDraft("");
+        setDestination(null);
+        setProblem(null);
+        pending.current = null;
+        setBusy(false);
+      } else if (pending.current && pending.current.publisherId !== data.publisherId) {
+        // A replacement main window cannot report the previous send's outcome.
+        pending.current = null;
+        setBusy(false);
+        setProblem(interrupted);
+        setPanel("compose");
+      }
+      if (identity) previousBot.current = identity;
+      setSnapshot(data);
+    } else if (isPetVoiceState(data)) {
+      setVoice(data);
+    } else if (isPetTranscript(data)) {
+      // Join what was already typed, so neither replaces the other.
+      const text = [draft.trim(), data.text].filter(Boolean).join(" ");
+      setDraft(text);
+      submit(text);
+    } else if (
+      data &&
+      typeof data === "object" &&
+      "type" in data &&
+      data.type === "result" &&
+      pending.current &&
+      "requestId" in data &&
+      data.requestId === pending.current.id &&
+      "error" in data
+    ) {
+      pending.current = null;
+      setBusy(false);
+      if (data.error === null) {
+        // The bot takes it from here. Its reaction is the receipt.
+        setDraft("");
+        setPanel(null);
+      } else {
+        setProblem(String(data.error));
+        setPanel("compose");
+      }
+    }
+  });
 
   useEffect(() => {
     const key = (window as Window & { __KINGS_PET__?: string }).__KINGS_PET__;
     const pets = new BroadcastChannel(key ?? PET_CHANNEL);
     channel.current = pets;
-    pets.onmessage = (event: MessageEvent<unknown>) => {
-      const data = event.data;
-      if (isPetSnapshot(data)) {
-        const identity =
-          data.mode === "thread"
-            ? "thread:" + data.watchedThread?.key
-            : data.bot && "bot:" + data.bot.id;
-        if (identity && previousBot.current && previousBot.current !== identity) {
-          setDraft("");
-          setDestination(null);
-          setFeedback("");
-          pending.current = null;
-          setBusy(false);
-        } else if (pending.current && pending.current.publisherId !== data.publisherId) {
-          // A replacement main window cannot report the previous send's outcome.
-          pending.current = null;
-          setBusy(false);
-          setFeedback(interrupted);
-        }
-        if (identity) previousBot.current = identity;
-        setSnapshot(data);
-      } else if (
-        data &&
-        typeof data === "object" &&
-        "type" in data &&
-        data.type === "result" &&
-        pending.current &&
-        "requestId" in data &&
-        data.requestId === pending.current.id &&
-        "error" in data
-      ) {
-        pending.current = null;
-        setBusy(false);
-        if (data.error === null) setDraft("");
-        setFeedback(data.error === null ? sent : String(data.error));
-      }
-    };
+    pets.onmessage = (event: MessageEvent<unknown>) => receive(event.data);
     // Either window may load first. The main window answers with the current snapshot.
     pets.postMessage({ type: "ready" } satisfies PetRequest);
     // The window opens hidden and is shown once the page has rendered and is see-through. Don't
@@ -104,29 +162,71 @@ export function PetStage() {
       channel.current = null;
       pets.close();
     };
-  }, [sent, interrupted]);
+  }, []);
+
+  // With nothing but the bot in view, the empty part of the window must not catch clicks meant
+  // for the app underneath.
+  const resting = !hovered && panel === null && !talking;
+  useEffect(() => {
+    if (!CLICKS_FALL_THROUGH) return;
+    const apply = () =>
+      void getCurrentWindow()
+        .setIgnoreCursorEvents(resting)
+        .catch(() => undefined);
+    // The shell wakes the window for a cursor that may be gone before it causes any pointer event.
+    const left = () => {
+      setHovered(false);
+      apply();
+    };
+    apply();
+    window.addEventListener("kingscode:cursor-left", left);
+    return () => window.removeEventListener("kingscode:cursor-left", left);
+  }, [resting]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (panel === null) return;
+    const close = () => setPanel(null);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExpanded(false);
+      if (event.key === "Escape") close();
     };
+    // Clicking another app puts the pet's controls away. The draft stays for next time.
+    window.addEventListener("blur", close);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanded]);
+    return () => {
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [panel]);
 
-  function send(request: PetRequest) {
-    channel.current?.postMessage(request);
+  const waiting = mood === "needs-you";
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => setReminder((count) => count + 1), REMINDER_MS);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
+
+  function enter() {
+    setHovered(true);
+    if (performance.now() - greetedAt.current < GREETING_PAUSE_MS) return;
+    greetedAt.current = performance.now();
+    setGreeting((count) => count + 1);
   }
 
   return (
     <main
-      className="group relative flex h-dvh select-none flex-col items-center justify-end overflow-hidden pb-2 text-[#edf4ff]"
+      className="relative flex h-dvh cursor-grab select-none flex-col items-center overflow-hidden active:cursor-grabbing"
+      aria-label={bot?.name}
+      onPointerEnter={enter}
+      onPointerLeave={() => {
+        setHovered(false);
+        if (panel === "menu") setPanel(null);
+      }}
       onPointerDown={(event) => {
         if (event.button === 0)
           press.current = { x: event.clientX, y: event.clientY, dragged: false };
       }}
       onPointerMove={(event) => {
+        if (!hovered) enter();
         const start = press.current;
         if (!start || start.dragged || event.buttons !== 1) return;
         if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD_PX)
@@ -137,246 +237,245 @@ export function PetStage() {
           .catch(() => undefined);
       }}
       onClick={() => {
-        const dragged = press.current?.dragged ?? false;
+        const pressed = press.current;
         press.current = null;
-        if (!dragged && bot) send({ type: "open" });
+        if (pressed && !pressed.dragged && bot) send({ type: "open" });
       }}
-      title={bot ? gt("Open {name} in KingsCode", { name: watched?.title ?? bot.name }) : undefined}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!talking) setPanel("menu");
+      }}
     >
-      {bot && (
-        <button
-          type="button"
-          aria-label={gt("Message bot")}
-          aria-expanded={expanded}
-          className="absolute top-1 left-1 z-10 grid size-7 place-items-center rounded-full bg-black/70 hover:bg-slate-700"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            setExpanded(!expanded);
-          }}
-        >
-          <MessageCircleIcon size={16} />
-        </button>
-      )}
-      <button
-        type="button"
-        aria-label={gt("Hide desktop pet")}
-        className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-full bg-black/60 opacity-50 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          send({ type: "hide" });
-        }}
-      >
-        <XIcon aria-hidden className="size-3.5" />
-      </button>
-      {bot ? (
+      <p role="status" className="sr-only">
+        {bot
+          ? [recipient, activeThread?.status ?? bot.status].join(" · ")
+          : gt("Connecting to KingsCode…")}
+      </p>
+      {bot && mood && (
         <>
-          {expanded ? (
-            <form
-              className="mb-1 flex w-[96%] flex-col gap-1 rounded-2xl bg-[#10192a]/95 px-2.5 py-2 text-xs"
-              title={bot.name}
-              onClick={(event) => event.stopPropagation()}
-              onPointerDown={(event) => event.stopPropagation()}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!available || !draft.trim() || pending.current) return;
-                const requestId = randomUUID();
-                pending.current = { id: requestId, publisherId: snapshot?.publisherId };
-                setBusy(true);
-                setFeedback("");
-                send({
-                  type: "send",
-                  id: bot.id,
-                  threadKey: watched?.key ?? destination,
-                  text: draft.trim(),
-                  requestId,
-                });
-              }}
-            >
-              {watched ? (
-                <p className="truncate font-medium">
-                  {gt("Send to {title}", { title: watched.title })}
-                </p>
-              ) : (
-                <select
-                  aria-label={gt("Send to")}
-                  className="truncate rounded-lg bg-slate-800 p-1.5"
-                  disabled={busy}
-                  value={destination ?? ""}
-                  onChange={(event) => {
-                    setDestination(event.target.value || null);
-                    setFeedback("");
-                  }}
-                >
-                  <option value="">{gt("New task for {name}", { name: bot.name })}</option>
-                  {stale && (
-                    <option disabled value={destination ?? ""}>
-                      {gt("Choose a destination")}
-                    </option>
-                  )}
-                  {snapshot?.thread && (
-                    <option value={snapshot.thread.key}>
-                      {gt("Chat · {title}", { title: snapshot.thread.title })}
-                    </option>
-                  )}
-                </select>
-              )}
-              <p
-                role="status"
-                className="max-h-10 overflow-auto text-slate-300 [overflow-wrap:anywhere]"
-              >
-                {stale
-                  ? [feedback, gt("Chat changed. Choose a destination.")]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : [feedback, activeThread?.status ?? bot.status].filter(Boolean).join(" · ")}
-              </p>
-              {!stale && activeDetail && (
-                <p
-                  data-testid="pet-composer-detail"
-                  className="max-h-14 overflow-auto rounded-lg bg-white/5 px-2 py-1 text-[11px] leading-4 text-slate-200 [overflow-wrap:anywhere]"
-                >
-                  {activeDetail}
-                </p>
-              )}
-              <textarea
-                autoFocus
-                rows={2}
-                aria-label={gt("Message")}
-                placeholder={gt("Write a message")}
-                readOnly={busy}
-                className="resize-none rounded-lg bg-white/10 p-2"
-                value={draft}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  setFeedback("");
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-              />
-              <button
-                className="rounded-full bg-[#7ee2ca] py-1 font-medium text-[#10192a] disabled:opacity-40"
-                disabled={busy || !draft.trim() || !available}
-              >
-                {busy ? gt("Sending…") : gt("Send")}
-              </button>
-            </form>
-          ) : activeThread ? (
-            <section
-              role="status"
-              className="mb-1 w-[94%] cursor-grab overflow-hidden rounded-2xl border border-white/15 bg-[#0e1727]/95 px-3 py-2.5 text-xs leading-4 shadow-lg backdrop-blur-xl active:cursor-grabbing"
-            >
-              <div className="flex items-center gap-2 text-slate-300">
-                <span
-                  aria-hidden
-                  className={
-                    "size-1.5 shrink-0 rounded-full " +
-                    (activeThread.mood === "working"
-                      ? "bg-emerald-400 motion-safe:animate-pulse"
-                      : activeThread.mood === "needs-you"
-                        ? "bg-amber-400 motion-safe:animate-pulse"
-                        : activeThread.mood === "failing"
-                          ? "bg-rose-400"
-                          : activeThread.mood === "celebrating"
-                            ? "bg-teal-200"
-                            : "bg-slate-500")
-                  }
-                />
-                <span className="truncate" title={watched?.projectName ?? undefined}>
-                  {activeThread.title}
-                </span>
-              </div>
-              <p className="mt-1 truncate font-semibold text-white">{activeThread.status}</p>
-              {activeThread.detail && (
-                <p className="mt-0.5 line-clamp-3 break-words text-[11px] leading-4 text-slate-300">
-                  {activeThread.detail}
-                </p>
-              )}
-              {usage > 0 && (
-                <div
-                  role="progressbar"
-                  aria-label={gt("Context usage")}
-                  aria-valuenow={Math.round(usage * 100)}
-                  className="mt-2 h-0.5 overflow-hidden rounded-full bg-white/10"
-                >
-                  <div
-                    className="h-full rounded-full bg-teal-300 transition-[width]"
-                    style={{ width: usage * 100 + "%" }}
-                  />
-                </div>
-              )}
-            </section>
-          ) : question ? (
-            <section
-              aria-label={gt("{name} asks", { name: bot.name })}
-              className="mb-1 max-w-[94%] rounded-2xl bg-[#10192a]/95 px-3 py-2 text-center text-xs leading-snug shadow-lg"
-              // Answering is not a click on the pet, which would open KingsCode.
-              onClick={(event) => event.stopPropagation()}
-              onPointerDown={(event) => event.stopPropagation()}
-            >
-              <p className="line-clamp-3">
-                <span className="font-semibold">{bot.name}</span> · {question.ask}
-              </p>
-              <div className="mt-1.5 flex flex-wrap justify-center gap-1">
-                {question.options.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    disabled={answered === question.itemId}
-                    className={
-                      option === question.recommended
-                        ? "max-w-full truncate rounded-full bg-[#7ee2ca] px-2 py-0.5 font-medium text-[#10192a] disabled:opacity-50"
-                        : "max-w-full truncate rounded-full border border-[#aebfd4]/60 px-2 py-0.5 disabled:opacity-50"
-                    }
-                    onClick={() => {
-                      setAnswered(question.itemId);
-                      send({ type: "answer", itemId: question.itemId, answer: option });
-                    }}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : (
-            petSpeaks(bot) && (
-              <p
-                role="status"
-                className="mb-1 line-clamp-2 max-w-[90%] rounded-2xl bg-[#10192a]/90 px-3 py-1.5 text-center text-xs leading-snug shadow-lg"
-              >
-                <span className="font-semibold">{bot.name}</span> · {bot.status}
-              </p>
-            )
-          )}
-          <div
-            className={
-              expanded ? "relative size-16 shrink-0" : "relative aspect-square w-[60%] shrink-0"
-            }
-          >
+          {/* `PET_BODY` in bot_pet.rs is where this box sits in the window. */}
+          <div className="relative size-36 shrink-0">
             <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/30 blur-sm" />
             <BotAvatar
               avatar={bot.avatar}
               avatarKey="desktop-pet"
               className="absolute inset-0 size-full"
-              mood={activeThread?.mood ?? bot.mood}
+              mood={mood}
               interactive
               welcome
-              liveEvent={activeLive ?? undefined}
-              reaction="none"
-              activity={watched ? bot.activity : thread ? undefined : bot.activity}
+              badges={false}
+              liveEvent={petLiveEvent(activeLive, {
+                voice: voice.phase,
+                idle: mood === "idle" || mood === "quiet",
+                greeting: hovered ? greeting : null,
+                reminder: waiting ? reminder : 0,
+              })}
+              reaction={hovered ? "eager" : "none"}
+              activity={!watched && thread ? undefined : bot.activity}
             />
           </div>
+          {/* Grows upwards over the bot's feet, so a long message never leaves the window. */}
+          <div
+            className="pointer-events-none absolute inset-x-1 bottom-1.5 flex cursor-default flex-col items-center"
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {talking ? (
+              <div className={cn(CAPSULE, "w-full gap-1.5")}>
+                <PetButton
+                  label={voice.phase === "error" ? gt("Dismiss") : gt("Cancel voice note")}
+                  icon={XIcon}
+                  onClick={() => send({ type: "voice", action: "cancel" })}
+                />
+                <div role="status" className="flex min-w-0 flex-1 items-center text-xs">
+                  {voice.phase === "recording" ? (
+                    <span className="flex min-w-0 flex-1 [&_div_span]:bg-white">
+                      <span className="sr-only">{gt("Recording")}</span>
+                      <VoiceWaveform level={voice.level} />
+                    </span>
+                  ) : (
+                    <span
+                      className={
+                        voice.phase === "error" ? "line-clamp-3 py-1 pr-2" : "text-white/70"
+                      }
+                    >
+                      {voice.phase === "error"
+                        ? (voice.error ?? gt("Voice input failed"))
+                        : voice.phase === "starting"
+                          ? gt("Starting…")
+                          : gt("Transcribing…")}
+                    </span>
+                  )}
+                </div>
+                {voice.phase === "recording" && (
+                  <PetButton
+                    label={gt("Send voice note")}
+                    icon={CheckIcon}
+                    primary
+                    onClick={() => send({ type: "voice", action: "stop" })}
+                  />
+                )}
+              </div>
+            ) : panel === "compose" ? (
+              <form
+                className={cn(CAPSULE, "w-full cursor-default flex-col items-stretch")}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (draft.trim() && available) submit(draft.trim());
+                }}
+              >
+                {(problem || stale) && (
+                  <p
+                    role="alert"
+                    className="max-h-12 overflow-auto px-2 pt-1 text-[11px] leading-4 text-[#ff9b9b] [overflow-wrap:anywhere]"
+                  >
+                    {[problem, stale && gt("Chat changed. Choose a destination.")]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </p>
+                )}
+                <div className="flex items-end gap-1">
+                  {!watched && (snapshot?.thread || stale) && (
+                    <label className="relative grid size-8 shrink-0 place-items-center rounded-full text-white/70 focus-within:bg-white/15 hover:bg-white/10 hover:text-white">
+                      <MessagesSquareIcon aria-hidden className="size-4" />
+                      <select
+                        aria-label={gt("Send to")}
+                        className="absolute inset-0 cursor-pointer bg-[#1b1c1f] opacity-0"
+                        disabled={busy}
+                        value={destination ?? ""}
+                        onChange={(event) => {
+                          setDestination(event.target.value || null);
+                          setProblem(null);
+                        }}
+                      >
+                        <option value="">{gt("New task for {name}", { name: bot.name })}</option>
+                        {stale && (
+                          <option disabled value={destination ?? ""}>
+                            {gt("Choose a destination")}
+                          </option>
+                        )}
+                        {snapshot?.thread && (
+                          <option value={snapshot.thread.key}>
+                            {gt("Chat · {title}", { title: snapshot.thread.title })}
+                          </option>
+                        )}
+                      </select>
+                    </label>
+                  )}
+                  <textarea
+                    autoFocus
+                    rows={1}
+                    aria-label={gt("Message")}
+                    placeholder={gt("Message {name}", { name: recipient })}
+                    readOnly={busy}
+                    className="field-sizing-content max-h-18 min-h-8 min-w-0 flex-1 cursor-text resize-none bg-transparent px-2 py-1.5 text-[13px] leading-5 outline-none placeholder:truncate placeholder:text-white/50"
+                    value={draft}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      setProblem(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        event.currentTarget.form?.requestSubmit();
+                      }
+                    }}
+                  />
+                  <PetButton
+                    type="submit"
+                    label={busy ? gt("Sending…") : gt("Send")}
+                    icon={ArrowUpIcon}
+                    primary
+                    disabled={busy || !draft.trim() || !available}
+                  />
+                </div>
+              </form>
+            ) : panel === "menu" ? (
+              <div className={CAPSULE}>
+                <PetButton
+                  label={gt("Hide bot")}
+                  icon={EyeOffIcon}
+                  onClick={() => {
+                    setPanel(null);
+                    send({ type: "hide" });
+                  }}
+                >
+                  {gt("Hide bot")}
+                </PetButton>
+              </div>
+            ) : (
+              <div
+                data-testid="pet-actions"
+                className={cn(
+                  CAPSULE,
+                  "transition-[opacity,translate] duration-150 ease-out focus-within:translate-y-0 focus-within:opacity-100 motion-reduce:transition-none",
+                  !hovered && "translate-y-1 opacity-0",
+                )}
+              >
+                <PetButton
+                  label={gt("Type a message")}
+                  icon={KeyboardIcon}
+                  onClick={() => setPanel("compose")}
+                />
+                <PetButton
+                  label={gt("Send a voice note")}
+                  icon={MicIcon}
+                  disabled={busy || !available}
+                  onClick={() => send({ type: "voice", action: "start" })}
+                />
+                <PetButton
+                  label={gt("Open KingsCode")}
+                  icon={AppWindowIcon}
+                  onClick={() => send({ type: "open" })}
+                />
+              </div>
+            )}
+          </div>
         </>
-      ) : (
-        <p role="status" className="rounded-full bg-[#10192a]/90 px-3 py-1 text-xs">
-          {gt("Connecting to KingsCode…")}
-        </p>
       )}
     </main>
+  );
+}
+
+function PetButton({
+  label,
+  icon: Icon,
+  primary = false,
+  type = "button",
+  disabled = false,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly primary?: boolean;
+  readonly type?: "button" | "submit";
+  readonly disabled?: boolean;
+  readonly onClick?: () => void;
+  /** Visible text. Without it the icon stands alone and the label becomes its tooltip. */
+  readonly children?: ReactNode;
+}) {
+  return (
+    <button
+      type={type}
+      aria-label={label}
+      title={children ? undefined : label}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-default disabled:opacity-40",
+        primary
+          ? "bg-white text-black enabled:hover:bg-white/85"
+          : "text-white/80 enabled:hover:bg-white/12 enabled:hover:text-white",
+        children && "px-3",
+      )}
+    >
+      <Icon aria-hidden className="size-4" />
+      {children}
+    </button>
   );
 }
