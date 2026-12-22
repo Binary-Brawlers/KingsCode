@@ -212,6 +212,8 @@ struct Approval {
 #[derive(Default)]
 struct ThreadAccess {
     authorized_turn: Option<String>,
+    /// A restart continuation can become interactive only after a trusted steer.
+    restart_turn: Option<String>,
     approvals: HashMap<String, Approval>,
     /// The last snapshot of each app. Actions name elements and points of it.
     views: HashMap<String, Arc<AppView>>,
@@ -221,14 +223,24 @@ struct ThreadAccess {
     /// Next monotonic element ID per app so stale IDs from older snapshots never collide with new
     /// elements across snapshots in this thread.
     next_element_ids: HashMap<String, usize>,
-    /// A message reached the thread that nobody allowed to approve computer use wrote: from a
-    /// paired device without the permission, another agent, or an automation. Approvals then
-    /// last one turn, so such a message cannot make use of one given before.
-    has_untrusted_messages: bool,
+    /// Messages from agents, automations or devices without computer permission invalidate
+    /// pending steers and limit subsequent app approvals to a single turn.
+    untrusted_messages: u64,
     /// The turn in which the user pressed Stop.
     stopped_turn_id: Option<String>,
     /// Held during a tool call, so calls an agent makes at the same time run one by one.
     calls: Arc<tokio::sync::Mutex<()>>,
+    /// A provider can issue a tool call before it acknowledges a steering message.
+    steering: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ThreadAccess {
+    fn authorize(&mut self, turn_id: &str) {
+        self.restart_turn = None;
+        self.authorized_turn = Some(turn_id.to_owned());
+        self.views.clear();
+        self.last_element_views.clear();
+    }
 }
 
 struct PendingApproval {
@@ -320,9 +332,66 @@ impl ComputerUse {
     pub fn authorize_turn(&self, thread_id: &str, turn_id: &str) {
         let mut inner = self.inner.lock();
         let thread = inner.threads.entry(thread_id.to_owned()).or_default();
-        thread.authorized_turn = Some(turn_id.to_owned());
-        thread.views.clear();
-        thread.last_element_views.clear();
+        thread.authorize(turn_id);
+    }
+
+    /// Serialize steering with the permission decision it triggers. Never hold this
+    /// while waiting for an app approval or executing a desktop action.
+    pub(crate) async fn steering_guard(&self, thread_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let steering = self
+            .inner
+            .lock()
+            .threads
+            .entry(thread_id.to_owned())
+            .or_default()
+            .steering
+            .clone();
+        steering.lock_owned().await
+    }
+
+    /// Bind a trusted steer to its new turn, unless untrusted input intervenes.
+    pub(crate) fn steer_hook(
+        state: &Arc<DaemonState>,
+        thread_id: &str,
+    ) -> kingscode_agents::manager::TurnCreatedHook {
+        let untrusted_messages = state
+            .computer_use
+            .inner
+            .lock()
+            .threads
+            .entry(thread_id.to_owned())
+            .or_default()
+            .untrusted_messages;
+        let state = Arc::downgrade(state);
+        let thread_id = thread_id.to_owned();
+        Box::new(move |turn| {
+            let Some(state) = state.upgrade() else { return };
+            let mut inner = state.computer_use.inner.lock();
+            if turn.thread_id == thread_id
+                && let Some(thread) = inner.threads.get_mut(&thread_id)
+                && thread.untrusted_messages == untrusted_messages
+            {
+                thread.authorize(&turn.id);
+            }
+        })
+    }
+
+    /// Track a restart without restoring desktop authority or app approvals.
+    pub(crate) fn register_restart(&self, thread_id: &str, turn_id: &str) {
+        let mut inner = self.inner.lock();
+        let thread = inner.threads.entry(thread_id.to_owned()).or_default();
+        thread.restart_turn = Some(turn_id.to_owned());
+    }
+
+    /// Only an accepted steer from a trusted client may resume this exact continuation.
+    /// A late acknowledgement cannot undo revocation or authorize a later turn.
+    pub(crate) fn resume_after_steer(&self, thread_id: &str, turn_id: &str) {
+        let mut inner = self.inner.lock();
+        if let Some(thread) = inner.threads.get_mut(thread_id)
+            && thread.restart_turn.as_deref() == Some(turn_id)
+        {
+            thread.authorized_turn = thread.restart_turn.take();
+        }
     }
 
     /// An absent caller or stale turn is never authorized.
@@ -496,7 +565,7 @@ impl ComputerUse {
         {
             return Access::Approved;
         }
-        Access::Ask(if thread.has_untrusted_messages {
+        Access::Ask(if thread.untrusted_messages > 0 {
             ApprovalLength::Turn
         } else {
             ApprovalLength::Thread
@@ -520,7 +589,7 @@ impl ComputerUse {
             return;
         }
         // An untrusted message may have arrived while the card was open.
-        let lasts_for_thread = length == ApprovalLength::Thread && !thread.has_untrusted_messages;
+        let lasts_for_thread = length == ApprovalLength::Thread && thread.untrusted_messages == 0;
         thread.approvals.insert(
             app_id.to_string(),
             Approval {
@@ -600,7 +669,8 @@ impl ComputerUse {
     pub fn note_untrusted_message(&self, thread_id: &str) {
         let mut inner = self.inner.lock();
         let thread = inner.threads.entry(thread_id.to_string()).or_default();
-        thread.has_untrusted_messages = true;
+        thread.untrusted_messages += 1;
+        thread.restart_turn = None;
         thread.authorized_turn = None;
         thread.approvals.clear();
         thread.views.clear();
@@ -865,6 +935,9 @@ impl ComputerUse {
         thread
             .approvals
             .retain(|_, approval| approval.turn_id.as_deref() != Some(turn_id));
+        if thread.restart_turn.as_deref() == Some(turn_id) {
+            thread.restart_turn = None;
+        }
         if thread.authorized_turn.as_deref() == Some(turn_id) {
             thread.authorized_turn = None;
             thread.views.clear();
@@ -882,7 +955,9 @@ impl ComputerUse {
             .filter_map(|(thread_id, thread)| {
                 thread
                     .authorized_turn
-                    .clone()
+                    .as_ref()
+                    .or(thread.restart_turn.as_ref())
+                    .cloned()
                     .map(|turn_id| (thread_id.clone(), turn_id))
             })
             .chain(
@@ -1002,6 +1077,32 @@ mod tests {
             withheld_reason(&headless, false, InteractionMode::Default),
             Some(text) if text.contains("desktop app")
         ));
+    }
+
+    #[test]
+    fn restart_needs_a_trusted_steer_for_that_live_turn() {
+        let computer = ComputerUse::default();
+        computer.register_restart("a", "restart");
+        computer.resume_after_steer("a", "other");
+        assert!(!computer.is_authorized("a", Some("restart")));
+        computer.resume_after_steer("a", "restart");
+        assert!(computer.is_authorized("a", Some("restart")));
+        assert_eq!(
+            computer.access("a", "restart", "notes"),
+            Access::Ask(ApprovalLength::Thread)
+        );
+        computer.note_untrusted_message("a");
+        computer.resume_after_steer("a", "restart");
+        assert!(!computer.is_authorized("a", Some("restart")));
+
+        computer.register_restart("b", "ended");
+        computer.end_turn("b", "ended");
+        computer.resume_after_steer("b", "ended");
+        assert!(!computer.is_authorized("b", Some("ended")));
+        computer.register_restart("c", "revoked");
+        computer.note_untrusted_message("c");
+        computer.resume_after_steer("c", "revoked");
+        assert!(!computer.is_authorized("c", Some("revoked")));
     }
 
     #[test]

@@ -1637,8 +1637,17 @@ async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
             .await,
         "queue behind steer",
     );
+    let (created, mut received) = tokio::sync::mpsc::unbounded_channel();
     let steered = ok_or_panic(
-        manager.steer(&thread.id, follow_up("steer now")).await,
+        manager
+            .steer_with_hook(
+                &thread.id,
+                follow_up("steer now"),
+                Some(Box::new(move |turn| {
+                    let _ = created.send(turn.id.clone());
+                })),
+            )
+            .await,
         "steer",
     );
     assert!(steered.queued.is_some());
@@ -1646,7 +1655,11 @@ async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
         matches!(ev, DurableEvent::TurnInterrupted { .. })
     })
     .await;
-    wait_for_event(&mut sub.live_rx, |ev| is_user_message(ev, "steer now")).await;
+    let event = wait_for_event(&mut sub.live_rx, |ev| is_user_message(ev, "steer now")).await;
+    let DurableEvent::UserMessage { turn_id, .. } = event else {
+        panic!("expected the steered message");
+    };
+    assert_eq!(received.try_recv(), Ok(turn_id));
     wait_for_event(&mut sub.live_rx, |ev| {
         is_user_message(ev, "behind the steer")
     })
@@ -1657,6 +1670,7 @@ async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
     .await;
     let drained = ok_or_panic(store.list_queued_messages(&thread.id).await, "list drained");
     assert!(drained.is_empty());
+    assert!(received.try_recv().is_err());
 
     manager.shutdown_all().await;
 }
