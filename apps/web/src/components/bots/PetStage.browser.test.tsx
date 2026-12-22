@@ -280,3 +280,16 @@ it("records a voice note and sends its words", async () => {
   main.post({ ...voice, phase: "error", error: "No microphone found" });
   await expect.element(screen.getByText("No microphone found")).toBeVisible();
 });
+
+it("keeps a voice note's words when the pet moved to another chat meanwhile", async () => {
+  using main = mainWindow(threadMode);
+  await using screen = await render(<PetStage />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Send a voice note" }));
+  await vi.waitFor(() => expect(main.requests).toContainEqual({ type: "voice", action: "start" }));
+  main.post({ ...threadMode, watchedThread: { ...watchedThread, key: "other", title: "Other" } });
+  await expect.element(screen.getByText(/^Other · /)).toBeInTheDocument();
+
+  main.post({ type: "transcript", text: "Run the tests" });
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Run the tests");
+  expect(main.sent()).toHaveLength(0);
+});
