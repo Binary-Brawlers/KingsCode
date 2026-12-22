@@ -1345,6 +1345,10 @@ pub struct AgentInstall {
 #[serde(rename_all = "camelCase")]
 pub struct AgentInstallParams {
     pub agent_id: String,
+    /// When true on `agent.install.latest`, bypasses the cached release lookup.
+    #[serde(default)]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1353,12 +1357,12 @@ pub struct AgentInstallResult {
     pub install: AgentInstall,
 }
 
-/// The newest release of an agent's managed install, answered by `agent.install.latest`.
+/// The newest release of an agent's install, answered by `agent.install.latest`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInstallLatest {
     pub agent_id: String,
-    /// `None` when KingsCode has no managed install for this agent's command.
+    /// `None` when KingsCode has no update source for this agent.
     pub latest_version: Option<String>,
 }
 

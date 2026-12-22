@@ -3127,6 +3127,192 @@ describe("kingsCodeAdapter", () => {
     expect(advisories[0]).toMatchObject({ canUpdate: true, updateCommand: null });
   });
 
+  it("checks native Claude Code updates across shared accounts, forwards refresh, and runs one-click updates", async () => {
+    let claudeVersion = "2.1.351";
+    let statusPolls = 0;
+    const latestCalls: Array<{ readonly agentId: string; readonly refresh?: boolean }> = [];
+    const probeCalls: Array<string> = [];
+    const appSettings: AppSettings = {
+      ...sampleAppSettings(),
+      acpAgents: [
+        {
+          id: "claude-code",
+          displayName: "Claude Code",
+          command: "claude",
+          args: [],
+          defaultModel: "default",
+          enabled: true,
+          provider: "claude_code",
+          env: [],
+        },
+        {
+          id: "claudeAgent_2",
+          displayName: "Claude Work",
+          command: "claude",
+          args: [],
+          defaultModel: "default",
+          enabled: true,
+          provider: "claude_code",
+          env: [{ name: "CLAUDE_CONFIG_DIR", value: "/Users/test/.claude-account2" }],
+        },
+      ],
+    };
+
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: async <T>(method: string, params?: unknown): Promise<T> => {
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") {
+          const base = sampleEnvHealth();
+          return {
+            ...base,
+            claude: { ...base.claude, found: true, version: claudeVersion },
+          } as T;
+        }
+        if (method === "system.settings_get") {
+          return { settings: appSettings } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return {
+            settings: {
+              enableProviderUpdateChecks: true,
+            } as unknown as SystemUiSettingsGetResult["settings"],
+          } satisfies SystemUiSettingsGetResult as T;
+        }
+        if (method === "agent.install.latest") {
+          latestCalls.push(params as { readonly agentId: string; readonly refresh?: boolean });
+          return { agentId: "claude-code", latestVersion: "2.1.355" } as T;
+        }
+        if (method === "agent.probe") {
+          const { agentId } = params as { readonly agentId: string };
+          probeCalls.push(agentId);
+          return {
+            probe: sampleClaudeProbe({
+              agentId,
+              agentVersion: claudeVersion,
+              configOptions: [
+                {
+                  id: "model",
+                  name: "Model",
+                  description: null,
+                  category: "model",
+                  currentValue: "default",
+                  choices:
+                    claudeVersion === "2.1.355"
+                      ? [
+                          { value: "default", name: "Default (recommended)", description: null },
+                          { value: "opus", name: "Opus 5.6", description: null },
+                          { value: "sonnet", name: "Sonnet 5.6", description: null },
+                        ]
+                      : [
+                          { value: "default", name: "Default (recommended)", description: null },
+                          { value: "opus", name: "Opus 5.5", description: null },
+                        ],
+                },
+              ],
+            }),
+          } as T;
+        }
+        if (method === "agent.install.start") {
+          return {
+            install: {
+              agentId: "claude-code",
+              installId: "upd-1",
+              phase: "downloading",
+              canInstall: false,
+              downloadedBytes: 0,
+              totalBytes: null,
+              version: null,
+              installedVersion: null,
+              message: "Updating Claude Code.",
+            },
+          } as T;
+        }
+        if (method === "agent.install.status") {
+          statusPolls += 1;
+          claudeVersion = "2.1.355";
+          return {
+            install: {
+              agentId: "claude-code",
+              installId: "upd-1",
+              phase: statusPolls >= 1 ? "succeeded" : "downloading",
+              canInstall: false,
+              downloadedBytes: 0,
+              totalBytes: null,
+              version: "2.1.355",
+              installedVersion: null,
+              message: null,
+            },
+          } as T;
+        }
+        if (method === "agent.list_skills") {
+          return { agents: [] } as T;
+        }
+        throw new Error(`Unexpected mock RPC method: ${method}`);
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          yield* Effect.sleep("80 millis");
+          const initial = yield* session.client[WS_METHODS.serverGetConfig]({});
+          yield* session.client[WS_METHODS.serverRefreshProviders]({});
+          const afterUpdate = yield* session.client[WS_METHODS.serverUpdateProvider]({
+            provider: ProviderDriverKind.make("claudeAgent"),
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+          });
+          return { initial, afterUpdate };
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+
+    // Two Claude accounts sharing `claude` only issue one `agent.install.latest` call on connect,
+    // and one with `refresh: true` on manual provider refresh.
+    expect(latestCalls).toEqual([
+      { agentId: "claude-code" },
+      { agentId: "claude-code", refresh: true },
+    ]);
+
+    const initialPrimary = result.initial.providers.find((p) => p.instanceId === "claudeAgent");
+    const initialSecondary = result.initial.providers.find((p) => p.instanceId === "claudeAgent_2");
+    expect(initialPrimary?.versionAdvisory).toMatchObject({
+      status: "behind_latest",
+      currentVersion: "2.1.351",
+      latestVersion: "2.1.355",
+      canUpdate: true,
+      updateCommand: "claude update",
+    });
+    expect(initialSecondary?.versionAdvisory).toMatchObject({
+      status: "behind_latest",
+      currentVersion: "2.1.351",
+      latestVersion: "2.1.355",
+      canUpdate: true,
+      updateCommand: "claude update",
+    });
+
+    const updatedPrimary = result.afterUpdate.providers.find((p) => p.instanceId === "claudeAgent");
+    const updatedSecondary = result.afterUpdate.providers.find(
+      (p) => p.instanceId === "claudeAgent_2",
+    );
+    expect(updatedPrimary?.versionAdvisory).toMatchObject({
+      status: "current",
+      currentVersion: "2.1.355",
+      latestVersion: "2.1.355",
+    });
+    expect(updatedSecondary?.versionAdvisory).toMatchObject({
+      status: "current",
+      currentVersion: "2.1.355",
+      latestVersion: "2.1.355",
+    });
+    expect(updatedPrimary?.models.map((m) => m.name)).toContain("Opus 5.6");
+    expect(updatedSecondary?.models.map((m) => m.name)).toContain("Sonnet 5.6");
+    // Both sharing accounts were re-probed after updating the shared binary.
+    expect(probeCalls.filter((id) => id === "claudeAgent_2").length).toBeGreaterThanOrEqual(2);
+  });
+
   it("fails the settings update when the daemon cannot save the UI settings", async () => {
     const mockClient = {
       ensureConnected: async () => undefined,
