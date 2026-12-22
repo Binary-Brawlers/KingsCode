@@ -123,7 +123,7 @@ function ComputerUseEnabledSetting() {
       settingKeys={["computerUseEnabled"]}
       {...searchableSetting("computer-use")}
       description={gt(
-        "Agents can list running apps. After you approve an app, they can see its windows, click, and type using your mouse and keyboard. Start a new agent session after enabling this.",
+        "Agents can autonomously see and control non-blocked desktop apps using your mouse and keyboard while a Stop bar stays visible. Password managers, system settings, and any blocked apps below remain off-limits. Start a new agent session after enabling this.",
       )}
       resetAction={
         settings.computerUseEnabled !== DEFAULT_SERVER_SETTINGS.computerUseEnabled ? (
