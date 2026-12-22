@@ -27,6 +27,8 @@ const STORED_ZIP: &str = "https://storage.example.com/zips/project.zip";
 const PENDING_UPLOAD: &str = "kingscode-cloud:pending-upload";
 const LOW_BALANCE: &str = "Your KingsCode Cloud balance is too low for this. It costs $6.82 for 30 days. Top up in Settings → Deployments. Nothing was charged.";
 const REDEPLOY_FAILED: &str = "The build failed: npm ERR! missing script.\n\nKingsCode Cloud refunded the charge for this call.";
+const NEW_SITE_URL: &str = "https://weur-gb1xiuh-m1.kingscode.site";
+const NAME_TAKEN: &str = "That address is taken. Try another name.";
 /// The hosting provider behind Cloud, which nothing a user or agent sees may name. Split so a
 /// search of the repository for it finds nothing.
 const HIDDEN_BRAND: [&str; 2] = ["lingo", "ql"];
@@ -58,6 +60,8 @@ struct FakeCloud {
     /// States `watch_deployment` answers in turn; the last one repeats.
     watch_states: parking_lot::Mutex<Vec<&'static str>>,
     watch_delay_ms: parking_lot::Mutex<u64>,
+    /// Whether the tool list has `set_site_address`, as a newer Cloud's does.
+    can_rename_sites: parking_lot::Mutex<bool>,
     address: parking_lot::Mutex<String>,
 }
 
@@ -110,13 +114,20 @@ async fn fake_mcp(
     }
     let request: Value = ok(serde_json::from_str(&body), "request");
     if request.get("method") == Some(&json!("tools/list")) {
-        let tools = json!({ "tools": [
+        let mut tools = json!({ "tools": [
             tool("list_regions", true), tool("get_app", true), tool("watch_deployment", true),
             tool("run_service_command", false), tool("restart_service", false),
             tool("resize_instance", false), tool("redeploy_service", false),
             tool("deploy_from_zip", false), tool("update_app", false),
             tool("create_zip_upload", false),
         ] });
+        if *fake.can_rename_sites.lock()
+            && let Some(Value::Array(listed)) = tools.get_mut("tools")
+        {
+            let mut rename = tool("set_site_address", false);
+            rename["annotations"]["destructiveHint"] = json!(false);
+            listed.push(rename);
+        }
         return json!({ "jsonrpc": "2.0", "id": 1, "result": tools })
             .to_string()
             .into_response();
@@ -131,7 +142,7 @@ async fn fake_mcp(
     };
     fake.calls.lock().push(Call {
         tool: tool.clone(),
-        arguments,
+        arguments: arguments.clone(),
         meta: request.pointer("/params/_meta").cloned(),
     });
     match tool.as_str() {
@@ -144,11 +155,32 @@ async fn fake_mcp(
                 "Upload ready.",
             )
         }
-        "deploy_from_zip" | "update_app" => answer(
-            json!({ "deployment_id": "d1", "zip_url": STORED_ZIP, "source": STORED_ZIP }),
+        "deploy_from_zip" => answer(
+            json!({ "deployment_id": "d1", "zip_url": STORED_ZIP, "source": STORED_ZIP,
+                "app": { "id": "a1", "app_services": [{ "service_tag": "weur-gb1xiuh-m1" }] } }),
             false,
             "Deployment started.",
         ),
+        "update_app" => answer(
+            json!({ "deployment_id": "d2", "zip_url": STORED_ZIP, "source": STORED_ZIP }),
+            false,
+            "Deployment started.",
+        ),
+        "get_service_status" => answer(
+            json!({ "service_tag": "weur-gb1xiuh-m1", "running": true, "public_url": NEW_SITE_URL }),
+            false,
+            "Running.",
+        ),
+        "set_site_address" => match arguments.get("name").and_then(Value::as_str) {
+            Some("taken") => answer(json!({}), true, NAME_TAKEN),
+            Some(name) => answer(
+                json!({ "service_tag": "weur-gb1xiuh-m1", "name": name,
+                    "url": format!("https://{name}.kingscode.site") }),
+                false,
+                "Address set.",
+            ),
+            None => panic!("no name in {arguments}"),
+        },
         "redeploy_service" => answer(json!({}), true, REDEPLOY_FAILED),
         "watch_deployment" => {
             let delay_ms = *fake.watch_delay_ms.lock();
@@ -383,6 +415,12 @@ impl Harness {
 
     /// Answers the approval card the running call shows, and returns what the card said.
     async fn answer_card(&self, decision: &str) -> String {
+        self.respond_to_card(UserInputAction::Accept, json!({ "decision": decision }))
+            .await
+    }
+
+    /// Responds to the card the running call shows, and returns what the card said.
+    async fn respond_to_card(&self, action: UserInputAction, content: Value) -> String {
         for _ in 0..400 {
             let pending = self
                 .handle
@@ -395,8 +433,8 @@ impl Harness {
                 let params = UserInputRespondParams {
                     thread_id: self.thread.id.clone(),
                     request_id: card.id.clone(),
-                    action: UserInputAction::Accept,
-                    content: Some(json!({ "decision": decision })),
+                    action,
+                    content: Some(content.clone()),
                 };
                 // The card's row is stored a moment before its call starts waiting for the
                 // answer, so `None` here just means "not yet": look again.
@@ -411,7 +449,7 @@ impl Harness {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        panic!("no approval card appeared");
+        panic!("no card appeared");
     }
 
     /// Runs a call that shows a card, answers it, and returns the card and the call's answer.
@@ -428,12 +466,47 @@ impl Harness {
         (card, answered)
     }
 
+    /// A signed-in daemon whose Cloud can rename sites.
+    async fn start_with_site_addresses() -> Self {
+        let h = Self::start().await;
+        h.sign_in_as(SESSION);
+        *h.fake.can_rename_sites.lock() = true;
+        h
+    }
+
+    async fn deploy_new_site(&self) {
+        let site = json!({ "name": "site", "region": "eu-1", "isStatic": true });
+        let (_, (failed, text)) = self.call_with_card("deploy_project", site, "allow").await;
+        assert!(!failed, "{text}");
+    }
+
+    /// Watches the new site's deployment, giving each address card the next response; returns the
+    /// cards and the watch's answer.
+    async fn watch_and_respond(
+        &self,
+        responses: Vec<(UserInputAction, Value)>,
+    ) -> (Vec<String>, Value) {
+        let running = tokio::spawn(self.call("cloud_call", watch("d1")));
+        let mut cards = Vec::new();
+        for (action, content) in responses {
+            cards.push(self.respond_to_card(action, content).await);
+        }
+        let (failed, text) = ok(running.await, "watch");
+        assert!(!failed, "{text}");
+        self.seen.lock().push(text.clone());
+        (cards, ok(serde_json::from_str(&text), "watch answer"))
+    }
+
     fn assert_never_branded_otherwise(&self) {
         let brand = HIDDEN_BRAND.concat();
         for text in self.seen.lock().iter() {
             assert!(!text.to_ascii_lowercase().contains(&brand), "{text}");
         }
     }
+}
+
+fn watch(deployment_id: &str) -> Value {
+    json!({ "tool": "watch_deployment", "reason": "wait", "arguments": { "deployment_id": deployment_id } })
 }
 
 #[tokio::test]
@@ -711,5 +784,133 @@ async fn a_session_cloud_refuses_signs_this_kingscode_out() {
     assert!(failed && text.contains("sign in again"), "{text}");
     assert!(!h.handle.state().cloud.status().signed_in);
     assert!(!h.session_path().exists());
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_site_offers_a_nicer_address_once_and_a_refused_name_can_be_retried() {
+    let h = Harness::start_with_site_addresses().await;
+    h.deploy_new_site().await;
+    *h.fake.watch_states.lock() = vec!["DEPLOYING", "DEPLOYED"];
+    let (cards, answer) = h
+        .watch_and_respond(vec![
+            (
+                UserInputAction::Accept,
+                json!({ "address_custom": "taken" }),
+            ),
+            (
+                UserInputAction::Accept,
+                json!({ "address_custom": " Derrick-koko " }),
+            ),
+        ])
+        .await;
+    let [first, second] = cards.as_slice() else {
+        panic!("expected two cards, got {cards:?}");
+    };
+    assert!(first.contains(NEW_SITE_URL), "{first}");
+    assert!(first.contains("\".kingscode.site\""), "{first}");
+    assert!(second.contains(NAME_TAKEN), "{second}");
+    assert!(second.contains("\"default\":\"taken\""), "{second}");
+    assert_eq!(
+        answer.get("site"),
+        Some(&json!({ "url": "https://derrick-koko.kingscode.site", "addressChanged": true }))
+    );
+    assert_eq!(
+        answer.pointer("/result/deployment/status"),
+        Some(&json!("DEPLOYED"))
+    );
+    assert_eq!(
+        h.fake
+            .calls_to("set_site_address")
+            .last()
+            .map(|call| call.arguments.clone()),
+        Some(json!({ "service_tag": "weur-gb1xiuh-m1", "name": "derrick-koko" }))
+    );
+
+    // Never offered a second time for the same app.
+    let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
+    assert!(!failed && !text.contains("addressChanged"), "{text}");
+
+    // Asked for in chat, a rename needs no card, and Cloud's refusal is relayed as it is.
+    let rename = |name: &str| json!({ "tool": "set_site_address", "reason": "asked", "arguments": { "service_tag": "weur-gb1xiuh-m1", "name": name } });
+    let (failed, text) = h.call_now("cloud_call", rename("koko")).await;
+    assert!(
+        !failed && text.contains("https://koko.kingscode.site"),
+        "{text}"
+    );
+    let (failed, text) = h.call_now("cloud_call", rename("taken")).await;
+    assert!(failed, "{text}");
+    assert_eq!(text, NAME_TAKEN);
+    h.assert_never_branded_otherwise();
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn keeping_or_dismissing_the_address_card_leaves_the_site_as_it_is() {
+    let h = Harness::start_with_site_addresses().await;
+    for (action, content) in [
+        (
+            UserInputAction::Accept,
+            json!({ "address": "keep_current" }),
+        ),
+        (UserInputAction::Accept, json!({})),
+        (UserInputAction::Decline, Value::Null),
+    ] {
+        h.deploy_new_site().await;
+        let (_, answer) = h.watch_and_respond(vec![(action, content)]).await;
+        assert_eq!(
+            answer.get("site"),
+            Some(&json!({ "url": NEW_SITE_URL, "addressChanged": false }))
+        );
+    }
+
+    // The turn ending while the card is open does too, and the deployment still succeeded.
+    h.deploy_new_site().await;
+    let running = tokio::spawn(h.call("cloud_call", watch("d1")));
+    let mut is_shown = false;
+    for _ in 0..400 {
+        let store = &h.handle.state().store;
+        let cards = store.list_pending_user_inputs(Some(&h.thread.id)).await;
+        if !ok(cards, "cards").is_empty() {
+            is_shown = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(is_shown, "no address card appeared");
+    h.handle.state().mcp.provider().revoke(&h.token);
+    let ended = tokio::time::timeout(NO_CARD_WAIT, running).await;
+    let (failed, text) = ok(ok(ended, "the card kept waiting"), "watch");
+    assert!(
+        !failed && text.contains("\"addressChanged\":false"),
+        "{text}"
+    );
+    assert!(h.fake.calls_to("set_site_address").is_empty());
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn no_address_card_for_a_redeploy_a_failed_deployment_or_an_older_cloud() {
+    let h = Harness::start_with_site_addresses().await;
+    let update = json!({ "appId": "a1" });
+    let (_, (failed, text)) = h.call_with_card("deploy_project", update, "allow").await;
+    assert!(!failed, "{text}");
+    let (failed, text) = h.call_now("cloud_call", watch("d2")).await;
+    assert!(!failed && !text.contains("addressChanged"), "{text}");
+
+    for state in ["FAILED", "CANCELLED"] {
+        h.deploy_new_site().await;
+        *h.fake.watch_states.lock() = vec![state];
+        let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
+        assert!(!failed && !text.contains("addressChanged"), "{text}");
+    }
+    h.handle.shutdown().await;
+
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    h.deploy_new_site().await;
+    let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
+    assert!(!failed && !text.contains("addressChanged"), "{text}");
+    assert!(h.fake.calls_to("get_service_status").is_empty());
     h.handle.shutdown().await;
 }

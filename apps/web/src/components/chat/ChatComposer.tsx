@@ -238,6 +238,7 @@ import {
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { isAnsweredInComposer } from "../../pendingUserInput";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -518,9 +519,9 @@ export interface ChatComposerProps {
   onChangeActivePendingUserInputCustomAnswer: (
     questionId: string,
     value: string,
-    nextCursor: number,
-    expandedCursor: number,
-    cursorAdjacentToMention: boolean,
+    nextCursor?: number,
+    expandedCursor?: number,
+    cursorAdjacentToMention?: boolean,
   ) => void;
 
   onProviderModelSelect: (
@@ -699,7 +700,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const attachmentDraft = useComposerThreadDraft(attachmentDraftTarget);
   const questionTakesSnapShots =
     supportsQuestionAttachments &&
-    activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
+    isAnsweredInComposer(activePendingProgress?.activeQuestion) &&
     !activePendingIsResponding;
   const questionRequest = pendingUserInputs[0];
   // Publish eligibility before async captures can observe a question the UI has already closed.
@@ -1301,15 +1302,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible = composerMenuOpen;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const isChoiceOnlyPendingQuestion =
-    activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const isChoiceOnlyPendingQuestion = !isAnsweredInComposer(activePendingProgress?.activeQuestion);
   const showComposerTopDrawer = pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
     (!activePendingProgress ||
-      (supportsQuestionAttachments &&
-        activePendingProgress.activeQuestion?.allowCustomAnswer !== false));
+      (supportsQuestionAttachments && isAnsweredInComposer(activePendingProgress.activeQuestion)));
   const composerFooterHasWideActions = activePendingProgress !== null;
 
   const editPromptFromTraits = (edit: (prompt: string) => string) => {
@@ -1745,7 +1744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : detectComposerTrigger(nextPrompt, expandedCursor);
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
-      if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
+      if (!isAnsweredInComposer(activePendingProgress.activeQuestion)) return;
       setComposerCursor(nextCursor);
       updateTrigger(trigger);
       onChangeActivePendingUserInputCustomAnswer(
@@ -1901,10 +1900,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       };
     },
   ): boolean => {
-    if (
-      activePendingUserInput &&
-      activePendingProgress?.activeQuestion?.allowCustomAnswer === false
-    ) {
+    if (activePendingUserInput && !isAnsweredInComposer(activePendingProgress?.activeQuestion)) {
       return false;
     }
     const currentText = promptRef.current;
@@ -1993,7 +1989,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||
-    activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+    !isAnsweredInComposer(activePendingProgress?.activeQuestion);
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
@@ -3260,7 +3256,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const canAnswer =
         canOperateThread &&
         !activePendingIsResponding &&
-        activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
+        isAnsweredInComposer(activePendingProgress?.activeQuestion);
       const text = `${records
         .map((record) => formatInlineContextReference(threadContextReference(record)))
         .join(" ")} `;
@@ -3794,6 +3790,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     answers={activePendingDraftAnswers}
                     questionIndex={activePendingQuestionIndex}
                     onToggleOption={onSelectActivePendingUserInputOption}
+                    onChangeCustomAnswer={onChangeActivePendingUserInputCustomAnswer}
                     onAdvance={onAdvanceActivePendingUserInput}
                     onDismiss={onDismissActivePendingUserInput}
                   />
@@ -4023,7 +4020,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+                    value={
+                      activePendingProgress
+                        ? isChoiceOnlyPendingQuestion
+                          ? ""
+                          : activePendingProgress.customAnswer
+                        : prompt
+                    }
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}

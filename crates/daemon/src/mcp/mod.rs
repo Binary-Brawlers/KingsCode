@@ -345,25 +345,26 @@ pub async fn respond_computer_use(
     Some(stored.map(|result| json!(result)))
 }
 
-/// `user_input.respond` for an open KingsCode Cloud approval card; `None` when `request_id` is
-/// not one.
+/// `user_input.respond` for an open KingsCode Cloud card; `None` when `request_id` is not one.
 pub async fn respond_cloud(
     state: &Arc<DaemonState>,
     params: &UserInputRespondParams,
 ) -> Option<Result<Value, RpcError>> {
-    if !state
+    let Some(read_answer) = state
         .cloud
-        .is_pending(&params.thread_id, &params.request_id)
-    {
+        .pending_card(&params.thread_id, &params.request_id)
+    else {
         return None;
-    }
-    let is_allowed = params.action == UserInputAction::Accept
-        && tools::is_cloud_call_allowed(params.content.as_ref());
-    let stored = store_approval_answer(state, params, is_allowed).await;
+    };
+    let answer = match (params.action, &params.content) {
+        (UserInputAction::Accept, Some(content)) => read_answer(content),
+        _ => None,
+    };
+    let stored = store_approval_answer(state, params, answer.is_some()).await;
     if let Ok(result) = &stored
         && !result.already_resolved
     {
-        state.cloud.answer(&params.request_id, is_allowed);
+        state.cloud.answer(&params.request_id, answer);
     }
     Some(stored.map(|result| json!(result)))
 }

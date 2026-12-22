@@ -32,7 +32,6 @@ use super::sessions::McpSessionInfo;
 use crate::DaemonState;
 
 pub(super) use background_tasks::BackgroundTaskRegistry;
-pub(super) use cloud::is_allowed as is_cloud_call_allowed;
 pub(super) use computer::read_decision;
 pub(super) use secrets::{AnswerError, SecretAnswer, SecretRequests};
 

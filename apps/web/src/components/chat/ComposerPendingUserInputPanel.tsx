@@ -1,7 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
-import { useGT } from "gt-react";
-import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
+import { T, useGT } from "gt-react";
+import { memo, use, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -9,6 +9,8 @@ import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
 import { isInSideChatPane } from "~/lib/sideChatPane";
@@ -24,6 +26,7 @@ interface PendingUserInputPanelProps {
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
+  onChangeCustomAnswer: (questionId: string, value: string) => void;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
@@ -37,6 +40,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   answers,
   questionIndex,
   onToggleOption,
+  onChangeCustomAnswer,
   onAdvance,
   onDismiss,
 }: PendingUserInputPanelProps) {
@@ -55,6 +59,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       answers={answers}
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
+      onChangeCustomAnswer={onChangeCustomAnswer}
       onAdvance={onAdvance}
       onDismiss={onDismiss}
     />
@@ -70,6 +75,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers,
   questionIndex,
   onToggleOption,
+  onChangeCustomAnswer,
   onAdvance,
   onDismiss,
 }: {
@@ -81,10 +87,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
+  onChangeCustomAnswer: (questionId: string, value: string) => void;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
+  const questionTextId = useId();
   // Message-mode requests remain answerable after their provider turn ends.
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
@@ -267,13 +275,27 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
-            <ChatMarkdown
-              text={activeQuestion.question}
-              cwd={cwd}
-              threadRef={threadRef}
-              lineBreaks
-              className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
-            />
+            <div id={questionTextId}>
+              <ChatMarkdown
+                text={activeQuestion.question}
+                cwd={cwd}
+                threadRef={threadRef}
+                lineBreaks
+                className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
+              />
+            </div>
+            {activeQuestion.customAnswerField ? (
+              <CustomAnswerField
+                field={activeQuestion.customAnswerField}
+                value={progress.customAnswer}
+                describedBy={questionTextId}
+                // The user just submitted this answer and it was turned down: take them back to it.
+                autoFocus={activeQuestion.initialAnswer !== undefined && !backgroundThread}
+                disabled={responseDisabled}
+                onChange={(value) => onChangeCustomAnswer(activeQuestion.id, value)}
+                onSave={advance}
+              />
+            ) : null}
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
             <div className="-ms-2 mt-1.5 sm:-ms-1.5">
               {activeQuestion.options.map((option, index) => {
@@ -353,6 +375,62 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     </Collapsible>
   );
 });
+
+/** A question's one-line custom answer with fixed text after it. The composer is locked meanwhile. */
+function CustomAnswerField({
+  field,
+  value,
+  describedBy,
+  autoFocus,
+  disabled,
+  onChange,
+  onSave,
+}: {
+  field: NonNullable<PendingUserInput["questions"][number]["customAnswerField"]>;
+  value: string;
+  describedBy: string;
+  autoFocus: boolean;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  onSave: () => void;
+}) {
+  const suffixId = useId();
+  const canSave = !disabled && value.trim().length > 0;
+  return (
+    <div className="mt-2 flex min-w-0 items-center gap-2" dir="ltr">
+      <InputGroup className="flex-1">
+        <InputGroupInput
+          type="text"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          autoFocus={autoFocus}
+          aria-label={field.label}
+          aria-describedby={`${suffixId} ${describedBy}`}
+          placeholder={field.label}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            // The composer's form would submit an empty answer too.
+            event.preventDefault();
+            if (canSave) onSave();
+          }}
+        />
+        <InputGroupAddon align="inline-end">
+          <span id={suffixId} className="text-muted-foreground">
+            {field.suffix}
+          </span>
+        </InputGroupAddon>
+      </InputGroup>
+      <Button type="button" disabled={!canSave} onClick={onSave}>
+        <T>Save</T>
+      </Button>
+    </div>
+  );
+}
 
 // Drawn with ui/radio-group's look instead of using its Radio: Radio only checks inside a
 // RadioGroup, whose arrow keys select options and would trip the single-select auto-advance.
