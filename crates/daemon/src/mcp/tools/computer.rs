@@ -768,6 +768,12 @@ async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, St
                     .to_string(),
             );
         }
+        Access::Revoked => {
+            return Err(
+                "The user revoked access to this app for this chat. Do not try again; say what is left to do."
+                    .to_string(),
+            );
+        }
         Access::Ask(longest) => {
             let app_name = match resolve_app_name(&app_id).await {
                 Ok(name) => name,

@@ -10,7 +10,7 @@
 //! Approvals live in memory only. They end when the user takes them back or presses Stop, when
 //! the thread is deleted, and when the app restarts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -200,6 +200,8 @@ pub enum Access {
     Ask(ApprovalLength),
     /// The user pressed Stop during this turn.
     Stopped,
+    /// The user revoked the app for this thread.
+    Revoked,
 }
 
 struct Approval {
@@ -228,6 +230,8 @@ struct ThreadAccess {
     untrusted_messages: u64,
     /// The turn in which the user pressed Stop.
     stopped_turn_id: Option<String>,
+    /// Apps the user revoked in Settings; never approved automatically again in this thread.
+    revoked_apps: HashSet<String>,
     /// Held during a tool call, so calls an agent makes at the same time run one by one.
     calls: Arc<tokio::sync::Mutex<()>>,
     /// A provider can issue a tool call before it acknowledges a steering message.
@@ -557,6 +561,9 @@ impl ComputerUse {
         if thread.stopped_turn_id.as_deref() == Some(turn_id) {
             return Access::Stopped;
         }
+        if thread.revoked_apps.contains(app_id) {
+            return Access::Revoked;
+        }
         if let Some(approval) = thread.approvals.get(app_id)
             && approval
                 .turn_id
@@ -585,6 +592,7 @@ impl ComputerUse {
         let thread = inner.threads.entry(thread_id.to_string()).or_default();
         if thread.authorized_turn.as_deref() != Some(turn_id)
             || thread.stopped_turn_id.as_deref() == Some(turn_id)
+            || thread.revoked_apps.contains(app_id)
         {
             return;
         }
@@ -626,6 +634,19 @@ impl ComputerUse {
             .get(thread_id)
             .and_then(|thread| thread.approvals.get(app_id))
             .map(|approval| Arc::clone(&approval.capture))
+    }
+
+    /// The user's Revoke in Settings: takes the approval back and keeps the app off limits for
+    /// the rest of the thread, since apps are otherwise approved automatically.
+    pub fn revoke_for_thread(&self, thread_id: &str, app_id: &str) {
+        self.inner
+            .lock()
+            .threads
+            .entry(thread_id.to_string())
+            .or_default()
+            .revoked_apps
+            .insert(app_id.to_string());
+        self.revoke(thread_id, app_id);
     }
 
     /// Takes an approval back. An action running in that app stops.
@@ -1136,6 +1157,12 @@ mod tests {
         assert_eq!(computer.approvals().len(), 1);
         computer.revoke("a", "notes");
         assert_eq!(computer.access("a", "turn", "notes"), ask);
+
+        computer.revoke_for_thread("a", "notes");
+        computer.authorize_turn("a", "later");
+        computer.approve("a", "later", "notes", "Notes", ApprovalLength::Thread);
+        assert_eq!(computer.access("a", "later", "notes"), Access::Revoked);
+        assert_eq!(computer.access("b", "turn", "notes"), ask);
     }
 
     #[test]
