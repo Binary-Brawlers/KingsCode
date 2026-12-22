@@ -703,6 +703,7 @@ fn snapshot_result(
 /// approving the app when computer use is enabled and the turn is authorized.
 async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, String> {
     let computer = &ctx.state.computer_use;
+    let policy_version = computer.policy_version();
     let steering = computer.steering_guard(&ctx.session.thread_id).await;
     let thread = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
         Ok(thread) => thread,
@@ -797,6 +798,12 @@ async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, St
     };
     match computer.begin(&turn_id, &app_id, activity) {
         Ok(lease) => {
+            // Computer use may have been turned off, or the app blocked, during the lookups
+            // above. A change from here on stops the lease itself.
+            if computer.policy_version() != policy_version {
+                computer.revoke(&ctx.session.thread_id, &app_id);
+                return Err("The computer use settings changed. Try again.".to_string());
+            }
             if !computer.wait_for_indicator().await
                 || lease.stop().load(std::sync::atomic::Ordering::SeqCst)
             {

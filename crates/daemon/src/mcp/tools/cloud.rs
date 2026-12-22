@@ -559,6 +559,11 @@ async fn offer_site_address(ctx: &ToolContext, site: &NewSite) -> Option<SiteAdd
         let Some(name) = name else {
             break;
         };
+        // The user may have switched to Plan mode while the card was open.
+        match calling_thread(ctx).await {
+            Ok(thread) if thread.interaction_mode != InteractionMode::Plan => {}
+            _ => break,
+        }
         let arguments = json!({ "service_tag": site.service_tag, "name": name });
         let message = match cloud
             .call_in(Some(site.session), SET_SITE_ADDRESS, arguments, None)
