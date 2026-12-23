@@ -39,6 +39,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+// The sidebar's live KingsBot needs WebGL; without a GPU its shaders stall the page for seconds.
+vi.mock(import("./bots/SidebarBotDock"), async (original) => ({
+  ...(await original()),
+  SidebarBotDock: () => null,
+}));
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},

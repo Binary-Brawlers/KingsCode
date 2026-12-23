@@ -31,8 +31,15 @@ it("Esc in the license search closes it without closing Settings", async () => {
   );
   const settings = page.getByRole("dialog", { name: "Settings" });
   const search = page.getByRole("searchbox", { name: "Search open-source licenses" });
+  // The Rust crates section below has its own search.
+  const notices = settings
+    .getByRole("heading", { name: "Third-party notices" })
+    .element()
+    .closest("section")!;
   const openSearch = async () => {
-    const button = page.getByRole("button", { name: "Search open-source licenses" });
+    const button = page
+      .elementLocator(notices)
+      .getByRole("button", { name: "Search open-source licenses" });
     await expect.element(button).toBeVisible();
     (button.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
