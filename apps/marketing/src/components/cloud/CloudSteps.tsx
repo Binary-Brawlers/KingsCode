@@ -84,8 +84,8 @@ function Ask() {
       </div>
       <i className="sheet-clouds" aria-hidden="true" />
       <div className="cloud-wide sheet-copy">
-        <h2>Ask the agent you already use.</h2>
-        <p>It packs the project, leaves your .env files behind and works out the hosting it needs.</p>
+        <h2>Ask your agent to deploy</h2>
+        <p>It chooses the hosting your project needs and leaves out your .env files.</p>
         <div className="composer">
           <p>{trip === "ready" ? "Deploy this project." : `${AGENTS[agent][0]} is packing your project.`}</p>
           <div className="composer-bar">
@@ -119,9 +119,9 @@ function Approve() {
         <span><i /></span>
       </div>
       <div className="cloud-wide sheet-copy">
-        <h2>Nothing passes without you.</h2>
+        <h2>Approve the price</h2>
         <p>
-          Anything that costs money waits for your answer, whatever permissions the agent has.
+          Your agent can’t buy anything until you do.
         </p>
       </div>
       <div className="cloud-wide permit-place">
@@ -144,7 +144,7 @@ function Approve() {
             ) : (
               <>
                 <p role="status">{answer === "allow" ? "Approved." : "Nothing charged."}</p>
-                <button type="button" onClick={() => setAnswer(null)}>Ask again</button>
+                <button type="button" onClick={() => setAnswer(null)}>Reset</button>
               </>
             )}
           </div>
@@ -191,10 +191,9 @@ function Live() {
         </div>
       </div>
       <div className="cloud-wide sheet-copy">
-        <h2>Get a link you can share.</h2>
+        <h2>Share the link</h2>
         <p>
-          The agent watches the build to the end. If something breaks, it reads the logs, fixes the
-          cause and tries again.
+          If the build fails, your agent reads the logs, fixes the problem and tries again.
         </p>
         <ol className="stages" ref={list}>
           {STAGES.map(([stage, detail], i) => (

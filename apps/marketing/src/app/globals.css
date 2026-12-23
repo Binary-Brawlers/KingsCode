@@ -157,57 +157,106 @@
 .block-section {
   padding-block: clamp(76px, 8vw, 124px);
 }
-.intro {
-  text-align: center;
-  max-width: 800px;
-  margin: 0 auto 46px;
-  text-wrap: balance;
-}
-.intro h2 em {
-  color: var(--accent);
-  font-style: normal;
-}
 @keyframes arrive {
   from {
     opacity: 0.45;
     transform: translateY(7px);
   }
 }
-.intro h2 {
-  font-size: clamp(36px, 4vw, 56px);
+.block-section h3 {
   font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.05em;
 }
-.intro svg + h2 {
-  margin-top: 16px;
+.block-section h3 + p {
+  margin-top: 10px;
+}
+/* One set of text styles for both pages. Scenes and app windows set their own. */
+:root {
+  --heading: clamp(min(40px, 10.2vw), min(5.2vw, 8.4svh), 92px);
+  --subheading: clamp(28px, 2.9vw, 48px);
+  --title: clamp(22px, 1.8vw, 32px);
+  --lede: clamp(17px, 1.3vw, 22px);
+  --body: clamp(16px, 1.18vw, 20px);
+  --small: 15px;
+}
+:is(.court-title, .street-night h3, .build-copy h2, .ridge-copy h2, .keep-copy h2, .ride-copy h2, .download-copy h2, .cloud h2) {
+  font-size: var(--heading);
+  font-weight: 500;
+  line-height: 1.03;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+:is(.build-more h3, .ridge .ridge-why p) {
+  font-size: var(--subheading);
+  font-weight: 500;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+:is(.street-job, .build-step, .ridge-words, .keep .keep-words, .ride .ride-words, .tile) h3 {
+  font-size: var(--title);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.block-section p, .cloud p {
+  letter-spacing: -0.01em;
 }
 .block-section p {
   color: var(--text-secondary);
-  line-height: 1.6;
+  line-height: 1.5;
+}
+:is(.street-copy p:not(.street-time), .build .build-step p, .build .build-more p, .ridge .ridge-words p, .keep .keep-words p, .ride .ride-words p, .tile p, .cloud-moment p, .notice p) {
+  font-size: var(--body);
+  line-height: 1.5;
+  text-wrap: balance;
+}
+:is(.court-sub, .cloud-hero p, .sheet-copy > p, .cloud-wallet-head p) {
+  font-size: var(--lede);
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.tip { position: relative; display: inline-block; margin-left: 6px; }
+.tip button {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+  color: var(--text-primary);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.tip button::after { content: ""; position: absolute; inset: -11px; }
+.tip [role="tooltip"] {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 10px);
+  left: -12px;
+  width: max-content;
+  max-width: min(250px, 70vw);
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: var(--small);
+  line-height: 1.45;
   letter-spacing: -0.01em;
+  color: #fff;
+  background: #16244a;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
-.intro p {
-  font-size: 18px;
-  max-width: 620px;
-  margin: 19px auto 0;
-}
-.block-section h3 {
-  font-weight: 500;
-  font-size: 23px;
-  line-height: 1.2;
-  letter-spacing: -0.035em;
-}
-.block-section h3 + p {
-  font-size: 15px;
-  margin-top: 10px;
+.tip:is(:hover, :focus-within) [role="tooltip"] { visibility: visible; opacity: 1; }
+@media (width < 40rem) {
+  .tip [role="tooltip"] { left: 50%; max-width: 200px; translate: -50%; }
 }
 .text-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--accent);
 }
 .text-link:hover {
@@ -219,7 +268,7 @@
   color: #edf4ff;
   border-radius: 12px;
   padding: 12px 12px 12px 16px;
-  font-size: 12px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -249,14 +298,6 @@
   background: #1b5cf1;
 }
 
-@media (width < 54rem) {
-  .intro {
-    margin-bottom: 28px;
-  }
-  .intro p {
-    font-size: 16px;
-  }
-}
 @media (width < 40rem) {
   .block-section {
     padding-block: 64px;

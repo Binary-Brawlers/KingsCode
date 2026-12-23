@@ -40,14 +40,9 @@ export function CloudHero() {
         <i data-drift="0.24"><i className="sky-isles" /></i>
       </Sky>
       <div className="cloud-hero-copy">
-        <h1 id="cloud-headline">
-          Say “deploy”.
-          <br />
-          It’s online.
-        </h1>
+        <h1 id="cloud-headline">Put your project online</h1>
         <p>
-          KingsCode Cloud hosts what you build in KingsCode. Ask any agent to put your project
-          online, with no servers to set up.
+          Ask any agent in KingsCode to deploy it. There are no servers to set up.
         </p>
         <CloudActions />
       </div>

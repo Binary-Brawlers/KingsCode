@@ -95,32 +95,32 @@ export const WALLET_MOMENTS: readonly WalletMoment[] = [
   {
     day: 0,
     balance: topUp - price,
-    title: "You top up and deploy.",
-    detail: `₦10,000 becomes ${formatDollars(topUp)}. The app’s first 30 days take ${formatDollars(price)}, and that’s it for the month.`,
+    title: "You top up and deploy",
+    detail: `₦10,000 becomes ${formatDollars(topUp)}. The app’s first 30 days cost ${formatDollars(price)}.`,
   },
   {
     day: 1,
     balance: topUp - price,
-    title: "Nothing else is charged.",
-    detail: "The 30 days are already paid for, so the balance stays where it is.",
+    title: "Nothing else is charged",
+    detail: "The 30 days are already paid for.",
   },
   {
     day: 26,
     balance: topUp - price,
-    title: "You get a reminder.",
-    detail: "The next renewal is three days away and the wallet can’t cover it, so we email you.",
+    title: "You get a reminder",
+    detail: "We email you when your balance won’t cover the renewal in three days.",
   },
   {
     day: 27,
     balance: topUp - price + topUp,
-    title: "You top up again.",
-    detail: `Another ₦10,000 brings the balance to ${formatDollars(topUp - price + topUp)}.`,
+    title: "You top up again",
+    detail: "You add another ₦10,000.",
   },
   {
     day: 29,
     balance: topUp - price + topUp - price,
-    title: "The app renews.",
-    detail: `${formatDollars(price)} covers the next 30 days. It’s taken a day early, so the app stays up.`,
+    title: "The app renews",
+    detail: `${formatDollars(price)} pays for the next 30 days. It’s charged a day early, so the app stays online.`,
   },
 ];
 

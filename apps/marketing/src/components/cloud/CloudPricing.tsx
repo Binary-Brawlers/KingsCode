@@ -15,6 +15,7 @@ import {
   type AppSize,
   type RegionId,
 } from "@/lib/cloud";
+import { Tip } from "../Tip";
 import { Picker } from "./Picker";
 
 /* A number whose digits roll to their next value, like a counter. */
@@ -72,8 +73,8 @@ export function CloudPricing() {
           An app with{" "}
           <Picker label="Memory" value={size.memory} options={SIZES.memory} format={formatMemory} note={difference("memory")} onChange={change("memory")} />{" "}
           of memory,{" "}
-          <Picker label="Processors" value={size.vcpu} options={SIZES.vcpu}
-            format={(n) => (n === 1 ? "one processor" : `${n} processors`)} note={difference("vcpu")} onChange={change("vcpu")} />,{" "}
+          <span className="cloud-nowrap"><Picker label="Processors" value={size.vcpu} options={SIZES.vcpu}
+            format={(n) => (n === 1 ? "one processor" : `${n} processors`)} note={difference("vcpu")} onChange={change("vcpu")} />,</span>{" "}
           <Picker label="Storage" value={size.storage} options={SIZES.storage} format={(n) => `${n} GB`} note={difference("storage")} onChange={change("storage")} />{" "}
           of storage and{" "}
           <Picker label="Traffic to visitors" value={size.traffic} options={SIZES.traffic} format={(n) => `${n} GB`} note={difference("traffic")} onChange={change("traffic")} />{" "}
@@ -100,7 +101,7 @@ export function CloudPricing() {
           ))}
         </div>
         <p className="cloud-small">
-          Preview prices, checked {PRICES_CHECKED}. The price on your approval card is always the one you pay.
+          These are preview prices from {PRICES_CHECKED}.
         </p>
       </div>
 
@@ -109,12 +110,13 @@ export function CloudPricing() {
   );
 }
 
+const UPDATES = "Website updates a month";
 const ROWS: readonly [string, ReactNode, ReactNode, ReactNode][] = [
   ["Websites online at once", "3", "10", "50"],
-  ["Website updates a month", "30", "100", "500"],
-  ["Apps with a server and databases", "Not included", "Pay for each", "Pay for each"],
-  ["Your own domain", "Not included", "Not included", "3 for each app"],
-  ["Priority email support", "Not included", "Not included", "Included"],
+  [UPDATES, "30", "100", "500"],
+  ["Apps with a server and databases", "No", "Pay for each", "Pay for each"],
+  ["Your own domain", "No", "No", "3 for each app"],
+  ["Priority email support", "No", "No", "Yes"],
 ];
 
 function Plans() {
@@ -122,7 +124,7 @@ function Plans() {
   const price = yearly ? PRO_PRICE.yearly : PRO_PRICE.monthly;
   return (
     <div className="cloud-wide cloud-plans" id="plans">
-      <h2 data-in="">Start free. Pay when you need a server.</h2>
+      <h2 data-in="">Plans</h2>
       {/* Phones show this as a grid, which drops the implied table roles; name them. */}
       <div className="cloud-table" data-in="">
         <table role="table">
@@ -132,7 +134,6 @@ function Plans() {
               <th scope="col" role="columnheader">
                 Free
                 <strong>$0</strong>
-                <small>No top-up needed</small>
               </th>
               <th scope="col" role="columnheader">
                 Pay as you go
@@ -154,19 +155,20 @@ function Plans() {
           <tbody role="rowgroup">
             {ROWS.map(([name, ...cells]) => (
               <tr key={name} role="row">
-                <th scope="row" role="rowheader">{name}</th>
+                <th scope="row" role="rowheader">
+                  {name}
+                  {name === UPDATES && (
+                    <Tip about="website updates">On the Free plan, all users also share one monthly limit.</Tip>
+                  )}
+                </th>
                 {cells.map((cell, i) => (
-                  <td key={i} role="cell" data-none={cell === "Not included"}>{cell}</td>
+                  <td key={i} role="cell" data-none={cell === "No"}>{cell}</td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="cloud-small">
-        Hosting for apps and databases is paid separately on every plan. Free website updates come
-        from a monthly allowance shared by everyone on KingsCode Cloud.
-      </p>
     </div>
   );
 }

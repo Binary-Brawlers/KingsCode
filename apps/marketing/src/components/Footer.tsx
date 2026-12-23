@@ -2,18 +2,15 @@
 
 import { ArrowUpRight } from "./LineIcons";
 import { useEffect, useState } from "react";
-import { ACP_SPEC_URL, GITHUB_REPO_URL, RELEASES_ALL_URL } from "@/lib/kingscode-data";
+import { GITHUB_REPO_URL, RELEASES_ALL_URL } from "@/lib/kingscode-data";
 import { EveningScene } from "./EveningScene";
 
 const project = [
   ["GitHub", GITHUB_REPO_URL],
   ["Releases", RELEASES_ALL_URL],
   ["Contributing", `${GITHUB_REPO_URL}/blob/main/CONTRIBUTING.md`],
-] as const;
-const trust = [
   ["Security", `${GITHUB_REPO_URL}/blob/main/SECURITY.md`],
   ["MIT License", `${GITHUB_REPO_URL}/blob/main/LICENSE`],
-  ["ACP spec", ACP_SPEC_URL],
 ] as const;
 
 /**
@@ -37,30 +34,26 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
       <footer className="site-footer">
         <div className="site-footer-in">
           <div className="site-footer-free">
-            <p>Early alpha for macOS, Windows and Linux.</p>
-            <a className="button primary" href={`${home}#download`}>Download</a>
+            <a className="button primary" href={`${home}#download`}>Download KingsCode</a>
           </div>
           <nav aria-label="Product">
             <strong>Product</strong>
             <a href="/">Desktop</a>
             <a href="/cloud">Cloud</a>
-            <a href={`${home}#download`}>Download</a>
           </nav>
-          <nav aria-label="The tour" className="site-footer-tour">
-            <strong>The tour</strong>
+          <nav aria-label="Features" className="site-footer-tour">
+            <strong>Features</strong>
             <a href={`${home}#bots`}>Bots</a>
-            <a href={`${home}#workflows`}>One task</a>
-            <a href={`${home}#agents`}>Your agents</a>
+            <a href={`${home}#workflows`}>Tasks</a>
+            <a href={`${home}#agents`}>Agents</a>
             <a href={`${home}#architecture`}>Your computer</a>
           </nav>
-          {[["Project", project], ["Trust", trust]].map(([title, links]) => (
-            <nav key={title as string} aria-label={title as string}>
-              <strong>{title as string}</strong>
-              {(links as typeof project).map(([label, href]) => (
-                <a href={href} key={label}>{label}<ArrowUpRight size={14} aria-hidden="true" /></a>
-              ))}
-            </nav>
-          ))}
+          <nav aria-label="Project">
+            <strong>Project</strong>
+            {project.map(([label, href]) => (
+              <a href={href} key={label}>{label}<ArrowUpRight size={14} aria-hidden="true" /></a>
+            ))}
+          </nav>
         </div>
       </footer>
     </>

@@ -19,8 +19,8 @@ const CARGO: readonly Cargo[] = ["windows", "mac", "linux", "source", "crown"];
 /** The places along the horizon: where each stands in the art, and its section. */
 const places = [
   { name: "Bots", href: "#bots", x: 62, y: 62, w: 150, base: 139 },
-  { name: "One task", href: "#workflows", x: 280, y: 34, w: 54, base: 144 },
-  { name: "Your agents", href: "#agents", x: 398, y: 22, w: 100, base: 106 },
+  { name: "Tasks", href: "#workflows", x: 280, y: 34, w: 54, base: 144 },
+  { name: "Agents", href: "#agents", x: 398, y: 22, w: 100, base: 106 },
   { name: "Your computer", href: "#architecture", x: 562, y: 16, w: 146, base: 140 },
 ];
 
@@ -222,7 +222,7 @@ export function EveningScene({ home, cargo, still, children }: {
           <div className="eve-balloon"><i className="eve-rope" /><Lights art="balloon" /></div>
         </div>
         <div className="eve-frame" aria-hidden="true" />
-        <nav className="eve-places" aria-label="Back into the kingdom">
+        <nav className="eve-places" aria-label="Features">
           <div className="eve-map">
             {places.map(({ name, href, x, y, w, base }) => (
               <a key={name} href={home + href} style={{ "--x": x, "--y": y, "--w": w, "--h": base - y + 24 } as CSSProperties}>{name}</a>

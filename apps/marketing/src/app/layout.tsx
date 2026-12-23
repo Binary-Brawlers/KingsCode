@@ -25,9 +25,9 @@ const mono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL("https://kingscode.dev"),
   alternates: { canonical: "/" },
-  title: "KingsCode — The native desktop workspace for AI coding agents",
+  title: "KingsCode: run every coding agent in one workspace",
   description:
-    "Run Claude Code, Codex, Antigravity, OpenCode and more at the same time, from one desktop app. Review changes, approve commands and ship pull requests. Free and open source.",
+    "Use Claude Code, Codex, Antigravity, OpenCode and others at the same time in one desktop app. Review changes, approve commands and merge pull requests. Free and open source.",
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
@@ -37,9 +37,9 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
   openGraph: {
-    title: "KingsCode — The native desktop workspace for AI coding agents",
+    title: "KingsCode: run every coding agent in one workspace",
     description:
-      "Run Claude Code, Codex, Antigravity, OpenCode and more at the same time, from one desktop app. Review changes, approve commands and ship pull requests. Free and open source.",
+      "Use Claude Code, Codex, Antigravity, OpenCode and others at the same time in one desktop app. Review changes, approve commands and merge pull requests. Free and open source.",
     type: "website",
     url: "https://kingscode.dev",
     siteName: "KingsCode",
