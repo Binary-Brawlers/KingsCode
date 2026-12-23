@@ -1118,7 +1118,12 @@ describe("Markdown markers around styled text", () => {
     await act(async () => {
       editor.commands.undo();
     });
-    // Undo puts the caret back inside the styled text.
+    // Undo puts the caret at the change it reverts, outside the styled text.
+    expect(value()).toBe("**bold** after");
+    expect(editor.state.doc.textContent).toBe("bold after");
+    await act(async () => {
+      editor.commands.setTextSelection(3);
+    });
     expect(editor.state.doc.textContent).toBe("**bold** after");
     await act(async () => {
       editor.commands.setTextSelection(end());
