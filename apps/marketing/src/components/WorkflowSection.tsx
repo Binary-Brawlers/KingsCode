@@ -622,7 +622,7 @@ const AppScreen = memo(function AppScreen({ step, active, status, busy, typed, p
               <span className={typed ? "typed" : "placeholder"}>{typed ?? placeholder}</span>
               <div className="kc-composer-bar">
                 <Glyph d={CLIP} />
-                <span className="model"><ClaudeMark size={13} /> Opus 5.5 High</span>
+                <span className="model"><ClaudeMark size={13} /> Opus 5.6 High</span>
                 <span className={busy ? "send stop" : "send"} aria-hidden="true">
                   {busy ? <i /> : <ArrowUp size={13} />}
                 </span>
