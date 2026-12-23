@@ -928,9 +928,9 @@ function appendCoalescedLiveDelta(
 }
 
 /**
- * Turns a thread opens with and loads per "load earlier" page, for clients that page history
- * (`acceptBoundedSnapshot`). Opening a long thread then replays and projects only its recent
- * turns instead of its whole history.
+ * Turns loaded per "load earlier" page, and turns a thread opens with unless the platform sets
+ * `openingThreadTurns`, for clients that page history (`acceptBoundedSnapshot`). Opening a long
+ * thread then replays and projects only its recent turns instead of its whole history.
  */
 const THREAD_HISTORY_PAGE_TURNS = 20;
 const THREAD_HISTORY_CURSOR_PREFIX = "turns-before:";
@@ -11102,7 +11102,9 @@ export function createKingsCodeRpcSessionLayer(
                       Queue.failCauseUnsafe(queue, Cause.fail(err));
                     },
                   },
-                  acceptBoundedSnapshot ? { tailTurns: THREAD_HISTORY_PAGE_TURNS } : {},
+                  acceptBoundedSnapshot
+                    ? { tailTurns: platform.openingThreadTurns ?? THREAD_HISTORY_PAGE_TURNS }
+                    : {},
                 );
                 return () => {
                   cancelScheduledSnapshot();
@@ -12306,7 +12308,8 @@ export function createKingsCodeRpcSessionLayer(
             case WS_METHODS.serverGetCloudAccount:
               return runDaemonRpc<DaemonCloudAccount | null>("cloud.account").pipe(
                 Effect.mapError(
-                  (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
                 ),
               );
             case WS_METHODS.serverGetCloudRegions:

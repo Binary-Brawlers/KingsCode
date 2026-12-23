@@ -774,6 +774,16 @@ pub struct ThreadUnsubscribeResult {
     pub unsubscribed: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadsSubscribeParams {
+    /// Shorten each subagent's prompt and result in the snapshot, for clients that only list
+    /// threads. Later `thread_updated` events still carry the full text.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub excerpt_subagents: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsSubscribeResult {

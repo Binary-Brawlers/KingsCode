@@ -400,6 +400,29 @@ describe("KingsCodeDaemonClient", () => {
     client.dispose();
   });
 
+  it("asks for excerpts in the thread list only when the host opts in", async () => {
+    for (const [options, params] of [
+      [{}, {}],
+      [{ excerptSubagents: true }, { excerptSubagents: true }],
+    ] as const) {
+      const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP, options);
+      const connectPromise = client.ensureConnected();
+      const ws = FakeWebSocket.instances.at(-1)!;
+      authenticateSocket(ws);
+      await connectPromise;
+      client.subscribeGlobalThreads({
+        onInitialSnapshot: () => undefined,
+        onEvent: () => undefined,
+      });
+      await Promise.resolve();
+      expect(JSON.parse(String(ws.sent.at(-1)))).toMatchObject({
+        method: "threads.subscribe",
+        params,
+      });
+      client.dispose();
+    }
+  });
+
   it("hydrates late-joining listeners without retaining events and supports liveOnlyIfInitialized", async () => {
     const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
     const connectPromise = client.ensureConnected();

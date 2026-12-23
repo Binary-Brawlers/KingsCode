@@ -266,6 +266,25 @@ pub struct ThreadSubagentMeta {
     pub result_summary: Option<String>,
 }
 
+impl ThreadSubagentMeta {
+    /// Characters of the prompt and result kept by [`Self::excerpt`].
+    const EXCERPT_CHARS: usize = 160;
+
+    /// Shortens the prompt and result in place to their opening characters.
+    pub fn excerpt(&mut self) {
+        truncate_chars(&mut self.prompt, Self::EXCERPT_CHARS);
+        if let Some(summary) = self.result_summary.as_mut() {
+            truncate_chars(summary, Self::EXCERPT_CHARS);
+        }
+    }
+}
+
+fn truncate_chars(text: &mut String, max_chars: usize) {
+    if let Some((end, _)) = text.char_indices().nth(max_chars) {
+        text.truncate(end);
+    }
+}
+
 /// Why an agent turn failed, when the agent said so (`DurableEvent::TurnFailed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -847,7 +866,22 @@ impl AppSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{AcpAgentConfig, AppSettings};
+    use super::{AcpAgentConfig, AppSettings, ThreadSubagentMeta};
+
+    #[test]
+    fn subagent_excerpts_cut_between_characters() {
+        let mut subagent = ThreadSubagentMeta {
+            parent_thread_id: "parent".to_string(),
+            task_id: "task".to_string(),
+            parent_turn_id: None,
+            prompt: "é".repeat(500),
+            role: None,
+            result_summary: Some("Done.".to_string()),
+        };
+        subagent.excerpt();
+        assert_eq!(subagent.prompt, "é".repeat(160));
+        assert_eq!(subagent.result_summary.as_deref(), Some("Done."));
+    }
 
     #[test]
     fn agents_saved_without_env_still_deserialize() {
