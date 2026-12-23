@@ -1,0 +1,186 @@
+{
+  "cold-start-lan": {
+    "onlineMs": {
+      "median": 381.64325,
+      "min": 380.301958,
+      "max": 388.627708
+    },
+    "megabytesDown": {
+      "median": 3.541184,
+      "min": 3.541184,
+      "max": 3.541184
+    }
+  },
+  "cold-start-remote": {
+    "onlineMs": {
+      "median": 2228.3765,
+      "min": 2217.1157080000003,
+      "max": 2243.0796250000003
+    },
+    "megabytesDown": {
+      "median": 3.541184,
+      "min": 3.541184,
+      "max": 3.541184
+    }
+  },
+  "saved-inbox": {
+    "firstRowMs": {
+      "median": 49.93804199999977,
+      "min": 47.52308300000004,
+      "max": 66.63908400000037
+    },
+    "jsActiveMs": {
+      "median": 49.84158400027627,
+      "min": 47.571542000317095,
+      "max": 66.56733399994118
+    }
+  },
+  "resume-lan": {
+    "onlineMs": {
+      "median": 405.49412499999926,
+      "min": 400.0440839999992,
+      "max": 429.7120840000007
+    },
+    "megabytesDown": {
+      "median": 3.541184,
+      "min": 3.541184,
+      "max": 3.541184
+    }
+  },
+  "resume-remote": {
+    "onlineMs": {
+      "median": 2180.239666999998,
+      "min": 2167.4277079999993,
+      "max": 2207.202333000001
+    },
+    "megabytesDown": {
+      "median": 3.541184,
+      "min": 3.541184,
+      "max": 3.541184
+    }
+  },
+  "glance-remote": {
+    "reconnects": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "megabytesDown": {
+      "median": 3.541184,
+      "min": 3.541184,
+      "max": 3.541184
+    }
+  },
+  "away-from-home": {
+    "onlineMs": {
+      "median": 7229.373500000001,
+      "min": 7216.803667,
+      "max": 7259.062291
+    }
+  },
+  "notification-remote": {
+    "latestMessageMs": {
+      "median": 2974.0674169999998,
+      "min": 2972.338334,
+      "max": 2991.668583
+    },
+    "megabytesDown": {
+      "median": 4.649584,
+      "min": 4.649584,
+      "max": 4.649584
+    }
+  },
+  "open-thread-lan": {
+    "latestMessageMs": {
+      "median": 343.94120799999973,
+      "min": 337.3571659999998,
+      "max": 363.98733300000004
+    },
+    "jsActiveMs": {
+      "median": 243.96771100010437,
+      "min": 237.49825299958457,
+      "max": 269.8336620001901
+    },
+    "commitsToLatest": {
+      "median": 23,
+      "min": 23,
+      "max": 23
+    },
+    "nodesCreated": {
+      "median": 4041,
+      "min": 4041,
+      "max": 4041
+    }
+  },
+  "stream-reply": {
+    "jsBusyPercent": {
+      "median": 37.516192960328446,
+      "min": 37.21897802111478,
+      "max": 38.8071966561645
+    },
+    "longestStallMs": {
+      "median": 43.52720899999986,
+      "min": 41.7807499999999,
+      "max": 45.67362500000036
+    },
+    "stalledPercent": {
+      "median": 21.79902442893822,
+      "min": 21.0249385976959,
+      "max": 22.946691677205386
+    },
+    "updatesPerSecond": {
+      "median": 18.268689252748032,
+      "min": 18.023935597221787,
+      "max": 18.76735804675343
+    },
+    "nodesTouched": {
+      "median": 4000,
+      "min": 3939,
+      "max": 4049
+    }
+  },
+  "background-activity-inbox": {
+    "jsMsPerUpdate": {
+      "median": 63.15183274999788,
+      "min": 60.686091125017185,
+      "max": 63.21185974999881
+    },
+    "longestStallMs": {
+      "median": 80.92599999999948,
+      "min": 55.59004099999993,
+      "max": 82.94887500000004
+    },
+    "nodesTouched": {
+      "median": 4989,
+      "min": 4989,
+      "max": 4989
+    },
+    "megabytesWritten": {
+      "median": 0.871221,
+      "min": 0.871221,
+      "max": 0.871221
+    }
+  },
+  "background-activity-thread": {
+    "jsMsPerUpdate": {
+      "median": 67.37224781251925,
+      "min": 66.97482793749845,
+      "max": 69.84574249999426
+    },
+    "longestStallMs": {
+      "median": 79.08920899999976,
+      "min": 71.9825839999994,
+      "max": 85.00154199999997
+    },
+    "nodesTouched": {
+      "median": 6077,
+      "min": 6077,
+      "max": 6077
+    },
+    "megabytesWritten": {
+      "median": 0.871221,
+      "min": 0.871221,
+      "max": 0.871221
+    }
+  }
+}
