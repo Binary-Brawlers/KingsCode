@@ -4,7 +4,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from "react-dom";
 import { useSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
-import { between, clock, clockHands, dayAt, moments, NIGHT, skyAt, streetShift, wordsAt } from "@/lib/street";
+import {
+  between,
+  clock,
+  clockHands,
+  dayAt,
+  moments,
+  NIGHT,
+  skyAt,
+  streetShift,
+  wordsAt,
+} from "@/lib/street";
 import { BotCompanion, type Place } from "./BotCompanion";
 import { KingsBot, type BotAct, type BotRenderStatus } from "./KingsBot";
 import { Pause, Play } from "./LineIcons";
@@ -46,8 +56,18 @@ const lights = [
   ["printer", at(65, 48, 63, 60)],
   ["barn", at(169, 38, 70, 68)],
 ] as const;
-const logs = [[265, 51], [273, 51], [269, 58]];
-const clouds = [[1, 34, 37], [2, 2, 9], [3, 12, 25], [3, -70, 49], [2, 82, 49]];
+const logs = [
+  [265, 51],
+  [273, 51],
+  [269, 58],
+];
+const clouds = [
+  [1, 34, 37],
+  [2, 2, 9],
+  [3, 12, 25],
+  [3, -70, 49],
+  [2, 82, 49],
+];
 
 export function BotShowcase() {
   const dock = useRef<HTMLSpanElement>(null);
@@ -135,7 +155,10 @@ export function BotShowcase() {
       const over = progress * moments.length > NIGHT - 0.5;
       time.style.opacity = over ? wordsAt(progress, NIGHT - 1).shown.toFixed(3) : "1";
       const sky = skyAt(progress);
-      for (const [element, { across, height }] of [[sun, sky.sun], [moon, sky.moon]] as const) {
+      for (const [element, { across, height }] of [
+        [sun, sky.sun],
+        [moon, sky.moon],
+      ] as const) {
         element.style.setProperty("--across", across.toFixed(4));
         element.style.setProperty("--height", height.toFixed(4));
       }
@@ -195,7 +218,9 @@ export function BotShowcase() {
       // On phones the bot also visits the sections that follow.
       const place = [".build", ".ridge", ".keep", ".ride", ".eve"].find((name) => {
         const box = document.querySelector(`${name}-stage`)?.getBoundingClientRect();
-        return !!box && box.top < window.innerHeight * 0.5 && box.bottom > window.innerHeight * 0.45;
+        return (
+          !!box && box.top < window.innerHeight * 0.5 && box.bottom > window.innerHeight * 0.45
+        );
       });
       setOnSite(place ? `${place}-bot` : null);
       setOnScreen(visible || !!place);
@@ -221,7 +246,8 @@ export function BotShowcase() {
   // Phones have one live bot too. It moves from the headline to the street
   // with its canvas, so it never has to load twice.
   useLayoutEffect(() => {
-    if (host && !desktop) (onSite ? document.querySelector(onSite) : (onStreet ? slot : dock).current)?.append(host);
+    if (host && !desktop)
+      (onSite ? document.querySelector(onSite) : (onStreet ? slot : dock).current)?.append(host);
   }, [host, desktop, onStreet, onSite]);
   useEffect(() => {
     if (!desktop) setPlace(onStreet ? { moment: current, landed: resting } : null);
@@ -247,7 +273,10 @@ export function BotShowcase() {
     const track = street.current!;
     const range = track.offsetHeight - stage.current!.offsetHeight;
     window.scrollTo({
-      top: track.getBoundingClientRect().top + window.scrollY + ((index + 0.5) / moments.length) * range,
+      top:
+        track.getBoundingClientRect().top +
+        window.scrollY +
+        ((index + 0.5) / moments.length) * range,
       behavior: "smooth",
     });
   }
@@ -270,30 +299,70 @@ export function BotShowcase() {
             <span className="court-title-tail">while you’re away.</span>
           </h2>
           <p className="court-sub">
-            Give a bot a job and a time, or something to watch for. Here’s one Friday,
-            and five jobs done.
+            Give a bot a job and a time, or something to watch for. Here’s one Friday, and five jobs
+            done.
           </p>
         </div>
 
         <div className="street" ref={street}>
-          <div className="street-stage" ref={stage} data-moment={moment} data-live={live} data-bar={current === NIGHT ? "light" : "dark"}>
-            <div className="street-sky" aria-hidden="true"><i /><i className="day" /><i className="dusk" /><i className="night" /><b className="street-sun" /><b className="street-moon" /><i className="edge" /></div>
+          <div
+            className="street-stage"
+            ref={stage}
+            data-moment={moment}
+            data-live={live}
+            data-bar={current === NIGHT ? "light" : "dark"}
+          >
+            <div className="street-sky" aria-hidden="true">
+              <i />
+              <i className="day" />
+              <i className="dusk" />
+              <i className="night" />
+              <b className="street-sun" />
+              <b className="street-moon" />
+              <i className="edge" />
+            </div>
             <div className="street-clouds" aria-hidden="true">
               {clouds.map(([kind, x, y], i) => (
-                <i key={i} data-kind={kind} style={{ "--left": `${50 + x / 2}%`, "--top": `${y}%` } as CSSProperties} />
+                <i
+                  key={i}
+                  data-kind={kind}
+                  style={{ "--left": `${50 + x / 2}%`, "--top": `${y}%` } as CSSProperties}
+                />
               ))}
             </div>
             <div className="street-world" aria-hidden="true">
-              <i className="street-far" /><i className="street-far dusk" /><i className="street-far night" />
-              <i className="street-art" /><i className="street-art dusk" /><i className="street-art night" />
+              <i className="street-far" />
+              <i className="street-far dusk" />
+              <i className="street-far night" />
+              <i className="street-art" />
+              <i className="street-art dusk" />
+              <i className="street-art night" />
               {lights.map(([shop, place]) => (
-                <i key={shop} className="street-light" data-shop={shop} data-awake={awake === shop} style={place} />
+                <i
+                  key={shop}
+                  className="street-light"
+                  data-shop={shop}
+                  data-awake={awake === shop}
+                  style={place}
+                />
               ))}
-              <i className="street-alarm" data-awake={awake === "signal"} style={at(-56, 142, 9, 9)} />
-              <i className="street-notes" data-awake={awake === "printer"} style={at(104, 86, 22, 25)} />
+              <i
+                className="street-alarm"
+                data-awake={awake === "signal"}
+                style={at(-56, 142, 9, 9)}
+              />
+              <i
+                className="street-notes"
+                data-awake={awake === "printer"}
+                style={at(104, 86, 22, 25)}
+              />
               {logs.map(([x, y], i) => (
-                <i key={i} className="street-log" style={at(x, y, 7, 7)}
-                  data-gone={moment >= 4 && (i > 0 || answer === "delete")} />
+                <i
+                  key={i}
+                  className="street-log"
+                  style={at(x, y, 7, 7)}
+                  data-gone={moment >= 4 && (i > 0 || answer === "delete")}
+                />
               ))}
               <svg className="street-clock" viewBox="-14 -14 29 29" style={at(1, 150, 29, 29)}>
                 <path d={clockHands(moments[0].time)} />
@@ -303,7 +372,10 @@ export function BotShowcase() {
             <div className="street-bot" ref={slot} aria-hidden="true">
               {!live && onStreet && (
                 // Without motion, the same bot holds one pose from each act.
-                <span className="street-pose" style={{ backgroundImage: `url(/bots/pose-${current}.webp)` }} />
+                <span
+                  className="street-pose"
+                  style={{ backgroundImage: `url(/bots/pose-${current}.webp)` }}
+                />
               )}
             </div>
 
@@ -314,11 +386,25 @@ export function BotShowcase() {
               {moments.slice(0, NIGHT).map(({ name, update }, i) => (
                 <div className="street-job" key={name} data-on={current === i}>
                   <h3>{name}</h3>
-                  <p aria-live={i === 4 ? "polite" : undefined}>{i === 4 && answer ? outcomes[answer] : update}</p>
+                  <p aria-live={i === 4 ? "polite" : undefined}>
+                    {i === 4 && answer ? outcomes[answer] : update}
+                  </p>
                   {i === 4 && (
                     <div className="street-answer" role="group" aria-label="Your answer">
-                      <button type="button" aria-pressed={answer === "keep"} onClick={() => setAnswer("keep")}>Keep it</button>
-                      <button type="button" aria-pressed={answer === "delete"} onClick={() => setAnswer("delete")}>Delete it</button>
+                      <button
+                        type="button"
+                        aria-pressed={answer === "keep"}
+                        onClick={() => setAnswer("keep")}
+                      >
+                        Keep it
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={answer === "delete"}
+                        onClick={() => setAnswer("delete")}
+                      >
+                        Delete it
+                      </button>
                     </div>
                   )}
                 </div>
@@ -329,7 +415,9 @@ export function BotShowcase() {
                   Start from 19 ready-made bots, or describe your own in one sentence. They work
                   whenever KingsCode is running.
                 </p>
-                <a className="button primary" href="#download">Download KingsCode</a>
+                <a className="button primary" href="#download">
+                  Download KingsCode
+                </a>
               </div>
             </div>
 
@@ -339,16 +427,28 @@ export function BotShowcase() {
                   const text = clock(time);
                   return (
                     <li key={name}>
-                      <button type="button" aria-current={moment === i ? "step" : undefined} onClick={() => goTo(i)}>
-                        <span>{text.time}<small> {text.half}</small></span> <span>{name}</span>
+                      <button
+                        type="button"
+                        aria-current={moment === i ? "step" : undefined}
+                        onClick={() => goTo(i)}
+                      >
+                        <span>
+                          {text.time}
+                          <small> {text.half}</small>
+                        </span>{" "}
+                        <span>{name}</span>
                       </button>
                     </li>
                   );
                 })}
               </ol>
               {!reduced && (
-                <button className="play-toggle" type="button" onClick={() => setPaused(playing)}
-                  aria-label={playing ? "Pause bot animation" : "Play bot animation"}>
+                <button
+                  className="play-toggle"
+                  type="button"
+                  onClick={() => setPaused(playing)}
+                  aria-label={playing ? "Pause bot animation" : "Play bot animation"}
+                >
                   {playing ? <Pause size={14} /> : <Play size={14} />}
                 </button>
               )}
@@ -356,14 +456,27 @@ export function BotShowcase() {
           </div>
         </div>
       </section>
-      {host && !desktop && near && playing && createPortal(
-        <KingsBot state={onSite ? siteAct : state} playing={playing && tabActive && onScreen}
-          visible={onScreen && tabActive} onStatus={setRenderStatus} />,
-        host,
-      )}
+      {host &&
+        !desktop &&
+        near &&
+        playing &&
+        createPortal(
+          <KingsBot
+            state={onSite ? siteAct : state}
+            playing={playing && tabActive && onScreen}
+            visible={onScreen && tabActive}
+            onStatus={setRenderStatus}
+          />,
+          host,
+        )}
       {desktop && (playing || visited) && (
-        <BotCompanion playing={playing} active={tabActive && (playing || onScreen)}
-          act={state} onPlace={setPlace} onStatus={setRenderStatus} />
+        <BotCompanion
+          playing={playing}
+          active={tabActive && (playing || onScreen)}
+          act={state}
+          onPlace={setPlace}
+          onStatus={setRenderStatus}
+        />
       )}
     </>
   );

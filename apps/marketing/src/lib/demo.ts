@@ -52,6 +52,10 @@ export const MOMENTS: readonly number[] = [
     ...Array.from({ length: Math.floor(DONE) }, (_, i) => i + 1),
     ...Array.from({ length: ADDED }, (_, i) => EDIT.from + i * EDIT.every),
     ...Array.from({ length: WORDS }, (_, i) => WRITING.from + i * WRITING.every),
-    BENCH.from, BENCH.to, SHIPPED, ASKS, DONE,
+    BENCH.from,
+    BENCH.to,
+    SHIPPED,
+    ASKS,
+    DONE,
   ]),
 ].sort((a, b) => a - b);

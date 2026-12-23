@@ -1570,9 +1570,7 @@ export function createServerEnvironmentAtoms<R, E>(
       }),
     onAnswer: ({ environmentId }, account, registry) =>
       account === null
-        ? Effect.sync(() =>
-            registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1),
-          )
+        ? Effect.sync(() => registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1))
         : Effect.void,
   });
   return {

@@ -6,7 +6,21 @@ import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
 import { ACP_SPEC_URL, AGENT_PROVIDERS } from "@/lib/kingscode-data";
-import { companionAt, dawnAt, journeyAt, lanternAt, litAt, nameAt, readView, ridgeAt, TOWERS, towers, travelledAt, turnAt, wordsAt } from "@/lib/ridge";
+import {
+  companionAt,
+  dawnAt,
+  journeyAt,
+  lanternAt,
+  litAt,
+  nameAt,
+  readView,
+  ridgeAt,
+  TOWERS,
+  towers,
+  travelledAt,
+  turnAt,
+  wordsAt,
+} from "@/lib/ridge";
 import { CopyCommand } from "./CopyCommand";
 import { CHEVRON, CLIP, Glyph } from "./WorkflowSection";
 import type { BotAct } from "./KingsBot";
@@ -39,12 +53,18 @@ const JOBS = [
   "Reviews the change with fresh eyes.",
   "Any agent that speaks ACP can join.",
 ];
-const nameOf = (index: number) => (index === TOWERS - 1 ? "your own agent" : AGENT_PROVIDERS[index].name);
+const nameOf = (index: number) =>
+  index === TOWERS - 1 ? "your own agent" : AGENT_PROVIDERS[index].name;
 
 function Mark({ id, size }: { id: string; size: number }) {
   return (
-    <Image src={marks[id]} alt="" width={size} height={size}
-      className={darkMarks.has(id) ? "mark-invert" : undefined} />
+    <Image
+      src={marks[id]}
+      alt=""
+      width={size}
+      height={size}
+      className={darkMarks.has(id) ? "mark-invert" : undefined}
+    />
   );
 }
 
@@ -102,14 +122,24 @@ function Lantern({ lit }: { lit?: boolean }) {
           <path fill="#ffeca0" d="M3 4h4v7H3z" />
         </>
       ) : (
-        <path fill="currentColor" d="M1 2h2v1H1zM4 2h2v1H4zM7 2h2v1H7zM1 12h2v1H1zM4 12h2v1H4zM7 12h2v1H7zM4 0h2v1H4zM2 4h1v2H2zM2 8h1v2H2zM7 4h1v2H7zM7 8h1v2H7z" />
+        <path
+          fill="currentColor"
+          d="M1 2h2v1H1zM4 2h2v1H4zM7 2h2v1H7zM1 12h2v1H1zM4 12h2v1H4zM7 12h2v1H7zM4 0h2v1H4zM2 4h1v2H2zM2 8h1v2H2zM7 4h1v2H7zM7 8h1v2H7z"
+        />
       )}
     </svg>
   );
 }
 
-const at = (x: number, y: number, w: number, h: number) => ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
-const LIGHTS = [[416, 61, 28, 51], [694, 98, 52, 75], [1000, 97, 21, 66], [1272, 105, 56, 66], [1567, 63, 46, 68]];
+const at = (x: number, y: number, w: number, h: number) =>
+  ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
+const LIGHTS = [
+  [416, 61, 28, 51],
+  [694, 98, 52, 75],
+  [1000, 97, 21, 66],
+  [1272, 105, 56, 66],
+  [1567, 63, 46, 68],
+];
 
 /** Puts one frame of the journey on the page. */
 function painter(stage: HTMLElement) {
@@ -165,7 +195,8 @@ function painter(stage: HTMLElement) {
     moon.style.transform = `translate3d(${(-place * 1.5 * cell).toFixed(1)}px, ${(place * place * 1.6 * cell).toFixed(1)}px, 0)`;
 
     const travelled = travelledAt(place) * 100;
-    for (const layer of thread) layer.style.clipPath = `inset(-20% ${(100 - travelled).toFixed(3)}% -20% -2%)`;
+    for (const layer of thread)
+      layer.style.clipPath = `inset(-20% ${(100 - travelled).toFixed(3)}% -20% -2%)`;
     ahead.style.clipPath = `inset(0 0 0 ${travelled.toFixed(3)}%)`;
     const spot = lanternAt(place);
     lantern.style.transform = `translate3d(${((spot.x - 6) * cell).toFixed(1)}px, ${((spot.y + 1) * cell).toFixed(1)}px, 0)`;
@@ -262,7 +293,10 @@ export function AgentHandoffSection() {
     if (reduced) return setStill(agent);
     const range = track.current!.offsetHeight - stage.current!.offsetHeight;
     window.scrollTo({
-      top: track.current!.getBoundingClientRect().top + window.scrollY + ((agent + 0.5) / TOWERS) * range,
+      top:
+        track.current!.getBoundingClientRect().top +
+        window.scrollY +
+        ((agent + 0.5) / TOWERS) * range,
       behavior: "smooth",
     });
   }
@@ -275,12 +309,24 @@ export function AgentHandoffSection() {
             <i className="ridge-sky dawn" />
             <i className="ridge-stars" />
             <i className="ridge-moon" />
-            <div className="ridge-far"><i /><i className="dawn" /></div>
-            <div className="ridge-mid"><i /><i className="dawn" /></div>
+            <div className="ridge-far">
+              <i />
+              <i className="dawn" />
+            </div>
+            <div className="ridge-mid">
+              <i />
+              <i className="dawn" />
+            </div>
             <div className="ridge-world">
               <i className="ridge-land" />
               {LIGHTS.map(([x, y, w, h], i) => (
-                <i key={i} className="ridge-light" style={{ ...at(x, y, w, h), "--art": `url(/ridge/lit-${i}.webp)` } as CSSProperties} />
+                <i
+                  key={i}
+                  className="ridge-light"
+                  style={
+                    { ...at(x, y, w, h), "--art": `url(/ridge/lit-${i}.webp)` } as CSSProperties
+                  }
+                />
               ))}
               <i className="ridge-land dawn" />
               {towers.map(({ x, banner }, i) => (
@@ -297,31 +343,51 @@ export function AgentHandoffSection() {
             <i className="ridge-haze" />
           </div>
           <div className="ridge-bot" aria-hidden="true">
-            <span className="build-pose" style={{ backgroundImage: `url(/site/pose-${index === TOWERS - 1 ? 5 : 6}.webp)` }} />
+            <span
+              className="build-pose"
+              style={{ backgroundImage: `url(/site/pose-${index === TOWERS - 1 ? 5 : 6}.webp)` }}
+            />
           </div>
 
           <div className="ridge-copy">
             <h2>
-              Hand the thread <span className="ridge-to">to{" "}
+              Hand the thread{" "}
+              <span className="ridge-to">
+                to{" "}
                 <span className="ridge-names">
                   {AGENT_PROVIDERS.map((item, i) => (
-                    <span key={item.id} className="ridge-name" data-on={i === index}>{nameOf(i)}.</span>
+                    <span key={item.id} className="ridge-name" data-on={i === index}>
+                      {nameOf(i)}.
+                    </span>
                   ))}
                 </span>
               </span>
             </h2>
             <div className="ridge-steps" role="group" aria-label="Agents">
               {AGENT_PROVIDERS.map((item, i) => (
-                <button key={item.id} type="button" aria-label={`Agent ${i + 1}: ${nameOf(i)}`}
-                  aria-current={i === index ? "step" : undefined} onClick={() => visit(i)}>
-                  <Lantern /><Lantern lit />
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`Agent ${i + 1}: ${nameOf(i)}`}
+                  aria-current={i === index ? "step" : undefined}
+                  onClick={() => visit(i)}
+                >
+                  <Lantern />
+                  <Lantern lit />
                 </button>
               ))}
-              <p className="sr-only">Agent {index + 1} of {TOWERS}</p>
+              <p className="sr-only">
+                Agent {index + 1} of {TOWERS}
+              </p>
             </div>
             <div className="ridge-panels">
               {AGENT_PROVIDERS.map((item, i) => (
-                <div key={item.id} className="ridge-words" data-on={i === index} inert={i !== index}>
+                <div
+                  key={item.id}
+                  className="ridge-words"
+                  data-on={i === index}
+                  inert={i !== index}
+                >
                   <h3>{JOBS[i]}</h3>
                   <p>{item.summary}</p>
                   {i === TOWERS - 1 ? (
@@ -340,24 +406,35 @@ export function AgentHandoffSection() {
           </div>
 
           <div className="ridge-window">
-            <div className="kc-app solo" role="group" aria-label="A KingsCode thread passed between agents">
+            <div
+              className="kc-app solo"
+              role="group"
+              aria-label="A KingsCode thread passed between agents"
+            >
               <div className="kc-main">
                 <div className="kc-header">
                   <span className="badge fn">FN</span>
                   <span className="crumb">fieldnotes</span>
                   <span className="sep">/</span>
                   <b>Speed up search</b>
-                  <span className="branch"><GitBranch size={12} /> perf/search-index</span>
+                  <span className="branch">
+                    <GitBranch size={12} /> perf/search-index
+                  </span>
                 </div>
-                <div className="ridge-thread"><Thread /></div>
+                <div className="ridge-thread">
+                  <Thread />
+                </div>
                 <div className="kc-composer">
                   <span className="placeholder">Ask anything. @ files, $ skills, / commands</span>
                   <div className="kc-composer-bar">
                     <Glyph d={CLIP} />
                     <span className="model" key={index}>
-                      <Mark id={AGENT_PROVIDERS[index].id} size={13} /> {AGENT_PROVIDERS[index].name}
+                      <Mark id={AGENT_PROVIDERS[index].id} size={13} />{" "}
+                      {AGENT_PROVIDERS[index].name}
                     </span>
-                    <span className="send" aria-hidden="true"><ArrowUp size={13} /></span>
+                    <span className="send" aria-hidden="true">
+                      <ArrowUp size={13} />
+                    </span>
                   </div>
                 </div>
               </div>
@@ -366,12 +443,14 @@ export function AgentHandoffSection() {
         </div>
       </div>
 
-      <div className="ridge-morning"><div className="wrap ridge-why">
-        <p>
-          Agents can’t read each other’s sessions. When you switch, KingsCode gives the next one your
-          conversation so far, so you never start again.
-        </p>
-      </div></div>
+      <div className="ridge-morning">
+        <div className="wrap ridge-why">
+          <p>
+            Agents can’t read each other’s sessions. When you switch, KingsCode gives the next one
+            your conversation so far, so you never start again.
+          </p>
+        </div>
+      </div>
     </section>
   );
 }

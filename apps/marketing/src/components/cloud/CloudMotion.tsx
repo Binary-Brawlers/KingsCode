@@ -42,17 +42,21 @@ export function CloudMotion() {
     );
     for (const element of arrivals) {
       // Whatever is already on or above the screen stays put.
-      if (element.getBoundingClientRect().top < window.innerHeight * 0.9) element.dataset.in = "seen";
+      if (element.getBoundingClientRect().top < window.innerHeight * 0.9)
+        element.dataset.in = "seen";
       else observer.observe(element);
     }
     root.dataset.motion = "on";
 
     // Looping scenery rests while its section is off the screen.
-    const rest = new IntersectionObserver((entries) => {
-      for (const { isIntersecting, target } of entries) {
-        (target as HTMLElement).dataset.away = String(!isIntersecting);
-      }
-    }, { rootMargin: "120px 0px" });
+    const rest = new IntersectionObserver(
+      (entries) => {
+        for (const { isIntersecting, target } of entries) {
+          (target as HTMLElement).dataset.away = String(!isIntersecting);
+        }
+      },
+      { rootMargin: "120px 0px" },
+    );
     for (const section of root.querySelectorAll("main > section")) rest.observe(section);
 
     // Unpack the artwork ahead of time, so scrolling never waits for a picture.

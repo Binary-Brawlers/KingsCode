@@ -605,7 +605,9 @@ function useSidebarThreads(input: {
       );
       if (routeThread !== undefined) visible.push(routeThread);
     }
-    return adjacentGroupMembers(visible.length === settledThreads.length ? settledThreads : visible);
+    return adjacentGroupMembers(
+      visible.length === settledThreads.length ? settledThreads : visible,
+    );
   })();
   const renderedSettledThreads = settledShelfExpanded
     ? visibleSettledThreads
@@ -2347,7 +2349,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
     dragCarriedRef.current = null;
     if (outline && list && viewport) {
-      const heading = list.querySelector<HTMLElement>(`[data-thread-group="${CSS.escape(activeKey)}"]`);
+      const heading = list.querySelector<HTMLElement>(
+        `[data-thread-group="${CSS.escape(activeKey)}"]`,
+      );
       if (heading) {
         const headingRect = heading.getBoundingClientRect();
         let bottom = headingRect.bottom;
@@ -4546,7 +4550,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   }
                                   return projectDisplayNameByKey.get(key) ?? project.title;
                                 },
-                                environmentLabel: (envId) => environmentLabelById.get(envId) ?? null,
+                                environmentLabel: (envId) =>
+                                  environmentLabelById.get(envId) ?? null,
                               })
                             }
                             onNewThread={(projectRef) => {

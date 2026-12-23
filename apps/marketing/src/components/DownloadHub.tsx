@@ -9,11 +9,7 @@ import {
   type PlatformId,
   type PlatformDownloadSpec,
 } from "@/lib/kingscode-data";
-import {
-  compareReleaseVersions,
-  parseReleaseVersion,
-  type ReleaseSummary,
-} from "@/lib/releases";
+import { compareReleaseVersions, parseReleaseVersion, type ReleaseSummary } from "@/lib/releases";
 import { CopyCommand } from "./CopyCommand";
 import { EveningScene, type Cargo } from "./EveningScene";
 import { useReleases } from "./ReleaseProvider";
@@ -35,25 +31,40 @@ const systems: readonly { name: string; platform: PlatformId }[] = [
   { name: "Linux", platform: "linux-x64" },
 ];
 const systemOf = (id: PlatformId | null): Cargo =>
-  !id ? "crown" : id === "source" ? "source" : id.startsWith("macos") ? "mac" : id.startsWith("windows") ? "windows" : "linux";
+  !id
+    ? "crown"
+    : id === "source"
+      ? "source"
+      : id.startsWith("macos")
+        ? "mac"
+        : id.startsWith("windows")
+          ? "windows"
+          : "linux";
 
 /** What to do once the file has arrived. Shown after the download starts, when it helps. */
-const nextSteps: Record<"windows" | "mac" | "linux", readonly { title: string; note?: string }[]> = {
-  windows: [
-    { title: "Open the file." },
-    { title: "If Windows warns you, click More info, then Run anyway.", note: "Our builds aren’t signed yet." },
-    { title: "Open a project and sign in to your agent." },
-  ],
-  mac: [
-    { title: "Open the file and move KingsCode to Applications." },
-    { title: "Right-click the app and choose Open.", note: "Your Mac will warn you, because our builds aren’t signed yet." },
-    { title: "Open a project and sign in to your agent." },
-  ],
-  linux: [
-    { title: "Allow the file to run, and open it:" },
-    { title: "Open a project and sign in to your agent." },
-  ],
-};
+const nextSteps: Record<"windows" | "mac" | "linux", readonly { title: string; note?: string }[]> =
+  {
+    windows: [
+      { title: "Open the file." },
+      {
+        title: "If Windows warns you, click More info, then Run anyway.",
+        note: "Our builds aren’t signed yet.",
+      },
+      { title: "Open a project and sign in to your agent." },
+    ],
+    mac: [
+      { title: "Open the file and move KingsCode to Applications." },
+      {
+        title: "Right-click the app and choose Open.",
+        note: "Your Mac will warn you, because our builds aren’t signed yet.",
+      },
+      { title: "Open a project and sign in to your agent." },
+    ],
+    linux: [
+      { title: "Allow the file to run, and open it:" },
+      { title: "Open a project and sign in to your agent." },
+    ],
+  };
 const requirements: Record<PlatformId, string> = {
   "windows-x64": "Windows 10 and 11",
   "macos-arm64": "macOS 13.3 or later",
@@ -69,8 +80,11 @@ export function DownloadHub() {
 
   useEffect(() => {
     const ua = navigator.userAgent;
-    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
-        (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return;
+    if (
+      /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+      (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)
+    )
+      return;
     if (/Windows/.test(ua)) setPlatformId("windows-x64");
     else if (/Linux/.test(ua)) setPlatformId("linux-x64");
     else if (/Macintosh/.test(ua)) setPlatformId("macos-arm64");
@@ -124,7 +138,9 @@ export function DownloadHub() {
   const installer = release.assets[filename];
   const date = release.publishedAt ? published.format(new Date(release.publishedAt)) : null;
   // Intel is offered only to someone who is already looking at a Mac.
-  const others = systems.filter(({ platform: id }) => id !== platformId && (id !== "macos-x64" || system === "mac"));
+  const others = systems.filter(
+    ({ platform: id }) => id !== platformId && (id !== "macos-x64" || system === "mac"),
+  );
   const name = systems.find(({ platform: id }) => id === platformId)?.name;
 
   return (
@@ -133,34 +149,54 @@ export function DownloadHub() {
         <div className="download-copy">
           {started && (system === "windows" || system === "mac" || system === "linux") ? (
             <div className="download-after" key="after">
-              <h2 ref={after} tabIndex={-1}>It’s on <span>its way.</span></h2>
+              <h2 ref={after} tabIndex={-1}>
+                It’s on <span>its way.</span>
+              </h2>
               <ol className="download-steps">
                 {nextSteps[system].map(({ title, note }, i) => (
                   <li key={title}>
                     <div>
-                      <p><b>{title}</b>{note && <> {note}</>}</p>
-                      {system === "linux" && i === 0 && <CopyCommand command={platform!.postInstallCommand!} />}
+                      <p>
+                        <b>{title}</b>
+                        {note && <> {note}</>}
+                      </p>
+                      {system === "linux" && i === 0 && (
+                        <CopyCommand command={platform!.postInstallCommand!} />
+                      )}
                     </div>
                   </li>
                 ))}
               </ol>
               <p className="download-else">
-                Didn’t start? <a href={installer}>Try again</a>, or <button type="button" onClick={() => choose(platformId!)}>go back</button>.
+                Didn’t start? <a href={installer}>Try again</a>, or{" "}
+                <button type="button" onClick={() => choose(platformId!)}>
+                  go back
+                </button>
+                .
               </p>
             </div>
           ) : (
             <div key="before">
-              <h2>Download <span>KingsCode.</span></h2>
+              <h2>
+                Download <span>KingsCode.</span>
+              </h2>
               <p className="download-lede">Free and open source.</p>
               {platform ? (
-                <a ref={main} className="button primary download-cta"
-                  href={source ? GITHUB_REPO_URL : installer ?? release.htmlUrl}
+                <a
+                  ref={main}
+                  className="button primary download-cta"
+                  href={source ? GITHUB_REPO_URL : (installer ?? release.htmlUrl)}
                   onClick={() => {
                     // Let the browser take the link first.
                     if (installer && !source) window.setTimeout(() => setStarted(true), 350);
-                  }}>
+                  }}
+                >
                   {source ? <Code2 size={22} /> : <ArrowDownToLine size={22} />}
-                  {source ? "Get the code" : installer ? `Download for ${name}` : "Find it on GitHub"}
+                  {source
+                    ? "Get the code"
+                    : installer
+                      ? `Download for ${name}`
+                      : "Find it on GitHub"}
                 </a>
               ) : (
                 <SendToDesktop />
@@ -171,30 +207,54 @@ export function DownloadHub() {
                   {platform ? "Also for " : "For "}
                   {others.map(({ name, platform: next }, i) => (
                     <span key={next}>
-                      <button type="button" onClick={() => choose(next)}>{name}</button>
+                      <button type="button" onClick={() => choose(next)}>
+                        {name}
+                      </button>
                       {i < others.length - 2 ? ", " : i === others.length - 2 ? " and " : ""}
                     </span>
-                  ))}.
+                  ))}
+                  .
                 </p>
                 <details className="download-details" key={platformId}>
                   <summary>More options</summary>
                   <div>
                     <p>
-                      Version {release.version}{date && <>, {date}</>}.
+                      Version {release.version}
+                      {date && <>, {date}</>}.
                       {platform && !source && <> For {requirements[platform.id]}.</>}
                     </p>
                     {channels.stable && channels.beta && (
                       <span className="download-chips" role="group" aria-label="Release channel">
                         {(["stable", "beta"] as const).map((channel) => (
-                          <button key={channel} type="button" aria-pressed={release.version === channels[channel]?.version}
-                            onClick={() => setTrack(channel)}>{channel === "stable" ? "Stable" : "Beta"}</button>
+                          <button
+                            key={channel}
+                            type="button"
+                            aria-pressed={release.version === channels[channel]?.version}
+                            onClick={() => setTrack(channel)}
+                          >
+                            {channel === "stable" ? "Stable" : "Beta"}
+                          </button>
                         ))}
                       </span>
                     )}
                     <ul>
-                      {!source && <li><button type="button" onClick={() => choose("source")}>Build it yourself</button></li>}
-                      <li><a href={RELEASES_ALL_URL}>Older versions <ArrowUpRight size={13} /></a></li>
-                      <li><a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>Checksums <ArrowUpRight size={13} /></a></li>
+                      {!source && (
+                        <li>
+                          <button type="button" onClick={() => choose("source")}>
+                            Build it yourself
+                          </button>
+                        </li>
+                      )}
+                      <li>
+                        <a href={RELEASES_ALL_URL}>
+                          Older versions <ArrowUpRight size={13} />
+                        </a>
+                      </li>
+                      <li>
+                        <a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>
+                          Checksums <ArrowUpRight size={13} />
+                        </a>
+                      </li>
                     </ul>
                     {system === "mac" && (
                       <>

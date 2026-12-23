@@ -17,7 +17,10 @@ const pages = [
 export function Navbar({ page = "home" }: { page?: "home" | "cloud" }) {
   const home = page === "home" ? "" : "/";
   const { theme, toggleTheme } = useSiteTheme();
-  const [bar, setBar] = useState<{ shown: boolean; place: HeaderPlace; ink?: string }>({ shown: true, place: "start" });
+  const [bar, setBar] = useState<{ shown: boolean; place: HeaderPlace; ink?: string }>({
+    shown: true,
+    place: "start",
+  });
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -64,7 +67,11 @@ export function Navbar({ page = "home" }: { page?: "home" | "cloud" }) {
     function show(stage?: HTMLElement) {
       const { shown, place } = state;
       const ink = place === "scene" ? stage?.dataset.bar : undefined;
-      setBar((last) => (last.shown === shown && last.place === place && last.ink === ink ? last : { shown, place, ink }));
+      setBar((last) =>
+        last.shown === shown && last.place === place && last.ink === ink
+          ? last
+          : { shown, place, ink },
+      );
     }
     function leave() {
       // Not while it is in use.
@@ -95,86 +102,93 @@ export function Navbar({ page = "home" }: { page?: "home" | "cloud" }) {
 
   return (
     <>
-    <a href="#main-content" className="skip-link">Skip to main content</a>
-    <header
-      ref={header}
-      className={`site-header ${bar.place} ${open ? "open" : ""} ${shown ? "" : "tucked"}`}
-      data-ink={open ? undefined : bar.ink}
-      onKeyDown={(e) => {
-        if (open && e.key === "Escape") {
-          setOpen(false);
-          menuButton.current?.focus();
-        }
-      }}
-    >
-      <nav
-        aria-label="Main"
-        className="site-nav"
-        onClick={(e) => {
-          const link = e.target instanceof Element ? e.target.closest("a") : null;
-          if (!link) return;
-          setOpen(false);
-          if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-          const hash = link.getAttribute("href");
-          if (!hash?.startsWith("#") || hash.length === 1) return;
-          const section = document.getElementById(hash.slice(1));
-          const destination = section?.querySelector<HTMLElement>("h2, h1") ?? section;
-          if (destination) {
-            destination.tabIndex = -1;
-            requestAnimationFrame(() => destination.focus({ preventScroll: true }));
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      <header
+        ref={header}
+        className={`site-header ${bar.place} ${open ? "open" : ""} ${shown ? "" : "tucked"}`}
+        data-ink={open ? undefined : bar.ink}
+        onKeyDown={(e) => {
+          if (open && e.key === "Escape") {
+            setOpen(false);
+            menuButton.current?.focus();
           }
         }}
       >
-        <a href={home || "#"} className="wordmark">
-          <KingsCodeLogo />
-        </a>
-        <div className="nav-actions">
-          <button
-            type="button"
-            className="icon-button"
-            data-reaction={theme === "light" ? "Night" : "Day"}
-            onClick={toggleTheme}
-            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
-          >
-            {theme === "light" ? <Moon size={18} /> : <Sun size={19} />}
-          </button>
-          <a
-            href={GITHUB_REPO_URL}
-            className="nav-github"
-            aria-label="KingsCode on GitHub"
-            target="_blank"
-            rel="noreferrer"
-          >
-            <GitHubMark className="size-[19px]" />
-            <StarsBadge starClassName="opacity-65" />
+        <nav
+          aria-label="Main"
+          className="site-nav"
+          onClick={(e) => {
+            const link = e.target instanceof Element ? e.target.closest("a") : null;
+            if (!link) return;
+            setOpen(false);
+            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+            const hash = link.getAttribute("href");
+            if (!hash?.startsWith("#") || hash.length === 1) return;
+            const section = document.getElementById(hash.slice(1));
+            const destination = section?.querySelector<HTMLElement>("h2, h1") ?? section;
+            if (destination) {
+              destination.tabIndex = -1;
+              requestAnimationFrame(() => destination.focus({ preventScroll: true }));
+            }
+          }}
+        >
+          <a href={home || "#"} className="wordmark">
+            <KingsCodeLogo />
           </a>
-          <a href={`${home}#download`} className="button nav-download">
-            Download <ArrowDownToLine size={15} />
-          </a>
-          <button
-            type="button"
-            ref={menuButton}
-            aria-label={open ? "Close menu" : "Open menu"}
-            aria-expanded={open}
-            aria-controls="nav-links"
-            onClick={() => setOpen(!open)}
-            className="icon-button lg:hidden"
-          >
-            {open ? <X size={21} /> : <Menu size={21} />}
-          </button>
-        </div>
-        <div id="nav-links" className={`nav-links ${open ? "open" : ""}`}>
-          {pages.map(([id, href, label]) => (
-            <a key={id} href={href} aria-current={page === id ? "page" : undefined}>
-              {label}
+          <div className="nav-actions">
+            <button
+              type="button"
+              className="icon-button"
+              data-reaction={theme === "light" ? "Night" : "Day"}
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            >
+              {theme === "light" ? <Moon size={18} /> : <Sun size={19} />}
+            </button>
+            <a
+              href={GITHUB_REPO_URL}
+              className="nav-github"
+              aria-label="KingsCode on GitHub"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <GitHubMark className="size-[19px]" />
+              <StarsBadge starClassName="opacity-65" />
             </a>
-          ))}
-          <a href={GITHUB_REPO_URL} className="flex items-center gap-2 sm:hidden" target="_blank" rel="noreferrer">
-            <GitHubMark /> GitHub <StarsBadge />
-          </a>
-        </div>
-      </nav>
-    </header>
+            <a href={`${home}#download`} className="button nav-download">
+              Download <ArrowDownToLine size={15} />
+            </a>
+            <button
+              type="button"
+              ref={menuButton}
+              aria-label={open ? "Close menu" : "Open menu"}
+              aria-expanded={open}
+              aria-controls="nav-links"
+              onClick={() => setOpen(!open)}
+              className="icon-button lg:hidden"
+            >
+              {open ? <X size={21} /> : <Menu size={21} />}
+            </button>
+          </div>
+          <div id="nav-links" className={`nav-links ${open ? "open" : ""}`}>
+            {pages.map(([id, href, label]) => (
+              <a key={id} href={href} aria-current={page === id ? "page" : undefined}>
+                {label}
+              </a>
+            ))}
+            <a
+              href={GITHUB_REPO_URL}
+              className="flex items-center gap-2 sm:hidden"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <GitHubMark /> GitHub <StarsBadge />
+            </a>
+          </div>
+        </nav>
+      </header>
     </>
   );
 }

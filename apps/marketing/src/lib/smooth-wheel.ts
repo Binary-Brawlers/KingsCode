@@ -1,6 +1,10 @@
 /** Whether an element between the pointer and the page scrolls by itself. */
 function scrollsItself(target: EventTarget | null) {
-  for (let el = target instanceof Element ? target : null; el && el !== document.body; el = el.parentElement) {
+  for (
+    let el = target instanceof Element ? target : null;
+    el && el !== document.body;
+    el = el.parentElement
+  ) {
     if (el.scrollHeight <= el.clientHeight + 1) continue;
     if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
   }

@@ -19,7 +19,8 @@ test("nothing is ever taken back", () => {
   let last = demoAt(0);
   for (let time = 0; time <= LENGTH; time += 0.05) {
     const now = demoAt(time);
-    for (const key of ["clock", "added", "words"]) assert.ok(now[key] >= last[key], `${key} at ${time}`);
+    for (const key of ["clock", "added", "words"])
+      assert.ok(now[key] >= last[key], `${key} at ${time}`);
     last = now;
   }
 });

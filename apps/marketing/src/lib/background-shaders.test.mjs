@@ -11,10 +11,11 @@ function fakeDevice({ failing = false } = {}) {
     queue: { onSubmittedWorkDone: async () => {} },
     createShaderModule: () => ({}),
     createRenderPipeline: ({ name }) => (log.push(`blocking ${name}`), { name }),
-    createRenderPipelineAsync: ({ name }) => new Promise((resolve, reject) => {
-      log.push(`background ${name}`);
-      waiting.push(() => (failing ? reject(new Error("lost")) : resolve({ name })));
-    }),
+    createRenderPipelineAsync: ({ name }) =>
+      new Promise((resolve, reject) => {
+        log.push(`background ${name}`);
+        waiting.push(() => (failing ? reject(new Error("lost")) : resolve({ name })));
+      }),
     createCommandEncoder: () => ({
       beginRenderPass: () => ({
         setPipeline: ({ name }) => log.push(`use ${name}`),
@@ -44,7 +45,9 @@ test("large shaders are prepared in the background and left out until ready", as
   assert.deepEqual(device.log, ["background body", "blocking line", "use line", "draw"]);
 
   let ready = false;
-  const waiting = graphicsReady(device, () => false).then(() => { ready = true; });
+  const waiting = graphicsReady(device, () => false).then(() => {
+    ready = true;
+  });
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(ready, false);
   device.finish();

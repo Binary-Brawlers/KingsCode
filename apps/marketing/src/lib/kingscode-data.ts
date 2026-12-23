@@ -22,7 +22,8 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     installSnippet: "npm install -g @anthropic-ai/claude-code && claude auth login",
     summary:
       "Use your Claude Code login, choose the effort level, and follow subagents as they work.",
-    handoffNote: "Every keystroke rescans the whole notebook. I moved search onto an index that updates as notes change.",
+    handoffNote:
+      "Every keystroke rescans the whole notebook. I moved search onto an index that updates as notes change.",
   },
   {
     id: "codex",
@@ -57,8 +58,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     installSnippet: "Settings → Providers → Add custom ACP command",
     summary:
       "Add a local Agent Client Protocol command to use its models, modes, and slash commands.",
-    handoffNote:
-      "I fixed the rename case OpenCode found and added a test for it.",
+    handoffNote: "I fixed the rename case OpenCode found and added a test for it.",
   },
 ];
 

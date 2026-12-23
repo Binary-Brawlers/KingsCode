@@ -159,10 +159,7 @@ export default function InboxScreen() {
                 tintColor={colors.muted}
               />
               <SymbolView name="list.bullet.indent" size={13} tintColor={colors.muted} />
-              <Text
-                numberOfLines={1}
-                style={[styles.groupSectionTitle, { color: colors.text }]}
-              >
+              <Text numberOfLines={1} style={[styles.groupSectionTitle, { color: colors.text }]}>
                 {section.title}
               </Text>
               <Text style={[styles.groupSectionCount, { color: colors.muted }]}>

@@ -118,9 +118,7 @@ describe("collapse defaults and persistence", () => {
   it("applies the Snoozed default to a group stored under its section key", () => {
     const threads = [makeThread("t1", work)];
     const defaultOutlines = renderOutlines({ sections: [["snoozed", threads]] });
-    const expandedOutlines = renderOutlines({ sections: [["snoozed", threads]] }, [
-      "snoozed:work",
-    ]);
+    const expandedOutlines = renderOutlines({ sections: [["snoozed", threads]] }, ["snoozed:work"]);
     expect(collapsedOf(defaultOutlines.outlines, threadKey(threads[0]!))).toBe(true);
     expect(collapsedOf(expandedOutlines.outlines, threadKey(threads[0]!))).toBe(false);
   });

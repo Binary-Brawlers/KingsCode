@@ -108,7 +108,11 @@ export function riderAt(progress: number, view: RideView) {
   const wide = phone - left;
   const high = Math.min(height * mix(0.32, 0.29, after), height - mix(194, 202, after) * cell);
   return {
-    x: mix(Math.min(left + 256 * cell, phone - 34 * cell), phone - Math.min(mix(48, 40, after) * cell, wide * 0.19), joining),
+    x: mix(
+      Math.min(left + 256 * cell, phone - 34 * cell),
+      phone - Math.min(mix(48, 40, after) * cell, wide * 0.19),
+      joining,
+    ),
     y: mix(height - 82 * cell, high, joining),
   };
 }

@@ -30,17 +30,26 @@ function Rolling({ value }: { value: string }) {
             <span className="rolling-digit" key={key}>
               {char}
               <i style={{ transform: `translateY(${-Number(char)}em)` }}>
-                {Array.from({ length: 10 }, (_, n) => <b key={n}>{n}</b>)}
+                {Array.from({ length: 10 }, (_, n) => (
+                  <b key={n}>{n}</b>
+                ))}
               </i>
             </span>
-          ) : <span key={key}>{char}</span>;
+          ) : (
+            <span key={key}>{char}</span>
+          );
         })}
       </span>
     </span>
   );
 }
 
-const PARTS = { memory: "Memory", vcpu: "Processor", storage: "Storage", traffic: "Traffic" } as const;
+const PARTS = {
+  memory: "Memory",
+  vcpu: "Processor",
+  storage: "Storage",
+  traffic: "Traffic",
+} as const;
 
 export function CloudPricing() {
   const [size, setSize] = useState<AppSize>(STARTER);
@@ -54,39 +63,85 @@ export function CloudPricing() {
     setWaiting(below && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }, []);
   const rolled = seen || !waiting;
-  const change = <K extends keyof AppSize>(key: K) => (value: AppSize[K]) =>
-    setSize((current) => ({ ...current, [key]: value }));
+  const change =
+    <K extends keyof AppSize>(key: K) =>
+    (value: AppSize[K]) =>
+      setSize((current) => ({ ...current, [key]: value }));
   /** What choosing this instead would do to the total. */
-  const difference = <K extends keyof AppSize>(key: K) => (value: AppSize[K]) => {
-    if (value === size[key]) return "Selected";
-    const change = Math.round((estimate({ ...size, [key]: value }).total - total) * 100) / 100;
-    if (change === 0) return "Same price";
-    return `${change > 0 ? "+" : "−"}${formatDollars(Math.abs(change))}`;
-  };
+  const difference =
+    <K extends keyof AppSize>(key: K) =>
+    (value: AppSize[K]) => {
+      if (value === size[key]) return "Selected";
+      const change = Math.round((estimate({ ...size, [key]: value }).total - total) * 100) / 100;
+      if (change === 0) return "Same price";
+      return `${change > 0 ? "+" : "−"}${formatDollars(Math.abs(change))}`;
+    };
 
   return (
     <section className="cloud-pricing" id="pricing" aria-labelledby="cloud-pricing-title">
       <div className="cloud-wide">
-        <h2 id="cloud-pricing-title" className="sr-only">What an app costs</h2>
+        <h2 id="cloud-pricing-title" className="sr-only">
+          What an app costs
+        </h2>
         <p className="cloud-sentence" data-in="">
           An app with{" "}
-          <Picker label="Memory" value={size.memory} options={SIZES.memory} format={formatMemory} note={difference("memory")} onChange={change("memory")} />{" "}
+          <Picker
+            label="Memory"
+            value={size.memory}
+            options={SIZES.memory}
+            format={formatMemory}
+            note={difference("memory")}
+            onChange={change("memory")}
+          />{" "}
           of memory,{" "}
-          <Picker label="Processors" value={size.vcpu} options={SIZES.vcpu}
-            format={(n) => (n === 1 ? "one processor" : `${n} processors`)} note={difference("vcpu")} onChange={change("vcpu")} />,{" "}
-          <Picker label="Storage" value={size.storage} options={SIZES.storage} format={(n) => `${n} GB`} note={difference("storage")} onChange={change("storage")} />{" "}
+          <Picker
+            label="Processors"
+            value={size.vcpu}
+            options={SIZES.vcpu}
+            format={(n) => (n === 1 ? "one processor" : `${n} processors`)}
+            note={difference("vcpu")}
+            onChange={change("vcpu")}
+          />
+          ,{" "}
+          <Picker
+            label="Storage"
+            value={size.storage}
+            options={SIZES.storage}
+            format={(n) => `${n} GB`}
+            note={difference("storage")}
+            onChange={change("storage")}
+          />{" "}
           of storage and{" "}
-          <Picker label="Traffic to visitors" value={size.traffic} options={SIZES.traffic} format={(n) => `${n} GB`} note={difference("traffic")} onChange={change("traffic")} />{" "}
+          <Picker
+            label="Traffic to visitors"
+            value={size.traffic}
+            options={SIZES.traffic}
+            format={(n) => `${n} GB`}
+            note={difference("traffic")}
+            onChange={change("traffic")}
+          />{" "}
           of traffic in{" "}
-          <Picker<RegionId> label="Region" value={size.region} options={Object.keys(REGIONS) as RegionId[]}
-            format={(id) => REGIONS[id].label} note={difference("region")} onChange={change("region")} />{" "}
+          <Picker<RegionId>
+            label="Region"
+            value={size.region}
+            options={Object.keys(REGIONS) as RegionId[]}
+            format={(id) => REGIONS[id].label}
+            note={difference("region")}
+            onChange={change("region")}
+          />{" "}
           costs
         </p>
 
         <div className="cloud-total" role="status" ref={price}>
-          <strong><Rolling value={formatDollars(rolled ? total : 0)} /></strong>
+          <strong>
+            <Rolling value={formatDollars(rolled ? total : 0)} />
+          </strong>
           <p>
-            for 30 days, about <b><Rolling value={formatNaira(rolled ? exact : 0)} /></b>.
+            for 30 days, about{" "}
+            <b>
+              <Rolling value={formatNaira(rolled ? exact : 0)} />
+            </b>
+            .
           </p>
         </div>
 
@@ -100,7 +155,8 @@ export function CloudPricing() {
           ))}
         </div>
         <p className="cloud-small">
-          Preview prices, checked {PRICES_CHECKED}. The price on your approval card is always the one you pay.
+          Preview prices, checked {PRICES_CHECKED}. The price on your approval card is always the
+          one you pay.
         </p>
       </div>
 
@@ -141,10 +197,19 @@ function Plans() {
               </th>
               <th scope="col" role="columnheader">
                 Pro
-                <strong><Rolling value={`$${price}`} /></strong>
-                <small>a {yearly ? "year" : "month"}, about {formatNaira(price)}</small>
-                <button type="button" className="cloud-switch" role="switch" aria-checked={yearly}
-                  onClick={() => setYearly(!yearly)}>
+                <strong>
+                  <Rolling value={`$${price}`} />
+                </strong>
+                <small>
+                  a {yearly ? "year" : "month"}, about {formatNaira(price)}
+                </small>
+                <button
+                  type="button"
+                  className="cloud-switch"
+                  role="switch"
+                  aria-checked={yearly}
+                  onClick={() => setYearly(!yearly)}
+                >
                   <i /> Pay yearly
                 </button>
                 <em>Opening soon</em>
@@ -154,9 +219,13 @@ function Plans() {
           <tbody role="rowgroup">
             {ROWS.map(([name, ...cells]) => (
               <tr key={name} role="row">
-                <th scope="row" role="rowheader">{name}</th>
+                <th scope="row" role="rowheader">
+                  {name}
+                </th>
                 {cells.map((cell, i) => (
-                  <td key={i} role="cell" data-none={cell === "Not included"}>{cell}</td>
+                  <td key={i} role="cell" data-none={cell === "Not included"}>
+                    {cell}
+                  </td>
                 ))}
               </tr>
             ))}

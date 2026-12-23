@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { between, clock, clockHands, dayAt, moments, NIGHT, streetShift, wordsAt } from "./street.ts";
+import {
+  between,
+  clock,
+  clockHands,
+  dayAt,
+  moments,
+  NIGHT,
+  streetShift,
+  wordsAt,
+} from "./street.ts";
 
 test("the day flows on without ever standing still or jumping", () => {
   assert.equal(dayAt(-1), 0);
@@ -26,17 +35,27 @@ test("one job's words fade as the next one's arrive", () => {
 });
 
 test("values that belong to moments blend between them", () => {
-  assert.equal(between(0.5, (i) => moments[i].time), 510);
+  assert.equal(
+    between(0.5, (i) => moments[i].time),
+    510,
+  );
 });
 
 test("times follow the ready-made bots in the app", () => {
-  assert.deepEqual(moments.slice(0, NIGHT).map(({ time }) => Object.values(clock(time)).join(" ")),
-    ["8:00 AM", "9:00 AM", "11:42 AM", "3:00 PM", "4:00 PM"]);
+  assert.deepEqual(
+    moments.slice(0, NIGHT).map(({ time }) => Object.values(clock(time)).join(" ")),
+    ["8:00 AM", "9:00 AM", "11:42 AM", "3:00 PM", "4:00 PM"],
+  );
   assert.equal(clock(720).time + clock(720).half, "12:00PM");
 });
 
 test("a narrow screen keeps the bot and its workshop in view", () => {
-  for (const [width, cell] of [[320, 2], [390, 2], [768, 2], [1024, 2]]) {
+  for (const [width, cell] of [
+    [320, 2],
+    [390, 2],
+    [768, 2],
+    [1024, 2],
+  ]) {
     moments.forEach(({ spot }, i) => {
       const at = width / 2 + (spot + streetShift(i, width, cell)) * cell;
       assert.ok(at > 60 && at < width - 60, `${width}px, moment ${i}: bot at ${at}`);

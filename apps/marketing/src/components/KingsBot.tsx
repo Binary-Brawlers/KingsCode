@@ -119,7 +119,9 @@ async function loadRenderer(webglOnly: boolean) {
       RuntimeLoader.setWasmThreadsUrl(null);
       RuntimeLoader.setWasmUrl(botAsset("rive-webgpu.wasm"));
       const warmup = RuntimeLoader.awaitInstance().then((runtime) => {
-        const { preinitializedWebGPUDevice: device } = runtime as { preinitializedWebGPUDevice?: GraphicsDevice };
+        const { preinitializedWebGPUDevice: device } = runtime as {
+          preinitializedWebGPUDevice?: GraphicsDevice;
+        };
         if (device) prepareInBackground(device);
         return device;
       });
@@ -150,22 +152,39 @@ async function fetchArtboard() {
 }
 
 function loadArtboard() {
-  artboard ??= fetchArtboard()
-    .catch((error: unknown) => {
-      artboard = undefined;
-      throw error;
-    });
+  artboard ??= fetchArtboard().catch((error: unknown) => {
+    artboard = undefined;
+    throw error;
+  });
   return artboard;
 }
 
 // Reserve navigation, task feedback and entrances for explicit events.
 // These idle gestures read clearly even at the smaller travelling size.
 const idleGestures = [
-  "CrownTip", "JuggleCrown", "CoffeeBreak", "MorningStretch", "CrownYoYo",
-  "ReadingScroll", "TinyConductor", "LevitateCube", "CrownSlipCatch",
-  "SighAndPolishCrown", "TelescopeSearch", "PowerSip", "Vibe", "Ponder",
-  "MagicTrickCrown", "FogAndWipe", "DJJam", "DreamBubble",
-  "LightbulbEureka", "GlassKnock", "Laugh", "Detective", "CrownAsUmbrella",
+  "CrownTip",
+  "JuggleCrown",
+  "CoffeeBreak",
+  "MorningStretch",
+  "CrownYoYo",
+  "ReadingScroll",
+  "TinyConductor",
+  "LevitateCube",
+  "CrownSlipCatch",
+  "SighAndPolishCrown",
+  "TelescopeSearch",
+  "PowerSip",
+  "Vibe",
+  "Ponder",
+  "MagicTrickCrown",
+  "FogAndWipe",
+  "DJJam",
+  "DreamBubble",
+  "LightbulbEureka",
+  "GlassKnock",
+  "Laugh",
+  "Detective",
+  "CrownAsUmbrella",
 ];
 
 function companionCatalog(model: ViewModelInstance) {
@@ -455,9 +474,8 @@ export function KingsBot({
       retry();
     };
     const delay = delays[retries.current];
-    const timer = delay !== undefined && navigator.onLine
-      ? window.setTimeout(retry, delay)
-      : undefined;
+    const timer =
+      delay !== undefined && navigator.onLine ? window.setTimeout(retry, delay) : undefined;
     window.addEventListener("online", recover);
     window.addEventListener("pageshow", recover);
     return () => {
@@ -481,7 +499,10 @@ export function KingsBot({
     // Greeting remains active through the first part of the hero. A small
     // scroll while loading should not skip the entrance.
     const first = companion && !introduced.current && visible && showCanvas;
-    const enter = first && greeting && !reaction &&
+    const enter =
+      first &&
+      greeting &&
+      !reaction &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (first) introduced.current = true;
     if (enter) {
@@ -528,7 +549,9 @@ export function KingsBot({
     const changed = pose !== lastPose.current;
     if (changed) {
       lastPose.current = pose;
-      const [mode, expression, action] = reaction ? reactions[reaction.name] : { ...poses, ...acts }[state];
+      const [mode, expression, action] = reaction
+        ? reactions[reaction.name]
+        : { ...poses, ...acts }[state];
       model.enum("botShape")!.value = LOOK.shape;
       model.enum("finish")!.value = LOOK.finish;
       activity.value = mode;
@@ -630,12 +653,5 @@ export function KingsBot({
     };
   }, [model]);
 
-  return (
-    <canvas
-      key={instanceKey}
-      ref={canvas}
-      data-ready={showCanvas}
-      aria-hidden="true"
-    />
-  );
+  return <canvas key={instanceKey} ref={canvas} data-ready={showCanvas} aria-hidden="true" />;
 }

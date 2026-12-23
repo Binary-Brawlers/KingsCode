@@ -30,36 +30,57 @@ function createIcon(name: keyof typeof lineGlyphs) {
       let active = false;
 
       function syncMotion() {
-        const next = (hovered || focused) && !reducedMotion.matches && !control?.matches(":disabled");
+        const next =
+          (hovered || focused) && !reducedMotion.matches && !control?.matches(":disabled");
         if (active === next) return;
         active = next;
         if (active && element) animation ??= attach(element, effect);
         animation?.hover(active);
       }
 
-      control.addEventListener("pointerenter", (event) => {
-        if (!(event instanceof PointerEvent) || event.pointerType === "touch") return;
-        hovered = true;
-        syncMotion();
-      }, options);
-      control.addEventListener("pointerleave", () => {
-        hovered = false;
-        syncMotion();
-      }, options);
-      control.addEventListener("focus", () => {
-        focused = control.matches(":focus-visible");
-        syncMotion();
-      }, options);
-      control.addEventListener("blur", () => {
-        focused = false;
-        syncMotion();
-      }, options);
-      reducedMotion.addEventListener("change", () => {
-        animation?.hover(false);
-        animation = undefined;
-        active = false;
-        syncMotion();
-      }, options);
+      control.addEventListener(
+        "pointerenter",
+        (event) => {
+          if (!(event instanceof PointerEvent) || event.pointerType === "touch") return;
+          hovered = true;
+          syncMotion();
+        },
+        options,
+      );
+      control.addEventListener(
+        "pointerleave",
+        () => {
+          hovered = false;
+          syncMotion();
+        },
+        options,
+      );
+      control.addEventListener(
+        "focus",
+        () => {
+          focused = control.matches(":focus-visible");
+          syncMotion();
+        },
+        options,
+      );
+      control.addEventListener(
+        "blur",
+        () => {
+          focused = false;
+          syncMotion();
+        },
+        options,
+      );
+      reducedMotion.addEventListener(
+        "change",
+        () => {
+          animation?.hover(false);
+          animation = undefined;
+          active = false;
+          syncMotion();
+        },
+        options,
+      );
 
       return () => {
         events.abort();

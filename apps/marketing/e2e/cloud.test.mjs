@@ -11,9 +11,14 @@ const browserType = process.env.BROWSER === "webkit" ? webkit : chromium;
 
 for (const width of [320, 390, 1024, 1440]) {
   test(`cloud page at ${width}px`, async (t) => {
-    const browser = await browserType.launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {});
+    const browser = await browserType.launch(
+      process.env.CHANNEL ? { channel: process.env.CHANNEL } : {},
+    );
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      reducedMotion: "reduce",
+    });
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -91,7 +96,9 @@ for (const width of [320, 390, 1024, 1440]) {
 
     // Every plan is readable without scrolling sideways.
     for (const plan of ["Free", "Pay as you go", "Pro"]) {
-      const box = await page.getByRole("columnheader", { name: new RegExp(`^${plan}`) }).boundingBox();
+      const box = await page
+        .getByRole("columnheader", { name: new RegExp(`^${plan}`) })
+        .boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width, `${plan} fits at ${width}px`);
     }
     await page.getByRole("switch", { name: "Pay yearly" }).click();
@@ -105,7 +112,10 @@ for (const width of [320, 390, 1024, 1440]) {
 
     // The signpost chooses which answer is on the board, by mouse or arrow keys.
     await page.getByRole("tab", { name: "How do I pay?" }).click();
-    await page.getByRole("tabpanel").getByText(/by card, bank transfer or USSD/).waitFor();
+    await page
+      .getByRole("tabpanel")
+      .getByText(/by card, bank transfer or USSD/)
+      .waitFor();
     await page.keyboard.press("End");
     await page.getByRole("tabpanel", { name: "Can I use my own domain?" }).waitFor();
     assert.equal(await page.getByRole("tabpanel").count(), 1);
@@ -115,7 +125,10 @@ for (const width of [320, 390, 1024, 1440]) {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     if (width < 1024) await button("Open menu").click();
     const nav = page.getByRole("navigation", { name: "Main" });
-    assert.equal(await nav.getByRole("link", { name: "Cloud" }).getAttribute("aria-current"), "page");
+    assert.equal(
+      await nav.getByRole("link", { name: "Cloud" }).getAttribute("aria-current"),
+      "page",
+    );
     await nav.getByRole("link", { name: "Desktop" }).click();
     await page.waitForURL("http://localhost/");
     await checkWidth();

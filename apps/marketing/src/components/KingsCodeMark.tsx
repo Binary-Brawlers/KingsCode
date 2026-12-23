@@ -61,18 +61,35 @@ export function KingsCodeLogo(props: SVGProps<SVGSVGElement>) {
   const { width, height } = KINGSCODE_LOGO_VIEW_BOX;
   const { y1, y2, from, to } = KINGSCODE_LOGO_GRADIENT;
   return (
-    <svg role="img" aria-label="KingsCode" {...props} viewBox={`0 0 ${width} ${height}`} fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg">
+    <svg
+      role="img"
+      aria-label="KingsCode"
+      {...props}
+      viewBox={`0 0 ${width} ${height}`}
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+    >
       <defs>
-        <linearGradient id={gradientId} x1="0" y1={y1} x2="0" y2={y2} gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={gradientId}
+          x1="0"
+          y1={y1}
+          x2="0"
+          y2={y2}
+          gradientUnits="userSpaceOnUse"
+        >
           <stop stopColor={from} />
           <stop offset="1" stopColor={to} />
         </linearGradient>
       </defs>
       <g fill={`url(#${gradientId})`}>
-        {KINGSCODE_LOGO_CROWN.map((d) => <path key={d} d={d} />)}
+        {KINGSCODE_LOGO_CROWN.map((d) => (
+          <path key={d} d={d} />
+        ))}
       </g>
-      {KINGSCODE_LOGO_LETTERS.map((d) => <path key={d} d={d} />)}
+      {KINGSCODE_LOGO_LETTERS.map((d) => (
+        <path key={d} d={d} />
+      ))}
       <circle {...KINGSCODE_LOGO_DOT} />
     </svg>
   );

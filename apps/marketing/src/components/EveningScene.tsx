@@ -29,7 +29,17 @@ function Lights({ art }: { art: string }) {
   return (
     <>
       {["eve", "dusk", "night"].map((light) => (
-        <i key={light} className={light} style={{ "--eve": `url(/evening/${art}-eve.webp)`, "--dusk": `url(/evening/${art}-dusk.webp)`, "--night": `url(/evening/${art}-night.webp)` } as CSSProperties} />
+        <i
+          key={light}
+          className={light}
+          style={
+            {
+              "--eve": `url(/evening/${art}-eve.webp)`,
+              "--dusk": `url(/evening/${art}-dusk.webp)`,
+              "--night": `url(/evening/${art}-night.webp)`,
+            } as CSSProperties
+          }
+        />
       ))}
     </>
   );
@@ -72,7 +82,11 @@ function painter(stage: HTMLElement, delivery: boolean) {
     const place = layoutAt(moment, remaining, view);
     for (const layer of dusk) show(layer, moment.dusk);
     for (const layer of night) show(layer, moment.night);
-    move(sun, view.left + (view.right - view.left) * 0.55, place.rest - (97 - 60 * moment.sinking) * cell);
+    move(
+      sun,
+      view.left + (view.right - view.left) * 0.55,
+      place.rest - (97 - 60 * moment.sinking) * cell,
+    );
     move(far, -(60 + moment.sinking * 18) * cell, place.base - 110 * cell);
     move(name, view.left, place.word);
     name.style.visibility = moment.turn > 0.06 ? "visible" : "hidden";
@@ -82,7 +96,9 @@ function painter(stage: HTMLElement, delivery: boolean) {
     show(balloon, delivery && moment.leaving < 1 ? 1 : 0);
     move(balloon, place.balloon.x - 68 * cell, place.balloon.y);
     const basket = place.balloon.y + 175 * cell;
-    const top = moment.leaving ? place.crate.y : place.crate.y + (basket + 2 * cell - place.crate.y) * swap;
+    const top = moment.leaving
+      ? place.crate.y
+      : place.crate.y + (basket + 2 * cell - place.crate.y) * swap;
     move(crate, place.crate.x - 25 * cell, top);
     crate.style.opacity = Math.min(1, (1 - swap) * 8).toFixed(3);
     // The rope hangs from the basket to the crate, and is drawn in once it has let go.
@@ -105,10 +121,21 @@ function painter(stage: HTMLElement, delivery: boolean) {
     }
     return moment;
   }
-  return { paint, measure: () => { view = readEvening(stage); half = (bot?.offsetWidth ?? 0) / 2; } };
+  return {
+    paint,
+    measure: () => {
+      view = readEvening(stage);
+      half = (bot?.offsetWidth ?? 0) / 2;
+    },
+  };
 }
 
-export function EveningScene({ home, cargo, still, children }: {
+export function EveningScene({
+  home,
+  cargo,
+  still,
+  children,
+}: {
   /** Where the section links start: empty on the homepage itself. */
   home: string;
   /** What the balloon brings. Without it there is only nightfall. */
@@ -149,7 +176,8 @@ export function EveningScene({ home, cargo, still, children }: {
       draw();
     };
     const observer = new ResizeObserver(size);
-    for (const element of [view, view.querySelector(".eve-name")!, document.body]) observer.observe(element);
+    for (const element of [view, view.querySelector(".eve-name")!, document.body])
+      observer.observe(element);
     size();
     const run = glide(track.current!, view, (progress, distance) => {
       // The evening is fetched only as it comes close.
@@ -157,7 +185,8 @@ export function EveningScene({ home, cargo, still, children }: {
       if (still) return;
       now = { progress, distance: Math.max(0, Math.min(1, distance)) };
       const { turn } = draw();
-      if (delivery && distance < 0.6) setSiteAct(turn > 0.9 ? "Goodbye" : turn > 0.12 ? "Saluting" : "Shipping");
+      if (delivery && distance < 0.6)
+        setSiteAct(turn > 0.9 ? "Goodbye" : turn > 0.12 ? "Saluting" : "Shipping");
     });
     return () => {
       observer.disconnect();
@@ -196,7 +225,13 @@ export function EveningScene({ home, cargo, still, children }: {
   }, [cargo]);
 
   return (
-    <div className="eve-track" ref={track} data-still={still} data-near={near} data-delivery={delivery}>
+    <div
+      className="eve-track"
+      ref={track}
+      data-still={still}
+      data-near={near}
+      data-delivery={delivery}
+    >
       <div className="eve-stage" ref={stage} data-bar={dark ? "light" : "page"}>
         <div className="eve-scene" aria-hidden="true">
           <i className="eve-sun" />
@@ -205,30 +240,65 @@ export function EveningScene({ home, cargo, still, children }: {
           <i className="eve-stars dusk" />
           <i className="eve-stars night" />
           <i className="eve-moon night" />
-          <div className="eve-far"><Lights art="far" /></div>
+          <div className="eve-far">
+            <Lights art="far" />
+          </div>
           <svg className="eve-name" viewBox="512.37 60 1069.46 222.8" fill="currentColor">
-            {KINGSCODE_LOGO_LETTERS.map((d) => <path key={d} d={d} />)}
+            {KINGSCODE_LOGO_LETTERS.map((d) => (
+              <path key={d} d={d} />
+            ))}
             <circle {...KINGSCODE_LOGO_DOT} />
           </svg>
-          <div className="eve-island"><i /></div>
-          <div className="eve-kingdom"><Lights art="kingdom" /></div>
-          <div className="eve-ground">
-            <div className="eve-meadow"><Lights art="meadow" /></div>
-            <div className="eve-pad"><Lights art="pad" /></div>
-            <div className="eve-crate" style={{ "--cargo": CARGO.indexOf(shown ?? "crown") } as CSSProperties}><Lights art="crates" /></div>
-            {/* The bot belongs to the homepage; the other pages have none. */}
-            {!home && <div className="eve-bot"><span className="build-pose" style={{ backgroundImage: "url(/site/pose-5.webp)" }} /></div>}
+          <div className="eve-island">
+            <i />
           </div>
-          <div className="eve-balloon"><i className="eve-rope" /><Lights art="balloon" /></div>
+          <div className="eve-kingdom">
+            <Lights art="kingdom" />
+          </div>
+          <div className="eve-ground">
+            <div className="eve-meadow">
+              <Lights art="meadow" />
+            </div>
+            <div className="eve-pad">
+              <Lights art="pad" />
+            </div>
+            <div
+              className="eve-crate"
+              style={{ "--cargo": CARGO.indexOf(shown ?? "crown") } as CSSProperties}
+            >
+              <Lights art="crates" />
+            </div>
+            {/* The bot belongs to the homepage; the other pages have none. */}
+            {!home && (
+              <div className="eve-bot">
+                <span
+                  className="build-pose"
+                  style={{ backgroundImage: "url(/site/pose-5.webp)" }}
+                />
+              </div>
+            )}
+          </div>
+          <div className="eve-balloon">
+            <i className="eve-rope" />
+            <Lights art="balloon" />
+          </div>
         </div>
         <div className="eve-frame" aria-hidden="true" />
         <nav className="eve-places" aria-label="Back into the kingdom">
           <div className="eve-map">
             {places.map(({ name, href, x, y, w, base }) => (
-              <a key={name} href={home + href} style={{ "--x": x, "--y": y, "--w": w, "--h": base - y + 24 } as CSSProperties}>{name}</a>
+              <a
+                key={name}
+                href={home + href}
+                style={{ "--x": x, "--y": y, "--w": w, "--h": base - y + 24 } as CSSProperties}
+              >
+                {name}
+              </a>
             ))}
           </div>
-          <a className="eve-cloud" href="/cloud">Cloud</a>
+          <a className="eve-cloud" href="/cloud">
+            Cloud
+          </a>
         </nav>
         {children}
       </div>

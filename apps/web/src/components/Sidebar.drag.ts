@@ -259,7 +259,9 @@ export function createSidebarSortingStrategy(input: {
     const order =
       target.section === "settled"
         ? input.settledOrder
-        : target.section === "active" && input.activeOrder && !groups.active.some((i) => i.kind === "group")
+        : target.section === "active" &&
+            input.activeOrder &&
+            !groups.active.some((i) => i.kind === "group")
           ? input.activeOrder
           : target.rows;
     const ranks = new Map(order.map((key, index) => [key, index]));

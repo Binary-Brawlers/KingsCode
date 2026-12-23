@@ -12,7 +12,13 @@ export function mix(from: number, to: number, progress: number) {
 export function flightAxis() {
   let position = 0;
   let velocity = 0;
-  return (target: number, elapsed: number, speedLimit: number, instant: boolean, frameShift = 0) => {
+  return (
+    target: number,
+    elapsed: number,
+    speedLimit: number,
+    instant: boolean,
+    frameShift = 0,
+  ) => {
     if (instant) {
       position = target;
       velocity = 0;
@@ -21,7 +27,7 @@ export function flightAxis() {
     }
     for (let ms = elapsed; ms > 0; ms -= 8) {
       const dt = Math.min(ms, 8) / 1000;
-      const desired = speedLimit * Math.tanh(12 * (target - position) / speedLimit);
+      const desired = speedLimit * Math.tanh((12 * (target - position)) / speedLimit);
       velocity += (desired - velocity) * (1 - Math.exp(-48 * dt));
       position += velocity * dt;
     }

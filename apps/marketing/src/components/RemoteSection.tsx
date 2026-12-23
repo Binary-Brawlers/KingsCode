@@ -3,7 +3,20 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
-import { approvedAt, castlesAt, MOMENTS, momentAt, passedAt, progressOf, readRide, rideAt, riderAt, scanAt, screenAt, wordsAt } from "@/lib/ride";
+import {
+  approvedAt,
+  castlesAt,
+  MOMENTS,
+  momentAt,
+  passedAt,
+  progressOf,
+  readRide,
+  rideAt,
+  riderAt,
+  scanAt,
+  screenAt,
+  wordsAt,
+} from "@/lib/ride";
 import type { BotAct } from "./KingsBot";
 import { PhoneMock } from "./PhoneMock";
 
@@ -13,13 +26,27 @@ import { PhoneMock } from "./PhoneMock";
  */
 
 const moments = [
-  { name: "Scan to connect", detail: "KingsCode opens in your phone’s browser. No app to install." },
-  { name: "Answer from your seat", detail: "When an agent needs a yes, tap it. Your computer does the rest, as long as it’s on." },
-  { name: "Reach your other computers", detail: "On your own Wi-Fi, or through Tailscale when you’re farther away." },
+  {
+    name: "Scan to connect",
+    detail: "KingsCode opens in your phone’s browser. No app to install.",
+  },
+  {
+    name: "Answer from your seat",
+    detail: "When an agent needs a yes, tap it. Your computer does the rest, as long as it’s on.",
+  },
+  {
+    name: "Reach your other computers",
+    detail: "On your own Wi-Fi, or through Tailscale when you’re farther away.",
+  },
 ];
-const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"]];
+const acts: readonly (readonly [BotAct, BotAct])[] = [
+  ["Saluting", "Nodding"],
+  ["Relaying", "Nodding"],
+  ["Relaying", "Presenting"],
+];
 
-const at = (x: number, y: number, w: number, h: number) => ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
+const at = (x: number, y: number, w: number, h: number) =>
+  ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
 
 function Ticket({ gold }: { gold?: boolean }) {
   return (
@@ -65,7 +92,10 @@ function painter(stage: HTMLElement) {
   };
   // The castles are resized, not stretched, so their pixels stay crisp. Each is
   // drawn on its own hill: the castle is 146 squares of a picture 264 wide.
-  const stand = (element: HTMLElement, { x, y, width }: { x: number; y: number; width: number }) => {
+  const stand = (
+    element: HTMLElement,
+    { x, y, width }: { x: number; y: number; width: number },
+  ) => {
     const unit = width / 146;
     element.style.width = `${(264 * unit).toFixed(1)}px`;
     element.style.height = `${(190 * unit).toFixed(1)}px`;
@@ -102,7 +132,8 @@ function painter(stage: HTMLElement) {
       page.style.visibility = risen > 0 && covered < 1 ? "visible" : "hidden";
     });
     const scan = scanAt(progress).toFixed(3);
-    if (changed(pages[0].firstElementChild as HTMLElement, scan)) pages[0].style.setProperty("--scan", scan);
+    if (changed(pages[0].firstElementChild as HTMLElement, scan))
+      pages[0].style.setProperty("--scan", scan);
     const approved = approvedAt(progress);
     if (changed(phone, String(approved))) {
       phone.toggleAttribute("data-approved", approved);
@@ -120,7 +151,13 @@ function painter(stage: HTMLElement) {
       style.transform = `translateY(${(-drift * (drift > 0 ? 10 : 20)).toFixed(1)}px)`;
     }
   }
-  return { paint, measure: () => { view = readRide(stage); half = bot.offsetWidth / 2; } };
+  return {
+    paint,
+    measure: () => {
+      view = readRide(stage);
+      half = bot.offsetWidth / 2;
+    },
+  };
 }
 
 export function RemoteSection() {
@@ -193,8 +230,13 @@ export function RemoteSection() {
       <div className="ride-track" ref={track}>
         <div className="ride-stage" ref={stage} data-bar="page">
           <div className="ride-scene" aria-hidden="true">
-            <i className="ride-stars" /><i className="ride-moon" />
-            <div className="ride-clouds"><i /><i /><i /></div>
+            <i className="ride-stars" />
+            <i className="ride-moon" />
+            <div className="ride-clouds">
+              <i />
+              <i />
+              <i />
+            </div>
             <i className="ride-hills" />
             <i className="ride-glow" />
             <i className="ride-castle" />
@@ -206,13 +248,22 @@ export function RemoteSection() {
               <i className="ride-sign art" style={at(172, 160, 68, 120)} />
               {/* The line back to the castle runs beside the track. */}
               <svg className="ride-wire art" viewBox="0 0 1600 40" style={at(500, 124, 1600, 40)}>
-                <path d={Array.from({ length: 10 }, (_, i) => `M${i * 160 + 16} 4q80 12 160 0`).join("")} />
+                <path
+                  d={Array.from({ length: 10 }, (_, i) => `M${i * 160 + 16} 4q80 12 160 0`).join(
+                    "",
+                  )}
+                />
               </svg>
-              {Array.from({ length: 11 }, (_, i) => <i key={i} className="ride-pole art" style={at(500 + i * 160, 132, 32, 140)} />)}
+              {Array.from({ length: 11 }, (_, i) => (
+                <i key={i} className="ride-pole art" style={at(500 + i * 160, 132, 32, 140)} />
+              ))}
             </div>
-            <div className="ride-bot"><span className="build-pose" style={{ backgroundImage: "url(/site/pose-6.webp)" }} /></div>
+            <div className="ride-bot">
+              <span className="build-pose" style={{ backgroundImage: "url(/site/pose-6.webp)" }} />
+            </div>
             <i className="ride-letter" />
-            <i className="ride-curtain" /><i className="ride-curtain right" />
+            <i className="ride-curtain" />
+            <i className="ride-curtain right" />
             <i className="ride-rail" />
             <i className="ride-table" />
             <i className="ride-tea" />
@@ -221,11 +272,21 @@ export function RemoteSection() {
           <div className="ride-frame" aria-hidden="true" />
           <PhoneMock />
           <div className="ride-copy">
-            <h2>Step away. <span>It keeps working.</span></h2>
+            <h2>
+              Step away. <span>It keeps working.</span>
+            </h2>
             <div className="ride-tickets" role="group" aria-label="The ride">
               {moments.map(({ name }, i) => (
-                <button key={name} type="button" aria-label={name} aria-current={i === moment ? "step" : undefined}
-                  onClick={() => visit(i)}><Ticket /><Ticket gold /></button>
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={name}
+                  aria-current={i === moment ? "step" : undefined}
+                  onClick={() => visit(i)}
+                >
+                  <Ticket />
+                  <Ticket gold />
+                </button>
               ))}
             </div>
             <div className="ride-panels">

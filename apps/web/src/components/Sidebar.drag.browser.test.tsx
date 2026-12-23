@@ -114,7 +114,10 @@ it("drags a live sidebar thread row into the open thread composer", async () => 
   style.textContent = stylesheet;
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
-  const [first, second] = [threadWithHistory("active-open", 1), threadWithHistory("drag-source", 2)];
+  const [first, second] = [
+    threadWithHistory("active-open", 1),
+    threadWithHistory("drag-source", 2),
+  ];
   using _environment = installFakeEnvironment([first, second]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -161,9 +164,7 @@ it("drags a live sidebar thread row into the open thread composer", async () => 
   });
   // Dragging across into the composer must stay alive after Sidebar re-renders with dragState.
   await act(() => {
-    document.dispatchEvent(
-      pointer("pointermove", composerBounds.x + 24, composerBounds.y + 16),
-    );
+    document.dispatchEvent(pointer("pointermove", composerBounds.x + 24, composerBounds.y + 16));
   });
   await vi.waitFor(() => {
     expect(

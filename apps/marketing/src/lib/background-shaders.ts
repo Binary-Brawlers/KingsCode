@@ -4,14 +4,20 @@
 // background, but the player has no option for it, so its device is taught to
 // here. A shader that is still being prepared is left out of the drawing.
 
-interface Pipeline { label?: string }
-interface PipelineRequest { vertex: { module: object } }
+interface Pipeline {
+  label?: string;
+}
+interface PipelineRequest {
+  vertex: { module: object };
+}
 interface Pass {
   setPipeline(pipeline: Pipeline): void;
   draw(...values: number[]): void;
   drawIndexed(...values: number[]): void;
 }
-interface Encoder { beginRenderPass(descriptor: unknown): Pass }
+interface Encoder {
+  beginRenderPass(descriptor: unknown): Pass;
+}
 export interface GraphicsDevice {
   queue: { onSubmittedWorkDone(): Promise<unknown> };
   createShaderModule(descriptor: { code?: string }): object;
@@ -48,7 +54,8 @@ export function prepareInBackground(device: GraphicsDevice) {
     const standIn: Pipeline = {};
     const entry: { pipeline?: Pipeline } = {};
     standIns.set(standIn, entry);
-    const work: Promise<void> = device.createRenderPipelineAsync(descriptor)
+    const work: Promise<void> = device
+      .createRenderPipelineAsync(descriptor)
       .catch(() => createRenderPipeline(descriptor))
       .then((pipeline) => {
         entry.pipeline = pipeline;
@@ -72,8 +79,12 @@ export function prepareInBackground(device: GraphicsDevice) {
         skip = !real;
         if (real) setPipeline(real);
       };
-      pass.draw = (...values) => { if (!skip) draw(...values); };
-      pass.drawIndexed = (...values) => { if (!skip) drawIndexed(...values); };
+      pass.draw = (...values) => {
+        if (!skip) draw(...values);
+      };
+      pass.drawIndexed = (...values) => {
+        if (!skip) drawIndexed(...values);
+      };
       return pass;
     };
     return encoder;

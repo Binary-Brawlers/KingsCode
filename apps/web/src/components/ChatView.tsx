@@ -2122,9 +2122,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [petThreadActive, petSettleAtMs]);
   const connectingFallback = phase === "connecting" && petDerived?.mood === "idle";
   const petMood = connectingFallback ? "working" : (petDerived?.mood ?? "idle");
-  const petStatus = connectingFallback
-    ? gt("Working now")
-    : (petDerived?.status ?? gt("Ready"));
+  const petStatus = connectingFallback ? gt("Working now") : (petDerived?.status ?? gt("Ready"));
   const petDetail = petDerived?.detail ?? null;
   const petLive = petDerived?.event ?? null;
   const petTitle = activeThread?.title || gt("Untitled chat");
