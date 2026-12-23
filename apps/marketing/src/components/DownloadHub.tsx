@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDownToLine, ArrowUpRight, Code2 } from "./LineIcons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   GITHUB_REPO_URL,
   PLATFORM_DOWNLOADS,
@@ -14,8 +14,8 @@ import {
   parseReleaseVersion,
   type ReleaseSummary,
 } from "@/lib/releases";
-import { KingsCodeCrown } from "./KingsCodeMark";
 import { CopyCommand } from "./CopyCommand";
+import { EveningScene, type Cargo } from "./EveningScene";
 import { useReleases } from "./ReleaseProvider";
 import { SendToDesktop } from "./SendToDesktop";
 
@@ -26,6 +26,41 @@ const published = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   timeZone: "UTC",
 });
+
+/** What the button and the sentence below it call each download. */
+const systems: readonly { name: string; platform: PlatformId }[] = [
+  { name: "Windows", platform: "windows-x64" },
+  { name: "Mac", platform: "macos-arm64" },
+  { name: "Intel Mac", platform: "macos-x64" },
+  { name: "Linux", platform: "linux-x64" },
+];
+const systemOf = (id: PlatformId | null): Cargo =>
+  !id ? "crown" : id === "source" ? "source" : id.startsWith("macos") ? "mac" : id.startsWith("windows") ? "windows" : "linux";
+
+/** What to do once the file has arrived. Shown after the download starts, when it helps. */
+const nextSteps: Record<"windows" | "mac" | "linux", readonly { title: string; note?: string }[]> = {
+  windows: [
+    { title: "Open the file." },
+    { title: "If Windows warns you, click More info, then Run anyway.", note: "Our builds aren’t signed yet." },
+    { title: "Open a project and sign in to your agent." },
+  ],
+  mac: [
+    { title: "Open the file and move KingsCode to Applications." },
+    { title: "Right-click the app and choose Open.", note: "Your Mac will warn you, because our builds aren’t signed yet." },
+    { title: "Open a project and sign in to your agent." },
+  ],
+  linux: [
+    { title: "Allow the file to run, and open it:" },
+    { title: "Open a project and sign in to your agent." },
+  ],
+};
+const requirements: Record<PlatformId, string> = {
+  "windows-x64": "Windows 10 and 11",
+  "macos-arm64": "macOS 13.3 or later",
+  "macos-x64": "macOS 13.3 or later",
+  "linux-x64": "AppImage, .deb or .rpm",
+  source: "Rust and TypeScript",
+};
 
 export function DownloadHub() {
   const releases = useReleases();
@@ -42,117 +77,138 @@ export function DownloadHub() {
   }, []);
 
   // Follow live catalog updates until the visitor chooses a release track.
-  // Only offer the Beta channel when it is actually newer than the default
+  // Only offer the Beta channel when it is actually newer than the stable
   // release; a stale beta tag would otherwise downgrade the download.
   const beta =
     releases.beta &&
     compareReleaseVersions(
       parseReleaseVersion(releases.beta.version)!,
-      parseReleaseVersion(releases.latest.version)!,
+      parseReleaseVersion((releases.stable ?? releases.latest).version)!,
     ) > 0
       ? releases.beta
       : null;
   const channels = { stable: releases.stable, beta };
   const release = track ? (channels[track] ?? releases.latest) : releases.latest;
 
-  const versions = [releases.latest];
-  for (const candidate of [channels.stable, channels.beta]) {
-    if (candidate && !versions.some((item) => item.version === candidate.version)) versions.push(candidate);
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  const main = useRef<HTMLAnchorElement>(null);
+  const after = useRef<HTMLHeadingElement>(null);
+  const [asked, setAsked] = useState(0);
+  // Once the download has started, the words change to what comes next.
+  const [started, setStarted] = useState(false);
+  function choose(id: PlatformId) {
+    setPlatformId(id);
+    setStarted(false);
+    setAsked((count) => count + 1);
   }
-  const shortName = (label: string) => label.replace(" (x64)", "");
+  // The choice just made leaves the sentence, so move on to its download.
+  useEffect(() => {
+    if (asked) main.current?.focus({ preventScroll: true });
+  }, [asked]);
+  useEffect(() => {
+    if (started) after.current?.focus({ preventScroll: true });
+  }, [started]);
 
-  return (
-    <section id="download" className="block-section">
-      <div className="wrap download-panel">
-        <KingsCodeCrown tone="brand" className="download-crown" aria-hidden="true" />
-        <h2>Download KingsCode.</h2>
-        <p className="download-lede">Free and open source, for macOS, Windows and Linux.</p>
-
-        <div className="platforms" role="group" aria-label="Choose your platform">
-          {PLATFORM_DOWNLOADS.map(({ id, label }) => (
-            <button key={id} type="button" aria-pressed={platformId === id} onClick={() => setPlatformId(id)}>
-              {id === "source" ? "Build from source" : shortName(label)}
-            </button>
-          ))}
-        </div>
-        <div className="tracks" role="group" aria-label="Release channel" inert={!platformId || platformId === "source"}>
-          {(["stable", "beta"] as const).map((channel) => (
-            <button key={channel} type="button" disabled={!channels[channel]}
-              aria-pressed={release.version === channels[channel]?.version} onClick={() => setTrack(channel)}>
-              {channel === "stable" ? "Stable" : "Beta"}
-            </button>
-          ))}
-        </div>
-        <div className="download-options" aria-live="polite">
-          <div className="download-option download-prompt" inert={platformId !== null}>
-            <p>KingsCode runs on desktop. Choose a platform to see its installer and setup instructions.</p>
-            <SendToDesktop />
-          </div>
-          {PLATFORM_DOWNLOADS.map((platform) =>
-            (platform.id === "source" ? [releases.latest] : versions).map((version) => (
-              <DownloadOption key={platform.id + version.version} platform={platform} release={version}
-                active={platform.id === platformId && (platform.id === "source" || version.version === release.version)} />
-            )),
-          )}
-        </div>
-        <p id="how-it-works" className="download-first">
-          <b>First launch.</b> Open a repository, sign in under Settings → Providers, then start a
-          thread with your preferred agent. <a href={RELEASES_ALL_URL}>All releases <ArrowUpRight size={12} /></a>
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function DownloadOption({ platform, release, active }: {
-  platform: PlatformDownloadSpec;
-  release: ReleaseSummary;
-  active: boolean;
-}) {
-  const source = platform.id === "source";
-  const filename = platform.filenameTemplate.replace("{version}", release.version);
+  const platform = PLATFORM_DOWNLOADS.find(({ id }) => id === platformId);
+  const system = systemOf(platformId);
+  const source = platformId === "source";
+  const filename = platform?.filenameTemplate.replace("{version}", release.version) ?? "";
   const installer = release.assets[filename];
   const date = release.publishedAt ? published.format(new Date(release.publishedAt)) : null;
-  const shortName = (label: string) => label.replace(" (x64)", "");
+  // Intel is offered only to someone who is already looking at a Mac.
+  const others = systems.filter(({ platform: id }) => id !== platformId && (id !== "macos-x64" || system === "mac"));
+  const name = systems.find(({ platform: id }) => id === platformId)?.name;
+
   return (
-    <div className="download-option" inert={!active}>
-      <div className="download-main">
-        {source ? (
-          <a className="button primary download-cta" href={GITHUB_REPO_URL}>
-            <Code2 size={18} /> Build from source
-          </a>
-        ) : (
-          <a className="button primary download-cta" href={installer ?? release.htmlUrl}>
-            <ArrowDownToLine size={18} />
-            {installer ? `Download for ${shortName(platform.label)}` : "Find the installer on GitHub"}
-          </a>
-        )}
-
-        <p className="download-meta">
-          {source ? (
-            <span>{platform.requirement}</span>
+    <section id="download" className="block-section download">
+      <EveningScene home="" cargo={system} still={reduced ? "day" : undefined}>
+        <div className="download-copy">
+          {started && (system === "windows" || system === "mac" || system === "linux") ? (
+            <div className="download-after" key="after">
+              <h2 ref={after} tabIndex={-1}>It’s on <span>its way.</span></h2>
+              <ol className="download-steps">
+                {nextSteps[system].map(({ title, note }, i) => (
+                  <li key={title}>
+                    <div>
+                      <p><b>{title}</b>{note && <> {note}</>}</p>
+                      {system === "linux" && i === 0 && <CopyCommand command={platform!.postInstallCommand!} />}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <p className="download-else">
+                Didn’t start? <a href={installer}>Try again</a>, or <button type="button" onClick={() => choose(platformId!)}>go back</button>.
+              </p>
+            </div>
           ) : (
-            <>
-              <span>v{release.version}</span>
-              {date && <span>{date}</span>}
-              <span>{platform.requirement}</span>
-              <a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>
-                SHA256SUMS <ArrowUpRight size={12} />
-              </a>
-            </>
+            <div key="before">
+              <h2>Download <span>KingsCode.</span></h2>
+              <p className="download-lede">Free and open source.</p>
+              {platform ? (
+                <a ref={main} className="button primary download-cta"
+                  href={source ? GITHUB_REPO_URL : installer ?? release.htmlUrl}
+                  onClick={() => {
+                    // Let the browser take the link first.
+                    if (installer && !source) window.setTimeout(() => setStarted(true), 350);
+                  }}>
+                  {source ? <Code2 size={22} /> : <ArrowDownToLine size={22} />}
+                  {source ? "Get the code" : installer ? `Download for ${name}` : "Find it on GitHub"}
+                </a>
+              ) : (
+                <SendToDesktop />
+              )}
+              {source && <CopyCommand command={platform!.postInstallCommand!} />}
+              <div className="download-else">
+                <p role="group" aria-label="Other computers">
+                  {platform ? "Also for " : "For "}
+                  {others.map(({ name, platform: next }, i) => (
+                    <span key={next}>
+                      <button type="button" onClick={() => choose(next)}>{name}</button>
+                      {i < others.length - 2 ? ", " : i === others.length - 2 ? " and " : ""}
+                    </span>
+                  ))}.
+                </p>
+                <details className="download-details" key={platformId}>
+                  <summary>More options</summary>
+                  <div>
+                    <p>
+                      Version {release.version}{date && <>, {date}</>}.
+                      {platform && !source && <> For {requirements[platform.id]}.</>}
+                    </p>
+                    {channels.stable && channels.beta && (
+                      <span className="download-chips" role="group" aria-label="Release channel">
+                        {(["stable", "beta"] as const).map((channel) => (
+                          <button key={channel} type="button" aria-pressed={release.version === channels[channel]?.version}
+                            onClick={() => setTrack(channel)}>{channel === "stable" ? "Stable" : "Beta"}</button>
+                        ))}
+                      </span>
+                    )}
+                    <ul>
+                      {!source && <li><button type="button" onClick={() => choose("source")}>Build it yourself</button></li>}
+                      <li><a href={RELEASES_ALL_URL}>Older versions <ArrowUpRight size={13} /></a></li>
+                      <li><a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>Checksums <ArrowUpRight size={13} /></a></li>
+                    </ul>
+                    {system === "mac" && (
+                      <>
+                        <p>If your Mac won’t open the app, run this in Terminal:</p>
+                        <CopyCommand command={platform!.postInstallCommand!} />
+                      </>
+                    )}
+                  </div>
+                </details>
+              </div>
+            </div>
           )}
-        </p>
-        {!source && installer && <p className="download-file">{filename}</p>}
-        {source && <CopyCommand command={filename} />}
-      </div>
-
-      <div className="download-note">
-        <p>
-          <b>{platform.postInstallTitle}.</b> {platform.postInstallNote}
-          {platform.extraFormats && <> {platform.extraFormats}.</>}
-        </p>
-        {platform.postInstallCommand && <CopyCommand command={platform.postInstallCommand} />}
-      </div>
-    </div>
+        </div>
+      </EveningScene>
+    </section>
   );
 }

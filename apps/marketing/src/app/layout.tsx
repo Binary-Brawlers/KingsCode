@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/" },
   title: "KingsCode — The native desktop workspace for AI coding agents",
   description:
-    "Run Claude Code, Codex, Antigravity, OpenCode, and any local ACP agent in isolated Git worktrees. Built with a fast Rust daemon and native Tauri v2 shell.",
+    "Run Claude Code, Codex, Antigravity, OpenCode and more at the same time, from one desktop app. Review changes, approve commands and ship pull requests. Free and open source.",
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "KingsCode — The native desktop workspace for AI coding agents",
     description:
-      "Local-first Rust + Tauri v2 control plane for Claude Code, Codex, Antigravity, OpenCode, and any ACP agent.",
+      "Run Claude Code, Codex, Antigravity, OpenCode and more at the same time, from one desktop app. Review changes, approve commands and ship pull requests. Free and open source.",
     type: "website",
     url: "https://kingscode.dev",
     siteName: "KingsCode",

@@ -2,25 +2,22 @@
 
 import { ArrowDownToLine, Menu, Moon, Sun, X } from "./LineIcons";
 import { useEffect, useRef, useState } from "react";
+import { headerAfter, headerStart, type HeaderPlace } from "@/lib/header";
 import { GITHUB_REPO_URL } from "@/lib/kingscode-data";
-import { GitHubMark, KingsCodeCrown } from "./KingsCodeMark";
+import { GitHubMark, KingsCodeLogo } from "./KingsCodeMark";
 import { StarsBadge } from "./StarsProvider";
 import { useSiteTheme } from "./ThemeProvider";
 
-const links = [
-  ["interface", "Workspace"],
-  ["bots", "Bots"],
-  ["workflows", "Features"],
-  ["agents", "Agents"],
-  ["architecture", "Architecture"],
-];
+/** Pages only. Links to sections of a page live in the footer. */
+const pages = [
+  ["home", "/", "Desktop"],
+  ["cloud", "/cloud", "Cloud"],
+] as const;
 
-export function Navbar() {
+export function Navbar({ page = "home" }: { page?: "home" | "cloud" }) {
+  const home = page === "home" ? "" : "/";
   const { theme, toggleTheme } = useSiteTheme();
-  const [scrolled, setScrolled] = useState(false);
-  // Tuck the bar away while reading down the page; any upward scroll brings it back.
-  const [tucked, setTucked] = useState(false);
-  const [active, setActive] = useState("");
+  const [bar, setBar] = useState<{ shown: boolean; place: HeaderPlace; ink?: string }>({ shown: true, place: "start" });
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -37,62 +34,72 @@ export function Navbar() {
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
 
+  // The scenes (marked with data-bar) keep their top free, so the header sits
+  // on their sky. See lib/header.ts for when it shows.
   useEffect(() => {
-    let lastY = window.scrollY;
-    const onScroll = () => {
+    let scenes: { stage: HTMLElement; from: number; to: number }[] = [];
+    let state = headerStart(window.scrollY);
+    let pause: number | undefined;
+
+    function measure() {
+      // Looked up again each time: a scene can be replaced, as when motion is turned off.
+      const stages = [...document.querySelectorAll<HTMLElement>("[data-bar]")];
+      repainted.disconnect();
+      for (const stage of stages) repainted.observe(stage, { attributeFilter: ["data-bar"] });
+      scenes = stages.map((stage) => {
+        const track = stage.parentElement!;
+        const from = track.getBoundingClientRect().top + window.scrollY;
+        return { stage, from, to: from + track.offsetHeight - stage.offsetHeight };
+      });
+      update();
+    }
+    function update() {
       const y = window.scrollY;
-      const next = y > 32;
-      setScrolled((prev) => (prev === next ? prev : next));
-      const delta = y - lastY;
-      if (Math.abs(delta) > 6 || y <= 120) {
-        const hide = y > 120 && delta > 0;
-        setTucked((prev) => (prev === hide ? prev : hide));
-        lastY = y;
+      const scene = scenes.find(({ from, to }) => to > from && y >= from - 1 && y <= to + 1);
+      state = headerAfter(state, y, !!scene);
+      show(scene?.stage);
+      window.clearTimeout(pause);
+      if (state.shown && state.place === "text") pause = window.setTimeout(leave, 1400);
+    }
+    function show(stage?: HTMLElement) {
+      const { shown, place } = state;
+      const ink = place === "scene" ? stage?.dataset.bar : undefined;
+      setBar((last) => (last.shown === shown && last.place === place && last.ink === ink ? last : { shown, place, ink }));
+    }
+    function leave() {
+      // Not while it is in use.
+      if (header.current?.matches(":hover, :has(:focus-visible), .open")) {
+        pause = window.setTimeout(leave, 1400);
+        return;
       }
-      if (!next) setActive((prev) => (prev === "" ? prev : ""));
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-
-    const sectionIds = [...links.map(([id]) => id), "download"];
-    const elements = sectionIds
-      .map((id) => document.getElementById(id))
-      .filter((element): element is HTMLElement => element !== null);
-    const visible = new Set<string>();
-    let observer: IntersectionObserver;
-    const observeSections = () => {
-      observer?.disconnect();
-      visible.clear();
-      const height = window.innerHeight;
-      observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting) visible.add(entry.target.id);
-            else visible.delete(entry.target.id);
-          }
-          const current = window.scrollY > 32 ? sectionIds.findLast((id) => visible.has(id)) : "";
-          setActive(current ?? "");
-        },
-        { rootMargin: `-${Math.round(height * 0.35)}px 0px -${Math.round(height * 0.6)}px 0px` },
-      );
-      for (const element of elements) observer.observe(element);
-    };
-    observeSections();
-    window.addEventListener("resize", observeSections);
-
+      state = { ...state, shown: false, up: 0 };
+      show();
+    }
+    const repainted = new MutationObserver(update);
+    const resized = new ResizeObserver(measure);
+    resized.observe(document.body);
+    measure();
+    window.addEventListener("scroll", update, { passive: true });
     return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", observeSections);
-      observer.disconnect();
+      window.clearTimeout(pause);
+      resized.disconnect();
+      repainted.disconnect();
+      window.removeEventListener("scroll", update);
     };
   }, []);
+
+  const shown = bar.shown || open;
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-bar-shown", shown && bar.place === "scene");
+  }, [shown, bar.place]);
 
   return (
     <>
     <a href="#main-content" className="skip-link">Skip to main content</a>
     <header
       ref={header}
-      className={`site-header ${scrolled || open ? "solid" : ""} ${tucked && !open ? "tucked" : ""}`}
+      className={`site-header ${bar.place} ${open ? "open" : ""} ${shown ? "" : "tucked"}`}
+      data-ink={open ? undefined : bar.ink}
       onKeyDown={(e) => {
         if (open && e.key === "Escape") {
           setOpen(false);
@@ -118,8 +125,8 @@ export function Navbar() {
           }
         }}
       >
-        <a href="#" className="wordmark">
-          <KingsCodeCrown tone="brand" aria-hidden="true" /> KingsCode
+        <a href={home || "#"} className="wordmark">
+          <KingsCodeLogo />
         </a>
         <div className="nav-actions">
           <button
@@ -141,7 +148,7 @@ export function Navbar() {
             <GitHubMark className="size-[19px]" />
             <StarsBadge starClassName="opacity-65" />
           </a>
-          <a href="#download" className="button nav-download" aria-current={active === "download" ? "location" : undefined}>
+          <a href={`${home}#download`} className="button nav-download">
             Download <ArrowDownToLine size={15} />
           </a>
           <button
@@ -157,8 +164,8 @@ export function Navbar() {
           </button>
         </div>
         <div id="nav-links" className={`nav-links ${open ? "open" : ""}`}>
-          {links.map(([id, label]) => (
-            <a key={id} href={`#${id}`} aria-current={active === id ? "location" : undefined}>
+          {pages.map(([id, href, label]) => (
+            <a key={id} href={href} aria-current={page === id ? "page" : undefined}>
               {label}
             </a>
           ))}

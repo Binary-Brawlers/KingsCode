@@ -1,10 +1,16 @@
-/* Bots: the companion bot docks inside the headline, between the words, and
-   three job columns sit below. The .main-bot element is the companion's dock
-   (see BotCompanion): it must stay a sized box in the headline. */
-.bots {
+/* Bots: the companion bot docks inside the headline, between the words, then
+   flies down to the street below. The .main-bot element is its dock (see
+   BotCompanion): it must stay a sized box in the headline. */
+.block-section.bots {
   overflow: clip;
-  padding-bottom: clamp(56px, 6vw, 104px);
-  background: linear-gradient(var(--page-bg), var(--surface));
+  padding-bottom: 0;
+  /* The page's colour turns into the sky's exactly where the street begins. */
+  --dawn: #9ccbf8;
+  --day: calc(100svh + 6 * 62svh);
+  background: linear-gradient(var(--page-bg) 80px, var(--dawn) calc(100% - var(--day)));
+}
+.dark .block-section.bots {
+  --dawn: #070d33;
 }
 .court {
   text-align: center;
@@ -13,7 +19,7 @@
   max-width: 11.5em;
   margin-inline: auto;
   font-size: clamp(44px, 6.6vw, 104px);
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.04;
   letter-spacing: -0.05em;
   text-wrap: balance;
@@ -63,163 +69,27 @@
     margin-top: 0.08em;
   }
 }
-.bot-speech {
-  position: absolute;
-  z-index: 2;
-  bottom: calc(100% + var(--dock-lift) - 0.06em);
-  left: 50%;
-  translate: -50% 0;
-  width: max-content;
-  max-width: 320px;
-  padding: 0.7em 1.1em;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: 0 10px 26px #17356419;
-  font-size: 15px;
-  font-weight: 550;
-  line-height: 1.35;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-}
-.bot-speech::after {
-  content: "";
-  position: absolute;
-  left: calc(50% - 7px);
-  bottom: -7px;
-  width: 14px;
-  height: 14px;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  transform: rotate(45deg);
-}
 .court-sub {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 22px;
-  margin-top: clamp(22px, 3vw, 36px);
-}
-.court-sub p {
   max-width: 44ch;
+  margin: clamp(22px, 3vw, 36px) auto 0;
+  text-wrap: balance;
   font-size: 17px;
   line-height: 1.55;
   color: var(--text-secondary);
 }
 
-/* Jobs: open columns; the active one is solid and shows the live check-in. */
-.job-cols {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(24px, 4vw, 72px);
-  margin-top: clamp(56px, 7vw, 104px);
-  text-align: left;
-}
-.job-cols button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  text-align: left;
-}
-/* Resting jobs step back in tone, not opacity, so their text stays readable. */
-.job-cols button:not([aria-pressed="true"]) :is(b, small, .job-line) {
-  color: var(--text-muted);
-}
-.job-cols button:not([aria-pressed="true"]) .job-bot {
-  opacity: 0.6;
-}
-.job-cols button:not([aria-pressed="true"]):hover b {
-  color: var(--accent);
-}
-.job-bot {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  margin-bottom: 16px;
-}
-.job-cols :is(b, .job-line) {
-  transition: color 0.3s;
-}
-.job-cols b {
-  font-size: clamp(22px, 2vw, 28px);
-  font-weight: 550;
-  letter-spacing: -0.03em;
-}
-.job-cols small {
-  font-size: 15px;
-  color: var(--text-muted);
-}
-.job-line {
-  min-height: 3em;
-  margin-top: 12px;
-  max-width: 30ch;
-  font-size: 15.5px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
 .main-bot canvas,
 .companion-avatar canvas,
-.bot-poster {
+.bot-host canvas {
   position: absolute;
   width: 100%;
   height: 100%;
   inset: 0;
 }
 .main-bot canvas[data-ready="false"],
-.companion-avatar canvas[data-ready="false"] {
+.companion-avatar canvas[data-ready="false"],
+.bot-host canvas[data-ready="false"] {
   opacity: 0;
-}
-.bot-poster {
-  --artwork: url("/kingsbot/kingscode-bot.webp");
-  background-image: var(--artwork);
-  background-size: 500% 500%;
-}
-.bot-poster[data-shape="ClassicPod"] {
-  --artwork: url("/kingsbot-classic.webp");
-  background-size: 100% 100%;
-}
-.bot-controls {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 50px;
-  background: var(--surface);
-  padding: 5px;
-  box-shadow: 0 4px 24px #17356413;
-}
-.bot-controls button {
-  padding: 0.7em 1em;
-  font-size: clamp(11px, 2.5cqw, 14px);
-  font-weight: 550;
-  white-space: nowrap;
-  letter-spacing: -0.01em;
-  color: var(--text-secondary);
-  border-radius: 30px;
-}
-.bot-controls button:hover {
-  color: var(--accent);
-}
-.bot-controls button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.bot-controls .play-toggle {
-  display: grid;
-  place-items: center;
-  padding: 0.8em;
-}
-
-.court[data-playing="true"] .bot-speech {
-  animation: arrive 0.35s ease-out;
-}
-.court[data-playing="false"] .main-bot {
-  animation-play-state: paused;
 }
 
 /* Concentric landing rings expand as the guide descends. */
@@ -361,58 +231,382 @@
     transform: translateY(-6%);
   }
 }
-@media (width < 54rem) {
-  .job-cols {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 420px;
-    margin-inline: auto;
-  }
-  .job-cols button {
-    display: grid;
-    grid-template-columns: 56px minmax(0, 1fr);
-    column-gap: 16px;
-  }
-  .job-bot {
-    grid-row: span 3;
-    width: 56px;
-    height: 56px;
-    margin: 0;
-  }
-  .job-line {
-    grid-column: 2;
-    min-height: 0;
-    margin-top: 6px;
-  }
-}
 @media (width < 40rem) {
+  /* Scales with the phone, so the bot always keeps its place in the first line. */
+  .court-title { font-size: min(10.6vw, 46px); }
+
   .bots {
     padding-block: 116px 40px;
   }
-  .bot-speech {
-    max-width: min(180px, 40vw);
-    font-size: 13px;
-  }
-  .bot-controls button {
-    padding: 0.75em 0.65em;
-    font-size: 12px;
-  }
-}
-
-@media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
-  main :is(#workflows, #agents, #architecture, #download) {
-    padding-top: clamp(92px, 9vw, 148px);
-  }
-  footer .wrap {
-    padding-top: 88px;
-  }
 }
 
 
-.court[data-render-status]:not([data-render-status="ready"]) :is(.bot-speech, .main-bot::before, .main-bot::after) {
+
+.court[data-render-status]:not([data-render-status="ready"]) :is(.main-bot::before, .main-bot::after) {
   visibility: hidden;
 }
-.bot-status {
-  min-height: 1.5em;
+
+/* ── The street: one Friday, told by scrolling ── */
+.street {
+  position: relative;
+  height: var(--day);
+  margin-top: clamp(40px, 6vw, 110px);
 }
-.bot-status:empty { display: none; }
-.bot-controls button:disabled { opacity: 0.45; }
+.street-stage {
+  --c: 2; /* screen pixels per art square */
+  --bot: 112px; /* as tall as a door, not counting its crown */
+  --ink: #0c1933;
+  --soft: #33455f;
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  min-height: 540px;
+  overflow: clip;
+  color: var(--ink);
+  transition: color 0.6s;
+}
+@media (width >= 100rem) and (height >= 860px) {
+  .street-stage { --c: 3; --bot: 150px; }
+}
+@media (width >= 144rem) and (height >= 1140px) {
+  .street-stage { --c: 4; --bot: 200px; }
+}
+.street-stage i {
+  display: block;
+  image-rendering: pixelated;
+}
+
+/* Four skies lie on top of each other; the day fades from one to the next. */
+.street-sky i {
+  position: absolute;
+  inset: 0;
+}
+/* Each picture gets its own layer, so fading it never means redrawing it. */
+.street-stage :is(.day, .dusk, .night) { opacity: 0; will-change: opacity; }
+.street-clouds i, .street-world { will-change: transform; }
+.street-sky i:nth-child(1) { background: linear-gradient(#9ccbf8, #d3e6f8 40%, #ffeedd 78%); }
+.street-sky i:nth-child(2) { background: linear-gradient(#82c2fe, #d8ecfd 80%); }
+.street-sky i:nth-child(3) { background: linear-gradient(#86b0f2, #d9c8ea 45%, #ffdcb4 80%); }
+.street-sky i:nth-child(4) { background: linear-gradient(#070d33, #26298a 82%); }
+/* The sun crosses the sky with the day, and the moon comes up after it. */
+.street-sky b {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--n) * var(--c) * 1px);
+  aspect-ratio: 1;
+  background: var(--art) 0 0 / 100% 100%;
+  image-rendering: pixelated;
+  transform: translate(calc((var(--x0) + var(--across, 0) * var(--x1)) * 1vw), calc((var(--y0) - var(--height, 0) * var(--y1)) * 1svh));
+  will-change: transform;
+}
+.street-sun { --n: 26; --art: url("/bots/sun.webp"); --x0: 31; --x1: 46; --y0: 74; --y1: 60; }
+.street-moon { --n: 24; --art: url("/bots/moon.webp"); --x0: 52; --x1: 14; --y0: 78; --y1: 62; }
+@media (width < 54rem) {
+  .street-sun { --x0: 4; --x1: 74; --y0: 76; --y1: 27; }
+  .street-moon { --x0: 50; --x1: 22; --y0: 78; --y1: 28; }
+}
+.street-sky .edge { background: linear-gradient(var(--dawn), transparent 45%); }
+.street-clouds i {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  width: calc(var(--nw) * var(--c) * 1px / 8);
+  aspect-ratio: var(--nw) / var(--nh);
+  background: var(--art) 0 0 / 100% 100%;
+}
+.street-clouds [data-kind="1"] { --nw: 752; --nh: 240; --art: url("/cloud/cloud-1-day.webp"); }
+.street-clouds [data-kind="2"] { --nw: 528; --nh: 184; --art: url("/cloud/cloud-2-day.webp"); }
+.street-clouds [data-kind="3"] { --nw: 392; --nh: 136; --art: url("/cloud/cloud-3-day.webp"); }
+
+.street-world {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+}
+.street-world > * {
+  position: absolute;
+  left: calc(var(--x, -480) * var(--c) * 1px);
+  bottom: calc(var(--b, 0) * var(--c) * 1px);
+  width: calc(var(--w, 960) * var(--c) * 1px);
+  height: calc(var(--h, 250) * var(--c) * 1px);
+  max-width: none;
+  background-size: 100% 100%;
+}
+.street-far { background-image: url("/bots/far-day.webp"); }
+.street-far.dusk { background-image: url("/bots/far-dusk.webp"); }
+.street-far.night { background-image: url("/bots/far-night.webp"); }
+.street-art { background-image: url("/bots/street-day.webp"); }
+.street-art.dusk { background-image: url("/bots/street-dusk.webp"); }
+.street-art.night { background-image: url("/bots/street-night.webp"); }
+.street-light {
+  background-image: var(--art);
+  opacity: 0;
+  transition: opacity 0.5s steps(3);
+}
+.street-light[data-shop="guard"] { --art: url("/bots/awake-guard.webp"); }
+.street-light[data-shop="post"] { --art: url("/bots/awake-post.webp"); }
+.street-light[data-shop="signal"] { --art: url("/bots/awake-signal.webp"); }
+.street-light[data-shop="printer"] { --art: url("/bots/awake-printer.webp"); }
+.street-light[data-shop="barn"] { --art: url("/bots/awake-barn.webp"); }
+.street-light[data-awake="true"] {
+  opacity: 1;
+  transition-delay: 0.45s;
+}
+/* The finished notes roll down the print shop's wall, row by row. */
+.street-notes {
+  background-image: url("/bots/notes.webp");
+  clip-path: inset(0 0 100%);
+  transition: clip-path 0.3s steps(6);
+}
+.street-notes[data-awake="true"] {
+  clip-path: inset(0);
+  transition: clip-path 1.5s steps(25) 1.3s;
+}
+.street-log {
+  background-image: url("/bots/log-day.webp");
+  transition: opacity 0.4s steps(3), transform 0.4s steps(6);
+}
+.street-stage[data-moment="4"] .street-log { background-image: url("/bots/log-dusk.webp"); }
+.street-stage[data-moment="5"] .street-log { background-image: url("/bots/log-night.webp"); }
+.street-log[data-gone="true"] {
+  opacity: 0;
+  transform: translateX(calc(var(--c) * 14px));
+  transition-delay: 1.5s;
+}
+.street-clock path {
+  fill: #1e264e;
+  shape-rendering: crispEdges;
+}
+.street-alarm { opacity: 0; background: radial-gradient(closest-side, #1e264e 96%, transparent); }
+
+/* The bot's place in the road, for phones and for the still poses. The
+   flying companion works out the same spot itself. */
+.street-bot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--c) * 20px - var(--bot) * 0.07);
+  width: var(--bot);
+  aspect-ratio: 1;
+  margin-left: calc(var(--bot) / -2);
+  pointer-events: none;
+}
+.street-pose {
+  position: absolute;
+  inset: 0;
+  background: center / contain no-repeat;
+}
+.bot-host {
+  position: absolute;
+  inset: 0;
+}
+
+.street-copy, .street-day {
+  position: absolute;
+  top: clamp(72px, 8.5svh, 96px);
+}
+.street-copy {
+  left: max(var(--gutter), (100% - 1680px) / 2);
+  display: grid;
+  grid-template-rows: auto 1fr;
+  width: min(100% - 2 * var(--gutter), 580px);
+}
+.street-copy > * {
+  grid-column: 1;
+  grid-row: 2;
+}
+.street-copy .street-time {
+  grid-row: 1;
+  font-size: min(7.8vw, 15svh, 148px);
+  font-weight: 500;
+  line-height: 0.95;
+  letter-spacing: -0.055em;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.street-time span + span {
+  margin-left: -0.28em;
+  font-size: 0.4em;
+  letter-spacing: -0.03em;
+}
+.street-job {
+  padding-top: clamp(14px, 2svh, 22px);
+}
+.street-job h3 {
+  font-size: clamp(26px, 1.8vw, 34px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.street-copy p:not(.street-time) {
+  max-width: 41ch;
+  margin-top: 10px;
+  font-size: clamp(17px, 1.05vw, 20px);
+  line-height: 1.5;
+  color: var(--soft);
+  transition: color 0.6s;
+}
+/* The scroll fades and lifts these (see BotShowcase); this is their state at rest. */
+:is(.street-job, .street-night)[data-on="false"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.street-job, .street-night { will-change: transform, opacity; }
+.street-copy .street-time[data-on="false"] { visibility: hidden; }
+.street-night {
+  grid-row: 1 / 3;
+  width: min(100vw - 2 * var(--gutter), 860px);
+}
+.street-night h3 {
+  max-width: 11em;
+  font-size: min(5vw, 10svh, 96px);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+.street-night p { margin-top: 24px !important; }
+.street-night .button { margin-top: 28px; }
+.street-answer {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+.street-answer button {
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
+  background: #fff;
+  color: #0c1933;
+  font-size: 16px;
+  font-weight: 550;
+  transition: background 0.2s, color 0.2s, transform 0.2s;
+}
+.street-answer button:first-child:not([aria-pressed="false"]),
+.street-answer button[aria-pressed="true"],
+.street-answer:not(:has([aria-pressed="true"])) button:first-child {
+  background: #1555e9;
+  color: #fff;
+}
+.street-answer:has([aria-pressed="true"]) button[aria-pressed="false"] {
+  background: #fff;
+  color: #0c1933;
+}
+.street-answer button:active { transform: scale(0.97); }
+
+.street-day {
+  right: max(var(--gutter), (100% - 1680px) / 2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.street-day li button {
+  display: grid;
+  grid-template-columns: 5.2em auto;
+  padding: 5px 0;
+  font-size: clamp(17px, 1.15vw, 22px);
+  letter-spacing: -0.02em;
+  text-align: left;
+  color: var(--soft);
+  transition: color 0.4s;
+}
+.street-day li small { font-size: 1em; }
+.street-day li button:hover, .street-day li button[aria-current] { color: var(--ink); }
+.street-day li button[aria-current] { font-weight: 550; }
+.street-day .play-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 8px 0 0 -14px;
+  color: var(--soft);
+}
+/* The sky darkens behind the small text before night turns it light. */
+.street-stage[data-moment="4"] { --soft: #17233f; }
+.street-stage[data-moment="5"] {
+  --ink: #f3f7ff;
+  --soft: #b8c5de;
+}
+
+/* In the dark theme the day begins and ends in the night around it. */
+.dark .street-stage[data-moment="-1"] {
+  --ink: #f3f7ff;
+  --soft: #b8c5de;
+}
+.dark .street-stage[data-moment="-1"] .street-log { background-image: url("/bots/log-night.webp"); }
+
+/* Smaller skies keep their clouds clear of the words. */
+@media (width < 80rem) {
+  .street-clouds i:nth-child(2), .street-clouds i:nth-child(3) { display: none; }
+  .street-clouds i:nth-child(1) { --top: 44% !important; }
+}
+@media (width < 54rem) {
+  .street-clouds i:nth-child(5) { display: none; }
+}
+@media (width < 64rem) {
+  .block-section.bots { --day: calc(100svh + 6 * 58svh); }
+}
+@media (width < 54rem) {
+  .street-copy { top: 118px; }
+  .street-day {
+    top: 66px;
+    left: var(--gutter);
+    right: var(--gutter);
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .street-day ol {
+    display: flex;
+    flex: 1;
+    justify-content: space-between;
+  }
+  .street-day li button {
+    display: block;
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .street-day li :is(small, span + span) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .street-day .play-toggle { margin: 0 -14px 0 4px; }
+  .street-copy .street-time { font-size: min(19vw, 11svh, 92px); }
+  .street-night h3 { font-size: min(11vw, 6.4svh, 54px); }
+  .street-answer { margin-top: 14px; }
+}
+/* Short phones: a smaller street and tighter words, so they never meet. */
+@media (width < 54rem) and (height < 720px) {
+  .street-stage { --c: 1.5; --bot: 90px; }
+  .street-day { top: 52px; }
+  .street-copy { top: 98px; }
+  .street-copy .street-time { font-size: 54px; }
+  .street-job { padding-top: 10px; }
+  .street-job h3 { font-size: 23px; }
+  .street-copy p:not(.street-time) { margin-top: 6px; font-size: 16px; line-height: 1.4; }
+  .street-night h3 { font-size: 36px; }
+  .street-night p { margin-top: 12px !important; }
+  .street-night .button { margin-top: 14px; }
+  .street-answer { margin-top: 10px; }
+  .street-clouds { display: none; }
+}
+@media (width < 54rem) and (height < 620px) {
+  .street-stage { --c: 1; --bot: 72px; }
+}
+
+/* Without motion the day is one still scene, and its times are buttons. */
+@media (prefers-reduced-motion: reduce) {
+  .block-section.bots { --day: 100svh; }
+  .street-stage { position: relative; }
+  .street-stage, .street-stage * { transition: none !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .street-stage[data-live="true"] .street-alarm[data-awake="true"] {
+    animation: alarm 1.4s steps(1) 1.2s 5;
+  }
+}
+@keyframes alarm {
+  50% { opacity: 1; }
+}

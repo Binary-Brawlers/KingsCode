@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
+import { smoothWheel } from "@/lib/smooth-wheel";
 
 const REVEAL_SELECTOR = [
   "main .block-section .intro",
-  ".job-cols",
-  ".download-panel",
 ].join(", ");
 
 /**
@@ -14,6 +13,21 @@ const REVEAL_SELECTOR = [
  * respecting `prefers-reduced-motion: reduce` and keeping SSR content visible.
  */
 export function ScrollMotion() {
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let stop: (() => void) | undefined;
+    const update = () => {
+      stop?.();
+      stop = media.matches ? undefined : smoothWheel();
+    };
+    update();
+    media.addEventListener("change", update);
+    return () => {
+      stop?.();
+      media.removeEventListener("change", update);
+    };
+  }, []);
+
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const elements = Array.from(document.querySelectorAll<HTMLElement>(REVEAL_SELECTOR));

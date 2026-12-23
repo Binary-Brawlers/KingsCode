@@ -1,31 +1,300 @@
-/* ─── How a session works ──────────────────────────────────────────────────
-   Left: the chapter lines are the navigation (active solid, others faded).
-   Right: the real app, large and running off the page edge; a camera pans
-   and zooms to each chapter's focus. Pinned on wide screens. */
+/* ─── One task, start to finish ────────────────────────────────────────────
+   A tower is built beside the real app as one task moves from plan to merge.
+   The art sits on a square grid: --x and --b count squares from the middle of
+   the page and up from the bottom, and --c is a square's size on screen. */
 
-.session {
+.block-section.build {
   position: relative;
+  padding: 0;
   overflow: clip;
-  background: var(--surface);
+  background: var(--page-bg);
 }
-.session[data-pinned="true"] .session-track {
-  height: calc(100svh + var(--chapters) * 40svh);
+.build-track {
+  position: relative;
+  height: calc(100svh + 7 * 62svh);
 }
-.session-pin {
-  display: grid;
-  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
-  align-items: center;
-  column-gap: clamp(28px, 4vw, 64px);
-  padding-left: max(6vw, calc((100vw - 1180px) / 2));
-}
-.session[data-pinned="true"] .session-pin {
+.build-stage {
+  --c: 2;
+  --u: 2px; /* a square of the progress stones */
+  --bot: 112px;
+  --shift: 0;
   position: sticky;
   top: 0;
   height: 100svh;
-  padding-block: 88px 32px;
+  min-height: 560px;
+  overflow: clip;
+  background: linear-gradient(#f8faff, #d3e8fd 80%);
+}
+.dark .build-stage {
+  background: linear-gradient(#080f20, #141b52 85%);
+}
+@media (width >= 100rem) and (height >= 860px) {
+  .build-stage { --c: 3; --u: 3px; --bot: 150px; }
+}
+@media (width >= 144rem) and (height >= 1140px) {
+  .build-stage { --c: 4; --u: 4px; --bot: 200px; }
+}
+.build-clouds i {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  width: calc(var(--n) * var(--c) * 1px / 8);
+  aspect-ratio: var(--n) / var(--m);
+  background: var(--art) 0 0 / 100% 100%;
+  image-rendering: pixelated;
+  will-change: transform;
+}
+.build-clouds i:nth-child(1) { --left: 6%; --top: 57%; --n: 392; --m: 136; --art: url("/cloud/cloud-3-day.webp"); }
+.build-clouds i:nth-child(2) { --left: 45%; --top: 33%; --n: 528; --m: 184; --art: url("/cloud/cloud-2-day.webp"); }
+.build-clouds i:nth-child(3) { --left: 30%; --top: 50%; --n: 392; --m: 136; --art: url("/cloud/cloud-3-day.webp"); }
+.dark .build-clouds i { opacity: 0.2; }
+.build-world {
+  position: absolute;
+  left: calc(50% + var(--shift) * var(--c) * 1px);
+  bottom: calc(var(--c) * -20px);
+}
+.build-world > i {
+  position: absolute;
+  left: calc(var(--x) * var(--c) * 1px);
+  bottom: calc(var(--b) * var(--c) * 1px);
+  width: calc(var(--w) * var(--c) * 1px);
+  height: calc(var(--h) * var(--c) * 1px);
+}
+.build i[data-piece], .build-more i {
+  display: block;
+  background: var(--day) 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+.dark .build i[data-piece], .dark .build-more i { background-image: var(--night); }
+.build-world > i:not([data-piece="far"], [data-piece="land"], [data-piece^="ghost"], [data-piece="stakes"], [data-piece="easel"]) {
+  opacity: 0;
+}
+.build-world > i:is([data-piece^="floor"], [data-piece="roof"], [data-piece="footing"], [data-piece="sign"], [data-piece^="scaffold"], [data-piece^="crane"], [data-piece="bridge"]) {
+  opacity: 1;
+  clip-path: inset(100% 0 0);
+}
+.build-world > i[data-piece="cart"] { transition: transform 0.45s cubic-bezier(0.2, 0, 0.2, 1); }
+.build-hook {
+  position: absolute;
+  left: calc(var(--x) * var(--c) * 1px);
+  bottom: calc(var(--b) * var(--c) * 1px);
+  opacity: 0;
+}
+.build-hook[data-side="left"] { --x: -56; --b: 211; }
+.build-hook[data-side="right"] { --x: -43; --b: 193; }
+.build-hook b {
+  position: absolute;
+  width: calc(var(--c) * 1px);
+  background: #283260;
+}
+.dark .build-hook b { background: #a0acec; }
+.build-hook i {
+  position: absolute;
+  left: calc(var(--c) * -6px);
+  width: calc(var(--c) * 13px);
+  height: calc(var(--c) * 11px);
+}
+.build-bot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--c) * 24px - var(--bot) * 0.07);
+  width: var(--bot);
+  aspect-ratio: 1;
+  margin-left: calc(var(--bot) / -2);
+  pointer-events: none;
+}
+.build-pose {
+  position: absolute;
+  inset: 0;
+  background: center / contain no-repeat;
+}
+html[data-live-bot] .build-pose { display: none; }
+
+/* The words: where you are, what it is, and what comes next. */
+.build-copy {
+  position: absolute;
+  top: clamp(72px, 8.5svh, 96px);
+  left: max(var(--gutter), (100% - 1680px) / 2);
+  width: min(582px, 50% + var(--c) * 17px - var(--gutter) - 28px);
+}
+.build-copy h2 {
+  font-size: calc(var(--u) * 19.3);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+  white-space: nowrap;
+}
+.build-stones {
+  display: flex;
+  gap: calc(var(--u) * 2);
+  margin-top: calc(var(--u) * 9);
+}
+.build-stones button {
+  --fill: 0;
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 26);
+  height: calc(var(--u) * 9);
+  color: #7fa3e6;
+}
+.dark .build-stones button { color: #5f7fd0; }
+/* A taller target than the stone itself. */
+.build-stones button::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--u) * -5) calc(var(--u) * -1);
+}
+.build-stones svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  shape-rendering: crispEdges;
+}
+.build-stones [data-kind="gold"] { clip-path: inset(0 calc((1 - var(--fill)) * 100%) 0 0); }
+.build-stones [data-kind="gold"] .face { fill: #f0b234; }
+.build-stones [data-kind="gold"] .shine { fill: #ffe27c; }
+.build-stones [data-kind="gold"] .shade { fill: #c98a1e; }
+.build-stones [data-kind="blue"] { opacity: 0; transition: opacity 0.35s steps(3); }
+.build-stones [data-kind="blue"] .face { fill: #1864e2; }
+.build-stones [data-kind="blue"] .shine { fill: #5ca4fa; }
+.build-stones [data-kind="blue"] .shade { fill: #0844b0; }
+.build-stones [data-state="done"] [data-kind="blue"] { opacity: 1; }
+.build-stones [data-state="next"]:hover { color: var(--accent); }
+.build-steps {
+  display: grid;
+  margin-top: calc(var(--u) * 11);
+}
+/* The scroll fades and lifts these (see WorkflowSection). */
+.build-step {
+  grid-area: 1 / 1;
+  will-change: transform, opacity;
+}
+.build-step[data-on="false"] { pointer-events: none; }
+.build-step:not([style])[data-on="false"] { visibility: hidden; }
+.build .build-step p {
+  max-width: 42ch;
+  margin-top: 10px;
+  font-size: clamp(16px, 1.02vw, 19px);
+  line-height: 1.5;
+  text-wrap: pretty;
+  color: var(--text-secondary);
+}
+.build .build-step .count {
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+.build-step h3 {
+  margin-top: 4px;
+  font-size: calc(var(--u) * 15.3);
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+}
+.build-step button {
+  margin-top: 12px;
+  padding: 8px 0;
+  font-size: clamp(16px, 1.02vw, 19px);
+  letter-spacing: -0.02em;
+  text-align: left;
+  color: var(--text-secondary);
+}
+.build-step button b {
+  font-weight: 500;
+  color: var(--text-primary);
+  transition: color 0.2s;
+}
+.build-step button:hover b { color: var(--accent); }
+
+/* The app fills the right of the page and runs off its edge. */
+.build-window {
+  position: absolute;
+  top: clamp(72px, 9.2svh, 96px);
+  bottom: calc(var(--c) * 45px);
+  left: calc(50% + var(--c) * 17px);
+  right: 0;
+  overflow: hidden;
+  border-radius: 14px 0 0 14px;
+  background: #000;
+  box-shadow: 0 30px 80px #0a1c4a44;
+}
+.dark .build-window { box-shadow: 0 0 0 1px #ffffff1c, 0 30px 80px #0006; }
+.build .kc-app p { color: inherit; font-size: inherit; line-height: inherit; }
+.build .kc-app :is(.kc-rule, .kc-rewind p, .kc-pull > p) { color: var(--kc-muted); }
+.build .kc-app .kc-empty { color: var(--kc-faint); }
+.build-screen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 -1px 0 #ffffff24;
+  will-change: transform;
+}
+.build-shade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+.build-screen:not([style], [data-step="0"]) { visibility: hidden; }
+.build-screen .kc-camera { transition: none; will-change: auto; }
+.build-screen[data-step] .kc-scene > * { animation: none; }
+.build-screen[data-step="5"] .kc-scene { animation: arrive 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.build-screen .kc-browser { animation: none; }
+.build-window .kc-app {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Messages start under the title, like in the app. When a chat is taller than
+   the window, its latest part stays in view. */
+.build-window .kc-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.build-window .kc-scene {
+  flex: none;
+  min-height: 0;
+  margin-bottom: auto;
+}
+.build-screen[data-frame="list"] .kc-app { grid-template-columns: 236px minmax(0, 1fr); }
+.build-screen[data-frame="split"] .kc-app { grid-template-columns: minmax(0, 1fr) 460px; }
+.build-screen:is([data-frame="chat"], [data-frame="panel"]) .kc-app { grid-template-columns: minmax(0, 1fr); }
+.build-screen:is([data-frame="chat"], [data-frame="panel"], [data-frame="split"]) .kc-sidebar,
+.build-screen:is([data-frame="chat"], [data-frame="list"]) .kc-panel,
+.build-screen[data-frame="panel"] .kc-main { display: none; }
+
+.build-more { padding-block: clamp(64px, 8vw, 128px) clamp(120px, 11vw, 190px); }
+.build-more h3 {
+  font-size: clamp(30px, 3.2vw, 54px);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+}
+.build-more ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(28px, 3vw, 56px);
+  margin-top: clamp(32px, 4vw, 64px);
+}
+.build-more i { width: 60px; height: 60px; }
+.build-more h4 {
+  margin-top: 18px;
+  font-size: clamp(19px, 1.35vw, 24px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.build .build-more p {
+  margin-top: 8px;
+  max-width: 34ch;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 /* Night falls: a pixel treeline leads into the agents section below. */
-.session::after {
+.build::after {
   content: "";
   position: absolute;
   inset: auto 0 0;
@@ -33,74 +302,77 @@
   pointer-events: none;
   background: url("/treeline.svg") center bottom / auto 72px repeat-x;
 }
-/* The companion bot docks in the left gutter while the story is pinned. */
-.session[data-pinned="true"] .session-copy {
-  padding-left: clamp(0px, 6.5vw, 104px);
+
+/* Narrower screens stack the words, the app and the building site. */
+@media (width < 80rem) and (width >= 64rem) {
+  .build-stage { --u: 1.75px; }
+}
+@media (width < 80rem) {
+  .build-more ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width < 64rem) {
+  .build-clouds { display: none; }
+  .build-track { height: calc(100svh + 7 * 58svh); }
+  .build-stage {
+    --c: 1.5;
+    --bot: 92px;
+    --shift: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 66px var(--gutter) calc(var(--c) * 224px);
+  }
+  .build-copy {
+    position: static;
+    width: auto;
+  }
+  .build-window {
+    position: relative;
+    inset: auto;
+    flex: 1;
+    min-height: 150px;
+    border-radius: 14px;
+  }
+  .build-window .kc-camera { width: 100%; height: 100%; }
+  .build-window .kc-app { grid-template-columns: minmax(0, 1fr); }
+  .build-window .kc-sidebar,
+  .build-screen:not([data-step="4"]) .kc-panel,
+  .build-screen[data-step="4"] .kc-main { display: none; }
+}
+@media (width < 40rem) {
+  .build-stage {
+    --c: 1;
+    --u: 1.5px;
+    --bot: 72px;
+    --shift: 110;
+    gap: 14px;
+    padding-top: 62px;
+  }
+  .build-copy h2 { font-size: 31px; }
+  .build-step h3 { font-size: 25px; }
+  .build .build-step p { margin-top: 6px; line-height: 1.42; }
+  .build .build-step .count { margin: 0; }
+  .build-step button { margin-top: 2px; }
+  .build-stones { margin-top: 12px; }
+  .build-steps { margin-top: 12px; }
+  .build-window :is(.kc-composer, .kc-raw) { display: none; }
+  .build-window .kc-plan ol { line-height: 1.6; }
+  .build-more ul { grid-template-columns: minmax(0, 1fr); }
+}
+@media (width < 40rem) and (height < 720px) {
+  .build-stage { gap: 8px; padding-top: 48px; }
+  .build-copy h2 { font-size: 26px; }
+  .build-step h3 { font-size: 21px; }
+  .build .build-step p { font-size: 14.5px; }
+  .build-step button { display: none; }
+  .build-stones, .build-steps { margin-top: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .build-track { height: auto; }
+  .build-stage { position: relative; }
+  .build-stage, .build-stage * { transition: none !important; }
 }
 
-.session-copy h2 {
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--text-muted);
-  text-align: left;
-}
-.session-lines {
-  margin-top: 22px;
-}
-.session-lines li {
-  display: grid;
-  grid-template-rows: auto 0fr;
-  transition: grid-template-rows 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.session-lines li[data-active="true"] {
-  grid-template-rows: auto 1fr;
-}
-.session-lines button {
-  padding: 4px 0;
-  text-align: left;
-  font-size: clamp(26px, 2.35vw, 36px);
-  font-weight: 550;
-  line-height: 1.12;
-  letter-spacing: -0.04em;
-  color: var(--text-secondary);
-  transition: color 0.2s;
-}
-.session-lines button:hover {
-  color: var(--accent);
-}
-.session-lines li[data-active="true"] button {
-  color: var(--text-primary);
-}
-.session-detail {
-  overflow: hidden;
-}
-.session-detail p {
-  max-width: 36ch;
-  padding: 10px 0 18px;
-  font-size: 16.5px;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-
-/* The stage runs to the right edge of the page; its left edge fades out. */
-.session-stage {
-  position: relative;
-  height: min(720px, 100%);
-  min-height: 0;
-  overflow: hidden;
-  border-radius: 22px 0 0 22px;
-  background: #000;
-  box-shadow: 0 40px 90px -40px #0c193380;
-}
-.session-stage .kc-app {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.session:not([data-pinned="true"]) .session-stage {
-  height: 560px;
-}
 .kc-camera {
   position: absolute;
   top: 0;
@@ -884,29 +1156,102 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .kc-camera,
-  .kc-slot,
-  .session-lines li,
-  .session-lines button {
+  .kc-slot {
     transition: none;
   }
 }
 
-/* Unpinned layouts (narrow screens, short screens, reduced motion). */
-@media (width < 64rem) {
-  .session-pin {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 28px;
-    padding-inline: 4%;
-  }
-  .session-stage {
-    border-radius: 18px;
-  }
+/* The plan, helpers, undo and merge screens. */
+.kc-plan {
+  padding: 14px 18px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--kc-border);
+  background: var(--kc-card);
 }
-@media (width < 40rem) {
-  .session:not([data-pinned="true"]) .session-stage {
-    height: 460px;
-  }
-  .session-lines button {
-    font-size: 26px;
-  }
+.kc-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
 }
+.kc-plan-head span {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--kc-chip);
+  color: var(--kc-muted);
+  font-size: 12px;
+}
+.kc-plan-head b, .kc-helpers b { font-weight: 500; }
+.kc-plan ol {
+  padding-left: 20px;
+  list-style: decimal;
+  line-height: 1.85;
+}
+.kc-plan li::marker { color: var(--kc-faint); }
+.kc-helpers {
+  display: grid;
+  gap: 6px;
+}
+.kc-helpers li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--kc-chip);
+}
+.kc-helpers span { margin-left: auto; }
+.kc-helpers img[src*="codex"] { filter: invert(1); }
+.kc-helpers [data-state="Done"], .kc-helpers svg { color: var(--kc-success); }
+.kc-helpers [data-state="Working"] { color: var(--kc-link); }
+.kc-rewind {
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--kc-border);
+  background: var(--kc-card);
+}
+.kc-rewind p { color: var(--kc-muted); }
+.kc-rewind div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 11px;
+}
+.kc-app .kc-rewind button, .kc-app .kc-pull button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--kc-chip);
+  color: var(--kc-fg);
+}
+.kc-app .kc-rewind .primary, .kc-app .kc-pull .primary {
+  margin-left: 0;
+  background: var(--kc-primary);
+  color: #fff;
+}
+.kc-pull h4 {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.kc-pull h4 span, .kc-pull > p { color: var(--kc-muted); }
+.kc-pull > p { margin: 2px 0 14px; }
+.kc-app .kc-pull button, .kc-merged {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+.kc-merged {
+  background: #7c5cf0;
+  color: #fff;
+}
+.kc-empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: var(--kc-faint);
+}
+.kc-composer .typed { color: var(--kc-fg); }
+.kc-page .page-nav .page-button { outline: 2px solid #3b82f680; outline-offset: 2px; }

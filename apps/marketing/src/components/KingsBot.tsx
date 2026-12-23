@@ -1,6 +1,7 @@
 "use client";
 
 import type { Rive as GLPlayer } from "@rive-app/webgl2";
+import { graphicsReady, prepareInBackground, type GraphicsDevice } from "@/lib/background-shaders";
 import type { Rive as GPUPlayer } from "@rive-app/webgpu";
 import { botAsset } from "@/lib/bot-assets";
 import { createRotation } from "@/lib/companion";
@@ -9,12 +10,9 @@ import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type
 type Player = GLPlayer | GPUPlayer;
 type ViewModelInstance = NonNullable<Player["viewModelInstance"]>;
 
-// Names and poster coordinates follow apps/web/src/components/bots/kingsBotSettings.ts.
-export const bots = [
-  { shape: "ClassicPod", finish: "SatinGraphite", position: "0% 0%" },
-  { shape: "NekoCore", finish: "PearlWhite", position: "75% 25%" },
-  { shape: "OrbiHalo", finish: "MidnightCobalt", position: "100% 50%" },
-];
+// The site shows one bot, KingsBot itself. Names follow
+// apps/web/src/components/bots/kingsBotSettings.ts.
+const LOOK = { shape: "ClassicPod", finish: "SatinGraphite" };
 
 // Each interaction has an activity, face and gesture.
 export const reactions = {
@@ -70,25 +68,42 @@ const poses = {
   Handoff: ["Listening", "RadarPulse", "SubagentHandoff"],
   Thinking: ["Thinking", "IdeaBulb", "Ponder"],
   Shipping: ["Success", "Delighted", "ShipIt"],
-  Working: ["Coding", "Determined", "Nod"],
-  "Needs you": ["Listening", "Curious", "PermissionCheck"],
-  Done: ["Success", "Delighted", "Celebrate"],
-  Sleeping: ["Sleep", "Auto", null],
+  Ready: ["Idle", "Happy", "MorningStretch"],
 } as const;
 
-export type BotState = keyof typeof poses;
+// What the bot does for each job on the street, and at the building site. These hold their pose instead of
+// falling back to the idle routine.
+const acts = {
+  Travelling: ["Idle", "Focused", null],
+  Guarding: ["Idle", "SecurityLock", "CrownShield"],
+  Hushing: ["Listening", "PrivacyVault", "ConspiratorialShhh"],
+  Reading: ["Speaking", "ReadingGlasses", "ReadingScroll"],
+  Sipping: ["Idle", "Happy", "CoffeeBreak"],
+  Searching: ["Thinking", "Magnify", "Detective"],
+  "Bug found": ["Error", "Auto", "BugFound"],
+  Stamping: ["Success", "CheckStamp", "StampApproved"],
+  Presenting: ["Success", "Starry", "TadaReveal"],
+  Sweeping: ["Coding", "Determined", "SweepItAway"],
+  Asking: ["Listening", "Curious", "PermissionCheck"],
+  Waiting: ["Listening", "Patient", "WaitHoldOn"],
+  Saluting: ["Success", "Happy", "Salute"],
+  Tidied: ["Success", "Delighted", "Nod"],
+  Sleeping: ["Sleep", "Auto", null],
+  Dreaming: ["Sleep", "BubbleSleep", "DreamBubble"],
+  // At the building site (lib/build.ts).
+  Nodding: ["Listening", "Happy", "Nod"],
+  Showing: ["Idle", "Happy", "PointRight"],
+  Conducting: ["Coding", "Happy", "TinyConductor"],
+  Directing: ["Listening", "RadarPulse", "PointRight"],
+  Declining: ["Listening", "Concerned", "Headshake"],
+  Rewinding: ["Idle", "Countdown", "UndoRewind"],
+  Celebrating: ["Success", "Delighted", "Celebrate"],
+  // Beside the lantern (lib/ridge.ts).
+  Relaying: ["Listening", "Happy", "SubagentHandoff"],
+} as const;
 
-// Static thumbnails for the two job selectors only.
-export function BotThumbnail({ index }: { index: number }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="bot-poster"
-      data-shape={bots[index].shape}
-      style={{ backgroundPosition: bots[index].position }}
-    />
-  );
-}
+export type BotAct = keyof typeof acts;
+export type BotState = keyof typeof poses | BotAct;
 
 async function loadRenderer(webglOnly: boolean) {
   // Both backends animate the same Rive artboard. WebGPU avoids the long
@@ -103,7 +118,12 @@ async function loadRenderer(webglOnly: boolean) {
       const { Rive, RuntimeLoader } = webgpu;
       RuntimeLoader.setWasmThreadsUrl(null);
       RuntimeLoader.setWasmUrl(botAsset("rive-webgpu.wasm"));
-      return { Rive, backend: "webgpu", warmup: RuntimeLoader.awaitInstance() };
+      const warmup = RuntimeLoader.awaitInstance().then((runtime) => {
+        const { preinitializedWebGPUDevice: device } = runtime as { preinitializedWebGPUDevice?: GraphicsDevice };
+        if (device) prepareInBackground(device);
+        return device;
+      });
+      return { Rive, backend: "webgpu", warmup };
     }
   }
   const probe = document.createElement("canvas").getContext("webgl2");
@@ -112,10 +132,9 @@ async function loadRenderer(webglOnly: boolean) {
   const { Rive, RuntimeLoader } = await import("@rive-app/webgl2");
   RuntimeLoader.setWasmUrl(botAsset("rive.wasm"));
   RuntimeLoader.setWasmFallbackUrl(botAsset("rive_fallback.wasm"));
-  return { Rive, backend: "webgl2", warmup: RuntimeLoader.awaitInstance() };
+  return { Rive, backend: "webgl2", warmup: RuntimeLoader.awaitInstance().then(() => undefined) };
 }
 
-// The companion and the demo need independent GPU canvases but use the same file.
 let artboard: Promise<ArrayBuffer> | undefined;
 
 async function fetchArtboard() {
@@ -168,7 +187,6 @@ export function KingsBot({
   companion = false,
   hovered = false,
   onStatus,
-  index,
   state,
   playing,
   visible,
@@ -178,7 +196,6 @@ export function KingsBot({
   companion?: boolean;
   hovered?: boolean;
   onStatus?: (status: BotRenderStatus) => void;
-  index: number;
   state: BotState;
   playing: boolean;
   visible: boolean;
@@ -221,6 +238,8 @@ export function KingsBot({
     setPainted(false);
     let checked = false;
     let nextProbe = 0;
+    let settling = false;
+    let device: GraphicsDevice | undefined;
     function confirmFrame() {
       checked = true;
       retries.current = 0;
@@ -236,9 +255,15 @@ export function KingsBot({
       if (checked || disposed || failed || !ready || !target || document.hidden) return;
       // WebGPU reports load failures before it advances the artboard. A canvas
       // readback here stalls the GPU queue for seconds on some integrated GPUs.
-      // Start after the first rendered tick once the rig is ready.
+      // Ask the queue instead, from the first rendered tick once the rig is ready.
       if (target.dataset.renderer === "webgpu") {
-        confirmFrame();
+        if (!device) return confirmFrame();
+        if (settling) return;
+        settling = true;
+        void graphicsReady(device, () => disposed || failed).then(() => {
+          settling = false;
+          if (!disposed && !failed && !checked) confirmFrame();
+        });
         return;
       }
       if (performance.now() < nextProbe) return;
@@ -325,7 +350,7 @@ export function KingsBot({
       const [{ Rive, backend }, buffer] = await Promise.all([
         loadRenderer(gpuFailures.current >= 2).then(async (renderer) => {
           try {
-            await renderer.warmup;
+            device = await renderer.warmup;
           } catch (error) {
             fail(renderer.backend);
             throw error;
@@ -476,7 +501,7 @@ export function KingsBot({
       return;
     }
 
-    const rotation = ["Working", "Needs you", "Done", "Sleeping"].includes(state) ? null : catalog.current;
+    const rotation = state in acts ? null : catalog.current;
     const face = model.enum("expressionOverride")!;
     const activity = model.enum("activity")!;
     const gesture = model.enum("gesture")!;
@@ -496,16 +521,16 @@ export function KingsBot({
       element.dataset.gesture = name;
     }
 
-    // Include the selected expression and job so a control pressed during a
-    // reaction updates the canvas immediately instead of after it expires.
-    const pose = reaction ? `click:${reaction.id}:${index}${state}` : index + state;
+    // Include the state so a change during a reaction updates the canvas
+    // immediately instead of after it expires.
+    const pose = reaction ? `click:${reaction.id}:${state}` : state;
     const restoring = !reaction && lastPose.current?.startsWith("click:");
     const changed = pose !== lastPose.current;
     if (changed) {
       lastPose.current = pose;
-      const [mode, expression, action] = reaction ? reactions[reaction.name] : poses[state];
-      model.enum("botShape")!.value = bots[index].shape;
-      model.enum("finish")!.value = bots[index].finish;
+      const [mode, expression, action] = reaction ? reactions[reaction.name] : { ...poses, ...acts }[state];
+      model.enum("botShape")!.value = LOOK.shape;
+      model.enum("finish")!.value = LOOK.finish;
       activity.value = mode;
       showFace(expression);
       if (playing && action && (!restoring || state === "Goodbye")) {
@@ -566,7 +591,7 @@ export function KingsBot({
     };
     timer = window.setTimeout(rotate, 2200);
     return () => window.clearTimeout(timer);
-  }, [model, playing, visible, index, state, companion, greeting, painted, reaction, showCanvas]);
+  }, [model, playing, visible, state, companion, greeting, painted, reaction, showCanvas]);
 
   // Hover is a brief facial overlay. It must not restart the current pose,
   // replay a greeting on pointer exit, or reset the idle gesture timer.

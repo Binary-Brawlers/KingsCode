@@ -62,58 +62,6 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
   },
 ];
 
-export interface CrateSpec {
-  readonly id: string;
-  readonly path: string;
-  readonly title: string;
-  readonly detail: string;
-}
-
-export const ARCHITECTURE_CRATES: readonly CrateSpec[] = [
-  {
-    id: "desktop",
-    path: "apps/desktop",
-    title: "Desktop shell",
-    detail:
-      "The Tauri v2 app starts the local daemon and opens a separate browser view for each thread.",
-  },
-  {
-    id: "daemon",
-    path: "crates/daemon",
-    title: "Local daemon",
-    detail:
-      "The Rust daemon connects your desktop to agent sessions over a local socket. It streams updates and replays missed events after a reconnect.",
-  },
-  {
-    id: "agents",
-    path: "crates/agents",
-    title: "Agent connections",
-    detail:
-      "Native drivers and the Agent Client Protocol connect to your installed tools. KingsCode reads model choices and sign-in status from each agent.",
-  },
-  {
-    id: "core",
-    path: "crates/core",
-    title: "Local storage",
-    detail:
-      "SQLite keeps projects, conversations, and checkpoints on your machine. Larger files and screenshots live in a separate local store.",
-  },
-  {
-    id: "git",
-    path: "crates/git",
-    title: "Git worktrees",
-    detail:
-      "KingsCode creates isolated worktrees, watches for file changes, and uses the GitHub CLI for issues and pull requests.",
-  },
-  {
-    id: "pty",
-    path: "crates/pty",
-    title: "Terminal sessions",
-    detail:
-      "Each terminal runs a real shell. KingsCode keeps recent output for reconnects and detects local servers for browser previews.",
-  },
-];
-
 export type PlatformId = "macos-arm64" | "macos-x64" | "windows-x64" | "linux-x64" | "source";
 
 export interface PlatformDownloadSpec {
