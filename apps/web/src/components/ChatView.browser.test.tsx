@@ -131,7 +131,7 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
 // The sidebar's live KingsBot needs WebGL; without a GPU its shaders stall the page for seconds.
 vi.mock(import("./bots/SidebarBotDock"), async (original) => ({
   ...(await original()),
-  SidebarBotDock: () => null,
+  SidebarBotDock: (() => null) as never,
 }));
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
