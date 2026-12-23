@@ -5,13 +5,16 @@ import { test } from "node:test";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 
 import {
+  BACKGROUND_GRACE_MS,
   getConnectionAvailability,
   getRetryDelayMs,
   getRoutesAfterDisconnect,
+  trackConnectionActivity,
 } from "./reconnect.ts";
 import {
   classifyRouteError,
   isPairingLink,
+  raceRoutes,
   requireAllowedRoute,
   resolveMobilePairingTarget,
   tryRoutes,
@@ -203,4 +206,107 @@ test("supplies missing base64 globals with browser byte-string behavior", async 
   } finally {
     Object.assign(globalThis, { atob, btoa });
   }
+});
+
+test("starts the next route when one stays silent and drops the loser", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const signals = new Map<string, AbortSignal>();
+  const diagnostics: RouteDiagnostic[] = [];
+  const cycle = new AbortController();
+  const racing = raceRoutes(
+    [lan, vpn],
+    (url, signal) => {
+      signals.set(url.origin, signal);
+      return url.origin === lan ? new Promise<string>(() => {}) : Promise.resolve(url.origin);
+    },
+    (diagnostic) => diagnostics.push(diagnostic),
+    cycle.signal,
+  );
+  assert.deepEqual([...signals.keys()], [lan]);
+  context.mock.timers.tick(250);
+  assert.equal(await racing, vpn);
+  assert.equal(signals.get(lan)?.aborted, true);
+  assert.equal(signals.get(vpn)?.aborted, false);
+  assert.deepEqual(
+    diagnostics.map(({ route, result }) => [route, result]),
+    [[vpn, "connected"]],
+  );
+  // The winning connection still closes with its cycle.
+  cycle.abort();
+  assert.equal(signals.get(vpn)?.aborted, true);
+});
+
+test("holds the other routes while an answering one connects, until it fails", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const visited: string[] = [];
+  let failFirst = (_error: Error) => {};
+  const racing = raceRoutes(
+    [publicHttp, lan, vpn],
+    (url, _signal, onAnswer) => {
+      visited.push(url.origin);
+      if (url.origin === vpn) return Promise.resolve(url.origin);
+      onAnswer();
+      return new Promise<string>((_resolve, reject) => {
+        failFirst = reject;
+      });
+    },
+    () => {},
+    new AbortController().signal,
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  context.mock.timers.tick(5_000);
+  assert.deepEqual(visited, [lan]);
+  failFirst(new Error("Network error"));
+  assert.equal(await racing, vpn);
+  assert.deepEqual(visited, [lan, vpn]);
+});
+
+test("reports no route when all fail, and stops racing when the cycle is cancelled", async () => {
+  const cycle = new AbortController();
+  const failed = await raceRoutes(
+    [lan, vpn],
+    () => Promise.reject(new Error("Network error")),
+    () => {},
+    cycle.signal,
+  );
+  assert.equal(failed, undefined);
+  const visited: string[] = [];
+  const racing = raceRoutes(
+    [lan, vpn],
+    (url) => {
+      visited.push(url.origin);
+      return new Promise<string>(() => {});
+    },
+    () => {},
+    cycle.signal,
+  );
+  cycle.abort();
+  await assert.rejects(racing, { name: "AbortError" });
+  assert.deepEqual(visited, [lan]);
+});
+
+test("keeps the connection through brief interruptions and pauses after the grace period", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const changes: boolean[] = [];
+  const activity = trackConnectionActivity(true, (isActive) => changes.push(isActive));
+  activity.update("inactive");
+  activity.update("active");
+  activity.update("background");
+  context.mock.timers.tick(BACKGROUND_GRACE_MS - 1);
+  activity.update("active");
+  context.mock.timers.tick(BACKGROUND_GRACE_MS);
+  assert.deepEqual(changes, []);
+
+  activity.update("background");
+  context.mock.timers.tick(BACKGROUND_GRACE_MS);
+  assert.deepEqual(changes, [false]);
+  activity.update("active");
+  assert.deepEqual(changes, [false, true]);
+
+  // iOS suspends the timer, so the clock passes the deadline before the timer can run.
+  activity.update("background");
+  context.mock.timers.setTime(Date.now() + BACKGROUND_GRACE_MS * 60);
+  activity.update("active");
+  assert.deepEqual(changes, [false, true, false, true]);
 });

@@ -206,7 +206,10 @@ export function classifyRouteError(
 /** A locally generated error whose message is safe to display. */
 export class RouteUnavailableError extends Error {}
 
-/** Tries routes sequentially and reports every attempted route, stopping at the first success. */
+/**
+ * Tries routes sequentially and reports every attempted route, stopping at the first success.
+ * Use it when an attempt changes something on the machine, such as spending a pairing code.
+ */
 export async function tryRoutes<Result>(
   routes: readonly string[],
   attempt: (url: URL) => Promise<Result>,
@@ -228,4 +231,91 @@ export async function tryRoutes<Result>(
     report({ route, result: "connected", latencyMs: Math.round(performance.now() - started) });
     return result;
   }
+}
+
+/** How long a route may stay silent before the next one starts alongside it. */
+const ROUTE_HEAD_START_MS = 250;
+
+/**
+ * Connects through the first route that works without waiting out a dead one. Routes start in
+ * order; once one calls `onAnswer`, no other starts unless it fails. The losers are aborted, and
+ * the winner's signal stays tied to `signal`. Rejects when `signal` aborts first.
+ */
+export function raceRoutes<Result>(
+  routes: readonly string[],
+  attempt: (url: URL, signal: AbortSignal, onAnswer: () => void) => Promise<Result>,
+  report: (diagnostic: RouteDiagnostic) => void,
+  signal: AbortSignal,
+): Promise<Result | undefined> {
+  return new Promise((resolve, reject) => {
+    const waiting = [...routes];
+    const running = new Set<AbortController>();
+    const answered = new Set<AbortController>();
+    let headStart: ReturnType<typeof setTimeout> | undefined;
+
+    function stopOthers() {
+      clearTimeout(headStart);
+      signal.removeEventListener("abort", cancel);
+      waiting.length = 0;
+      for (const controller of running) controller.abort();
+      running.clear();
+    }
+
+    function cancel() {
+      stopOthers();
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        reject(error);
+      }
+    }
+
+    function startNext() {
+      clearTimeout(headStart);
+      const route = waiting.shift();
+      if (route === undefined) {
+        if (running.size > 0) return;
+        stopOthers();
+        resolve(undefined);
+        return;
+      }
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      running.add(controller);
+      headStart = setTimeout(startNext, ROUTE_HEAD_START_MS);
+      const started = performance.now();
+
+      const connect = async () =>
+        attempt(requireAllowedRoute(route), controller.signal, () => {
+          if (!running.has(controller)) return;
+          answered.add(controller);
+          clearTimeout(headStart);
+        });
+      connect().then(
+        (result) => {
+          // A route that lost or was cancelled has already left `running`.
+          if (!running.delete(controller)) return;
+          stopOthers();
+          report({
+            route,
+            result: "connected",
+            latencyMs: Math.round(performance.now() - started),
+          });
+          resolve(result);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", abort);
+          answered.delete(controller);
+          if (!running.delete(controller)) return;
+          report(classifyRouteError(route, error, Math.round(performance.now() - started)));
+          if (answered.size === 0) startNext();
+        },
+      );
+    }
+
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
+    else startNext();
+  });
 }

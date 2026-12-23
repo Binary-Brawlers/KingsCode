@@ -6,17 +6,18 @@ import { AppState } from "react-native";
 
 import { connectDaemonRoute } from "./daemon.ts";
 import { readCredential } from "./environmentStorage.ts";
-import { subscribeAppActive, subscribeNetwork } from "./mobileKingsCodePlatform.ts";
+import { subscribeNetwork } from "./mobileKingsCodePlatform.ts";
 import {
   getConnectionAvailability,
   getRetryDelayMs,
   getRoutesAfterDisconnect,
+  trackConnectionActivity,
   type ConnectionStatus,
 } from "./reconnect.ts";
 import {
   classifyRouteError,
+  raceRoutes,
   requireAllowedRoute,
-  tryRoutes,
   type RouteDiagnostic,
 } from "./routes.ts";
 import type { SavedEnvironment } from "./savedEnvironments.ts";
@@ -31,7 +32,7 @@ export interface ConnectionSnapshot {
   readonly diagnostics: readonly RouteDiagnostic[];
 }
 
-/** Watches app and network state and closes the current socket as soon as the session pauses. */
+/** Watches app and network state and closes the socket once the session pauses. */
 export function watchEnvironment(
   environment: SavedEnvironment,
   publish: (snapshot: ConnectionSnapshot, shellChanged: boolean) => void,
@@ -113,16 +114,17 @@ export function watchEnvironment(
         scheduleRetry(false, true);
         return;
       }
-      const result = await tryRoutes(
+      const result = await raceRoutes(
         routes,
-        (url) =>
+        (url, routeSignal, onAnswer) =>
           connectDaemonRoute(
             url,
             environment,
             token,
-            cycle.signal,
+            routeSignal,
+            onAnswer,
             (snapshot) => {
-              if (cycle.signal.aborted) return;
+              if (routeSignal.aborted) return;
               latestShell = snapshot;
               if (isConnected) {
                 shell = snapshot;
@@ -130,7 +132,7 @@ export function watchEnvironment(
               }
             },
             (error) => {
-              if (cycle.signal.aborted) return;
+              if (routeSignal.aborted) return;
               hasDisconnected = true;
               isConnected = false;
               const diagnostic = classifyRouteError(
@@ -211,10 +213,11 @@ export function watchEnvironment(
     else publishSnapshot(availability);
   }
 
-  const unsubscribeApp = subscribeAppActive((active) => {
+  const activity = trackConnectionActivity(isActive, (active) => {
     isActive = active;
     void restart();
   });
+  const appSubscription = AppState.addEventListener("change", activity.update);
   const unsubscribeNetwork = subscribeNetwork((isConnected) => {
     hasNetworkEvent = true;
     isNetworkConnected = isConnected;
@@ -233,7 +236,8 @@ export function watchEnvironment(
     refresh: restart,
     stop() {
       isStopped = true;
-      unsubscribeApp();
+      appSubscription.remove();
+      activity.stop();
       unsubscribeNetwork();
       stopCycle();
     },
