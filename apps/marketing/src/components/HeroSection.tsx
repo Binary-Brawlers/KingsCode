@@ -2,7 +2,7 @@
 
 import { motion, useScroll, useTransform, type MotionStyle } from "framer-motion";
 import { ArrowDownToLine, ArrowRight } from "./LineIcons";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { HeroWorkspaceDemo } from "./HeroWorkspaceDemo";
 import { useReleases } from "./ReleaseProvider";
 import { SendToDesktop } from "./SendToDesktop";
@@ -10,8 +10,6 @@ import { SendToDesktop } from "./SendToDesktop";
 export function HeroSection() {
   const { latest } = useReleases();
   const heroRef = useRef<HTMLElement>(null);
-  const tour = useRef<HTMLDialogElement>(null);
-  const [tourOpen, setTourOpen] = useState(false);
 
   const { scrollYProgress } = useScroll({
     target: heroRef,
@@ -20,11 +18,6 @@ export function HeroSection() {
   // The smaller layout shifts the landscape as the visitor scrolls.
   const kingdomY = useTransform(scrollYProgress, [0, 1], ["23%", "33%"]);
   const windowScale = useTransform(scrollYProgress, [0, 0.35], [0.985, 1]);
-
-  function openTour() {
-    setTourOpen(true);
-    tour.current?.showModal();
-  }
 
   return (
     <section ref={heroRef} className="hero" aria-labelledby="headline">
@@ -58,13 +51,7 @@ export function HeroSection() {
         </div>
         <p className="hero-note">Free and open source. Early alpha for macOS, Windows and Linux.</p>
       </div>
-      <HeroWorkspaceDemo
-        tour={tour}
-        tourOpen={tourOpen}
-        onOpenTour={openTour}
-        onCloseTour={() => setTourOpen(false)}
-        windowScale={windowScale}
-      />
+      <HeroWorkspaceDemo windowScale={windowScale} />
     </section>
   );
 }

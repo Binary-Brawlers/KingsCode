@@ -29,6 +29,10 @@ for (const width of [320, 390, 1440]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", (route) => {
       const { pathname, host } = new URL(route.request().url());
+      // An installer arrives as a file, so the page stays where it is.
+      if (pathname.includes("/releases/download/")) {
+        return route.fulfill({ body: "file", headers: { "content-disposition": "attachment" } });
+      }
       if (host !== "localhost") return route.abort();
       if (pathname === "/api/releases") return route.fulfill({ json: catalog });
       if (pathname === "/api/stars") return route.fulfill({ json: { stars: 42 } });
@@ -42,11 +46,14 @@ for (const width of [320, 390, 1440]) {
     await page.goto("http://localhost/");
     await page.getByText("v1.3.0-beta.1 is live").waitFor();
     const button = (name) => page.getByRole("button", { name, exact: true });
-    // The header tucks away while scrolling down; a small scroll up brings it back.
+    // The header keeps off the text while you read, and waits at the start of the page.
     const revealNav = async () => {
-      await page.mouse.wheel(0, -80);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
       await page.locator(".site-header:not(.tucked)").waitFor();
     };
+    // The places along the night horizon lead back up; small screens list them.
+    const tour = (name) => (width < 1024 ? page.getByRole("contentinfo") : page.getByRole("navigation", { name: "Back into the kingdom" }))
+      .getByRole("link", { name, exact: true });
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
@@ -63,93 +70,242 @@ for (const width of [320, 390, 1440]) {
     await page.reload();
     await button("Switch to light mode").click();
 
-    await button("Expand workspace preview").click();
-    await page.keyboard.press("ArrowRight");
-    await page.getByRole("dialog").getByText("Choose what your agent can run").waitFor();
-    await button("Zoom in").click();
-    await button("Zoom out").click();
-    await page.keyboard.press("Escape");
-    assert.equal(await page.getByRole("dialog").count(), 0);
+    // Without motion the app window shows how its ten seconds end: Codex is waiting for a yes.
+    const app = page.locator("#interface");
+    const phone = width < 640;
+    const conversation = async (title, status) => {
+      if (phone && await button("Back to the conversations").isVisible()) await button("Back to the conversations").click();
+      await app.getByRole("button", { name: `${title}, ${status}`, exact: true }).click();
+      assert.equal(await app.locator(".live-side").isVisible(), !phone);
+      if (phone) await page.waitForFunction(() => document.activeElement?.matches(".live-back"));
+    };
+    await app.scrollIntoViewIfNeeded();
+    await conversation("Speed up search, Claude Code", "Done");
+    await app.getByText("Each keystroke now takes 12 ms, even in your largest notebook.", { exact: true }).waitFor();
+    await conversation("Fix refund totals, Codex", "Approval");
+    await app.getByRole("button", { name: "Decline" }).click();
+    await app.locator(".live-ask").getByText("Declined. The command didn’t run.").waitFor();
+    await app.getByRole("button", { name: "Reset" }).click();
+    await app.getByRole("button", { name: "Approve" }).click();
+    await app.getByText("Refunds now count only what came back.").waitFor();
+    await conversation("Check the shipping change, OpenCode", "Done");
+    await app.getByRole("button", { name: "Merge now" }).click();
+    await app.locator(".live-merged").getByText("Merged into main").waitFor();
+    await checkWidth();
     await revealNav();
 
+    // The header lists pages; sections are linked from the footer.
     if (width < 1024) await button("Open menu").click();
-    await page
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: "Bots" })
-      .click();
+    const pages = page.getByRole("navigation", { name: "Main" });
+    assert.equal(await pages.getByRole("link", { name: "Desktop" }).getAttribute("aria-current"), "page");
+    assert.equal(await pages.getByRole("link", { name: "Cloud" }).getAttribute("href"), "/cloud");
+    if (width < 1024) await button("Close menu").click();
+    await tour("Bots").click();
     await page.waitForURL("**/#bots");
-    await button("Play bot animation").waitFor();
-    assert.equal(await button("Play bot animation").isEnabled(), false);
-    await page.waitForFunction(() => document.activeElement === document.querySelector("#bots h2"));
-    const jobs = page.locator(".job-cols");
-    await jobs.getByRole("button", { name: /^Review sweep\s*When a thread finishes/ }).click();
-    assert.equal(await button("Needs you").isEnabled(), false);
-    await jobs.getByRole("button", { name: /^Deploy watch\s*On a deploy webhook/ }).click();
-    assert.equal(await button("Sleeping").isEnabled(), false);
-    assert.equal(await page.locator(".main-bot .bot-poster").count(), 0);
+    // Without motion, the times of day are buttons over one still street.
+    const street = page.locator(".street-stage");
+    const moment = (index) => page.locator(`.street-stage[data-moment="${index}"]`).waitFor();
+    await button("11:42 AM CI watch").click();
+    await moment(2);
+    await street.getByText("One check failed").waitFor();
+    assert.equal(await button("Keep it").isVisible(), false);
+    await button("4:00 PM Workspace cleanup").click();
+    await moment(4);
+    await button("Keep it").click();
+    await street.getByText("Kept. spike/new-editor").waitFor();
+    await button("Delete it").click();
+    await street.getByText("Deleted. spike/new-editor").waitFor();
+    assert.match(await page.locator(".street-pose").getAttribute("style"), /pose-4\.webp/);
     await checkWidth();
-    await revealNav();
-    if (width < 1024) await button("Open menu").click();
-    await page.getByRole("link", { name: "Features", exact: true }).click();
+    await tour("One task").click();
     await page.waitForURL("**/#workflows");
-    // The chapter lines are the navigation; with reduced motion they act as buttons.
+    // The seven stones show the way through the task; without motion they are its buttons.
     const session = page.locator("#workflows");
-    await button("Commands you approve.").click();
-    await button("Approve").click();
+    const stone = (index, title) => session.getByRole("button", { name: `Step ${index}: ${title}`, exact: true });
+    const step = (index) => session.locator(".build-step[data-on='true']", { hasText: `Step ${index} of 7` }).waitFor();
+    await step(1);
+    await button("Next: Give it its own copy.").click();
+    await step(2);
+    await stone(4, "Approve what it runs.").click();
+    await step(4);
+    assert.equal(await stone(4, "Approve what it runs.").getAttribute("aria-current"), "step");
+    assert.equal(await session.locator(".build-stones [data-state='done']").count(), 3);
+    await session.getByRole("button", { name: "Decline", exact: true }).click();
+    await session.getByText("Declined. Send a message").waitFor();
+    await session.getByRole("button", { name: "Reset", exact: true }).click();
+    await session.getByRole("button", { name: "Approve", exact: true }).click();
     await session.getByText("24 passed, 0 failed").waitFor();
-    await button("A preview beside the code.").click();
-    await button("Next.js").click();
-    await session.locator(".kc-url", { hasText: "localhost:3000" }).waitFor();
-    await button("Keys that stay out of chat.").click();
-    await button("Save to private file").click();
-    await session.getByText("Saved to a private local file").waitFor();
-    await button("Work that resumes itself.").click();
-    await button("Skip to 14:20").click();
-    await session.getByText("Resumed at 14:20").waitFor();
+    await stone(5, "See it working.").click();
+    await session.locator(".kc-url", { hasText: "localhost:5173/invoices" }).waitFor();
+    await stone(6, "Undo any turn.").click();
+    await button("Revert files too").click();
+    await session.getByText("The files are back too.").waitFor();
+    await stone(7, "Merge when you’re ready.").click();
+    await session.getByRole("button", { name: "Merge now", exact: true }).click();
+    await session.getByText("Merged into main").waitFor();
+    assert.equal(await session.locator(".build-stones [data-state='done']").count(), 7);
+    await session.getByRole("heading", { name: "Keys stay out of the chat" }).waitFor();
     await checkWidth();
-    await button("Codex").click();
-    await page.getByText("npm install -g @openai/codex").waitFor();
+    // The five lanterns show how far the conversation has travelled along the ridge.
+    const ridge = page.locator("#agents");
+    const lantern = (index, name) => ridge.getByRole("button", { name: `Agent ${index}: ${name}`, exact: true });
+    const agent = async (index, words) => {
+      await ridge.getByText(`Agent ${index} of 5`, { exact: true }).waitFor();
+      await ridge.locator(".ridge-words[data-on='true']", { hasText: words }).waitFor();
+    };
+    await agent(1, "Finds why search is slow");
+    await lantern(2, "Codex").click();
+    await agent(2, "Picks up the fix");
+    assert.equal(await lantern(2, "Codex").getAttribute("aria-current"), "step");
+    if (width >= 390) await ridge.getByText("npm install -g @openai/codex").waitFor();
+    await lantern(5, "your own agent").click();
+    await agent(5, "Any agent that speaks ACP");
+    await checkWidth();
 
-    await page.getByRole("button", { name: /^crates\/core\s*Local storage/ }).click();
-    const sourceLink = page.locator(".blueprint-detail a");
-    assert.match(await sourceLink.getAttribute("href"), /tree\/main\/crates\/core$/);
+    // Five windows and a gate show how far down the castle you are.
+    const castle = page.locator("#architecture");
+    const room = async (name, words) => {
+      await castle.getByText(name, { exact: true }).waitFor();
+      await castle.locator(".keep-words[data-on='true']", { hasText: words }).waitFor();
+    };
+    await room("Room 1 of 5", "You write your message.");
+    await castle.getByRole("button", { name: "Room 4: The library" }).click();
+    await room("Room 4 of 5", "kept in a folder on your own disk");
+    assert.match(await castle.locator(".keep-words[data-on='true'] a").getAttribute("href"), /tree\/main\/crates\/core$/);
+    await castle.getByRole("button", { name: "The front gate" }).click();
+    await room("The front gate", "Usage reports stay off until you turn them on");
+    // The train's three tickets are its buttons.
+    const train = page.locator("#anywhere");
+    const ticket = async (name, words) => {
+      await train.getByRole("button", { name }).click();
+      await train.locator(".ride-words[data-on='true']", { hasText: words }).waitFor();
+      assert.equal(await train.getByRole("button", { name }).getAttribute("aria-current"), "step");
+    };
+    await ticket("Answer from your seat", "as long as it’s on");
+    await ticket("Reach your other computers", "through Tailscale");
+    await ticket("Scan to connect", "No app to install");
+    await checkWidth();
     await checkWidth();
     await page.getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
-    // The platform chooser retains focus and every option shares the same layout.
-    const installer = page.locator("#download a.primary:visible");
-    const downloadHeight = () => page.locator("#download").evaluate((el) => el.offsetHeight);
-    const initialHeight = await downloadHeight();
-    const choose = async (label) => {
-      const platform = page.locator("#download .platforms").getByRole("button", { name: label, exact: true });
-      await platform.focus();
-      await page.keyboard.press("Enter");
-      assert.equal(await platform.getAttribute("aria-pressed"), "true");
-      assert.equal(await platform.evaluate((el) => document.activeElement === el), true);
-      assert.equal(await downloadHeight(), initialHeight);
+    // One button for the visitor's computer; the sentence below it offers the others.
+    const download = page.locator("#download");
+    const installer = download.locator(".download-cta");
+    const chooseDownload = async (name, label) => {
+      const choice = download.locator(".download-else").getByRole("button", { name, exact: true });
+      if (await choice.count()) {
+        await choice.focus();
+        await page.keyboard.press("Enter");
+        // The choice leaves the sentence, so the keyboard moves on to its download.
+        await page.waitForFunction(() => document.activeElement?.matches(".download-cta"));
+        assert.equal(await choice.count(), 0);
+      }
+      await installer.filter({ hasText: label }).waitFor();
+      await checkWidth();
     };
-    await choose("Windows");
-    await page.locator("#download .download-cta:visible", { hasText: "Download for Windows" }).waitFor();
+    const details = download.locator("details");
+    const more = () => details.locator("summary").click();
+    await chooseDownload("Windows", "Download for Windows");
+    await more();
+    await details.getByRole("button", { name: "Beta" }).click();
     assert.match(await installer.getAttribute("href"), /1\.3\.0-beta\.1-windows-x64-setup\.exe$/);
-    await button("Stable").click();
-    assert.equal(await downloadHeight(), initialHeight);
-    for (const label of ["macOS (Apple Silicon)", "macOS (Intel)", "Linux"]) {
-      await choose(label);
-      await page.locator("#download .download-cta:visible", { hasText: `Download for ${label}` }).waitFor();
-    }
+    await details.getByRole("button", { name: "Stable" }).click();
+    assert.match(await installer.getAttribute("href"), /1\.2\.3-windows-x64-setup\.exe$/);
+    // What to do next appears only once the download has started.
+    assert.equal(await download.getByText("click More info, then Run anyway").count(), 0);
+    await more();
+    await installer.click();
+    await download.getByRole("heading", { name: "It’s on its way." }).waitFor();
+    await download.getByText("click More info, then Run anyway").waitFor();
+    assert.match(await download.getByRole("link", { name: "Try again" }).getAttribute("href"), /1\.2\.3-windows-x64-setup\.exe$/);
+    await checkWidth();
+    await button("go back").click();
+    await chooseDownload("Mac", "Download for Mac");
+    assert.match(await installer.getAttribute("href"), /1\.2\.3-macos-arm64\.dmg$/);
+    await chooseDownload("Intel Mac", "Download for Intel Mac");
+    assert.match(await installer.getAttribute("href"), /1\.2\.3-macos-x64\.dmg$/);
+    await chooseDownload("Linux", "Download for Linux");
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
-    await choose("Build from source");
-    await page.getByRole("link", { name: "Build from source" }).waitFor();
+    await more();
+    await button("Build it yourself").click();
+    await installer.filter({ hasText: "Get the code" }).waitFor();
+    await download.getByText("pnpm tauri:dev").waitFor();
     await checkWidth();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    const visitBuild = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".build-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 7, behavior: "instant" });
+    }, index);
+    const visitAgent = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".ridge-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 5, behavior: "instant" });
+    }, index);
+    const visitRoom = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".keep-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 1.5) / 7, behavior: "instant" });
+    }, index);
+    const visitRide = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".ride-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 3, behavior: "instant" });
+    }, index);
+    const visitMoment = (index) => page.evaluate((index) => {
+      const street = document.querySelector(".street");
+      const range = street.offsetHeight - innerHeight;
+      window.scrollTo({ top: street.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 6, behavior: "instant" });
+    }, index);
     if (width < 1024) {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.locator(".main-bot canvas").waitFor({ state: "attached" });
+      // The one live bot moves from the headline to the street with you.
+      await visitMoment(1);
+      await moment(1);
+      await page.locator(".street-bot canvas").waitFor({ state: "attached" });
+      assert.equal(await page.locator(".main-bot canvas").count(), 0);
+      await visitBuild(2);
+      await step(3);
+      await page.locator(".build-bot canvas").waitFor({ state: "attached" });
+      await visitAgent(2);
+      await agent(3, "Tries it out");
+      await page.locator(".ridge-bot canvas").waitFor({ state: "attached" });
+      await visitRoom(2);
+      await room("Room 3 of 5", "with your own logins");
+      await page.locator(".keep-bot canvas").waitFor({ state: "attached" });
+      await visitRide(1);
+      await train.locator(".ride-words[data-on='true']", { hasText: "When an agent needs a yes" }).waitFor();
+      await page.locator(".ride-bot canvas").waitFor({ state: "attached" });
+      await checkWidth();
       assert.equal(await companion.count(), 0);
       assert.deepEqual(errors, []);
       return;
     }
     assert.equal(await shortcut.count(), 0);
+    // The header comes back on the way up and always leaves on the way down,
+    // also right after something in it was pressed.
+    const header = page.locator(".site-header");
+    const roll = async (by) => {
+      for (let i = 0; i < 8; i++) {
+        await page.evaluate((by) => window.scrollBy({ top: by, behavior: "instant" }), by);
+        await page.waitForTimeout(30);
+      }
+    };
+    const gone = () => page.waitForFunction(() => document.querySelector(".site-header").getBoundingClientRect().bottom <= 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await visitAgent(2);
+    await roll(20);
+    await gone();
+    await roll(-20);
+    await page.locator(".site-header.scene:not(.tucked)").waitFor();
+    const theme = header.getByRole("button", { name: /^Switch to/ });
+    await theme.click();
+    await roll(20);
+    await gone();
+    await theme.evaluate((el) => el.click());
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await page.evaluate(() => history.replaceState(null, "", "/"));
     if (liveBot) {
       // A transient model download failure must not disable the live renderer.
@@ -161,7 +317,6 @@ for (const width of [320, 390, 1440]) {
     const pose = (state) =>
       page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor({ state: "attached" });
     await pose("Greeting");
-    assert.equal(await companion.locator(".bot-poster").count(), 0);
     if (liveBot) {
       // A slight scroll during renderer startup still leaves the bot in the hero.
       await page.evaluate(() => window.scrollTo({ top: 35, behavior: "instant" }));
@@ -186,6 +341,24 @@ for (const width of [320, 390, 1440]) {
       assert.equal(await shortcut.count(), 0);
     }
 
+    // A mouse wheel coasts, but still travels exactly as far as it was turned.
+    await page.mouse.move(720, 450);
+    const before = await page.evaluate(() => window.scrollY);
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 1, before + 300);
+    // Anything else that scrolls the page takes over at once.
+    await page.mouse.wheel(0, 900);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+
+    // The app window plays by itself once enough of it is on screen.
+    await app.getByRole("button", { name: "Check the shipping change, OpenCode, Working" }).waitFor();
+    await app.locator(".window").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await app.getByRole("button", { name: "Check the shipping change, OpenCode, Done" }).waitFor();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(300);
+
     const start = await companion.evaluate((el) => el.getBoundingClientRect().toJSON());
     await page.evaluate(() => window.scrollTo({ top: 300, behavior: "instant" }));
     await page.waitForFunction(({ x, y }) => {
@@ -194,12 +367,40 @@ for (const width of [320, 390, 1440]) {
     }, start);
     await page.locator(".main-bot").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await page.locator('.bot-companion[data-docked="true"]').waitFor({ state: "attached" });
+    // It flies to whichever workshop is awake, and does that bot's job.
+    for (const [index, act] of [[0, "Guarding"], [2, "Searching"], [4, "Sweeping"], [5, "Sleeping"]]) {
+      await visitMoment(index);
+      await moment(index);
+      await pose(act);
+    }
     const visitSection = async (id) =>
       page.locator("#" + id).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
-    await visitSection("workflows");
-    await pose("Building");
-    await visitSection("agents");
-    await pose("Handoff");
+    // Then on to the building site, where it stays through all seven steps.
+    for (const [index, act] of [[0, "Reading"], [2, "Conducting"], [4, "Searching"]]) {
+      await visitBuild(index);
+      await step(index + 1);
+      await pose(act);
+    }
+    // And along the ridge beside the lantern, until morning.
+    for (const [index, act] of [[1, "Relaying"], [4, "Celebrating"]]) {
+      await visitAgent(index);
+      await agent(index + 1, "");
+      await pose(act);
+    }
+    // Then down through the castle in its lift, and out to the gate.
+    for (const [index, act] of [[1, "Reading"], [2, "Conducting"], [5, "Saluting"]]) {
+      await visitRoom(index);
+      await room(index === 5 ? "The front gate" : `Room ${index + 1} of 5`, "");
+      await pose(act);
+    }
+    // Along beside the train, and Approve presses itself in passing.
+    await visitRide(0);
+    await pose("Saluting");
+    await visitRide(1);
+    await pose("Relaying");
+    assert.equal(await train.locator(".ride-phone[data-approved]").count(), 0);
+    await visitRide(1.3);
+    await train.locator(".ride-phone[data-approved]").waitFor();
     await visitSection("download");
     await pose("Shipping");
     await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));

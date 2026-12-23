@@ -50,41 +50,22 @@
   }
 
   /* Slight stagger for secondary stage beside an intro */
-  html.motion-ready .bot-demo[data-reveal="ready"],
-  html.motion-ready .handoff-visual[data-reveal="ready"],
-  html.motion-ready .architecture .source-info[data-reveal="ready"] {
+  html.motion-ready .bot-demo[data-reveal="ready"] {
     transition-delay: 80ms;
   }
 
-  /* Individual translate preserves SVG placement and the selected slab lift. */
-  .architecture .stack[data-revealed="true"] .layer {
-    animation: slab-enter 460ms var(--ease-out-expo) backwards;
-  }
-  .architecture .stack[data-revealed="true"] button {
-    animation: label-enter 330ms var(--ease-out-expo) backwards;
-  }
-  .architecture .stack button:focus-visible {
-    animation-duration: 0s;
-    animation-delay: 0s !important;
-  }
-  @keyframes slab-enter {
-    from { opacity: 0; translate: 0 -48px; }
-    to { opacity: 1; translate: 0 0; }
-  }
-  @keyframes label-enter {
-    from { opacity: 0; translate: -12px 0; }
-    to { opacity: 1; translate: 0 0; }
-  }
 
   /* ── Tactile button, link, and navigation micro-interactions ─────────────── */
   .button {
     transition:
-      background-color 0.2s var(--ease-out-expo),
-      box-shadow 0.22s var(--ease-out-expo),
+      --top 0.25s ease,
+      --low 0.25s ease,
+      background-color 0.25s ease,
+      box-shadow 0.25s ease,
       transform 0.2s var(--ease-out-expo);
   }
   .button:active {
-    transform: translateY(0) scale(0.98);
+    transform: scale(0.98);
   }
   .release-link:hover {
     transform: translateY(-1px);
@@ -97,14 +78,6 @@
   }
   .icon-button:active {
     transform: scale(0.92);
-  }
-
-  /* Wordmark crown playful micro-tilt */
-  .wordmark svg {
-    transition: transform 0.3s var(--ease-spring);
-  }
-  .wordmark:hover svg {
-    transform: rotate(-7deg) scale(1.06);
   }
 
   /* Navbar animated underline indicator */
@@ -130,31 +103,10 @@
     transform: scaleX(1);
   }
 
-  /* ── Workspace window & switcher polish ──────────────────────────────────── */
-  .window {
-    transition:
-      transform 0.32s var(--ease-out-expo),
-      box-shadow 0.32s var(--ease-out-expo);
-  }
-  .window:hover {
-    transform: translateY(-3px);
-  }
-  .window img {
-    animation: frame-fade 0.32s var(--ease-out-expo);
-  }
-  @keyframes frame-fade {
-    from {
-      opacity: 0.72;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  .workspace-switcher button,
+  /* ── Choice buttons ──────────────────────────────────────────────────────── */
   .chapters button,
   .platforms button,
-  .tracks button,
-  .bot-controls button {
+  .tracks button {
     transition:
       background-color 0.2s var(--ease-out-expo),
       color 0.2s var(--ease-out-expo),
@@ -162,11 +114,9 @@
       box-shadow 0.22s var(--ease-out-expo),
       transform 0.18s var(--ease-out-expo);
   }
-  .workspace-switcher button:active,
   .chapters button:active,
   .platforms button:active,
-  .tracks button:active,
-  .bot-controls button:active {
+  .tracks button:active {
     transform: scale(0.97);
   }
 
@@ -213,10 +163,6 @@
     transition: width 0.55s var(--ease-out-expo);
   }
 
-  /* ── Agent handoff & architecture slab hover lift ────────────────────────── */
-  .layer:not(.selected):hover .slab {
-    transform: translateY(-4px);
-  }
   .agent-setup-body,
   .installer-body:not([inert]) {
     animation: arrive 0.32s var(--ease-out-expo);
@@ -247,21 +193,6 @@
     to {
       opacity: 1;
       transform: translate3d(0, 0, 0);
-    }
-  }
-
-  /* ── Tour dialog open entrance ───────────────────────────────────────────── */
-  dialog.tour[open] {
-    animation: dialog-in 0.26s var(--ease-out-expo);
-  }
-  @keyframes dialog-in {
-    from {
-      opacity: 0;
-      transform: scale(0.97);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
     }
   }
 }

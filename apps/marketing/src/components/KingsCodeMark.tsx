@@ -5,6 +5,13 @@ import {
   KINGSCODE_CROWN_PATHS,
   KINGSCODE_CROWN_VIEW_BOX,
 } from "./kingscodeCrown";
+import {
+  KINGSCODE_LOGO_CROWN,
+  KINGSCODE_LOGO_DOT,
+  KINGSCODE_LOGO_GRADIENT,
+  KINGSCODE_LOGO_LETTERS,
+  KINGSCODE_LOGO_VIEW_BOX,
+} from "./kingscodeLogo";
 
 /**
  * The KingsCode crown mark from the official brand assets.
@@ -41,6 +48,32 @@ export function KingsCodeCrown({
       {KINGSCODE_CROWN_PATHS.map((d) => (
         <path key={d} d={d} />
       ))}
+    </svg>
+  );
+}
+
+/**
+ * The full KingsCode logo. The lettering takes the text colour around it, so
+ * it is the black version on light backgrounds and the white one on dark.
+ */
+export function KingsCodeLogo(props: SVGProps<SVGSVGElement>) {
+  const gradientId = `${useId().replaceAll(":", "")}-logo`;
+  const { width, height } = KINGSCODE_LOGO_VIEW_BOX;
+  const { y1, y2, from, to } = KINGSCODE_LOGO_GRADIENT;
+  return (
+    <svg role="img" aria-label="KingsCode" {...props} viewBox={`0 0 ${width} ${height}`} fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1={y1} x2="0" y2={y2} gradientUnits="userSpaceOnUse">
+          <stop stopColor={from} />
+          <stop offset="1" stopColor={to} />
+        </linearGradient>
+      </defs>
+      <g fill={`url(#${gradientId})`}>
+        {KINGSCODE_LOGO_CROWN.map((d) => <path key={d} d={d} />)}
+      </g>
+      {KINGSCODE_LOGO_LETTERS.map((d) => <path key={d} d={d} />)}
+      <circle {...KINGSCODE_LOGO_DOT} />
     </svg>
   );
 }
