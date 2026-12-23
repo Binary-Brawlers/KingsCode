@@ -621,6 +621,7 @@ async fn execute_task(
             provider_text: None,
             context_json: None,
             provider_agent_id: None,
+            can_operate_computer: false,
         };
         return match state.agent_manager.queue_message(&thread_id, queued).await {
             // The thread went idle in the meantime, so the prompt started at once.

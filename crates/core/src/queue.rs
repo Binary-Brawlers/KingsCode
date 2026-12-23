@@ -29,6 +29,9 @@ pub struct NewQueuedMessage {
     pub context_json: Option<serde_json::Value>,
     /// The agent to run this message on when it differs from the thread's.
     pub provider_agent_id: Option<String>,
+    /// Whether the message came from a caller allowed to operate the computer. Set by the daemon
+    /// from the caller's permissions, never from client input, and not part of the protocol type.
+    pub can_operate_computer: bool,
 }
 
 fn decode_json<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> Result<T, CoreError> {
@@ -195,7 +198,8 @@ impl CoreStore {
             "(SELECT COALESCE(MAX(position), 0) + 1 FROM queued_messages WHERE thread_id = ?)"
         };
         if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO queued_messages ({QUEUE_COLUMNS}) VALUES (?, ?, {position_sql}, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO queued_messages ({QUEUE_COLUMNS}, can_operate_computer) \
+             VALUES (?, ?, {position_sql}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )))
         .bind(&id)
         .bind(thread_id)
@@ -209,6 +213,7 @@ impl CoreStore {
         .bind(&message.provider_text)
         .bind(&context_json)
         .bind(&message.provider_agent_id)
+        .bind(message.can_operate_computer)
         .execute(self.db().writer())
         .await
         {
@@ -222,6 +227,48 @@ impl CoreStore {
         match queue.into_iter().find(|item| item.id == id) {
             Some(item) => Ok(item),
             None => Err(not_found(&id)),
+        }
+    }
+
+    /// Whether the turn this message starts may use the computer. `false` when the message is gone.
+    ///
+    /// The permission is only ever taken away, so reading it after the message's content can never
+    /// pair a permission with content it was not given for.
+    pub async fn queued_message_can_operate_computer(
+        &self,
+        thread_id: &str,
+        queued_message_id: &str,
+    ) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT can_operate_computer FROM queued_messages WHERE id = ? AND thread_id = ?",
+        )
+        .bind(queued_message_id)
+        .bind(thread_id)
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(Some(can_operate_computer)) => Ok(can_operate_computer),
+            Ok(None) => Ok(false),
+            Err(err) => Err(db_err("queued_message_can_operate_computer", err)),
+        }
+    }
+
+    /// Takes away a queued message's permission to use the computer.
+    pub async fn revoke_queued_message_computer_use(
+        &self,
+        thread_id: &str,
+        queued_message_id: &str,
+    ) -> Result<(), CoreError> {
+        match sqlx::query(
+            "UPDATE queued_messages SET can_operate_computer = 0 WHERE id = ? AND thread_id = ?",
+        )
+        .bind(queued_message_id)
+        .bind(thread_id)
+        .execute(self.db().writer())
+        .await
+        {
+            Ok(_) => Ok(()),
+            Err(err) => Err(db_err("revoke_queued_message_computer_use", err)),
         }
     }
 
@@ -302,6 +349,10 @@ impl CoreStore {
     ///
     /// `provider_text` and `context_json` are always replaced (cleared when `None`): they
     /// describe the old text and would be stale after an edit.
+    ///
+    /// An editor who may not operate the computer takes that permission away from the message. One
+    /// who may does not add it, since attachments and settings from the first author can remain.
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_queued_message(
         &self,
         thread_id: &str,
@@ -310,6 +361,7 @@ impl CoreStore {
         attachments: Option<&[AttachmentRef]>,
         provider_text: Option<&str>,
         context_json: Option<&serde_json::Value>,
+        editor_can_operate_computer: bool,
     ) -> Result<Vec<QueuedMessage>, CoreError> {
         let context_json = match encode_context(context_json) {
             Ok(json) => json,
@@ -324,13 +376,15 @@ impl CoreStore {
         };
         let result = match sqlx::query(
             "UPDATE queued_messages SET prompt_text = ?, \
-             attachments_json = COALESCE(?, attachments_json), provider_text = ?, context_json = ? \
+             attachments_json = COALESCE(?, attachments_json), provider_text = ?, context_json = ?, \
+             can_operate_computer = can_operate_computer AND ? \
              WHERE id = ? AND thread_id = ?",
         )
         .bind(text)
         .bind(&attachments_json)
         .bind(provider_text)
         .bind(&context_json)
+        .bind(editor_can_operate_computer)
         .bind(queued_message_id)
         .bind(thread_id)
         .execute(self.db().writer())
@@ -364,6 +418,95 @@ impl CoreStore {
         {
             Ok(_) => Ok(queued),
             Err(err) => Err(err),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Debug;
+
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    use super::NewQueuedMessage;
+    use crate::{CoreDb, CoreStore};
+
+    fn checked<T, E: Debug>(result: Result<T, E>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => panic!("unexpected error: {error:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn computer_use_permission_is_kept_only_from_a_known_author_and_never_gained() {
+        let temp = checked(tempfile::tempdir());
+        let pool = checked(
+            SqlitePoolOptions::new()
+                .connect_with(
+                    SqliteConnectOptions::new()
+                        .filename(temp.path().join(crate::db::DB_FILENAME))
+                        .create_if_missing(true),
+                )
+                .await,
+        );
+        // A message queued before the column existed.
+        checked(sqlx::migrate!("./migrations").run_to(36, &pool).await);
+        for statement in [
+            "INSERT INTO projects (id, name, root_path, default_branch, created_at_ms, updated_at_ms)
+             VALUES ('p', 'Project', '/repo', 'main', 1, 1)",
+            "INSERT INTO threads (id, project_id, title, provider, provider_agent_id, workspace_mode,
+                 status, created_at_ms, updated_at_ms)
+             VALUES ('t', 'p', 'Thread', 'acp', 'codex', 'local', 'idle', 1, 1)",
+            "INSERT INTO queued_messages (id, thread_id, position, prompt_text, created_at_ms)
+             VALUES ('old', 't', 1, 'queued earlier', 1)",
+        ] {
+            checked(sqlx::query(statement).execute(&pool).await);
+        }
+        pool.close().await;
+
+        let store = CoreStore::new(checked(CoreDb::open(temp.path()).await));
+        assert!(!checked(
+            store.queued_message_can_operate_computer("t", "old").await
+        ));
+        assert!(!checked(
+            store
+                .queued_message_can_operate_computer("t", "missing")
+                .await
+        ));
+        let trusted = checked(
+            store
+                .enqueue_message(
+                    "t",
+                    NewQueuedMessage {
+                        text: "mine".to_string(),
+                        can_operate_computer: true,
+                        ..NewQueuedMessage::default()
+                    },
+                    false,
+                )
+                .await,
+        );
+
+        // The stored permission survives a restart.
+        store.db().close().await;
+        let store = CoreStore::new(checked(CoreDb::open(temp.path()).await));
+        let can_operate =
+            async |id: &str| checked(store.queued_message_can_operate_computer("t", id).await);
+        assert!(can_operate(&trusted.id).await);
+
+        for (id, editor_can_operate, expected) in [
+            ("old", true, false),
+            (trusted.id.as_str(), true, true),
+            (trusted.id.as_str(), false, false),
+            (trusted.id.as_str(), true, false),
+        ] {
+            checked(
+                store
+                    .edit_queued_message("t", id, "edited", None, None, None, editor_can_operate)
+                    .await,
+            );
+            assert_eq!(can_operate(id).await, expected);
         }
     }
 }

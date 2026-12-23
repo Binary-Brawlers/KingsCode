@@ -192,6 +192,8 @@ pub struct AgentManager {
     checkpoint_hook: OnceLock<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's own MCP server; set once by the daemon.
     mcp_provider: OnceLock<Arc<dyn McpSessionProvider>>,
+    /// Lets a turn use the computer; set once by the daemon.
+    computer_use_authorizer: OnceLock<TurnCreatedHook>,
     /// Threads with a rollback in progress; no turn may start on them meanwhile.
     rolling_back_threads: Arc<Mutex<HashSet<String>>>,
     /// Keeps checkpoint restores apart from turns starting in the same folder.
@@ -215,22 +217,11 @@ impl Drop for RollbackGuard {
     }
 }
 
-/// A steer may need to interrupt first. Only its exact, unedited message may carry
-/// the caller's permissions to the replacement turn. Nothing is persisted.
+/// A steer may need to interrupt first. Its hook applies only to its own message, also after an
+/// edit, and is not persisted; without it the message starts like any other queued one.
 struct PendingSteer {
     message: QueuedMessage,
     on_created: Option<TurnCreatedHook>,
-}
-
-impl PendingSteer {
-    /// Whether `queued` is still the steered message. Reordering the queue renumbers positions,
-    /// so the position is ignored.
-    fn is_unedited(&self, queued: &QueuedMessage) -> bool {
-        QueuedMessage {
-            position: queued.position,
-            ..self.message.clone()
-        } == *queued
-    }
 }
 
 /// Records the caller's permissions before a replacement turn reaches the provider.
@@ -312,6 +303,7 @@ impl AgentManager {
             pending_steers: tokio::sync::Mutex::new(HashMap::new()),
             checkpoint_hook: OnceLock::new(),
             mcp_provider: OnceLock::new(),
+            computer_use_authorizer: OnceLock::new(),
             rolling_back_threads: Arc::new(Mutex::new(HashSet::new())),
             workspace_reservations: Arc::new(WorkspaceReservations::default()),
             network_retry_policy: Mutex::new(NetworkRetryPolicy::default()),
@@ -378,6 +370,31 @@ impl AgentManager {
     pub fn set_mcp_provider(&self, provider: Arc<dyn McpSessionProvider>) {
         if self.mcp_provider.set(provider).is_err() {
             warn!("MCP provider already set; keeping the first one");
+        }
+    }
+
+    /// Installs what lets a turn use the computer. It runs before the agent gets the prompt, and
+    /// only for turns whose queued message came from a caller with that permission. Only the
+    /// first one set is kept; without one, no queued message gets access.
+    pub fn set_computer_use_authorizer(&self, authorizer: TurnCreatedHook) {
+        if self.computer_use_authorizer.set(authorizer).is_err() {
+            warn!("computer use authorizer already set; keeping the first one");
+        }
+    }
+
+    /// What lets a message's turn use the computer, or `None` when its author may not. A steer's
+    /// own hook goes first, since it also checks that no untrusted input came in between.
+    fn computer_use_hook<'a>(
+        &'a self,
+        can_operate_computer: bool,
+        steer_hook: Option<&'a TurnCreatedHook>,
+    ) -> Option<&'a (dyn Fn(&Turn) + Send + Sync)> {
+        if !can_operate_computer {
+            return None;
+        }
+        match steer_hook {
+            Some(hook) => Some(hook.as_ref()),
+            None => self.computer_use_authorizer.get().map(AsRef::as_ref),
         }
     }
 
@@ -1921,20 +1938,32 @@ impl AgentManager {
         thread_id: &str,
         queued_message_id: Option<&str>,
     ) -> Result<TurnFollowUpResult, AgentError> {
-        self.start_queued_signaled(thread_id, queued_message_id, None)
+        // The queue moves on by itself here, so only the message's author counts.
+        self.start_queued_signaled(thread_id, queued_message_id, None, true)
             .await
     }
 
     /// [`Self::start_queued`], sending the first outcome through `start_signal` so the RPC can
     /// reply once the turn row exists while the session launch continues in the background.
+    ///
+    /// The turn may use the computer only when both the message's author and whoever starts it
+    /// have that permission. A starter without it takes it away from the message for good, so it
+    /// also stays away when the message has to wait for an interruption first.
     pub async fn start_queued_signaled(
         &self,
         thread_id: &str,
         queued_message_id: Option<&str>,
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
+        starter_can_operate_computer: bool,
     ) -> Result<TurnFollowUpResult, AgentError> {
-        self.start_queued_inner(thread_id, queued_message_id, start_signal, None)
-            .await
+        self.start_queued_inner(
+            thread_id,
+            queued_message_id,
+            start_signal,
+            starter_can_operate_computer,
+            None,
+        )
+        .await
     }
 
     async fn start_queued_inner(
@@ -1942,6 +1971,7 @@ impl AgentManager {
         thread_id: &str,
         queued_message_id: Option<&str>,
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
+        starter_can_operate_computer: bool,
         steer: Option<&PendingSteer>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
@@ -1963,6 +1993,14 @@ impl AgentManager {
             }
             Err(err) => return Err(AgentError::Core(err)),
         };
+        if !starter_can_operate_computer
+            && let Err(err) = self
+                .store
+                .revoke_queued_message_computer_use(thread_id, &queued.id)
+                .await
+        {
+            return Err(AgentError::Core(err));
+        }
         let thread = match self.store.get_thread(thread_id).await {
             Ok(t) => t,
             Err(err) => return Err(AgentError::Core(err)),
@@ -1999,6 +2037,19 @@ impl AgentManager {
             });
         }
 
+        let can_operate_computer = match self
+            .store
+            .queued_message_can_operate_computer(thread_id, &queued.id)
+            .await
+        {
+            Ok(can_operate_computer) => can_operate_computer,
+            Err(err) => return Err(AgentError::Core(err)),
+        };
+        // An edit must not swap the steer's hook, which checks for untrusted input, for the
+        // authorizer, which does not.
+        let steer_hook = steer
+            .filter(|pending| pending.message.id == queued.id)
+            .and_then(|pending| pending.on_created.as_ref());
         let turn = match self
             .send_turn_on_agent_signaled(
                 thread_id,
@@ -2011,9 +2062,7 @@ impl AgentManager {
                 queued.context_json.clone(),
                 queued.provider_agent_id.clone(),
                 start_signal,
-                steer
-                    .filter(|pending| pending.is_unedited(&queued))
-                    .and_then(|pending| pending.on_created.as_deref()),
+                self.computer_use_hook(can_operate_computer, steer_hook),
             )
             .await
         {
@@ -2035,7 +2084,9 @@ impl AgentManager {
     }
 
     /// Replaces a queued message's text, its attachments when given (binding new uploads), and
-    /// its agent-facing text and client context.
+    /// its agent-facing text and client context. An editor who may not operate the computer takes
+    /// that permission away from the message.
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_queued(
         &self,
         thread_id: &str,
@@ -2044,6 +2095,7 @@ impl AgentManager {
         attachments: Option<Vec<AttachmentRef>>,
         provider_text: Option<&str>,
         context_json: Option<&serde_json::Value>,
+        editor_can_operate_computer: bool,
     ) -> Result<Vec<kingscode_protocol::QueuedMessage>, AgentError> {
         let attachments = match attachments {
             Some(list) => match self.resolve_attachments(thread_id, list).await {
@@ -2061,6 +2113,7 @@ impl AgentManager {
                 attachments.as_deref(),
                 provider_text,
                 context_json,
+                editor_can_operate_computer,
             )
             .await
         {
@@ -2099,7 +2152,7 @@ impl AgentManager {
             }
         }
         if let Err(err) = self
-            .start_queued_inner(&thread_id, next_id, None, steer.as_ref())
+            .start_queued_inner(&thread_id, next_id, None, true, steer.as_ref())
             .await
         {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
@@ -2124,7 +2177,7 @@ impl AgentManager {
                 message.context_json,
                 message.provider_agent_id,
                 None,
-                on_created.as_deref(),
+                self.computer_use_hook(message.can_operate_computer, on_created.as_ref()),
             )
             .await
         {
@@ -3086,6 +3139,7 @@ mod tests {
             provider_text: None,
             context_json: None,
             provider_agent_id: None,
+            can_operate_computer: false,
         };
 
         let result = manager

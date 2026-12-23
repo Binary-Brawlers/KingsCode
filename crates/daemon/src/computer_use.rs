@@ -335,8 +335,9 @@ impl Default for ComputerUse {
 }
 
 impl ComputerUse {
-    /// Record the exact turn started by an authorized user. Background and queued
-    /// turns do not inherit the previous caller's authority.
+    /// Record the exact turn started by an authorized user's message, whether it was sent,
+    /// steered or queued. Authority belongs to that message: background turns and turns from
+    /// anyone else's queued message do not inherit the previous caller's.
     pub fn authorize_turn(&self, thread_id: &str, turn_id: &str) {
         let mut inner = self.inner.lock();
         let thread = inner.threads.entry(thread_id.to_owned()).or_default();
