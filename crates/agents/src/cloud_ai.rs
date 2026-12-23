@@ -68,7 +68,8 @@ pub trait CloudAi: Send + Sync {
     fn catalog(&self, refresh: bool) -> CloudAiFuture<'_, Result<CloudAiCatalog, String>>;
 
     /// This device's saved key, asking Cloud for one only when none is saved or the saved one is
-    /// still `rejected`. Asking replaces the previous key at once, so concurrent callers share
+    /// still `rejected`. Fails when `rejected` came from an earlier sign-in, so a request never
+    /// moves to another account. Asking replaces the previous key at once, so concurrent callers share
     /// one request.
     fn key(&self, rejected: Option<String>) -> CloudAiFuture<'_, Result<String, CloudAiKeyError>>;
 

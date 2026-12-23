@@ -700,6 +700,17 @@ impl TurnRecorder {
         .await;
     }
 
+    /// Adds one reply's usage to the ledger, the turn's cost and the context meter.
+    async fn record_reply_usage(&mut self, usage: api::Usage, model: &NativeModel) {
+        let request_id = Uuid::new_v4().simple().to_string();
+        self.record_usage(usage, model, &request_id).await;
+        self.record_context(
+            usage.prompt_tokens.saturating_add(usage.completion_tokens),
+            model,
+        )
+        .await;
+    }
+
     async fn record_context(&mut self, used: u64, model: &NativeModel) {
         self.context_used = i64::try_from(used).ok();
         self.append(DurableEvent::ContextUsage {
@@ -969,6 +980,9 @@ impl TurnRunner {
             history::strip_reasoning(&mut conversation.messages);
             conversation.previous_model = Some(model.id.clone());
         }
+        // The guard allows one compaction per reply. A turn that failed must not disable it for
+        // the next one.
+        conversation.compacted = false;
         let initial_len = conversation.messages.len();
         conversation.messages.push(user_message);
         let shared = Arc::clone(&self.recorder.shared);
@@ -1040,6 +1054,7 @@ impl TurnRunner {
                 match self.stream_reply(&body, &model, estimate).await {
                     Ok(reply) => break reply,
                     Err(StreamStop::Cancelled(partial)) => {
+                        self.record_partial_usage(&partial, &model).await;
                         push_partial_reply(&mut conversation.messages, &partial);
                         self.recorder.finish(interrupted(&self.stop_reason)).await;
                         return conversation;
@@ -1054,6 +1069,7 @@ impl TurnRunner {
                             recovery = true;
                             continue;
                         }
+                        self.record_partial_usage(&partial, &model).await;
                         push_partial_reply(&mut conversation.messages, &partial);
                         self.recorder
                             .finish(TurnEnd::Failed {
@@ -1069,14 +1085,7 @@ impl TurnRunner {
             let history = &mut conversation.messages;
             self.recorder.flush().await;
             if let Some(usage) = reply.usage {
-                let request_id = Uuid::new_v4().simple().to_string();
-                self.recorder.record_usage(usage, &model, &request_id).await;
-                self.recorder
-                    .record_context(
-                        usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                        &model,
-                    )
-                    .await;
+                self.recorder.record_reply_usage(usage, &model).await;
             }
             let calls: Vec<api::ToolCallDraft> = reply
                 .tool_calls
@@ -1166,6 +1175,15 @@ impl TurnRunner {
             })
             .await;
         conversation
+    }
+
+    /// A reply that stopped after reporting its usage was still charged. SubQ never recorded these.
+    async fn record_partial_usage(&mut self, partial: &api::StreamedReply, model: &NativeModel) {
+        if model.session.is_some()
+            && let Some(usage) = partial.usage
+        {
+            self.recorder.record_reply_usage(usage, model).await;
+        }
     }
 
     /// Streams one completion, retrying transient failures that happen before any output.

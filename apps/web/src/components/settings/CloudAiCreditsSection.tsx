@@ -54,7 +54,8 @@ export function CloudAiCreditsSection({
   const buy = useAtomCommand(serverEnvironment.cloudBuyAiCredits, { reportFailure: false });
   const setLimit = useAtomCommand(serverEnvironment.cloudSetAiDailyLimit, { reportFailure: false });
   const [amount, setAmount] = useState("");
-  const [limit, setLimitDraft] = useState<string | null>(null);
+  // Kept with its account, so a draft never applies to one signed in later.
+  const [limitDraft, setLimitDraft] = useState<{ accountId: string; text: string } | null>(null);
   const [purchase, setPurchase] = useState<CloudBuyAiCreditsInput | null>(null);
   const [isConfirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -97,8 +98,17 @@ export function CloudAiCreditsSection({
   if (!credits) return <SettingsRow title={title} status={gt("Loading…")} />;
 
   const disabled = !canWrite || pending || account.data?.isSuspended === true;
-  const amountMicros = purchaseAmountMicros(amount, credits.walletMicros);
-  const limitText = limit ?? String(credits.dailyLimitMicros / 1_000_000);
+  // A purchase whose reply was lost may already have left the wallet, so repeating it with the
+  // same id must not depend on the wallet covering it again.
+  const repeatedMicros =
+    purchase?.accountId === credits.accountId && dailyLimitMicros(amount) === purchase.amountMicros
+      ? purchase.amountMicros
+      : null;
+  const amountMicros = repeatedMicros ?? purchaseAmountMicros(amount, credits.walletMicros);
+  const limitText =
+    limitDraft?.accountId === credits.accountId
+      ? limitDraft.text
+      : String(credits.dailyLimitMicros / 1_000_000);
   const limitMicros = dailyLimitMicros(limitText);
   const confirmation = isConfirming && purchase?.accountId === credits.accountId ? purchase : null;
   // A confirmation reserves its id for that amount, even if the dialog is dismissed.
@@ -139,7 +149,8 @@ export function CloudAiCreditsSection({
         status={formatUsdMicros(credits.balanceMicros)}
         description={gt("{held} held for running requests · {spent} spent today", {
           held: formatUsdMicros(credits.pendingMicros),
-          spent: formatUsdMicros(credits.spentTodayMicros),
+          // Cloud counts holds as spent until each request settles.
+          spent: formatUsdMicros(Math.max(0, credits.spentTodayMicros - credits.pendingMicros)),
         })}
       />
       <SettingsRow
@@ -154,7 +165,9 @@ export function CloudAiCreditsSection({
               disabled={disabled}
               value={limitText}
               aria-invalid={limitMicros === null}
-              onChange={(event) => setLimitDraft(event.target.value)}
+              onChange={(event) =>
+                setLimitDraft({ accountId: credits.accountId, text: event.target.value })
+              }
             />
             <Button
               size="xs"

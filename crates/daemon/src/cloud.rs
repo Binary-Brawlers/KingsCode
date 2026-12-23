@@ -127,6 +127,9 @@ struct SessionState {
     /// Bumped whenever a session is saved or deleted.
     version: u64,
     ai_catalog: Option<(Instant, kingscode_agents::cloud_ai::CloudAiCatalog)>,
+    /// AI keys handed out in this session. A request that started with any other key belongs to
+    /// an earlier account, and must not continue on this one's credits.
+    ai_keys: Vec<String>,
 }
 
 /// The KingsCode Cloud session of this daemon, the sign-ins in progress, the cards open for Cloud
@@ -901,6 +904,7 @@ impl Cloud {
         }
         *self.tools.lock() = None;
         session.ai_catalog = None;
+        session.ai_keys.clear();
         session.version += 1;
         Ok(())
     }
@@ -953,11 +957,12 @@ impl Cloud {
     fn forget_token(&self, session: &mut SessionState) -> Result<(), String> {
         *self.tools.lock() = None;
         session.ai_catalog = None;
+        session.ai_keys.clear();
         session.version += 1;
-        if let Err(message) = Self::delete_secret(&self.ai_key_path()) {
-            return Err(message);
-        }
-        Self::delete_secret(&self.token_path)
+        // Try both, so a stuck AI key never keeps the user signed in.
+        let key_deleted = Self::delete_secret(&self.ai_key_path());
+        let token_deleted = Self::delete_secret(&self.token_path);
+        token_deleted.and(key_deleted)
     }
 
     fn delete_secret(path: &Path) -> Result<(), String> {

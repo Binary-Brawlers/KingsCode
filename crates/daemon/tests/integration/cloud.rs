@@ -488,6 +488,12 @@ async fn cloud_ai_key_is_private_and_rotates_once_for_concurrent_callers() {
         CloudSignInResult::SignedIn
     );
     assert!(!path.exists());
+    // A request from before the new sign-in must not get the new session's key.
+    assert!(matches!(
+        cloud.key(Some("kcai_test_2".to_string())).await,
+        Err(CloudAiKeyError::Failed(_))
+    ));
+    assert_eq!(harness.fake.requests_to("/v1/ai/key").len(), 2);
     assert!(cloud.key(None).await.is_ok());
     ok(cloud.sign_out().await, "sign out");
     assert!(!path.exists());
@@ -496,6 +502,18 @@ async fn cloud_ai_key_is_private_and_rotates_once_for_concurrent_callers() {
         cloud.key(None).await,
         Err(CloudAiKeyError::SignedOut)
     ));
+    assert!(harness.saved_session().is_none());
+}
+
+#[tokio::test]
+async fn sign_out_deletes_the_session_when_the_ai_key_is_stuck() {
+    let harness = Harness::start().await;
+    harness.save_session(GITHUB_TOKEN);
+    ok(
+        std::fs::create_dir(harness.data_dir.path().join("kingscode-cloud-ai-key")),
+        "stuck key",
+    );
+    assert!(harness.cloud.sign_out().await.is_err());
     assert!(harness.saved_session().is_none());
 }
 

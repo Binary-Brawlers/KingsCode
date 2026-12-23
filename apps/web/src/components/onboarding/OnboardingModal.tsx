@@ -728,6 +728,7 @@ export function OnboardingModal({
                                         <Link
                                           to="/settings/deployments"
                                           search={{ machine: environmentId }}
+                                          onClick={onClose}
                                         />
                                       }
                                     >

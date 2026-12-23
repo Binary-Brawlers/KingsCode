@@ -873,6 +873,9 @@ describe("modelsForAgent", () => {
       error: "Unavailable",
     });
     expect(modelsForAgent(agent, unavailable)).toEqual([]);
+    const second = { ...probe, agentId: "kingscodeCloud_work" };
+    const secondUnavailable = { ...second, configOptions: [], error: "Unavailable" };
+    expect(mergeAgentProbe(second, secondUnavailable)).toEqual(secondUnavailable);
   });
 
   it("keeps a custom model's own capabilities and gives others the probed ones", () => {

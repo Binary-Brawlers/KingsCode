@@ -1570,21 +1570,14 @@ async fn dispatch_rpc_inner(
             serialize_result(state.background.status(&policy, &state.sleep_inhibitor))
         }
         "cloud.status" => serialize_result(state.cloud.status()),
-        "cloud.account" | "cloud.ai_credits" => {
-            let session = state.cloud.session_id();
-            let result = if method == "cloud.account" {
-                state.cloud.account().await.map(serialize_result)
-            } else {
-                state.cloud.ai_credits().await.map(serialize_result)
-            };
-            if session != state.cloud.session_id() {
-                state.agent_manager.invalidate_cloud_probes().await;
-            }
-            match result {
-                Ok(response) => response,
-                Err(message) => Err(rpc_error("invalid_state", message)),
-            }
-        }
+        "cloud.account" => match state.cloud.account().await {
+            Ok(account) => serialize_result(account),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
+        "cloud.ai_credits" => match state.cloud.ai_credits().await {
+            Ok(credits) => serialize_result(credits),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
         "cloud.regions" => match state.cloud.regions().await {
             Ok(regions) => serialize_result(regions),
             Err(message) => Err(rpc_error("invalid_state", message)),
@@ -1617,11 +1610,7 @@ async fn dispatch_rpc_inner(
                         return Err(rpc_error("invalid_params", "Invalid cloud.poll parameters"));
                     }
                 };
-            let result = state.cloud.poll(&parsed.attempt_id).await;
-            if matches!(result, kingscode_protocol::CloudSignInResult::SignedIn) {
-                state.agent_manager.invalidate_cloud_probes().await;
-            }
-            serialize_result(result)
+            serialize_result(state.cloud.poll(&parsed.attempt_id).await)
         }
         "cloud.verify_email" | "cloud.verify_two_factor" => {
             let parsed: kingscode_protocol::CloudCodeParams = match serde_json::from_value(params) {
@@ -1645,19 +1634,12 @@ async fn dispatch_rpc_inner(
                     .verify_two_factor(&parsed.attempt_id, &parsed.code)
                     .await
             };
-            if matches!(result, kingscode_protocol::CloudSignInResult::SignedIn) {
-                state.agent_manager.invalidate_cloud_probes().await;
-            }
             serialize_result(result)
         }
-        "cloud.sign_out" => {
-            let result = state.cloud.sign_out().await;
-            state.agent_manager.invalidate_cloud_probes().await;
-            match result {
-                Ok(()) => serialize_result(state.cloud.status()),
-                Err(message) => Err(rpc_error("internal_error", message)),
-            }
-        }
+        "cloud.sign_out" => match state.cloud.sign_out().await {
+            Ok(()) => serialize_result(state.cloud.status()),
+            Err(message) => Err(rpc_error("internal_error", message)),
+        },
         "cloud.buy_ai_credits" => {
             let parsed = match serde_json::from_value(params) {
                 Ok(parsed) => parsed,

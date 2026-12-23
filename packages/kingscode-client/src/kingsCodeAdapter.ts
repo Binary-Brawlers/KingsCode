@@ -6951,7 +6951,13 @@ export function mergeAgentProbe(
   previous: AgentProbe | undefined,
   incoming: AgentProbe,
 ): AgentProbe {
-  if (driverForAgentId(incoming.agentId) === "kingscodeCloud") return incoming;
+  // An added instance's id is `<driver>_<label>`.
+  if (
+    driverForAgentId(incoming.agentId) === "kingscodeCloud" ||
+    incoming.agentId.startsWith("kingscodeCloud_")
+  ) {
+    return incoming;
+  }
   if (!previous || !incoming.error?.trim() || incoming.authState === "unauthenticated") {
     return incoming;
   }

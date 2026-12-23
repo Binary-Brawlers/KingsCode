@@ -386,21 +386,6 @@ impl AgentManager {
         }
     }
 
-    /// Drops what the KingsCode Cloud agents reported, after a Cloud sign-in or sign-out changed
-    /// which models they have.
-    pub async fn invalidate_cloud_probes(&self) {
-        match self.store.get_settings().await {
-            Ok(settings) => {
-                for agent in &settings.acp_agents {
-                    if agent.provider == ProviderKind::KingscodeCloud {
-                        self.probe_cache.invalidate(&agent.id);
-                    }
-                }
-            }
-            Err(err) => warn!(error = %err, "could not read settings to refresh KingsCode Cloud"),
-        }
-    }
-
     pub fn set_mcp_provider(&self, provider: Arc<dyn McpSessionProvider>) {
         if self.mcp_provider.set(provider).is_err() {
             warn!("MCP provider already set; keeping the first one");
@@ -613,13 +598,22 @@ impl AgentManager {
             Ok(agent) => agent,
             Err(err) => return Err(err),
         };
-        if !refresh && let Some(cached) = self.probe_cache.get(agent_id) {
+        // The daemon already caches Cloud's models and drops them when the account changes. A second
+        // copy here would outlive a sign-out.
+        let is_cached = agent.provider != ProviderKind::KingscodeCloud;
+        if is_cached
+            && !refresh
+            && let Some(cached) = self.probe_cache.get(agent_id)
+        {
             return Ok(cached);
         }
 
         let probe_lock = self.probe_lock_for(agent_id);
         let _probe_guard = probe_lock.lock().await;
-        if !refresh && let Some(cached) = self.probe_cache.get(agent_id) {
+        if is_cached
+            && !refresh
+            && let Some(cached) = self.probe_cache.get(agent_id)
+        {
             return Ok(cached);
         }
 
@@ -657,7 +651,7 @@ impl AgentManager {
                 Err(error) => return Err(error),
             },
         };
-        if probe.error.is_none() {
+        if is_cached && probe.error.is_none() {
             self.probe_cache.store_if_current(generation, &probe);
         }
         Ok(probe)
@@ -1544,6 +1538,13 @@ impl AgentManager {
                 Some(handle.clone())
             }
             None => None,
+        };
+        // A continued turn names no model. Cloud's default can differ from the thread's model, and
+        // in price.
+        let model = if model.is_none() && agent.provider == ProviderKind::KingscodeCloud {
+            thread.model.clone()
+        } else {
+            model
         };
         let mut cmd_opt = Some(SessionCommand::SendPrompt {
             turn_id: turn.id.clone(),

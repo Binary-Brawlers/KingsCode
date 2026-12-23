@@ -504,7 +504,7 @@ async fn catalog_probe_and_preparation() {
         assert!(probe.config_options.is_empty());
         assert!(probe.error.is_some_and(|message| message.contains(detail)));
         assert_eq!(
-            failed(&h.turn("go", None).await, detail),
+            failed(&h.turn("go", Some("default")).await, detail),
             state == AgentAuthState::Unauthenticated
         );
     }
@@ -626,6 +626,8 @@ async fn rotation_tool_reasoning_images_pricing_and_resume() {
         Some(&json!("plain"))
     );
     assert_eq!(resumed.get("session_id"), first.get("session_id"));
+    // The last turn named no model, so it stays on the thread's.
+    assert_eq!(resumed.get("model"), Some(&json!("plain")));
 }
 
 #[tokio::test]
@@ -812,6 +814,31 @@ async fn context_recovery_is_bounded_and_works_within_a_turn() {
         Some(&json!("long task"))
     );
     assert!(after.pointer("/messages/3").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_resend_does_not_disable_compaction_for_later_turns() {
+    let h = harness(vec![
+        answer("old", 160000),
+        completion("first summary"),
+        failure(503, "ai_unavailable"),
+        failure(413, "ai_context_too_long"),
+        completion("second summary"),
+        answer("done", 100),
+    ])
+    .await;
+    completed(&h.turn("old task", None).await);
+    failed(&h.turn("second", None).await, "may have been charged");
+    completed(&h.turn("third", None).await);
+    assert_eq!(h.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn usage_reported_before_a_dropped_stream_is_recorded() {
+    let h = harness(vec![format!("data: {}\n\n", json!({"usage":usage(100)}))]).await;
+    failed(&h.turn("go", None).await, "may have been charged");
+    h.manager.evict_session(&h.thread.id).await;
+    assert_eq!(h.file("usage").lines().count(), 1);
 }
 
 #[tokio::test]

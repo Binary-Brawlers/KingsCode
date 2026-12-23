@@ -60,7 +60,7 @@ impl Cloud {
         let _rotation = self.ai_key_lock.lock().await;
         let path = self.ai_key_path();
         let token = {
-            let session = self.session.lock();
+            let mut session = self.session.lock();
             if session.version != version {
                 return Err(Failed(SESSION_CHANGED.to_string()));
             }
@@ -75,8 +75,16 @@ impl Cloud {
                     "KingsCode Cloud's address is not secure.".to_string(),
                 ));
             }
+            if let Some(rejected) = &rejected
+                && !session.ai_keys.contains(rejected)
+            {
+                return Err(Failed(SESSION_CHANGED.to_string()));
+            }
             match std::fs::read_to_string(&path) {
                 Ok(key) if Self::valid_secret(&key) && rejected.as_ref() != Some(&key) => {
+                    if !session.ai_keys.contains(&key) {
+                        session.ai_keys.push(key.clone());
+                    }
                     return Ok(key);
                 }
                 Ok(_) => {}
@@ -115,12 +123,15 @@ impl Cloud {
                 ));
             }
         };
-        let session = self.session.lock();
+        let mut session = self.session.lock();
         if session.version != version {
             return Err(Failed(SESSION_CHANGED.to_string()));
         }
         match Self::save_secret(&path, &key) {
-            Ok(()) => Ok(key),
+            Ok(()) => {
+                session.ai_keys.push(key.clone());
+                Ok(key)
+            }
             Err(message) => Err(Failed(message)),
         }
     }
