@@ -569,8 +569,8 @@ export function OnboardingModal({
                           </p>
                           <p className="text-xs text-muted-foreground">
                             <T>
-                              Check install and sign-in status for Claude Code, Codex, Antigravity,
-                              or OpenCode.
+                              Check sign-in status for KingsCode Cloud, Claude Code, Codex,
+                              Antigravity, or OpenCode.
                             </T>
                           </p>
                         </div>
@@ -718,6 +718,20 @@ export function OnboardingModal({
                                       onClick={() => void enableProvider(provider)}
                                     >
                                       <T>Enable</T>
+                                    </Button>
+                                  ) : provider.driver === "kingscodeCloud" &&
+                                    provider.auth.status === "unauthenticated" ? (
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      render={
+                                        <Link
+                                          to="/settings/deployments"
+                                          search={{ machine: environmentId }}
+                                        />
+                                      }
+                                    >
+                                      {gt("Sign in to KingsCode Cloud")}
                                     </Button>
                                   ) : readiness === "ready" ? (
                                     <span className="kc-onboarding-check-pop inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-2xs font-medium text-success-foreground">

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  confirmedPurchase,
+  dailyLimitMicros,
+  purchaseAmountMicros,
   accountLabel,
   canTopUp,
   claimCheckoutTab,
@@ -11,6 +14,32 @@ import {
   topUpKobo,
   uncoveredRenewals,
 } from "./cloudSettings.logic";
+
+describe("Cloud AI spending", () => {
+  it("accepts exact cents within the wallet", () => {
+    expect(purchaseAmountMicros("1.01", 1_010_000)).toBe(1_010_000);
+    expect(purchaseAmountMicros("1", 1_000_000)).toBe(1_000_000);
+    for (const value of ["0.99", "1.001", "1.02", "1e0", "-1", ""]) {
+      expect(purchaseAmountMicros(value, 1_010_000)).toBeNull();
+    }
+  });
+  it("allows a pause and rejects imprecise or unsafe limits", () => {
+    expect(dailyLimitMicros("0")).toBe(0);
+    expect(dailyLimitMicros(" 0.000001 ")).toBe(1);
+    for (const value of ["", "-0.1", "0.1234567", "9007199255", "1e3"]) {
+      expect(dailyLimitMicros(value)).toBeNull();
+    }
+  });
+  it("keeps an id only for retries on the same account and amount", () => {
+    const credits = { accountId: "a", purchaseId: "new" };
+    const previous = { accountId: "a", purchaseId: "old", amountMicros: 1_000_000 };
+    expect(confirmedPurchase(credits, 1_000_000, previous)).toBe(previous);
+    expect(confirmedPurchase(credits, 2_000_000, previous).purchaseId).toBe("new");
+    expect(confirmedPurchase({ ...credits, accountId: "b" }, 1_000_000, previous).purchaseId).toBe(
+      "new",
+    );
+  });
+});
 
 describe("topUpKobo", () => {
   it("reads whole naira amounts the way people type them", () => {

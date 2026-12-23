@@ -50,7 +50,7 @@ async fn start_daemon() -> (tempfile::TempDir, tempfile::TempDir, Arc<DaemonHand
     (data_dir, proj_dir, handle)
 }
 
-async fn connect(handle: &DaemonHandle) -> WsStream {
+pub(super) async fn connect(handle: &DaemonHandle) -> WsStream {
     let bootstrap = handle.bootstrap();
     let mut request = ok_or_panic(bootstrap.ws_url.as_str().into_client_request(), "ws req");
     request.headers_mut().insert(
@@ -75,7 +75,11 @@ async fn connect(handle: &DaemonHandle) -> WsStream {
 }
 
 /// Sends one RPC and returns its result, or the `(code, message)` of its error.
-async fn call(ws: &mut WsStream, method: &str, params: Value) -> Result<Value, (String, String)> {
+pub(super) async fn call(
+    ws: &mut WsStream,
+    method: &str,
+    params: Value,
+) -> Result<Value, (String, String)> {
     let req_id = uuid::Uuid::new_v4().to_string();
     let frame = ClientFrame::Req {
         id: req_id.clone(),

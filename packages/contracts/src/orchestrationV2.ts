@@ -1783,6 +1783,7 @@ export const GoogleAccountVerificationUrl = TrimmedNonEmptyString.check(
 
 /** Producers must redact credentials from diagnostic text before construction. */
 export const OrchestrationV2ProviderFailure = Schema.Struct({
+  driver: Schema.optional(ProviderDriverKind),
   class: OrchestrationV2ProviderFailureClass,
   message: OrchestrationV2ProviderFailureMessage,
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),

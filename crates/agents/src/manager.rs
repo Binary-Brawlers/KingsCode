@@ -29,17 +29,17 @@ use crate::claude::{
     ClaudeLaunchConfig, logout_claude_until_cancelled, probe_claude_until_cancelled,
     run_claude_json_until_cancelled, spawn_claude_session_actor,
 };
+use crate::cloud_ai::CloudAi;
 use crate::install::{InstallEffects, InstallManager};
+use crate::kingscode_cloud::CloudProvider;
 use crate::login::{LoginLaunch, LoginManager};
 use crate::mcp_access::McpSessionProvider;
+use crate::native::{NativeLaunchConfig, NativeProvider, spawn_native_session_actor};
 use crate::network_retry::NetworkRetryPolicy;
 use crate::probe::{
     ProbeCache, logout_until_cancelled, probe_until_cancelled, prompt_once_until_cancelled,
 };
-use crate::subq::{
-    SubqLaunchConfig, probe_subq_until_cancelled, prompt_subq_once_until_cancelled,
-    spawn_subq_session_actor,
-};
+use crate::subq::{SubqProvider, probe_subq_until_cancelled, prompt_subq_once_until_cancelled};
 use crate::text_generation::{
     CommitMessage, CommitStyle, commit_message_from_json, commit_message_from_text,
     commit_message_schema, prompt_suggestion_from_json, prompt_suggestion_from_text,
@@ -192,6 +192,7 @@ pub struct AgentManager {
     checkpoint_hook: OnceLock<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's own MCP server; set once by the daemon.
     mcp_provider: OnceLock<Arc<dyn McpSessionProvider>>,
+    cloud_ai: OnceLock<Arc<dyn CloudAi>>,
     /// Lets a turn use the computer; set once by the daemon.
     computer_use_authorizer: OnceLock<TurnCreatedHook>,
     /// Threads with a rollback in progress; no turn may start on them meanwhile.
@@ -303,6 +304,7 @@ impl AgentManager {
             pending_steers: tokio::sync::Mutex::new(HashMap::new()),
             checkpoint_hook: OnceLock::new(),
             mcp_provider: OnceLock::new(),
+            cloud_ai: OnceLock::new(),
             computer_use_authorizer: OnceLock::new(),
             rolling_back_threads: Arc::new(Mutex::new(HashSet::new())),
             workspace_reservations: Arc::new(WorkspaceReservations::default()),
@@ -362,9 +364,41 @@ impl AgentManager {
             // ACP agents get an `mcpServers` entry when they advertise HTTP MCP.
             ProviderKind::Acp => {}
             // Native providers call the server through `native_mcp::KingsCodeTools`.
-            ProviderKind::Subq => {}
+            ProviderKind::Subq | ProviderKind::KingscodeCloud => {}
         }
         self.mcp_provider.get().cloned()
+    }
+
+    /// Installs KingsCode Cloud's AI service, which the KingsCode Cloud provider runs on. Only the
+    /// first one set is kept.
+    pub fn set_cloud_ai(&self, cloud_ai: Arc<dyn CloudAi>) {
+        if self.cloud_ai.set(cloud_ai).is_err() {
+            warn!("KingsCode Cloud AI already set; keeping the first one");
+        }
+    }
+
+    fn cloud_provider(&self) -> Result<CloudProvider, AgentError> {
+        match self.cloud_ai.get() {
+            Some(service) => Ok(CloudProvider(Arc::clone(service))),
+            None => Err(AgentError::InvalidState(
+                "KingsCode Cloud AI is not installed in this daemon.".to_string(),
+            )),
+        }
+    }
+
+    /// Drops what the KingsCode Cloud agents reported, after a Cloud sign-in or sign-out changed
+    /// which models they have.
+    pub async fn invalidate_cloud_probes(&self) {
+        match self.store.get_settings().await {
+            Ok(settings) => {
+                for agent in &settings.acp_agents {
+                    if agent.provider == ProviderKind::KingscodeCloud {
+                        self.probe_cache.invalidate(&agent.id);
+                    }
+                }
+            }
+            Err(err) => warn!(error = %err, "could not read settings to refresh KingsCode Cloud"),
+        }
     }
 
     pub fn set_mcp_provider(&self, provider: Arc<dyn McpSessionProvider>) {
@@ -618,6 +652,10 @@ impl AgentManager {
                 probe_until_cancelled(&agent, &env, &self.store, &scratch.0, cancel).await
             }
             ProviderKind::Subq => probe_subq_until_cancelled(&agent, &env, cancel).await,
+            ProviderKind::KingscodeCloud => match self.cloud_provider() {
+                Ok(provider) => provider.probe(agent_id, refresh, cancel).await,
+                Err(error) => return Err(error),
+            },
         };
         if probe.error.is_none() {
             self.probe_cache.store_if_current(generation, &probe);
@@ -858,6 +896,19 @@ impl AgentManager {
                     Err(err) => Err(err),
                 }
             }
+            ProviderKind::KingscodeCloud => match self.cloud_provider() {
+                Ok(provider) => provider
+                    .prompt(
+                        model,
+                        config_values,
+                        prompt,
+                        self.env_resolver.data_dir().join("kingscode-cloud-usage"),
+                        cancel,
+                    )
+                    .await
+                    .map(TextGenerationReply::Text),
+                Err(error) => return Err(error),
+            },
             ProviderKind::Subq => {
                 match prompt_subq_once_until_cancelled(&env, model, config_values, prompt, cancel)
                     .await
@@ -1000,11 +1051,14 @@ impl AgentManager {
                 ProviderKind::Acp => {
                     logout_until_cancelled(&agent, &env, &self.store, &scratch.0, cancel).await
                 }
-                // Never reached: SubQ probes report `can_logout: false`.
-                ProviderKind::Subq => Err(
-                    "SubQ uses an API key; remove it in Settings → Providers to sign out"
-                        .to_string(),
-                ),
+                // Never reached: native probes report `can_logout: false`.
+                ProviderKind::KingscodeCloud => {
+                    Err("Sign out of KingsCode Cloud in Settings → Deployments".to_string())
+                }
+                ProviderKind::Subq => Err(format!(
+                    "{} uses an API key; remove it in Settings → Providers to sign out",
+                    SubqProvider.name()
+                )),
             };
             // Even a failed sign-out may have changed the account.
             self.probe_cache.invalidate(agent_id);
@@ -1308,6 +1362,14 @@ impl AgentManager {
             Err(err) => return Err(err),
         };
 
+        let native: Option<Arc<dyn NativeProvider>> = match agent.provider {
+            ProviderKind::Subq => Some(Arc::new(SubqProvider)),
+            ProviderKind::KingscodeCloud => match self.cloud_provider() {
+                Ok(provider) => Some(Arc::new(provider)),
+                Err(error) => return Err(error),
+            },
+            _ => None,
+        };
         let cwd = match thread.worktree_path {
             Some(ref path) => PathBuf::from(path),
             None => PathBuf::from(&project.root_path),
@@ -1538,11 +1600,11 @@ impl AgentManager {
         } else {
             false
         };
-        let is_subq = agent.provider == ProviderKind::Subq;
         let handle =
-            if is_subq {
-                let tx = spawn_subq_session_actor(
-                    SubqLaunchConfig {
+            if let Some(provider) = native {
+                let prefix = provider.session_id_prefix();
+                let tx = spawn_native_session_actor(
+                    NativeLaunchConfig {
                         thread_id: thread_id.to_string(),
                         provider_agent_id: thread.provider_agent_id,
                         existing_session_id: thread.provider_session_id,
@@ -1554,15 +1616,19 @@ impl AgentManager {
                             .map(|folder| PathBuf::from(&folder.path))
                             .collect(),
                         env,
-                        sessions_dir: self.env_resolver.data_dir().join("subq-sessions"),
-                        usage_dir: self.env_resolver.data_dir().join("subq-usage"),
+                        sessions_dir: self
+                            .env_resolver
+                            .data_dir()
+                            .join(format!("{prefix}-sessions")),
+                        usage_dir: self.env_resolver.data_dir().join(format!("{prefix}-usage")),
+                        mcp_provider: self.session_mcp_provider(agent.provider),
                     },
+                    provider,
                     self.store.clone(),
                     Arc::clone(&self.active_turns),
                     self.active_turns_hook.clone(),
                     Some(turn_ended_hook),
                     checkpoint_hook,
-                    self.session_mcp_provider(ProviderKind::Subq),
                 );
                 SessionHandle {
                     tx,

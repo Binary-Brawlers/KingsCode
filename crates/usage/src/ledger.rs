@@ -1,6 +1,4 @@
-//! Reads usage from SubQ's ledger (`<data dir>/subq-usage/usage.jsonl`). SubQ is not a CLI, so
-//! the SubQ session actor in the daemon writes one JSON line per API request: token counts,
-//! model, time and the cost SubQ reported. Prompts and replies are never written here.
+//! Reads per-request token counts and reported costs from daemon provider ledgers.
 
 use std::path::Path;
 
@@ -14,7 +12,7 @@ use crate::records::{Speed, UsageRecord, parse_timestamp_ms, token_count};
 pub(crate) const USAGE_MARKER: &[u8] = b"\"prompt_tokens\"";
 
 #[derive(Deserialize)]
-struct SubqLine {
+struct LedgerLine {
     timestamp: Option<Value>,
     model: Option<String>,
     request_id: Option<String>,
@@ -24,9 +22,13 @@ struct SubqLine {
     cost_usd: Option<Value>,
 }
 
-/// Parses one line of the SubQ usage ledger; `session_id` comes from the ledger file's name.
-pub(crate) fn parse_line(line: &[u8], session_id: &str) -> Vec<UsageRecord> {
-    let Ok(parsed) = serde_json::from_slice::<SubqLine>(line) else {
+/// Parses one line of a usage ledger; `session_id` comes from the ledger file's name.
+pub(crate) fn parse_line(
+    provider: UsageProviderKind,
+    line: &[u8],
+    session_id: &str,
+) -> Vec<UsageRecord> {
+    let Ok(parsed) = serde_json::from_slice::<LedgerLine>(line) else {
         return Vec::new();
     };
     let Some(timestamp_ms) = parse_timestamp_ms(parsed.timestamp.as_ref()) else {
@@ -41,7 +43,7 @@ pub(crate) fn parse_line(line: &[u8], session_id: &str) -> Vec<UsageRecord> {
     }
     let prompt_tokens = token_count(parsed.prompt_tokens.as_ref());
     let output_tokens = token_count(parsed.completion_tokens.as_ref());
-    // SubQ reports cached input inside the prompt count, like OpenAI.
+    // The ledger includes cached input in the prompt count.
     let cached_input_tokens = token_count(parsed.cached_tokens.as_ref()).min(prompt_tokens);
     let uncached_input_tokens = prompt_tokens - cached_input_tokens;
     if uncached_input_tokens == 0 && cached_input_tokens == 0 && output_tokens == 0 {
@@ -55,13 +57,13 @@ pub(crate) fn parse_line(line: &[u8], session_id: &str) -> Vec<UsageRecord> {
     let session_id = session_id.to_string();
     let dedupe_key = match (session_id.is_empty(), parsed.request_id) {
         (false, Some(request_id)) if !request_id.is_empty() => {
-            Some(format!("subq:{session_id}:{request_id}"))
+            Some(format!("{}:{session_id}:{request_id}", provider.as_str()))
         }
         _ => None,
     };
 
     vec![UsageRecord {
-        provider: UsageProviderKind::Subq,
+        provider,
         timestamp_ms,
         model,
         session_id,
@@ -96,7 +98,7 @@ mod tests {
     #[test]
     fn parses_a_ledger_line_with_cached_input_and_reported_cost() {
         let line = br#"{"timestamp":"2026-11-28T14:57:49Z","model":"subq-savant-latest","request_id":"r1","prompt_tokens":1200,"completion_tokens":80,"cached_tokens":200,"cost_usd":0.00016}"#;
-        let records = parse_line(line, "subq-1");
+        let records = parse_line(UsageProviderKind::Subq, line, "subq-1");
         assert_eq!(records.len(), 1);
         let Some(record) = records.first() else {
             panic!("expected a record");
@@ -109,19 +111,37 @@ mod tests {
         assert_eq!(record.totals.output_tokens, 80);
         assert_eq!(record.reported_cost_usd, Some(0.00016));
         assert_eq!(record.dedupe_key.as_deref(), Some("subq:subq-1:r1"));
+        let cloud = parse_line(UsageProviderKind::KingscodeCloud, line, "subq-1");
+        assert_eq!(
+            cloud
+                .first()
+                .and_then(|record| record.dedupe_key.as_deref()),
+            Some("kingscodeCloud:subq-1:r1")
+        );
     }
 
     #[test]
     fn skips_lines_without_a_time_model_or_tokens() {
         assert!(
-            parse_line(br#"{"model":"subq-savant-latest","prompt_tokens":10}"#, "s").is_empty()
+            parse_line(
+                UsageProviderKind::Subq,
+                br#"{"model":"subq-savant-latest","prompt_tokens":10}"#,
+                "s"
+            )
+            .is_empty()
         );
         assert!(
-            parse_line(br#"{"timestamp":1795867200000,"prompt_tokens":10}"#, "s").is_empty(),
+            parse_line(
+                UsageProviderKind::Subq,
+                br#"{"timestamp":1795867200000,"prompt_tokens":10}"#,
+                "s"
+            )
+            .is_empty(),
             "no model"
         );
         assert!(
             parse_line(
+                UsageProviderKind::Subq,
                 br#"{"timestamp":1795867200000,"model":"subq-savant-latest"}"#,
                 "s"
             )
