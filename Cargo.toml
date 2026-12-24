@@ -70,6 +70,14 @@ uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 nix = { version = "0.29", features = ["user", "signal", "process"] }
 
+# Skip full DWARF/PDB debuginfo for dev/test builds: cuts link time, linker RAM spikes,
+# and target/ size locally (matching CI's CARGO_PROFILE_*_DEBUG=0).
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+
 [profile.release]
 strip = "symbols"
 # Function names and line tables go to a separate `.dSYM` next to the binary (macOS), so a

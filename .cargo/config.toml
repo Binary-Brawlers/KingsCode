@@ -1,0 +1,4 @@
+[build]
+# Keep local builds responsive on developer laptops (especially alongside coding agents).
+# Override anytime with CARGO_BUILD_JOBS=<n>.
+jobs = 4
