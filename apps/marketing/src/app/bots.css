@@ -18,11 +18,6 @@
 .court-title {
   max-width: 11.5em;
   margin-inline: auto;
-  font-size: clamp(44px, 6.6vw, 104px);
-  font-weight: 500;
-  line-height: 1.04;
-  letter-spacing: -0.05em;
-  text-wrap: balance;
 }
 .court-dock {
   --dock-lift: clamp(11px, 1.7vw, 27px);
@@ -72,9 +67,6 @@
 .court-sub {
   max-width: 44ch;
   margin: clamp(22px, 3vw, 36px) auto 0;
-  text-wrap: balance;
-  font-size: 17px;
-  line-height: 1.55;
   color: var(--text-secondary);
 }
 
@@ -233,7 +225,7 @@
 }
 @media (width < 40rem) {
   /* Scales with the phone, so the bot always keeps its place in the first line. */
-  .court-title { font-size: min(10.6vw, 46px); }
+
 
   .bots {
     padding-block: 116px 40px;
@@ -432,16 +424,9 @@
 .street-job {
   padding-top: clamp(14px, 2svh, 22px);
 }
-.street-job h3 {
-  font-size: clamp(26px, 1.8vw, 34px);
-  font-weight: 500;
-  letter-spacing: -0.03em;
-}
 .street-copy p:not(.street-time) {
   max-width: 41ch;
   margin-top: 10px;
-  font-size: clamp(17px, 1.05vw, 20px);
-  line-height: 1.5;
   color: var(--soft);
   transition: color 0.6s;
 }
@@ -457,12 +442,7 @@
   width: min(100vw - 2 * var(--gutter), 860px);
 }
 .street-night h3 {
-  max-width: 11em;
-  font-size: min(5vw, 10svh, 96px);
-  font-weight: 500;
-  line-height: 1.02;
-  letter-spacing: -0.05em;
-  text-wrap: balance;
+  max-width: 9em;
 }
 .street-night p { margin-top: 24px !important; }
 .street-night .button { margin-top: 28px; }
@@ -478,7 +458,8 @@
   background: #fff;
   color: #0c1933;
   font-size: 16px;
-  font-weight: 550;
+  font-weight: 500;
+  white-space: nowrap;
   transition: background 0.2s, color 0.2s, transform 0.2s;
 }
 .street-answer button:first-child:not([aria-pressed="false"]),
@@ -503,8 +484,8 @@
   display: grid;
   grid-template-columns: 5.2em auto;
   padding: 5px 0;
-  font-size: clamp(17px, 1.15vw, 22px);
-  letter-spacing: -0.02em;
+  font-size: var(--body);
+  letter-spacing: -0.01em;
   text-align: left;
   color: var(--soft);
   transition: color 0.4s;
@@ -574,7 +555,6 @@
   }
   .street-day .play-toggle { margin: 0 -14px 0 4px; }
   .street-copy .street-time { font-size: min(19vw, 11svh, 92px); }
-  .street-night h3 { font-size: min(11vw, 6.4svh, 54px); }
   .street-answer { margin-top: 14px; }
 }
 /* Short phones: a smaller street and tighter words, so they never meet. */
@@ -584,9 +564,7 @@
   .street-copy { top: 98px; }
   .street-copy .street-time { font-size: 54px; }
   .street-job { padding-top: 10px; }
-  .street-job h3 { font-size: 23px; }
-  .street-copy p:not(.street-time) { margin-top: 6px; font-size: 16px; line-height: 1.4; }
-  .street-night h3 { font-size: 36px; }
+  .street-copy p:not(.street-time) { margin-top: 6px; }
   .street-night p { margin-top: 12px !important; }
   .street-night .button { margin-top: 14px; }
   .street-answer { margin-top: 10px; }
@@ -594,6 +572,16 @@
 }
 @media (width < 54rem) and (height < 620px) {
   .street-stage { --c: 1; --bot: 72px; }
+}
+
+@media (width < 24rem) {
+  .street-answer button { padding: 0 14px; }
+}
+/* Short laptops: the words stay above the roofs. */
+@media (width >= 64rem) and (height < 760px) {
+  .street-night p { margin-top: 14px !important; }
+  .street-night .button { margin-top: 18px; }
+  .street-answer { margin-top: 12px; }
 }
 
 /* Without motion the day is one still scene, and its times are buttons. */

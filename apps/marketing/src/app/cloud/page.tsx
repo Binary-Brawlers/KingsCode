@@ -13,9 +13,9 @@ import { CloudWallet } from "@/components/cloud/CloudWallet";
 import { fetchLiveGitHubStars } from "@/lib/stars";
 import "./cloud.css";
 
-const title = "KingsCode Cloud: say “deploy” and it’s online";
+const title = "KingsCode Cloud: put your project online";
 const description =
-  "Put what you build in KingsCode online. Ask any agent to deploy, approve the price, and share the link. Simple websites are free to host.";
+  "Ask any agent in KingsCode to deploy your project, approve the price and share the link. Websites are free to host.";
 
 export const metadata: Metadata = {
   title,

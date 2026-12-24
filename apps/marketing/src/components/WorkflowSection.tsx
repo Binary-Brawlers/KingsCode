@@ -169,7 +169,6 @@ function ApprovalScene({ decision, decide }: { decision: Decision; decide: (deci
         {decision === "pending" ? (
           <div className="kc-approval">
             <span className="waiting"><ShieldCheck size={13} /> Waiting for approval</span>
-            <span className="dot">·</span>
             <button type="button" onClick={() => decide("declined")}>Decline</button>
             <button type="button" className="strong" onClick={() => decide("approved")}>Approve</button>
             {more ? (
@@ -184,7 +183,7 @@ function ApprovalScene({ decision, decide }: { decision: Decision; decide: (deci
               <span className="declined">Declined. Send a message to redirect the agent.</span>
             ) : (
               <span className="approved">
-                <Check size={13} /> {decision === "always" ? "Rule saved · " : ""}24 passed, 0 failed
+                <Check size={13} /> {decision === "always" && "Rule saved. "}24 passed, 0 failed
               </span>
             )}
             <button type="button" onClick={() => { decide("pending"); setMore(false); }}>
@@ -652,10 +651,10 @@ const ACTS: readonly (readonly BotAct[])[] = [
 ];
 
 const MORE = [
-  ["key", "Keys stay out of the chat", "When an agent needs a secret, it asks in a private card. The value goes into a file on your computer."],
-  ["hourglass", "Limits don’t lose your place", "If you hit a usage limit, the thread can wait for the reset and carry on by itself."],
-  ["crate", "Bring your past sessions", "Import the Claude Code and Codex sessions you’ve already had in a project’s folder."],
-  ["fork", "Try it two ways", "Fork a thread at any point and take the same conversation in another direction."],
+  ["key", "Keep secrets private", "Agents ask for passwords and keys in a private form. They’re saved to a file on your computer."],
+  ["hourglass", "Resume after usage limits", "The thread can wait for the limit to reset, then continue."],
+  ["crate", "Import past sessions", "Bring in Claude Code and Codex sessions from a project’s folder."],
+  ["fork", "Fork a thread", "Start a new thread from any response and keep the original."],
 ] as const;
 
 export function WorkflowSection() {
@@ -821,7 +820,7 @@ export function WorkflowSection() {
           </div>
 
           <div className="build-copy">
-            <h2>One task, start to finish.</h2>
+            <h2>One task, start to finish</h2>
             <div className="build-stones" role="group" aria-label="Steps">
               {steps.map(({ title }, i) => (
                 <button key={title} type="button" data-state={i < step || merged ? "done" : i === step ? "now" : "next"}
@@ -856,7 +855,7 @@ export function WorkflowSection() {
       </div>
 
       <div className="wrap build-more">
-        <h3>And in every session</h3>
+        <h3>Available in every thread</h3>
         <ul>
           {MORE.map(([name, title, text]) => (
             <li key={name}>

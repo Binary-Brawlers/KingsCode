@@ -10,8 +10,9 @@ export const ACP_SPEC_URL = "https://agentclientprotocol.com";
 export interface AgentProviderSpec {
   readonly id: string;
   readonly name: string;
-  readonly installSnippet: string;
-  readonly summary: string;
+  readonly installSnippet?: string;
+  /** What the command below it does. */
+  readonly setup: string;
   readonly handoffNote: string;
 }
 
@@ -20,16 +21,14 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     id: "claude",
     name: "Claude Code",
     installSnippet: "npm install -g @anthropic-ai/claude-code && claude auth login",
-    summary:
-      "Use your Claude Code login, choose the effort level, and follow subagents as they work.",
+    setup: "Install Claude Code and sign in",
     handoffNote: "Every keystroke rescans the whole notebook. I moved search onto an index that updates as notes change.",
   },
   {
     id: "codex",
     name: "Codex",
     installSnippet: "npm install -g @openai/codex",
-    summary:
-      "KingsCode runs the Codex CLI directly. Use your existing account and choose a model from the CLI.",
+    setup: "Install Codex",
     handoffNote:
       "I tested the index Claude wrote. All 31 search tests pass, and a keystroke now takes 12 ms.",
   },
@@ -37,8 +36,7 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     id: "antigravity",
     name: "Antigravity",
     installSnippet: "agy auth login && agy acp --version",
-    summary:
-      "Sign in with the Antigravity CLI to see tool calls, screenshots, and usage in your thread.",
+    setup: "Sign in to Antigravity",
     handoffNote:
       "I searched a 5,000-note notebook in the preview and attached a screenshot of the results.",
   },
@@ -46,17 +44,14 @@ export const AGENT_PROVIDERS: readonly AgentProviderSpec[] = [
     id: "opencode",
     name: "OpenCode",
     installSnippet: "curl -fsSL https://opencode.ai/install | bash",
-    summary:
-      "Keep your OpenCode providers and models. Review each tool call alongside the conversation.",
+    setup: "Install OpenCode",
     handoffNote:
       "I reviewed the diff. Renaming a note leaves its old title in the index, so that needs a fix.",
   },
   {
     id: "custom-acp",
     name: "Custom ACP",
-    installSnippet: "Settings → Providers → Add custom ACP command",
-    summary:
-      "Add a local Agent Client Protocol command to use its models, modes, and slash commands.",
+    setup: "In Settings, add any agent that supports the Agent Client Protocol.",
     handoffNote:
       "I fixed the rename case OpenCode found and added a test for it.",
   },
@@ -66,65 +61,34 @@ export type PlatformId = "macos-arm64" | "macos-x64" | "windows-x64" | "linux-x6
 
 export interface PlatformDownloadSpec {
   readonly id: PlatformId;
-  readonly label: string;
-  readonly requirement: string;
   readonly filenameTemplate: string;
-  readonly extraFormats?: string;
-  readonly postInstallTitle: string;
   readonly postInstallCommand?: string;
-  readonly postInstallNote: string;
 }
 
 export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
   {
     id: "macos-arm64",
-    label: "macOS (Apple Silicon)",
-    requirement: "macOS 13.3+ · Apple Silicon",
     filenameTemplate: "KingsCode-{version}-macos-arm64.dmg",
-    postInstallTitle: "Unsigned alpha build (Gatekeeper)",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
-    postInstallNote:
-      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute with the command below.",
   },
   {
     id: "macos-x64",
-    label: "macOS (Intel)",
-    requirement: "macOS 13.3+ · Intel x86_64",
     filenameTemplate: "KingsCode-{version}-macos-x64.dmg",
-    postInstallTitle: "Unsigned alpha build (Gatekeeper)",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
-    postInstallNote:
-      "Right-click KingsCode.app and choose Open on first launch, or clear the quarantine attribute with the command below.",
   },
   {
     id: "windows-x64",
-    label: "Windows (x64)",
-    requirement: "Windows 10 / 11 · x86_64",
     filenameTemplate: "KingsCode-{version}-windows-x64-setup.exe",
-    postInstallTitle: "Unsigned alpha build (SmartScreen)",
-    postInstallNote:
-      "If Windows SmartScreen warns on first launch, click More info and then choose Run anyway. Verify hashes against SHA256SUMS.txt.",
   },
   {
     id: "linux-x64",
-    label: "Linux (x64)",
-    requirement: "Ubuntu / Fedora / Arch · AppImage, .deb, .rpm",
     filenameTemplate: "KingsCode-{version}-linux-x64.AppImage",
-    extraFormats: "Also available as .deb and .rpm on GitHub Releases",
-    postInstallTitle: "Make AppImage executable",
     postInstallCommand: "chmod +x KingsCode-*.AppImage && ./KingsCode-*.AppImage",
-    postInstallNote:
-      "Every release ships SHA256SUMS.txt so you can verify the AppImage, .deb, or .rpm archive before launching.",
   },
   {
     id: "source",
-    label: "Build from Source",
-    requirement: "Rust 1.85+ (Edition 2024) · Node 22+ · pnpm 12",
     filenameTemplate: "git clone https://github.com/Binary-Brawlers/KingsCode.git",
-    postInstallTitle: "Clone and launch with Tauri dev",
     postInstallCommand:
       "git clone https://github.com/Binary-Brawlers/KingsCode.git && cd KingsCode && pnpm install && pnpm tauri:dev",
-    postInstallNote:
-      "Run pnpm tauri:build to produce a local release bundle, or pnpm check to run Clippy, Rust tests, and protocol drift checks.",
   },
 ];

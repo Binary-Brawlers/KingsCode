@@ -75,16 +75,10 @@
 .cloud :is(h1, h2, h3) {
   text-wrap: balance;
 }
-.cloud h2 {
-  font-size: clamp(40px, 5.2vw, 82px);
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.055em;
-}
 .cloud-small {
   max-width: 76ch;
-  font-size: 14.5px;
-  line-height: 1.55;
+  font-size: var(--small);
+  line-height: 1.5;
   color: var(--text-muted);
   text-wrap: pretty;
 }
@@ -186,17 +180,15 @@
   padding-top: clamp(130px, 21svh, 230px);
 }
 .cloud-hero h1 {
+  max-width: 8.5em;
   font-size: clamp(52px, min(6.3vw, 11.5svh), 112px);
   font-weight: 500;
-  line-height: 0.97;
-  letter-spacing: -0.06em;
+  line-height: 1;
+  letter-spacing: -0.05em;
 }
 .cloud-hero p {
   max-width: 24em;
   margin-top: 22px;
-  font-size: clamp(17px, 1.35vw, 20px);
-  line-height: 1.5;
-  letter-spacing: -0.012em;
   color: #21385c;
 }
 .dark .cloud-hero p {
@@ -252,13 +244,10 @@
 }
 .sheet h2 {
   max-width: 10.5em;
-  font-size: clamp(40px, min(5.4vw, 10.4svh), 108px);
 }
 .sheet-copy > p {
   max-width: 27em;
   margin-top: 20px;
-  font-size: clamp(17px, 1.3vw, 20px);
-  line-height: 1.5;
 }
 
 /* Ask: the message loads the airship. */
@@ -470,7 +459,7 @@
   min-height: 50px;
   border-radius: 13px;
   font-size: 16px;
-  font-weight: 550;
+  font-weight: 500;
   background: #e8effb;
 }
 .permit-answer button:hover { background: #d8e4f8; }
@@ -603,20 +592,10 @@
 }
 .tile h3 {
   margin-top: 48px;
-  font-size: clamp(25px, 2.15vw, 36px);
-  font-weight: 500;
-  line-height: 1.05;
-  letter-spacing: -0.045em;
 }
 .tile p {
-  min-height: 6.1em;
-  margin-top: 12px;
-  font-size: 16.5px;
-  line-height: 1.5;
-}
-.tile b {
-  font-size: 16.5px;
-  font-weight: 500;
+  min-height: 3em;
+  margin-top: 10px;
 }
 .tile-site { background: #ffcf5c; color: #2a1c00; }
 .tile-server { background: #1555e9; color: #fff; }
@@ -645,9 +624,10 @@
   padding-block: clamp(96px, 12vw, 190px) clamp(80px, 9vw, 140px);
 }
 .cloud-sentence {
+  text-wrap: balance;
   max-width: 23em;
   font-size: clamp(28px, 3.6vw, 66px);
-  font-weight: 540;
+  font-weight: 500;
   line-height: 1.24;
   letter-spacing: -0.045em;
   color: var(--text-secondary);
@@ -671,8 +651,10 @@
 }
 /* While the list is open, it shows the focus itself. */
 .picker[data-open="true"] > button { outline: none; }
+.cloud-nowrap { white-space: nowrap; }
 .picker-list {
   --nudge: 0px;
+  white-space: normal;
   position: absolute;
   z-index: 6;
   top: calc(100% + 10px);
@@ -687,7 +669,7 @@
   color: var(--text-primary);
   box-shadow: 0 0 0 1px var(--border), 0 30px 60px -20px #0c193366;
   font-size: 19px;
-  font-weight: 480;
+  font-weight: 500;
   line-height: 1.2;
   letter-spacing: -0.02em;
   translate: var(--nudge);
@@ -731,7 +713,7 @@
   font-size: clamp(96px, 23vw, 430px);
   font-weight: 500;
   line-height: 0.98;
-  letter-spacing: -0.075em;
+  letter-spacing: -0.065em;
 }
 .cloud-total p {
   margin-top: 6px;
@@ -740,7 +722,7 @@
   color: var(--text-secondary);
 }
 .cloud-total p b {
-  font-weight: 510;
+  font-weight: 500;
   color: var(--text-primary);
 }
 .rolling {
@@ -794,7 +776,7 @@
   color: var(--text-secondary);
 }
 .cloud-parts b {
-  font-weight: 510;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .cloud-parts + .cloud-small {
@@ -822,7 +804,7 @@
   padding: 15px 22px;
   vertical-align: top;
   font-size: 17px;
-  font-weight: 480;
+  font-weight: 500;
   letter-spacing: -0.012em;
 }
 .cloud-table tr > :first-child {
@@ -853,7 +835,7 @@
   display: block;
   margin-top: 6px;
   font-size: 15px;
-  font-weight: 480;
+  font-weight: 500;
 }
 .cloud-table thead em {
   display: block;
@@ -913,8 +895,6 @@
 }
 .cloud-wallet-head p {
   max-width: 25em;
-  font-size: 18px;
-  line-height: 1.55;
   color: var(--text-secondary);
 }
 .cloud-month {
@@ -971,7 +951,7 @@
   display: block;
   margin-top: 8px;
   font-size: 15px;
-  font-weight: 450;
+  font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--text-secondary);
 }
@@ -979,16 +959,14 @@
   min-height: 7.4em;
 }
 .cloud-moment h3 {
-  font-size: clamp(24px, 2.4vw, 36px);
+  font-size: var(--title);
   font-weight: 500;
-  line-height: 1.1;
-  letter-spacing: -0.04em;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
 }
 .cloud-moment p {
   max-width: 32em;
   margin-top: 10px;
-  font-size: 17px;
-  line-height: 1.5;
   color: var(--text-secondary);
 }
 
@@ -1133,16 +1111,14 @@
 }
 .notice h3 {
   margin-top: 18px;
-  font-size: clamp(25px, 2.2vw, 34px);
+  font-size: var(--title);
   font-weight: 500;
-  line-height: 1.1;
-  letter-spacing: -0.045em;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
 }
 .notice p {
   max-width: 33em;
   margin-top: 12px;
-  font-size: clamp(17px, 1.3vw, 19px);
-  line-height: 1.52;
   color: #33425f;
 }
 .crier {
@@ -1386,4 +1362,8 @@
   .cloud-table thead em { font-size: 13px; }
   .cloud-switch { flex-direction: column; align-items: start; gap: 4px; margin-top: 12px; font-size: 13px; }
   .cloud-month { gap: 2px; height: 230px; }
+}
+
+@media (width < 24rem) {
+  .cloud-table thead strong { font-size: 23px; }
 }

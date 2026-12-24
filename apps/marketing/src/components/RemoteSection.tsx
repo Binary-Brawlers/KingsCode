@@ -13,9 +13,9 @@ import { PhoneMock } from "./PhoneMock";
  */
 
 const moments = [
-  { name: "Scan to connect", detail: "KingsCode opens in your phone’s browser. No app to install." },
-  { name: "Answer from your seat", detail: "When an agent needs a yes, tap it. Your computer does the rest, as long as it’s on." },
-  { name: "Reach your other computers", detail: "On your own Wi-Fi, or through Tailscale when you’re farther away." },
+  { name: "Scan to connect", detail: "KingsCode opens in your phone’s browser." },
+  { name: "Approve requests", detail: "Tap to approve or decline. Your computer needs to stay on." },
+  { name: "Switch between computers", detail: "Connect over Wi-Fi, or through Tailscale when you’re away." },
 ];
 const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"]];
 
@@ -221,8 +221,8 @@ export function RemoteSection() {
           <div className="ride-frame" aria-hidden="true" />
           <PhoneMock />
           <div className="ride-copy">
-            <h2>Step away. <span>It keeps working.</span></h2>
-            <div className="ride-tickets" role="group" aria-label="The ride">
+            <h2>Use KingsCode <span>from your phone</span></h2>
+            <div className="ride-tickets" role="group" aria-label="Steps">
               {moments.map(({ name }, i) => (
                 <button key={name} type="button" aria-label={name} aria-current={i === moment ? "step" : undefined}
                   onClick={() => visit(i)}><Ticket /><Ticket gold /></button>
@@ -231,7 +231,7 @@ export function RemoteSection() {
             <div className="ride-panels">
               {moments.map(({ name, detail }, i) => (
                 <div key={name} className="ride-words" data-on={i === moment} inert={i !== moment}>
-                  <h3>{name}.</h3>
+                  <h3>{name}</h3>
                   <p>{detail}</p>
                 </div>
               ))}

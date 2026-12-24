@@ -9,13 +9,13 @@ export interface BuildStep {
 }
 
 export const steps: BuildStep[] = [
-  { title: "Read the plan first.", detail: "Ask for a plan and the agent writes one before it touches any code. Nothing starts until you say so.", spot: -112 },
-  { title: "Give it its own copy.", detail: "Each task can work in its own copy of the project, so your files stay as they are until you merge.", spot: -92 },
-  { title: "Share out the work.", detail: "An agent can hand parts of the task to others, each in its own thread, and collect the results.", spot: -88 },
-  { title: "Approve what it runs.", detail: "Read each command before it runs. Approve it once, decline it, or allow it for the whole project.", spot: -42 },
-  { title: "See it working.", detail: "The agent opens your app in a real browser, clicks through it and checks the result.", spot: -14 },
-  { title: "Undo any turn.", detail: "Go back to before any message. Keep the files as they are, or take them back too.", spot: -12 },
-  { title: "Merge when you’re ready.", detail: "Read the diff, check the tests and merge the pull request without leaving the app.", spot: -10 },
+  { title: "Review the plan", detail: "Ask for a plan, and the agent waits for your approval before it changes any code.", spot: -112 },
+  { title: "Work in a separate copy", detail: "Each task can use its own copy of the project, so your files don’t change until you merge.", spot: -92 },
+  { title: "Split the work", detail: "An agent can give parts of the task to other agents and collect the results.", spot: -88 },
+  { title: "Approve commands", detail: "Approve a command once, allow it for the whole project, or decline it.", spot: -42 },
+  { title: "Test in a browser", detail: "The agent opens your app, clicks through it and checks the result.", spot: -14 },
+  { title: "Go back to any message", detail: "Keep the file changes made since then, or undo them.", spot: -12 },
+  { title: "Merge the pull request", detail: "Check the changes and test results, then merge without leaving the app.", spot: -10 },
 ];
 
 /** With motion off, each step shows the moment that explains it best. */

@@ -34,10 +34,9 @@ export function CloudWallet() {
   return (
     <section className="cloud-wallet" id="wallet" ref={section} aria-labelledby="cloud-wallet-title">
       <div className="cloud-wide cloud-wallet-head" data-in="">
-        <h2 id="cloud-wallet-title">You always know what’s next.</h2>
+        <h2 id="cloud-wallet-title">How your wallet works</h2>
         <p>
-          Cloud runs on a wallet you fill in advance. It can’t go below zero, so there’s never a
-          bill waiting at the end of the month.
+          You add money before you deploy. The balance can’t go below zero, so you never get a bill.
         </p>
       </div>
 

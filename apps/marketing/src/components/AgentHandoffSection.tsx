@@ -33,11 +33,11 @@ const darkMarks = new Set(["codex", "opencode", "custom-acp"]);
 const WORKED = ["41s", "1m 12s", "58s", "36s", "49s"];
 const HANDOFF = "M7 7h13l-4-4M17 17H4l4 4";
 const JOBS = [
-  "Finds why search is slow, and fixes it.",
-  "Picks up the fix and tests it.",
-  "Tries it out in a real browser.",
-  "Reviews the change with fresh eyes.",
-  "Any agent that speaks ACP can join.",
+  "Fixes slow search",
+  "Tests the fix",
+  "Tries it in a browser",
+  "Reviews the change",
+  "Fixes what the review found",
 ];
 const nameOf = (index: number) => (index === TOWERS - 1 ? "your own agent" : AGENT_PROVIDERS[index].name);
 
@@ -49,12 +49,12 @@ function Mark({ id, size }: { id: string; size: number }) {
 }
 
 // One real tool row per agent, so each turn reads like the app's timeline.
-const TOOL_ROWS: Record<string, string> = {
-  claude: "pnpm bench search · 840 ms per keystroke",
-  codex: "pnpm test search · 31 passed, 0 failed",
-  antigravity: "Opened preview localhost:5173 · results.png",
-  opencode: "git diff main -- src/search/index.ts",
-  "custom-acp": "pnpm test search/rename · 1 passed",
+const TOOL_ROWS: Record<string, readonly [command: string, result?: string]> = {
+  claude: ["pnpm bench search", "840 ms per keystroke"],
+  codex: ["pnpm test search", "31 passed, 0 failed"],
+  antigravity: ["Opened preview localhost:5173", "results.png"],
+  opencode: ["git diff main -- src/search/index.ts"],
+  "custom-acp": ["pnpm test search/rename", "1 passed"],
 };
 
 const Thread = memo(function Thread() {
@@ -82,7 +82,7 @@ const Thread = memo(function Thread() {
           </div>
           <div className="kc-tool">
             <Terminal size={14} />
-            <span className="mono">{TOOL_ROWS[item.id]}</span>
+            {TOOL_ROWS[item.id].map((part) => <span key={part} className="mono">{part}</span>)}
           </div>
           <p className="kc-assistant">{item.handoffNote}</p>
         </div>
@@ -302,10 +302,10 @@ export function AgentHandoffSection() {
 
           <div className="ridge-copy">
             <h2>
-              Hand the thread <span className="ridge-to">to{" "}
+              Continue <span className="ridge-to">with{" "}
                 <span className="ridge-names">
                   {AGENT_PROVIDERS.map((item, i) => (
-                    <span key={item.id} className="ridge-name" data-on={i === index}>{nameOf(i)}.</span>
+                    <span key={item.id} className="ridge-name" data-on={i === index}>{nameOf(i)}</span>
                   ))}
                 </span>
               </span>
@@ -323,12 +323,11 @@ export function AgentHandoffSection() {
               {AGENT_PROVIDERS.map((item, i) => (
                 <div key={item.id} className="ridge-words" data-on={i === index} inert={i !== index}>
                   <h3>{JOBS[i]}</h3>
-                  <p>{item.summary}</p>
-                  {i === TOWERS - 1 ? (
+                  <p>{item.setup}</p>
+                  {!item.installSnippet ? (
                     <p className="ridge-acp">
-                      <span>{item.installSnippet}</span>{" "}
                       <a className="text-link" href={ACP_SPEC_URL}>
-                        Read the ACP spec <ArrowUpRight size={15} aria-hidden="true" />
+                        Read about the protocol <ArrowUpRight size={15} aria-hidden="true" />
                       </a>
                     </p>
                   ) : (
@@ -368,8 +367,7 @@ export function AgentHandoffSection() {
 
       <div className="ridge-morning"><div className="wrap ridge-why">
         <p>
-          Agents can’t read each other’s sessions. When you switch, KingsCode gives the next one your
-          conversation so far, so you never start again.
+          The next agent gets the whole thread, so you don’t have to explain the task again.
         </p>
       </div></div>
     </section>

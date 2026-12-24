@@ -46,7 +46,7 @@ for (const width of [320, 390, 1024, 1440]) {
     await page.getByText("Nothing charged.").waitFor();
     const gate = page.locator(".rampart");
     assert.equal(await gate.getAttribute("data-open"), "false");
-    await button("Ask again").click();
+    await button("Reset").click();
     await button("Allow").click();
     await page.getByText("Approved.", { exact: true }).waitFor();
     assert.equal(await gate.getAttribute("data-open"), "true");
@@ -100,14 +100,14 @@ for (const width of [320, 390, 1024, 1440]) {
     const day = page.getByRole("slider", { name: "Day of the month" });
     await day.focus();
     await page.keyboard.press("End");
-    await page.getByRole("heading", { name: "The app renews." }).waitFor();
+    await page.getByRole("heading", { name: "The app renews" }).waitFor();
     assert.match(await day.getAttribute("aria-valuetext"), /^Day 30\. \$4\.00/);
 
     // The signpost chooses which answer is on the board, by mouse or arrow keys.
     await page.getByRole("tab", { name: "How do I pay?" }).click();
     await page.getByRole("tabpanel").getByText(/by card, bank transfer or USSD/).waitFor();
     await page.keyboard.press("End");
-    await page.getByRole("tabpanel", { name: "Can I use my own domain?" }).waitFor();
+    await page.getByRole("tabpanel", { name: "What address will my project get?" }).waitFor();
     assert.equal(await page.getByRole("tabpanel").count(), 1);
     await checkWidth();
 
