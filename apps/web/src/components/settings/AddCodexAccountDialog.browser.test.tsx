@@ -13,7 +13,7 @@ import { act, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry as registry } from "../../rpc/atomRegistry";
 
 const setup = vi.hoisted(() => ({
-  update: vi.fn(async () => ({ _tag: "Success" as const })),
+  mutate: vi.fn(async () => ({ _tag: "Success" as const })),
 }));
 
 const providersAtom = vi.hoisted(() => ({ current: null as unknown }));
@@ -25,7 +25,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => providersAtom.current) as never,
-      updateSettings: setup.update as never,
+      mutateProviderInstance: setup.mutate as never,
     },
   };
 });
@@ -68,10 +68,10 @@ function codexProvider(
 }
 
 function createdInstanceId(): ProviderInstanceId {
-  const [call] = setup.update.mock.calls as unknown as [
-    [{ input: { patch: { providerInstances: Record<string, unknown> } } }],
+  const [call] = setup.mutate.mock.calls as unknown as [
+    [{ input: { providerInstanceMutation: { instanceId: ProviderInstanceId } } }],
   ];
-  return ProviderInstanceId.make(Object.keys(call[0].input.patch.providerInstances)[0]!);
+  return call[0].input.providerInstanceMutation.instanceId;
 }
 
 function Owner({

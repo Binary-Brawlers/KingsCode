@@ -64,6 +64,11 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as never,
   };
 });
+// The Phone section stays hidden until the daemon backs the relay; this covers it for when it does.
+vi.mock(import("../../kingsCodeFeatures"), async (original) => {
+  const actual = await original();
+  return { ...actual, KINGSCODE_SUPPORTS: { ...actual.KINGSCODE_SUPPORTS, cloudRelay: true } };
+});
 vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
   hasCloudPublicConfig: () => state.cloud,
