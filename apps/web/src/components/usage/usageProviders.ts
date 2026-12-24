@@ -37,6 +37,11 @@ export const PROVIDER_PRESENTATION = {
     color: "#8c7bd1",
     driverKind: ProviderDriverKind.make("antigravity"),
   },
+  kingscodeCloud: {
+    label: "KingsCode Cloud",
+    color: "#149ceb",
+    driverKind: ProviderDriverKind.make("kingscodeCloud"),
+  },
   subq: {
     label: "SubQ",
     color: "#0834bc",

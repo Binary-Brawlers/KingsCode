@@ -395,6 +395,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             {failureItem.failure.message}
           </p>
         ) : null}
+        {failureItem.failure.code === "auth_required" &&
+        failureItem.failure.driver === "kingscodeCloud" ? (
+          <Button
+            className="ms-7"
+            size="xs"
+            variant="outline"
+            render={
+              <Link
+                to="/settings/deployments"
+                search={{ machine: ctx.activeThreadEnvironmentId }}
+              />
+            }
+          >
+            {gt("Sign in to KingsCode Cloud")}
+          </Button>
+        ) : null}
         {verificationUrl !== undefined ? (
           <div className="ms-7 pb-1">
             <Button

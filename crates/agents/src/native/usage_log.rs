@@ -1,5 +1,5 @@
-//! Appends one line per SubQ API request to the usage ledger the Usage page scans:
-//! `<data dir>/subq-usage/<session id>.jsonl`. Only token counts, the model, the time and the
+//! Appends one line per API request to the usage ledger the Usage page scans:
+//! `<usage dir>/<session id>.jsonl`. Only token counts, the model, the time and the
 //! reported cost are written; prompts, replies and tool output never are.
 
 use std::path::PathBuf;
@@ -12,12 +12,14 @@ use super::api;
 use crate::acp::now_epoch_ms;
 
 /// Appends one request's usage. Failures are logged and never fail the turn.
-pub(super) async fn append(
+pub(crate) async fn append(
+    provider_name: &str,
     usage_dir: &PathBuf,
     session_id: &str,
     model: &str,
     request_id: &str,
     usage: api::Usage,
+    cost_usd: f64,
 ) {
     let safe: String = session_id
         .chars()
@@ -33,18 +35,18 @@ pub(super) async fn append(
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "cached_tokens": usage.cached_tokens,
-        "cost_usd": usage.cost_usd(),
+        "cost_usd": cost_usd,
     });
     let mut encoded = match serde_json::to_vec(&line) {
         Ok(bytes) => bytes,
         Err(err) => {
-            warn!(%err, "failed to encode SubQ usage");
+            warn!(%err, "failed to encode {provider_name} usage");
             return;
         }
     };
     encoded.push(b'\n');
     if let Err(err) = tokio::fs::create_dir_all(usage_dir).await {
-        warn!(path = %usage_dir.display(), %err, "failed to create the SubQ usage folder");
+        warn!(path = %usage_dir.display(), %err, "failed to create the {provider_name} usage folder");
         return;
     }
     let path = usage_dir.join(format!("{safe}.jsonl"));
@@ -56,9 +58,11 @@ pub(super) async fn append(
     {
         Ok(mut file) => {
             if let Err(err) = file.write_all(&encoded).await {
-                warn!(path = %path.display(), %err, "failed to write SubQ usage");
+                warn!(path = %path.display(), %err, "failed to write {provider_name} usage");
             }
         }
-        Err(err) => warn!(path = %path.display(), %err, "failed to open the SubQ usage ledger"),
+        Err(err) => {
+            warn!(path = %path.display(), %err, "failed to open the {provider_name} usage ledger")
+        }
     }
 }

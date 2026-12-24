@@ -13002,5 +13002,21 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "85ed47d29d173b57": "Créditos de IA",
+  "988751efe6f862f3": "Entrar no KingsCode Cloud",
+  "8f7a5bb22976c95b": "A IA ainda não está disponível nesta conta.",
+  "08b520468c16029e": "{held} reservados para solicitações em andamento · {spent} gastos hoje",
+  "05736cc396a1e0bb": "Limite diário (USD)",
+  "39c031d0863e8b8b": "Redefinido à meia-noite UTC. Defina como 0 para pausar a IA.",
+  "4be3ac2e60ed00be": "Gastos por modelo neste mês",
+  "73fb80540b29f8d1": "Comprar créditos",
+  "1ddaf758fe3150ea": "Saldo da carteira {balance} · mínimo de US$ 1, apenas centavos inteiros",
+  "07a074f273c837d3": "Valor em USD",
+  "90c4ee7e55af7b8d": "Transferir {amount} da sua carteira do KingsCode Cloud para créditos de IA? Esta compra não é reembolsável.",
+  "56e9fabcabc90c46": "Confirmar",
+  "8f7c8996c2ecceb9": "Confira o status de login no KingsCode Cloud, Claude Code, Codex, Antigravity ou OpenCode.",
+  "6667e00585f65eaa": "KingsCode Cloud créditos de IA limite diário",
+  "874d3705b30da727": "Sessão não iniciada",
+  "136d25e5efc907bc": "Adicionar saldo"
 }

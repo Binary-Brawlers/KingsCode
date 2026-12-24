@@ -206,9 +206,25 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
+/// Cloud can add tools independently of the daemon. Keep AI spending and keys in Settings.
+fn is_ai_account_tool(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let mut words = name.split(['_', '.', '-']);
+    words.clone().any(|word| word == "ai")
+        && words.any(|word| {
+            matches!(
+                word,
+                "credit" | "credits" | "limit" | "limits" | "key" | "keys"
+            )
+        })
+}
+
 /// One tool of Cloud's catalogue by name. Cloud can gain tools while KingsCode runs, so a name
 /// missing from the kept catalogue is looked up once more in a fresh one.
 async fn find_tool(ctx: &ToolContext, name: &str) -> Result<Value, String> {
+    if is_ai_account_tool(name) {
+        return Err("AI credits, daily limits and keys are unavailable to agents.".to_string());
+    }
     for is_retry in [false, true] {
         if is_retry {
             ctx.state.cloud.forget_tools();
@@ -240,6 +256,7 @@ pub(super) async fn cloud_tools(ctx: &ToolContext, args: &Value) -> ToolResult {
             Ok(tools) => {
                 let tools: Vec<Value> = tools
                     .iter()
+                    .filter(|tool| tool.get("name").and_then(Value::as_str).is_some_and(|name| !is_ai_account_tool(name)))
                     .map(|tool| {
                         json!({ "name": tool.get("name"), "description": tool.get("description") })
                     })
@@ -1114,6 +1131,21 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_ai_account_tools_are_private() {
+        for name in [
+            "buy_ai_credits",
+            "cloud.set_ai_daily_limit",
+            "rotate-ai-key",
+            "list_ai_keys",
+        ] {
+            assert!(is_ai_account_tool(name));
+        }
+        for name in ["get_service_limits", "list_ai_models", "list_domain_keys"] {
+            assert!(!is_ai_account_tool(name));
+        }
+    }
 
     #[test]
     fn deploy_folders_inside_git_or_node_modules_are_refused() {

@@ -5,7 +5,7 @@ import { useId } from "react";
 import { APP_STAGE_LABEL } from "../branding";
 import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
-import { KINGSCODE_CROWN_PATHS, KINGSCODE_CROWN_VIEW_BOX } from "./kingsCodeCrown";
+import { KINGSCODE_CROWN_PATHS, KINGSCODE_CROWN_VIEW_BOX } from "@t3tools/shared/kingsCodeCrown";
 
 export type SidebarStageBackdropVariant = "beta" | "dev";
 export type EnvironmentIdentificationPillLabel = "Dev" | "Beta";

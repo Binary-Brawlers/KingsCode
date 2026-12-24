@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { CloudAiCreditsSection } from "./CloudAiCreditsSection";
 import { type CloudSignInMethod, CloudSignInDialog } from "./CloudSignInDialog";
 import {
   ASK_FOR_REGION,
@@ -61,6 +62,9 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
   const canChange = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const status = useEnvironmentQuery(serverEnvironment.cloudStatus({ environmentId, input: {} }));
   const account = useEnvironmentQuery(serverEnvironment.cloudAccount({ environmentId, input: {} }));
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
   const signOut = useAtomCommand(serverEnvironment.cloudSignOut, { reportFailure: false });
   const [signInMethod, setSignInMethod] = useState<CloudSignInMethod | null>(null);
   const [toppingUp, setToppingUp] = useState(false);
@@ -72,6 +76,10 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
   const refresh = () => {
     status.refresh();
     account.refresh();
+  };
+  const refreshSession = () => {
+    refresh();
+    void refreshProviders({ environmentId, input: { refreshModels: true } });
   };
   // Back from the checkout page or the dashboard: show the new balance, or a session revoked
   // there.
@@ -90,7 +98,7 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
     setPending(false);
     if (result._tag === "Success") {
       setToppingUp(false);
-      refresh();
+      refreshSession();
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -229,16 +237,19 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
           onChanged={() => status.refresh()}
         />
       ) : null}
+      {signedInAccount?.features?.includes("ai") ? (
+        <CloudAiCreditsSection environmentId={environmentId} onTopUp={() => setToppingUp(true)} />
+      ) : null}
       <CloudSignInDialog
         environmentId={environmentId}
         method={signInMethod}
         onClose={() => setSignInMethod(null)}
         onSignedIn={() => {
           setSignInMethod(null);
-          refresh();
+          refreshSession();
           toastManager.add({ type: "success", title: gt("Signed in to KingsCode Cloud") });
         }}
-        onLateSignIn={refresh}
+        onLateSignIn={refreshSession}
       />
     </SettingsSection>
   );

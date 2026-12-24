@@ -1,16 +1,19 @@
-//! Agent runtime abstractions, ACP, native Claude Code and native SubQ session actors, per-turn
+//! Agent runtime abstractions, ACP, native session actors, per-turn
 //! checkpoint hooks, and process-group lifecycle management.
 
 pub mod acp;
 mod antigravity_usage;
 pub mod claude;
+pub mod cloud_ai;
 pub mod codex;
 pub mod idle_compaction;
 mod install;
+mod kingscode_cloud;
 mod login;
 pub mod manager;
 pub mod mcp_access;
 pub mod mcp_stdio_bridge;
+mod native;
 pub mod native_mcp;
 pub mod network_retry;
 pub mod probe;
