@@ -7,6 +7,7 @@ KingsCode includes **strictly opt-in**, daemon-owned anonymous product telemetry
 - **Default state:** Strict opt-in (`consent = "unset"`). Zero telemetry leaves your machine until you opt in.
 - **Anonymous identity:** A randomly generated local UUID is hashed with SHA-256 (`installIdHash`). Only the hash is ever sent, and PostHog person profiles are disabled (`$process_person_profile: false`).
 - **Transport:** Collected and batched exclusively by the Rust daemon (`crates/daemon/src/telemetry.rs`), never by the webview.
+- **What we publish:** Totals across all installs (such as turns per day, models and versions in use) are public at [stats.kingscode.dev](https://stats.kingscode.dev). Install hashes and individual events are never published.
 - **Settings & replay:** Toggle anytime in **Settings → About → Privacy & Telemetry**, or replay the onboarding dialog from **Settings → About → Welcome page**.
 
 ## What Is Collected (Only When Opted In)

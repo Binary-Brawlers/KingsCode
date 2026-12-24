@@ -3,7 +3,8 @@
  *
  * Shared by the Next.js build-time Server Component, the Cloudflare Pages
  * Function (`/api/stars`), and the client-side `StarsProvider` so every layer
- * parses the stargazer count identically.
+ * parses the stargazer count identically. KingsCode Cloud's `/v1/site/stars`
+ * serves the same shape.
  *
  * Self-contained (no internal imports) so `node --test` can execute it
  * directly, mirroring the release catalog module.
@@ -28,7 +29,7 @@ export function resolveGitHubStarsFromRepoApi(payload: unknown): GitHubStarsSumm
 }
 
 /**
- * Validates a deserialized `/api/stars` payload at the client boundary.
+ * Validates a deserialized `/v1/site/stars` payload at the client boundary.
  */
 export function isValidStarsSummary(value: unknown): value is GitHubStarsSummary {
   if (!value || typeof value !== "object") return false;

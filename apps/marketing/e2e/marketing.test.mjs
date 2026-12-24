@@ -33,9 +33,10 @@ for (const width of [320, 390, 1440]) {
       if (pathname.includes("/releases/download/")) {
         return route.fulfill({ body: "file", headers: { "content-disposition": "attachment" } });
       }
+      const headers = { "access-control-allow-origin": "*" };
+      if (pathname === "/v1/site/releases") return route.fulfill({ json: catalog, headers });
+      if (pathname === "/v1/site/stars") return route.fulfill({ json: { stars: 42 }, headers });
       if (host !== "localhost") return route.abort();
-      if (pathname === "/api/releases") return route.fulfill({ json: catalog });
-      if (pathname === "/api/stars") return route.fulfill({ json: { stars: 42 } });
       return route.fulfill({
         path: join(import.meta.dirname, "../out", pathname === "/" ? "index.html" : pathname),
       });
