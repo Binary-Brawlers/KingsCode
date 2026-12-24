@@ -204,9 +204,9 @@ describe("live reply text", () => {
 
 describe("formatThreadPetSnippet", () => {
   it("drops markdown and code fences into one line", () => {
-    expect(formatThreadPetSnippet("## Done\n```ts\nconst a = 1;\n```\n> see [docs](http://x)")).toBe(
-      "Done const a = 1; see docs",
-    );
+    expect(
+      formatThreadPetSnippet("## Done\n```ts\nconst a = 1;\n```\n> see [docs](http://x)"),
+    ).toBe("Done const a = 1; see docs");
     expect(formatThreadPetSnippet("   \n ")).toBeNull();
     expect(formatThreadPetSnippet(null)).toBeNull();
   });
@@ -283,9 +283,9 @@ it("keeps every provider turn of the live attempt and drops failed attempts", ()
       ],
     },
   );
-  expect(deriveThreadKingsBotState({ shell: null, projection: onlyOld, nowMs: 1000 })).toMatchObject(
-    { status: "Working…", detail: null },
-  );
+  expect(
+    deriveThreadKingsBotState({ shell: null, projection: onlyOld, nowMs: 1000 }),
+  ).toMatchObject({ status: "Working…", detail: null });
 });
 
 it("shows what send_to_user sent", () => {
@@ -317,16 +317,22 @@ it("shows what send_to_user sent", () => {
 
 it("keeps the latest action or words in view between steps", () => {
   expect(
-    derive([
-      { id: "cmd", type: "command_execution", input: "pnpm build", status: "completed" },
-    ]),
+    derive([{ id: "cmd", type: "command_execution", input: "pnpm build", status: "completed" }]),
   ).toMatchObject({
     status: "Working…",
     detail: "pnpm build",
     event: { activity: "Thinking", cueId: "run:ack" },
   });
   const projection = structure(
-    [{ id: "reply", type: "assistant_message", streaming: false, messageId: "m1", status: "completed" }],
+    [
+      {
+        id: "reply",
+        type: "assistant_message",
+        streaming: false,
+        messageId: "m1",
+        status: "completed",
+      },
+    ],
     "running",
     { messages: [{ id: "m1", role: "assistant", text: "Let me check the logs." }] },
   );
@@ -379,8 +385,11 @@ it("keeps the final reply after the run completes and settles", () => {
     latestVisibleMessage: { role: "assistant", text: "Visible reply" },
   } as unknown as EnvironmentThreadShell;
   expect(
-    deriveThreadKingsBotState({ shell: wire, projection: structure([], "completed"), nowMs: 10_000 })
-      .detail,
+    deriveThreadKingsBotState({
+      shell: wire,
+      projection: structure([], "completed"),
+      nowMs: 10_000,
+    }).detail,
   ).toBe("Visible reply");
 });
 
@@ -473,9 +482,7 @@ it("retains context usage after a completed turn clears activeAttemptId", () => 
     messages: [],
     turnItems: [],
   } as unknown as ThreadStructure;
-  expect(
-    deriveThreadKingsBotState({ shell: null, projection, nowMs: 10_000 }),
-  ).toMatchObject({
+  expect(deriveThreadKingsBotState({ shell: null, projection, nowMs: 10_000 })).toMatchObject({
     status: "Ready",
     mood: "idle",
     event: { contextUsage: 0.5 },

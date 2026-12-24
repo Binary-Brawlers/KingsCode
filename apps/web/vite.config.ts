@@ -274,9 +274,7 @@ export default defineConfig(() => {
       configuredClerkCliOAuthClientId,
     ),
     "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
-    "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
-      configuredRelayTracingDataset,
-    ),
+    "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(configuredRelayTracingDataset),
     "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
     "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
     "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
@@ -419,6 +417,8 @@ export default defineConfig(() => {
     },
     worker: { format: "es" },
     test: {
+      // Cap local worker fan-out so agent/dev test runs don't saturate all CPU cores and RAM.
+      ...(process.env.CI ? {} : { maxWorkers: 2 }),
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },
   };

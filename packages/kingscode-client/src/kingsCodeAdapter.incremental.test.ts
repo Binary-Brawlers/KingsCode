@@ -619,6 +619,73 @@ describe("IncrementalThreadProjection", () => {
     );
     expect(incremental.getStats().fullRebuildCount).toBe(5);
   });
+
+  it("never shows a request the daemon answers itself as waiting for the user", () => {
+    const incremental = createIncrementalThreadProjection();
+    const build = () =>
+      incremental.build({
+        thread: sampleThread(),
+        turns: [sampleTurn({ id: "turn-1", turnIndex: 1 })],
+        inFlight: { messages: [], pendingApprovals: [] },
+        liveDeltas: [],
+        projectRootPath: "/repo",
+      });
+    const requestPermission = (seq: number, approvalId: string, autoResolved?: boolean) =>
+      incremental.appendEvent({
+        threadId: "thread-inc-1",
+        seq,
+        turnId: "turn-1",
+        createdAtMs: 2_000 + seq,
+        event: {
+          kind: "permission_requested",
+          thread_id: "thread-inc-1",
+          turn_id: "turn-1",
+          approval_id: approvalId,
+          tool_name: "Bash",
+          summary: "Run tests",
+          payload: {},
+          rule_candidate: null,
+          ...(autoResolved === undefined ? {} : { auto_resolved: autoResolved }),
+        },
+      });
+
+    requestPermission(1, "auto", true);
+    requestPermission(2, "manual");
+    const requested = build();
+    expect(requested.runtimeRequests.map(({ id, status }) => [id, status])).toEqual([
+      ["auto", "resolved"],
+      ["manual", "pending"],
+    ]);
+    expect(
+      requested.turnItems
+        .filter((item) => item.type === "approval_request")
+        .map(({ requestId, status }) => [requestId, status]),
+    ).toEqual([
+      ["auto", "completed"],
+      ["manual", "running"],
+    ]);
+
+    // A rule can also deny; the outcome still reaches the timeline.
+    incremental.appendEvent({
+      threadId: "thread-inc-1",
+      seq: 3,
+      turnId: "turn-1",
+      createdAtMs: 2_003,
+      event: {
+        kind: "permission_resolved",
+        thread_id: "thread-inc-1",
+        turn_id: "turn-1",
+        approval_id: "auto",
+        status: "denied",
+        decision: "deny",
+      },
+    });
+    const denied = build();
+    expect(denied.runtimeRequests[0]).toMatchObject({ status: "resolved", decision: "decline" });
+    expect(denied.turnItems.find((item) => item.type === "approval_request")?.status).toBe(
+      "cancelled",
+    );
+  });
 });
 
 describe("native subagent push subscription", () => {
@@ -1145,9 +1212,7 @@ describe("native subagent push subscription", () => {
 
 describe("IncrementalThreadProjection structural sharing", () => {
   it("reuses unchanged array and wrapper references across pure streaming text deltas", () => {
-    const checkpointFiles = [
-      { path: "src/app.ts", kind: "modified", additions: 10, deletions: 2 },
-    ];
+    const checkpointFiles = [{ path: "src/app.ts", kind: "modified", additions: 10, deletions: 2 }];
     const turns: DaemonTurn[] = [
       sampleTurn({
         id: "turn-1",
@@ -1301,9 +1366,7 @@ describe("IncrementalThreadProjection structural sharing", () => {
       projectRootPath: "/repo",
     });
     expect(withUpdatedCheckpoint.checkpoints).not.toBe(withNewTurn.checkpoints);
-    expect(withUpdatedCheckpoint.checkpoints[1]?.files).not.toBe(
-      withNewTurn.checkpoints[1]?.files,
-    );
+    expect(withUpdatedCheckpoint.checkpoints[1]?.files).not.toBe(withNewTurn.checkpoints[1]?.files);
     expect(withUpdatedCheckpoint.checkpoints[1]?.files[0]?.additions).toBe(12);
 
     // Plan update invalidates plans.

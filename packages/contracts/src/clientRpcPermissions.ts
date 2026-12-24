@@ -41,6 +41,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCloudVerifyEmail]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudVerifyTwoFactor]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudSignOut]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudBuyAiCredits]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudSetAiDailyLimit]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudTopUp]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudSetDefaultRegion]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,

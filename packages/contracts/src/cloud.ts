@@ -36,12 +36,48 @@ export const CloudAccount = Schema.Struct({
   /** Static deploys made this month, and how many are free each month. */
   staticDeploys: Schema.Number,
   deployLimit: Schema.Number,
+  features: Schema.optional(Schema.Array(Schema.String)),
 });
 export type CloudAccount = typeof CloudAccount.Type;
 
 /** `null` when signed out. */
 export const CloudAccountResult = Schema.NullOr(CloudAccount);
 export type CloudAccountResult = typeof CloudAccountResult.Type;
+
+/** AI wallet and spending in millionths of a dollar. */
+export const CloudAiCredits = Schema.Struct({
+  accountId: Schema.String,
+  walletMicros: Schema.Number,
+  balanceMicros: Schema.Number,
+  spentTodayMicros: Schema.Number,
+  dailyLimitMicros: Schema.Number,
+  pendingMicros: Schema.Number,
+  monthToDate: Schema.Array(
+    Schema.Struct({
+      model: Schema.String,
+      inputTokens: Schema.Number,
+      outputTokens: Schema.Number,
+      costMicros: Schema.Number,
+    }),
+  ),
+  purchaseId: Schema.String,
+});
+export type CloudAiCredits = typeof CloudAiCredits.Type;
+
+/** A confirmed wallet transfer, identified across retries. */
+export const CloudBuyAiCreditsInput = Schema.Struct({
+  accountId: Schema.String,
+  amountMicros: Schema.Int,
+  purchaseId: Schema.String,
+});
+export type CloudBuyAiCreditsInput = typeof CloudBuyAiCreditsInput.Type;
+
+/** A zero limit pauses AI for the account. */
+export const CloudSetAiDailyLimitInput = Schema.Struct({
+  accountId: Schema.String,
+  dailyLimitMicros: Schema.Int,
+});
+export type CloudSetAiDailyLimitInput = typeof CloudSetAiDailyLimitInput.Type;
 
 /** A region apps can run in, for the default-region choice. */
 export const CloudRegion = Schema.Struct({ code: Schema.String, name: Schema.String });

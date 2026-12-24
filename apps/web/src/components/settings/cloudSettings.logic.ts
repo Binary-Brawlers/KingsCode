@@ -1,5 +1,6 @@
 // KingsCode Cloud settings helpers, kept free of React for tests.
 
+import type { CloudAiCredits, CloudBuyAiCreditsInput } from "@t3tools/contracts";
 import { isWebUrl } from "../../browser/webUrl";
 
 /** The smallest and largest single top-up in naira, as KingsCode Cloud accepts them. */
@@ -144,4 +145,32 @@ export function claimCheckoutTab(opener: CheckoutOpener): {
       if (tab !== null && !tab.closed) tab.close();
     },
   };
+}
+
+/** Parse decimal dollars without rounding fractional micros or accepting exponent notation. */
+export function dailyLimitMicros(typed: string): number | null {
+  const amount = typed.trim();
+  if (!/^(?:\d+|\d*\.\d{1,6})$/.test(amount)) return null;
+  const [dollars, fraction = ""] = amount.split(".");
+  const micros = Number(dollars + fraction.padEnd(6, "0"));
+  return Number.isSafeInteger(micros) ? micros : null;
+}
+
+/** Purchases must be whole cents, at least one dollar and covered by the wallet. */
+export function purchaseAmountMicros(typed: string, walletMicros: number): number | null {
+  const amount = dailyLimitMicros(typed);
+  return amount !== null && amount >= 1_000_000 && amount % 10_000 === 0 && amount <= walletMicros
+    ? amount
+    : null;
+}
+
+/** A refresh issues a new id even if the previous purchase has an unknown outcome. */
+export function confirmedPurchase(
+  credits: Pick<CloudAiCredits, "accountId" | "purchaseId">,
+  amountMicros: number,
+  previous: CloudBuyAiCreditsInput | null,
+): CloudBuyAiCreditsInput {
+  if (previous?.accountId === credits.accountId && previous.amountMicros === amountMicros)
+    return previous;
+  return { accountId: credits.accountId, amountMicros, purchaseId: credits.purchaseId };
 }

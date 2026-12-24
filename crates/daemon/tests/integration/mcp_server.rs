@@ -1418,11 +1418,12 @@ async fn thread_launch_send_and_interrupt_drive_other_threads() {
         .await;
     assert!(is_error);
 
+    // A slow reply: an instant one can start and end between two of the status checks below.
     let (is_error, launched) = h
         .call_tool(
             &token,
             "thread_launch",
-            json!({ "prompt": "say hello", "title": "Child", "agentId": "opencode" }),
+            json!({ "prompt": "trigger_slow", "title": "Child", "agentId": "opencode" }),
         )
         .await;
     assert!(!is_error, "{launched}");

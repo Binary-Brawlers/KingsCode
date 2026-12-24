@@ -7,6 +7,7 @@ import {
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   useQuietThreadShell,
@@ -54,6 +55,8 @@ import {
   PetSetting,
   type PetTarget,
   isPetRequest,
+  petApproval,
+  type PetApprovalAnswer,
   type PetRequest,
   type PetSnapshot,
 } from "./botPet.logic";
@@ -292,6 +295,14 @@ function ThreadPetPublisher({
   const deleted = threadStatus === "deleted" || !!shell?.deletedAt;
   const canSend = !!shell && !deleted && permitted;
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const approval = useMemo(
+    () =>
+      canSend && projection ? petApproval(derivePendingThreadRequests(projection).approvals) : null,
+    [canSend, projection],
+  );
   const [tick, refresh] = useReducer((v: number) => v + 1, 0);
   const textItemId = useMemo(() => threadPetTextItemId({ shell, projection }), [shell, projection]);
   const assistantText = useAssistantMessageText(watchedRef, textItemId ?? undefined);
@@ -347,6 +358,7 @@ function ThreadPetPublisher({
         status,
         detail: unavailable ? null : derived.detail,
         canSend,
+        approval,
       },
     }),
     [
@@ -363,6 +375,7 @@ function ThreadPetPublisher({
       projectName,
       unavailable,
       derived.detail,
+      approval,
     ],
   );
   const channel = usePetChannel(
@@ -402,6 +415,20 @@ function ThreadPetPublisher({
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     },
+    async ({ approvalId, decision }) => {
+      // Answer only the request the pet is showing, and only while it is still waiting.
+      if (
+        !approval?.details ||
+        approval.requestId !== approvalId ||
+        !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
+      )
+        throw new Error(gt("This request is no longer waiting"));
+      const result = await respondToApproval({
+        environmentId: watchedRef.environmentId,
+        input: { threadId: watchedRef.threadId, requestId: approvalId, decision },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    },
   );
   return (
     <PetVoice
@@ -419,6 +446,7 @@ function usePetChannel(
   onHide: () => void,
   onOpen: () => void,
   onSend: (request: Extract<PetRequest, { type: "send" }>) => Promise<void>,
+  onApproval?: (answer: PetApprovalAnswer) => Promise<void>,
 ) {
   const gt = useGT();
   const busy = useRef(false);
@@ -438,12 +466,15 @@ function usePetChannel(
     showMainWindow();
   });
   const hide = useEffectEvent(onHide);
-  const submit = useEffectEvent(async (request: Extract<PetRequest, { type: "send" }>) => {
+  type Submission = Extract<PetRequest, { type: "send" | "approval" }>;
+  const submit = useEffectEvent(async (request: Submission) => {
     if (busy.current || request.id !== snapshot.bot?.id) return gt("Destination unavailable");
     busy.current = true;
     let error: string | null = null;
     try {
-      await onSend(request);
+      if (request.type === "send") await onSend(request);
+      else if (onApproval) await onApproval(request);
+      else error = gt("Destination unavailable");
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -458,7 +489,7 @@ function usePetChannel(
     channel.onmessage = (event: MessageEvent<unknown>) => {
       const request = event.data;
       if (!isPetRequest(request)) return;
-      if (request.type === "send") {
+      if (request.type === "send" || request.type === "approval") {
         void submit(request).then((error) =>
           port.current?.postMessage({ type: "result", requestId: request.requestId, error }),
         );

@@ -526,7 +526,10 @@ const threadGroupIconKey = (icon: ProjectIconOverride | undefined) =>
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && threadGroupIconKey(a?.icon) === threadGroupIconKey(b?.icon);
+) =>
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  threadGroupIconKey(a?.icon) === threadGroupIconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -1783,6 +1786,7 @@ export const GoogleAccountVerificationUrl = TrimmedNonEmptyString.check(
 
 /** Producers must redact credentials from diagnostic text before construction. */
 export const OrchestrationV2ProviderFailure = Schema.Struct({
+  driver: Schema.optional(ProviderDriverKind),
   class: OrchestrationV2ProviderFailureClass,
   message: OrchestrationV2ProviderFailureMessage,
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),

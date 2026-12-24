@@ -18,27 +18,29 @@ export const OFFLINE_THREAD_LIMIT = 20;
 export const OFFLINE_ITEM_LIMIT = 64;
 const MAX_TEXT_LENGTH = 4_096;
 
+const OfflineShellProjects = Schema.Array(
+  OrchestrationProjectShell.mapFields(Struct.pick(["id", "title"])),
+);
+const OfflineShellThread = OrchestrationV2ThreadShellJson.mapFields(
+  Struct.pick([
+    "id",
+    "title",
+    "projectId",
+    "archivedAt",
+    "deletedAt",
+    "updatedAt",
+    "lineage",
+    "delegatedFrom",
+    "status",
+    "activityRunStatus",
+    "pendingRuntimeRequest",
+    "lastErrorClass",
+    "group",
+  ]),
+);
 const OfflineShell = Schema.Struct({
-  projects: Schema.Array(OrchestrationProjectShell.mapFields(Struct.pick(["id", "title"]))),
-  threads: Schema.Array(
-    OrchestrationV2ThreadShellJson.mapFields(
-      Struct.pick([
-        "id",
-        "title",
-        "projectId",
-        "archivedAt",
-        "deletedAt",
-        "updatedAt",
-        "lineage",
-        "delegatedFrom",
-        "status",
-        "activityRunStatus",
-        "pendingRuntimeRequest",
-        "lastErrorClass",
-        "group",
-      ]),
-    ),
-  ),
+  projects: OfflineShellProjects,
+  threads: Schema.Array(OfflineShellThread),
 });
 /** The shell fields used by the Inbox and Workspaces browsers. */
 export type OfflineShell = typeof OfflineShell.Type;
@@ -191,23 +193,37 @@ function displayItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem | u
   }
 }
 
+// A shell update replaces only the threads that changed, so the others keep their encoding.
+const encodedShellThreads = new WeakMap<
+  OfflineShell["threads"][number],
+  typeof OfflineShellThread.Encoded
+>();
+
+function encodeOfflineShellThread(thread: OfflineShell["threads"][number]) {
+  const cached = encodedShellThreads.get(thread);
+  if (cached) return cached;
+  const encoded = Schema.encodeSync(OfflineShellThread)({
+    ...thread,
+    title: displayText(thread.title, 256),
+    // A fork's group name is copied from its source's title, so it is redacted the same way.
+    group: thread.group && { ...thread.group, name: displayText(thread.group.name, 256) },
+    delegatedFrom: thread.delegatedFrom && {
+      ...thread.delegatedFrom,
+      title: displayText(thread.delegatedFrom.title, 256),
+    },
+  });
+  encodedShellThreads.set(thread, encoded);
+  return encoded;
+}
+
 /** Encodes only browser fields from the latest shell. The contract picks discard extra fields. */
 export function encodeOfflineShell(shell: OfflineShell): string {
-  return JSON.stringify(
-    Schema.encodeSync(OfflineShell)({
-      projects: shell.projects.map(({ id, title }) => ({ id, title: displayText(title, 256) })),
-      threads: shell.threads.map((thread) => ({
-        ...thread,
-        title: displayText(thread.title, 256),
-        // A fork's group name is copied from its source's title, so it is redacted the same way.
-        group: thread.group && { ...thread.group, name: displayText(thread.group.name, 256) },
-        delegatedFrom: thread.delegatedFrom && {
-          ...thread.delegatedFrom,
-          title: displayText(thread.delegatedFrom.title, 256),
-        },
-      })),
-    }),
-  );
+  return JSON.stringify({
+    projects: Schema.encodeSync(OfflineShellProjects)(
+      shell.projects.map(({ id, title }) => ({ id, title: displayText(title, 256) })),
+    ),
+    threads: shell.threads.map(encodeOfflineShellThread),
+  });
 }
 
 /** Encodes the newest visible items without persisting cursors, request state or tool payloads. */

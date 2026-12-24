@@ -45,7 +45,7 @@ for (const width of [320, 390, 1440]) {
     const rig = "**/kingsbot/kingscode-bot.riv*";
     await page.route(rig, (route) => route.abort());
     await page.goto("http://localhost/");
-    await page.getByText("v1.3.0-beta.1 is live").waitFor();
+    await page.getByText("See what’s new in 1.3.0-beta.1").waitFor();
     const button = (name) => page.getByRole("button", { name, exact: true });
     // The header keeps off the text while you read, and waits at the start of the page.
     const revealNav = async () => {
@@ -53,7 +53,7 @@ for (const width of [320, 390, 1440]) {
       await page.locator(".site-header:not(.tucked)").waitFor();
     };
     // The places along the night horizon lead back up; small screens list them.
-    const tour = (name) => (width < 1024 ? page.getByRole("contentinfo") : page.getByRole("navigation", { name: "Back into the kingdom" }))
+    const tour = (name) => (width < 1024 ? page.getByRole("contentinfo") : page.getByRole("navigation", { name: "Features" }))
       .getByRole("link", { name, exact: true });
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -108,44 +108,45 @@ for (const width of [320, 390, 1440]) {
     const moment = (index) => page.locator(`.street-stage[data-moment="${index}"]`).waitFor();
     await button("11:42 AM CI watch").click();
     await moment(2);
-    await street.getByText("One check failed").waitFor();
-    assert.equal(await button("Keep it").isVisible(), false);
+    await street.getByText("check failed").waitFor();
+    assert.equal(await button("Keep branch").isVisible(), false);
     await button("4:00 PM Workspace cleanup").click();
     await moment(4);
-    await button("Keep it").click();
-    await street.getByText("Kept. spike/new-editor").waitFor();
-    await button("Delete it").click();
-    await street.getByText("Deleted. spike/new-editor").waitFor();
+    await button("Keep branch").click();
+    await street.getByText("Kept spike/new-editor").waitFor();
+    await button("Delete branch").click();
+    await street.getByText("Deleted spike/new-editor").waitFor();
+    await street.evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     assert.match(await page.locator(".street-pose").getAttribute("style"), /pose-4\.webp/);
     await checkWidth();
-    await tour("One task").click();
+    await tour("Tasks").click();
     await page.waitForURL("**/#workflows");
     // The seven stones show the way through the task; without motion they are its buttons.
     const session = page.locator("#workflows");
     const stone = (index, title) => session.getByRole("button", { name: `Step ${index}: ${title}`, exact: true });
     const step = (index) => session.locator(".build-step[data-on='true']", { hasText: `Step ${index} of 7` }).waitFor();
     await step(1);
-    await button("Next: Give it its own copy.").click();
+    await button("Next: Work in a separate copy").click();
     await step(2);
-    await stone(4, "Approve what it runs.").click();
+    await stone(4, "Approve commands").click();
     await step(4);
-    assert.equal(await stone(4, "Approve what it runs.").getAttribute("aria-current"), "step");
+    assert.equal(await stone(4, "Approve commands").getAttribute("aria-current"), "step");
     assert.equal(await session.locator(".build-stones [data-state='done']").count(), 3);
     await session.getByRole("button", { name: "Decline", exact: true }).click();
     await session.getByText("Declined. Send a message").waitFor();
     await session.getByRole("button", { name: "Reset", exact: true }).click();
     await session.getByRole("button", { name: "Approve", exact: true }).click();
     await session.getByText("24 passed, 0 failed").waitFor();
-    await stone(5, "See it working.").click();
+    await stone(5, "Test in a browser").click();
     await session.locator(".kc-url", { hasText: "localhost:5173/invoices" }).waitFor();
-    await stone(6, "Undo any turn.").click();
+    await stone(6, "Go back to any message").click();
     await button("Revert files too").click();
     await session.getByText("The files are back too.").waitFor();
-    await stone(7, "Merge when you’re ready.").click();
+    await stone(7, "Merge the pull request").click();
     await session.getByRole("button", { name: "Merge now", exact: true }).click();
     await session.getByText("Merged into main").waitFor();
     assert.equal(await session.locator(".build-stones [data-state='done']").count(), 7);
-    await session.getByRole("heading", { name: "Keys stay out of the chat" }).waitFor();
+    await session.getByRole("heading", { name: "Keep secrets private" }).waitFor();
     await checkWidth();
     // The five lanterns show how far the conversation has travelled along the ridge.
     const ridge = page.locator("#agents");
@@ -154,13 +155,13 @@ for (const width of [320, 390, 1440]) {
       await ridge.getByText(`Agent ${index} of 5`, { exact: true }).waitFor();
       await ridge.locator(".ridge-words[data-on='true']", { hasText: words }).waitFor();
     };
-    await agent(1, "Finds why search is slow");
+    await agent(1, "Fixes slow search");
     await lantern(2, "Codex").click();
-    await agent(2, "Picks up the fix");
+    await agent(2, "Tests the fix");
     assert.equal(await lantern(2, "Codex").getAttribute("aria-current"), "step");
     if (width >= 390) await ridge.getByText("npm install -g @openai/codex").waitFor();
     await lantern(5, "your own agent").click();
-    await agent(5, "Any agent that speaks ACP");
+    await agent(5, "Fixes what the review found");
     await checkWidth();
 
     // Five windows and a gate show how far down the castle you are.
@@ -169,12 +170,11 @@ for (const width of [320, 390, 1440]) {
       await castle.getByText(name, { exact: true }).waitFor();
       await castle.locator(".keep-words[data-on='true']", { hasText: words }).waitFor();
     };
-    await room("Room 1 of 5", "You write your message.");
-    await castle.getByRole("button", { name: "Room 4: The library" }).click();
-    await room("Room 4 of 5", "kept in a folder on your own disk");
-    assert.match(await castle.locator(".keep-words[data-on='true'] a").getAttribute("href"), /tree\/main\/crates\/core$/);
-    await castle.getByRole("button", { name: "The front gate" }).click();
-    await room("The front gate", "Usage reports stay off until you turn them on");
+    await room("Step 1 of 6", "You send a message");
+    await castle.getByRole("button", { name: "Step 4: The thread is saved" }).click();
+    await room("Step 4 of 6", "one local folder");
+    await castle.getByRole("button", { name: "Step 6: What leaves your computer" }).click();
+    await room("Step 6 of 6", "Usage reports are sent only if you turn them on");
     // The train's three tickets are its buttons.
     const train = page.locator("#anywhere");
     const ticket = async (name, words) => {
@@ -182,12 +182,12 @@ for (const width of [320, 390, 1440]) {
       await train.locator(".ride-words[data-on='true']", { hasText: words }).waitFor();
       assert.equal(await train.getByRole("button", { name }).getAttribute("aria-current"), "step");
     };
-    await ticket("Answer from your seat", "as long as it’s on");
-    await ticket("Reach your other computers", "through Tailscale");
-    await ticket("Scan to connect", "No app to install");
+    await ticket("Approve requests", "needs to stay on");
+    await ticket("Switch between computers", "through Tailscale");
+    await ticket("Scan to connect", "your phone’s browser");
     await checkWidth();
     await checkWidth();
-    await page.getByRole("link", { name: "Download KingsCode" }).click();
+    await page.locator(".hero").getByRole("link", { name: "Download KingsCode" }).click();
     await page.waitForURL("**/#download");
     // One button for the visitor's computer; the sentence below it offers the others.
     const download = page.locator("#download");
@@ -216,7 +216,7 @@ for (const width of [320, 390, 1440]) {
     assert.equal(await download.getByText("click More info, then Run anyway").count(), 0);
     await more();
     await installer.click();
-    await download.getByRole("heading", { name: "It’s on its way." }).waitFor();
+    await download.getByRole("heading", { name: "Your download has started" }).waitFor();
     await download.getByText("click More info, then Run anyway").waitFor();
     assert.match(await download.getByRole("link", { name: "Try again" }).getAttribute("href"), /1\.2\.3-windows-x64-setup\.exe$/);
     await checkWidth();
@@ -228,8 +228,8 @@ for (const width of [320, 390, 1440]) {
     await chooseDownload("Linux", "Download for Linux");
     assert.match(await installer.getAttribute("href"), /1\.2\.3-linux-x64\.AppImage$/);
     await more();
-    await button("Build it yourself").click();
-    await installer.filter({ hasText: "Get the code" }).waitFor();
+    await button("Build from source").click();
+    await installer.filter({ hasText: "Open the code on GitHub" }).waitFor();
     await download.getByText("pnpm tauri:dev").waitFor();
     await checkWidth();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
@@ -270,13 +270,13 @@ for (const width of [320, 390, 1440]) {
       await step(3);
       await page.locator(".build-bot canvas").waitFor({ state: "attached" });
       await visitAgent(2);
-      await agent(3, "Tries it out");
+      await agent(3, "Tries it in a browser");
       await page.locator(".ridge-bot canvas").waitFor({ state: "attached" });
       await visitRoom(2);
-      await room("Room 3 of 5", "with your own logins");
+      await room("Step 3 of 6", "with your own logins");
       await page.locator(".keep-bot canvas").waitFor({ state: "attached" });
       await visitRide(1);
-      await train.locator(".ride-words[data-on='true']", { hasText: "When an agent needs a yes" }).waitFor();
+      await train.locator(".ride-words[data-on='true']", { hasText: "Tap to approve or decline" }).waitFor();
       await page.locator(".ride-bot canvas").waitFor({ state: "attached" });
       await checkWidth();
       assert.equal(await companion.count(), 0);
@@ -391,7 +391,7 @@ for (const width of [320, 390, 1440]) {
     // Then down through the castle in its lift, and out to the gate.
     for (const [index, act] of [[1, "Reading"], [2, "Conducting"], [5, "Saluting"]]) {
       await visitRoom(index);
-      await room(index === 5 ? "The front gate" : `Room ${index + 1} of 5`, "");
+      await room(`Step ${index + 1} of 6`, "");
       await pose(act);
     }
     // Along beside the train, and Approve presses itself in passing.

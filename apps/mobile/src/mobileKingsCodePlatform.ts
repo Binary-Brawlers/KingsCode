@@ -27,10 +27,14 @@ export function subscribeNetwork(listener: (isConnected: boolean) => void): () =
 /** Provides the session adapter with native lifecycle events and remote bearer transport. */
 export const mobileKingsCodePlatform: KingsCodePlatformHooks = {
   skipHostMaintenance: true,
+  openingThreadTurns: 8,
   getDaemonClient(getBootstrap) {
     if (!getBootstrap) throw new Error("Mobile sessions require a remote bearer connection.");
     // The mobile watcher owns reconnects and commands must finish on their current socket.
-    return new KingsCodeDaemonClient(getBootstrap, { reconnectOnRequest: false });
+    return new KingsCodeDaemonClient(getBootstrap, {
+      reconnectOnRequest: false,
+      excerptSubagents: true,
+    });
   },
   subscribeLifecycle(event, listener) {
     if (event === "foreground") {

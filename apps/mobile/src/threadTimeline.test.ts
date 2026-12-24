@@ -30,6 +30,9 @@ import {
   expandTimelineRows,
   getToolGroupStatus,
   isNearTimelineBottom,
+  OPENING_ROW_COUNT,
+  openTimelineWindow,
+  revealEarlierRows,
 } from "./threadTimeline.ts";
 import {
   initialThreadView,
@@ -464,4 +467,18 @@ test("cancels a pending page on unmount and clears a missing thread", async () =
   assert.equal(view.status, "missing");
   assert.equal(view.stream.projection, null);
   replacementWatcher.stop();
+});
+
+test("opens on the newest rows and never hides rows the reader revealed", () => {
+  assert.equal(openTimelineWindow(undefined, 0, false), undefined);
+  const cached = openTimelineWindow(undefined, 64, false);
+  assert.equal(cached?.hiddenRowCount, 64 - OPENING_ROW_COUNT);
+  // New rows keep the same window; live rows replacing cached ones open again at the end.
+  assert.equal(openTimelineWindow(cached, 65, false), cached);
+  const live = openTimelineWindow(cached, 100, true);
+  assert.equal(live?.hiddenRowCount, 100 - OPENING_ROW_COUNT);
+  assert.ok(cached);
+  const revealed = revealEarlierRows(cached);
+  assert.equal(revealed.hiddenRowCount, 0);
+  assert.equal(openTimelineWindow(revealed, 100, true)?.hiddenRowCount, 0);
 });

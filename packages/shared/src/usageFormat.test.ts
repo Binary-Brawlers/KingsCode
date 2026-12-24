@@ -6,6 +6,7 @@ import {
   formatDateTimeShort,
   formatHourShort,
   formatTokens,
+  makeCalendarWindow,
   makeWindow,
   usageSourceMessages,
 } from "./usageFormat.ts";
@@ -217,6 +218,63 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+
+  describe("calendar periods", () => {
+    const inZone = (timeZone: string, run: () => void) => {
+      const resolved = new Intl.DateTimeFormat().resolvedOptions();
+      const spy = vi
+        .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+        .mockReturnValue({ ...resolved, timeZone });
+      try {
+        run();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    // 2026-08-12 is a Wednesday.
+    it.each([
+      { name: "Monday", weekStartsOn: 1, now: "2026-08-12", since: "2026-08-10" },
+      { name: "Sunday", weekStartsOn: 0, now: "2026-08-12", since: "2026-08-09" },
+      { name: "Saturday", weekStartsOn: 6, now: "2026-08-12", since: "2026-08-08" },
+      { name: "today", weekStartsOn: 3, now: "2026-08-12", since: "2026-08-12" },
+      { name: "tomorrow's weekday", weekStartsOn: 4, now: "2026-08-12", since: "2026-08-06" },
+      { name: "Monday last year", weekStartsOn: 1, now: "2027-01-01", since: "2026-12-28" },
+    ])("starts this week on $name", ({ weekStartsOn, now, since }) => {
+      inZone("UTC", () => {
+        const window = makeCalendarWindow("week", weekStartsOn, new Date(`${now}T12:00:00Z`));
+        expect(window).toEqual({
+          sinceDay: since,
+          untilDay: now,
+          timeZone: "UTC",
+          resolution: "day",
+        });
+      });
+    });
+
+    it.each([
+      ["2026-08-12", "2026-08-01"],
+      ["2026-08-01", "2026-08-01"],
+      ["2028-02-29", "2028-02-01"],
+    ])("starts this month on the 1st for %s", (now, since) => {
+      inZone("UTC", () => {
+        const window = makeCalendarWindow("month", 1, new Date(`${now}T12:00:00Z`));
+        expect([window.sinceDay, window.untilDay]).toEqual([since, now]);
+      });
+    });
+
+    it("reads today in the viewer's zone", () => {
+      // Already 1 September, a Tuesday, in Tokyo, and still Monday 31 August in UTC.
+      const now = new Date("2026-08-31T20:00:00Z");
+      inZone("Asia/Tokyo", () => {
+        expect(makeCalendarWindow("month", 1, now).sinceDay).toBe("2026-09-01");
+        expect(makeCalendarWindow("week", 2, now).sinceDay).toBe("2026-09-01");
+      });
+      inZone("UTC", () => {
+        expect(makeCalendarWindow("month", 1, now).sinceDay).toBe("2026-08-01");
+      });
+    });
   });
 
   it("degrades an unknown resolved zone to UTC instead of crashing", () => {

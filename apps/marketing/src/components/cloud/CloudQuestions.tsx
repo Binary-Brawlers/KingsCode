@@ -10,32 +10,32 @@ import { useRef, useState, type KeyboardEvent } from "react";
 const QUESTIONS = [
   {
     emblem: "lock",
-    question: "Can an agent spend my money?",
+    question: "Can agents see my Cloud login?",
     answer:
-      "Not without you. Every paid step shows its price and waits for your answer. Agents never see your Cloud sign-in either.",
+      "No. They can ask to deploy, but they never see how you sign in.",
   },
   {
     emblem: "coins",
     question: "How do I pay?",
     answer:
-      "Top up your wallet in naira by card, bank transfer or USSD, from ₦2,000 to ₦500,000 at a time. The balance is kept in dollars at that day’s rate. The card fee is added at checkout, so your wallet gets the full amount.",
+      "Top up in naira by card, bank transfer or USSD, from ₦2,000 to ₦500,000 at a time. Your balance is kept in dollars at that day’s rate. The card fee is added at checkout.",
   },
   {
     emblem: "laptop",
     question: "Do I need the desktop app?",
-    answer: "No. You can also connect a Git repository and deploy it from the Cloud dashboard.",
+    answer: "No. You can also deploy from a Git repository in the Cloud dashboard.",
   },
   {
     emblem: "globe",
     question: "Where do my apps run?",
     answer:
-      "In Germany or New York. Choose for each app, or set a default and let your agent use it.",
+      "In Germany or New York. You choose for each app.",
   },
   {
     emblem: "sign",
-    question: "Can I use my own domain?",
+    question: "What address will my project get?",
     answer:
-      "That comes with Pro, which is opening soon. Until then, every project gets an address ending in kingscode.site.",
+      "One ending in kingscode.site.",
   },
 ] as const;
 
@@ -67,7 +67,7 @@ export function CloudQuestions() {
         <i className="crossroads-rocks" />
       </div>
       <div className="cloud-wide">
-        <h2 id="crossroads-title" data-in="">Before you deploy</h2>
+        <h2 id="crossroads-title" data-in="">Questions</h2>
         <div className="crossroads-stage" data-in="">
           <div className="signpost" role="tablist" aria-orientation="vertical" aria-labelledby="crossroads-title" onKeyDown={move}>
             {QUESTIONS.map(({ emblem, question }, i) => (

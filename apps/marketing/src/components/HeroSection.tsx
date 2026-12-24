@@ -28,7 +28,7 @@ export function HeroSection() {
           style={{ "--kingdom-y": kingdomY } as MotionStyle}
         />
         <a className="release-link" href={latest.htmlUrl} target="_blank" rel="noreferrer">
-          v{latest.version} is live
+          See what’s new in {latest.version}
           <ArrowRight size={14} />
         </a>
         <h1 id="headline">
@@ -37,8 +37,8 @@ export function HeroSection() {
           in one native workspace
         </h1>
         <p>
-          Run Claude Code, Codex, and more in parallel. Review diffs, approve commands, and ship
-          pull requests from one desktop app.
+          Use Claude Code, Codex and others at the same time. Review changes, approve commands and
+          merge pull requests.
         </p>
         <div className="hero-actions">
           <a href="#download" className="button primary hero-download">
@@ -46,10 +46,10 @@ export function HeroSection() {
           </a>
           <SendToDesktop />
           <a href="#workflows" className="button secondary">
-            See how it works
+            See an example task
           </a>
         </div>
-        <p className="hero-note">Free and open source. Early alpha for macOS, Windows and Linux.</p>
+        <p className="hero-note">Free and open source for macOS, Windows and Linux.</p>
       </div>
       <HeroWorkspaceDemo windowScale={windowScale} />
     </section>

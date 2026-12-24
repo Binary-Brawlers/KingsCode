@@ -460,17 +460,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
-function sameThreadHistoryMeta(left: ThreadHistoryMeta, right: ThreadHistoryMeta): boolean {
-  return (
-    left === right ||
-    (left.historyCursor === right.historyCursor &&
-      left.hasMoreHistory === right.hasMoreHistory &&
-      left.loading === right.loading &&
-      left.error === right.error &&
-      left.expanded === right.expanded &&
-      left.latestLocalTurnOrdinal === right.latestLocalTurnOrdinal)
-  );
-}
+  function sameThreadHistoryMeta(left: ThreadHistoryMeta, right: ThreadHistoryMeta): boolean {
+    return (
+      left === right ||
+      (left.historyCursor === right.historyCursor &&
+        left.hasMoreHistory === right.hasMoreHistory &&
+        left.loading === right.loading &&
+        left.error === right.error &&
+        left.expanded === right.expanded &&
+        left.latestLocalTurnOrdinal === right.latestLocalTurnOrdinal)
+    );
+  }
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,

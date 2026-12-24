@@ -81,6 +81,7 @@ import {
   agentIdForInstanceId,
   applyProviderInstanceMutationToAgents,
   buildThreadProjection,
+  createIncrementalThreadProjection,
   continuationDispatchText,
   createKingsCodeRpcSessionLayer,
   decodeUsageSummary,
@@ -652,6 +653,34 @@ describe("KingsCode peer link RPCs", () => {
     );
   });
 
+  it("reads AI credits and forwards confirmed transfers and daily limits", async () => {
+    const credits = {
+      accountId: "a",
+      purchaseId: "id",
+      walletMicros: 2_000_000,
+      balanceMicros: 0,
+      pendingMicros: 0,
+      spentTodayMicros: 0,
+      dailyLimitMicros: 0,
+      monthToDate: [],
+    };
+    const peer = mockPeer((method) => (method === "cloud.ai_credits" ? credits : {}));
+    const purchase = { accountId: "a", amountMicros: 1_000_000, purchaseId: "id" };
+    const limit = { accountId: "a", dailyLimitMicros: 0 };
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* (yield* RpcSessionFactory).connect(connection(true));
+          expect(yield* client[WS_METHODS.serverGetCloudAiCredits]({})).toEqual(credits);
+          expect(yield* client[WS_METHODS.serverCloudBuyAiCredits](purchase)).toEqual({});
+          expect(yield* client[WS_METHODS.serverCloudSetAiDailyLimit](limit)).toEqual({});
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, peer.client))),
+    );
+    expect(peer.call).toHaveBeenCalledWith("cloud.buy_ai_credits", purchase);
+    expect(peer.call).toHaveBeenCalledWith("cloud.set_ai_daily_limit", limit);
+  });
+
   it("maps a forbidden Cloud read to an authorization error", async () => {
     const peer = mockPeer(() => {
       throw new DaemonRpcError({
@@ -806,6 +835,49 @@ function mapClaudeProvider(probe: AgentProbe): ServerProvider | undefined {
 }
 
 describe("modelsForAgent", () => {
+  it("maps KingsCode Cloud and uses only its ordered catalog and per-model efforts", () => {
+    const [agent] = applyProviderInstanceMutationToAgents([], {
+      operation: "create",
+      instanceId: ProviderInstanceId.make("kingscodeCloud"),
+      instance: { driver: ProviderDriverKind.make("kingscodeCloud") },
+    });
+    if (!agent) throw new Error("Missing Cloud agent");
+    expect(agent).toMatchObject({
+      id: "kingscode-cloud",
+      provider: "kingscode_cloud",
+      displayName: "KingsCode Cloud",
+      command: "kingscode-cloud",
+      args: [],
+      env: [],
+      enabled: false,
+      defaultModel: null,
+    });
+    expect(instanceIdForAgentId(agent.id)).toBe("kingscodeCloud");
+    expect(agentIdForInstanceId("kingscodeCloud")).toBe(agent.id);
+    const probe = sampleClaudeProbe({ agentId: agent.id });
+    const description = "Recommended · 200K context · $3.30 in / $16.50 out per 1M tokens";
+    probe.configOptions[0]!.choices = [
+      { name: "Z", value: "z", description },
+      { name: "A", value: "a", description: null },
+    ];
+    probe.modelConfigOptions = { z: [probe.configOptions[1]!] };
+    expect(modelsForAgent(agent, probe)).toMatchObject([
+      { slug: "z", description, capabilities: { optionDescriptors: [{ id: "effort" }] } },
+      { slug: "a", capabilities: null },
+    ]);
+    expect(modelsForAgent(agent, undefined)).toEqual([]);
+    expect(modelsForAgent(agent, { ...probe, authState: "unauthenticated" })).toEqual([]);
+    const unavailable = mergeAgentProbe(probe, {
+      ...probe,
+      configOptions: [],
+      error: "Unavailable",
+    });
+    expect(modelsForAgent(agent, unavailable)).toEqual([]);
+    const second = { ...probe, agentId: "kingscodeCloud_work" };
+    const secondUnavailable = { ...second, configOptions: [], error: "Unavailable" };
+    expect(mergeAgentProbe(second, secondUnavailable)).toEqual(secondUnavailable);
+  });
+
   it("keeps a custom model's own capabilities and gives others the probed ones", () => {
     const agent = sampleAppSettings().acpAgents[0]!;
     const own = {
@@ -2240,6 +2312,85 @@ describe("kingsCodeAdapter", () => {
       configValues: [{ configId: "reasoning_effort", value: "high" }],
     });
     expect(effortShell.modelSelection.options).toEqual([{ id: "reasoning_effort", value: "high" }]);
+  });
+
+  it("projects compaction live and across replay and older history pages", () => {
+    const thread: Thread = {
+      id: "thread-q",
+      projectId: "proj-1",
+      title: "Compaction",
+      provider: "kingscode_cloud",
+      providerAgentId: "kingscode-cloud",
+      model: null,
+      providerSessionId: "sess-1",
+      workspaceMode: "local",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      baseRef: null,
+      worktreePath: null,
+      status: "idle",
+      archived: false,
+      sideChat: false,
+      lastSeq: 3,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_020_000,
+      latestTurnId: null,
+      latestTurnStatus: null,
+      latestTurnStartedAtMs: null,
+      latestTurnFinishedAtMs: null,
+    };
+    const input = { thread, turns: [] };
+    const record = { threadId: thread.id, turnId: "turn", createdAtMs: thread.createdAtMs };
+    const call = { thread_id: thread.id, turn_id: "turn", call_id: "compact" };
+    const start: ThreadEventRecord = {
+      ...record,
+      seq: 1,
+      event: {
+        ...call,
+        kind: "tool_call_started",
+        title: "Compact",
+        tool_kind: "compaction",
+        raw_input: null,
+        parent_call_id: null,
+      },
+    };
+    const finish = (status: string): ThreadEventRecord => ({
+      ...record,
+      seq: 2,
+      event: {
+        ...call,
+        kind: "tool_call_finished",
+        status,
+        output: status === "completed" ? "summary" : "stopped",
+        raw_output: status === "completed" ? { beforeTokenCount: 200, afterTokenCount: 20 } : null,
+      },
+    });
+    const live = createIncrementalThreadProjection();
+    live.appendEvent(start);
+    expect(live.build(input).turnItems).toMatchObject([
+      { type: "compaction", driver: "kingscodeCloud", status: "running" },
+    ]);
+    const end = finish("completed");
+    live.appendEvent(end);
+    const items = live.build(input).turnItems;
+    expect(items).toMatchObject([
+      {
+        type: "compaction",
+        status: "completed",
+        summary: "summary",
+        beforeTokenCount: 200,
+        afterTokenCount: 20,
+      },
+    ]);
+    expect(buildThreadProjection({ ...input, events: [start, end] }).turnItems).toEqual(items);
+    live.reset([end]);
+    live.prependHistoryEvents([start]);
+    expect(live.build(input).turnItems).toEqual(items);
+    for (const status of ["failed", "interrupted", "cancelled"]) {
+      const replay = buildThreadProjection({ ...input, events: [start, finish(status)] });
+      expect(replay.turnItems).toMatchObject([{ type: "compaction", status, summary: "stopped" }]);
+    }
   });
 
   it("projects the latest queue as queued runs, held while no turn runs", () => {
@@ -9684,7 +9835,7 @@ describe("KingsCode thread groups adapter mapping", () => {
         listener("connected");
         return () => undefined;
       },
-      request: async <T,>(method: string, params: unknown): Promise<T> => {
+      request: async <T>(method: string, params: unknown): Promise<T> => {
         calls.push({ method, params });
         if (method === "system.info") return sampleSystemInfo() as T;
         if (method === "system.env_health") return sampleEnvHealth() as T;

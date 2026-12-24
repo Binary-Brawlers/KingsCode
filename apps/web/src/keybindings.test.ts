@@ -1128,6 +1128,23 @@ describe("Usage shortcuts", () => {
     },
   );
 
+  it.each([
+    ["w", "KeyW", "usage.period.thisWeek"],
+    ["m", "KeyM", "usage.period.thisMonth"],
+  ])("matches %s for a calendar period only on Usage", (key, code, command) => {
+    const shortcut = event({ key, code });
+    assert.strictEqual(
+      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { usagePageOpen: true },
+      }),
+      command,
+    );
+    assert.isNull(
+      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
+    );
+  });
+
   it("matches shifted number keys for periods and only on Usage", () => {
     const shortcut = event({ key: "!", code: "Digit1", ctrlKey: true, shiftKey: true });
     assert.strictEqual(

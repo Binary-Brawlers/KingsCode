@@ -205,7 +205,7 @@ pub struct DaemonState {
     /// Computer use approvals and the agent using the computer.
     pub computer_use: Arc<computer_use::ComputerUse>,
     /// The user's KingsCode Cloud session, where projects are deployed.
-    pub cloud: cloud::Cloud,
+    pub cloud: Arc<cloud::Cloud>,
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
@@ -630,7 +630,13 @@ impl DaemonHandle {
             store.clone(),
             config.mcp_stdio_bridge.clone(),
         );
+        let cloud = Arc::new(cloud::Cloud::new(
+            &config.data_dir,
+            config.cloud_origin,
+            format!("KingsCode on {}", default_environment_label()),
+        ));
         agent_manager.set_mcp_provider(mcp.provider());
+        agent_manager.set_cloud_ai(cloud.clone());
 
         let computer_use = Arc::new(computer_use::ComputerUse::default());
         let turn_access = Arc::clone(&computer_use);
@@ -680,11 +686,7 @@ impl DaemonHandle {
             token,
             auth: auth::AuthRuntime::new(),
             exposure,
-            cloud: cloud::Cloud::new(
-                &config.data_dir,
-                config.cloud_origin,
-                format!("KingsCode on {}", default_environment_label()),
-            ),
+            cloud,
             data_dir: config.data_dir,
             app_version: config.app_version,
             web_dir: config.web_dir.clone(),

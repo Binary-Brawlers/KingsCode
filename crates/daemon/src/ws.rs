@@ -47,12 +47,12 @@ use kingscode_protocol::{
     ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams, ThreadSuggestPromptParams,
     ThreadSuggestPromptResult, ThreadToolOutputParams, ThreadUnsubscribeParams,
     ThreadUnsubscribeResult, ThreadUpdateModelParams, ThreadUpdateModelResult,
-    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeResult,
-    TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult, TurnInterruptParams,
-    TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult, TurnQueueEditParams,
-    TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams, TurnRollbackParams,
-    TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus, UsageSummaryParams,
-    UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
+    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeParams,
+    ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult,
+    TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult,
+    TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams,
+    TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus,
+    UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
 };
 use kingscode_protocol::{AppSettings, OutboundNotificationSettings};
 use kingscode_usage::{UsageDirectories, UsageError};
@@ -1427,7 +1427,7 @@ async fn dispatch_rpc_inner(
                 Err(e) => return Err(e),
             };
             let directories = UsageDirectories::from_env(&state.env_resolver.current_env())
-                .with_subq_usage(&state.data_dir);
+                .with_daemon_usage(&state.data_dir);
             match state.usage.summary(parsed, directories).await {
                 Ok(summary) => serialize_result(summary),
                 Err(UsageError::InvalidWindow(message)) => Err(RpcError {
@@ -1574,6 +1574,10 @@ async fn dispatch_rpc_inner(
             Ok(account) => serialize_result(account),
             Err(message) => Err(rpc_error("invalid_state", message)),
         },
+        "cloud.ai_credits" => match state.cloud.ai_credits().await {
+            Ok(credits) => serialize_result(credits),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
         "cloud.regions" => match state.cloud.regions().await {
             Ok(regions) => serialize_result(regions),
             Err(message) => Err(rpc_error("invalid_state", message)),
@@ -1636,6 +1640,36 @@ async fn dispatch_rpc_inner(
             Ok(()) => serialize_result(state.cloud.status()),
             Err(message) => Err(rpc_error("internal_error", message)),
         },
+        "cloud.buy_ai_credits" => {
+            let parsed = match serde_json::from_value(params) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    return Err(rpc_error(
+                        "invalid_params",
+                        "Invalid cloud.buy_ai_credits parameters",
+                    ));
+                }
+            };
+            match state.cloud.buy_ai_credits(parsed).await {
+                Ok(()) => serialize_result(serde_json::json!({})),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.set_ai_daily_limit" => {
+            let parsed = match serde_json::from_value(params) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    return Err(rpc_error(
+                        "invalid_params",
+                        "Invalid cloud.set_ai_daily_limit parameters",
+                    ));
+                }
+            };
+            match state.cloud.set_ai_daily_limit(parsed).await {
+                Ok(()) => serialize_result(serde_json::json!({})),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
         "cloud.top_up" => {
             let parsed: kingscode_protocol::CloudTopUpParams = match serde_json::from_value(params)
             {
@@ -2434,15 +2468,27 @@ async fn dispatch_rpc_inner(
             serialize_result(ThreadUnsubscribeResult { unsubscribed })
         }
         "threads.subscribe" => {
+            // Clients from before these params existed may send null.
+            let parsed: Option<ThreadsSubscribeParams> = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
             let rx = state.store.subscribe_global_threads();
             let projects = match state.store.list_projects().await {
                 Ok(list) => list,
                 Err(err) => return Err(map_core_error(err)),
             };
-            let threads = match state.store.list_threads(None, false).await {
+            let mut threads = match state.store.list_threads(None, false).await {
                 Ok(list) => list,
                 Err(err) => return Err(map_core_error(err)),
             };
+            if parsed.is_some_and(|options| options.excerpt_subagents) {
+                for thread in &mut threads {
+                    if let Some(subagent) = thread.subagent.as_mut() {
+                        subagent.excerpt();
+                    }
+                }
+            }
             let count = match state.store.count_pending_approvals().await {
                 Ok(count) => count,
                 Err(err) => return Err(map_core_error(err)),

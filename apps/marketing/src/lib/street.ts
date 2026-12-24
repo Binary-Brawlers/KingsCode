@@ -17,11 +17,11 @@ export interface Moment {
 // Names and scheduled times follow the app's ready-made bots. CI watch reacts
 // to failing checks, so its time is an example, like the updates themselves.
 export const moments: Moment[] = [
-  { time: 480, name: "Security check", update: "Read last night’s merges. Nothing risky, so it stays quiet.", shop: "guard", focus: -258, spot: -254 },
-  { time: 540, name: "Daily standup notes", update: "Search is merged. Invoices need one more test. The API key is still waiting on you.", shop: "post", focus: -160, spot: -118 },
-  { time: 702, name: "CI watch", update: "One check failed on “Export invoices”. A date test breaks after midnight UTC, so it’s real, not flaky.", shop: "signal", focus: -64, spot: -36 },
-  { time: 900, name: "Release notes", update: "This week’s notes are drafted from eleven merged pull requests. They’re yours to review.", shop: "printer", focus: 98, spot: 145 },
-  { time: 960, name: "Workspace cleanup", update: "Cleared two merged branches. A third, spike/new-editor, has work you never committed. Keep it?", shop: "barn", focus: 206, spot: 204 },
+  { time: 480, name: "Security check", update: "Checked last night’s merges and found no problems.", shop: "guard", focus: -258, spot: -254 },
+  { time: 540, name: "Daily standup notes", update: "Search is merged. Invoices need one more test.", shop: "post", focus: -160, spot: -118 },
+  { time: 702, name: "CI watch", update: "The “Export invoices” check failed. A date test breaks after midnight UTC.", shop: "signal", focus: -64, spot: -36 },
+  { time: 900, name: "Release notes", update: "Drafted this week’s notes from 11 merged pull requests.", shop: "printer", focus: 98, spot: 145 },
+  { time: 960, name: "Workspace cleanup", update: "Deleted two merged branches. A third, spike/new-editor, has uncommitted work.", shop: "barn", focus: 206, spot: 204 },
   { time: 1290, name: "Night", update: "", shop: null, focus: 160, spot: 214 },
 ];
 

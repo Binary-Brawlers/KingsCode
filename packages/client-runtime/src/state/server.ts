@@ -1570,9 +1570,7 @@ export function createServerEnvironmentAtoms<R, E>(
       }),
     onAnswer: ({ environmentId }, account, registry) =>
       account === null
-        ? Effect.sync(() =>
-            registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1),
-          )
+        ? Effect.sync(() => registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1))
         : Effect.void,
   });
   return {
@@ -1754,6 +1752,21 @@ export function createServerEnvironmentAtoms<R, E>(
     cloudSignOut: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-sign-out",
       tag: WS_METHODS.serverCloudSignOut,
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudAiCredits: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-ai-credits",
+      tag: WS_METHODS.serverGetCloudAiCredits,
+      refreshTrigger: ({ environmentId }) => cloudSessionChangesAtom(environmentId),
+    }),
+    cloudBuyAiCredits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-buy-ai-credits",
+      tag: WS_METHODS.serverCloudBuyAiCredits,
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudSetAiDailyLimit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-set-ai-daily-limit",
+      tag: WS_METHODS.serverCloudSetAiDailyLimit,
       onSettled: noteCloudSessionChange,
     }),
     cloudTopUp: createEnvironmentRpcCommand(runtime, {

@@ -10,7 +10,8 @@ function stubIntersectionObserver() {
   class InRangeIntersectionObserver {
     constructor(readonly callback: IntersectionObserverCallback) {}
     observe(target: Element) {
-      observeCount += 1;
+      // The skeletons inside observe themselves to pause their animation off screen.
+      if (target.getAttribute("role") === "status") observeCount += 1;
       this.callback(
         [{ target, isIntersecting: true } as IntersectionObserverEntry],
         this as unknown as IntersectionObserver,

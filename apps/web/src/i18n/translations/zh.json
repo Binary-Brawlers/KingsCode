@@ -13016,5 +13016,21 @@
   "27d76249d09eb69f": "审查导览已就绪",
   "faa3bb26abb39c93": "审查导览生成失败",
   "b7df38b7d8792d78": "打开导览",
-  "9e91e9a77b664e4e": "无法开始生成审查导览"
+  "9e91e9a77b664e4e": "无法开始生成审查导览",
+  "85ed47d29d173b57": "AI 点数",
+  "988751efe6f862f3": "登录 KingsCode Cloud",
+  "8f7a5bb22976c95b": "此账户暂时无法使用 AI。",
+  "08b520468c16029e": "运行中的请求已预留 {held} · 今日已消费 {spent}",
+  "05736cc396a1e0bb": "每日限额（美元）",
+  "39c031d0863e8b8b": "每天 UTC 零点重置。设为 0 可暂停使用 AI。",
+  "4be3ac2e60ed00be": "本月各模型支出",
+  "73fb80540b29f8d1": "购买点数",
+  "1ddaf758fe3150ea": "钱包余额 {balance} · 最低 1 美元，须为整美分",
+  "07a074f273c837d3": "金额（美元）",
+  "90c4ee7e55af7b8d": "从 KingsCode Cloud 钱包转出 {amount} 用于购买 AI 点数？本次购买不可退款。",
+  "56e9fabcabc90c46": "确认",
+  "8f7c8996c2ecceb9": "查看 KingsCode Cloud、Claude Code、Codex、Antigravity 或 OpenCode 的登录状态。",
+  "6667e00585f65eaa": "KingsCode Cloud AI 点数 每日限额",
+  "874d3705b30da727": "未登录",
+  "136d25e5efc907bc": "充值"
 }

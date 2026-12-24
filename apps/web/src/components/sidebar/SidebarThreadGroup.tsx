@@ -48,7 +48,12 @@ import {
   type SidebarSection,
   type ThreadGroupDestination,
 } from "../Sidebar.logic";
-import { pickSnoozePreset, resolveSnoozePresets, snoozeWakeLabel, type SnoozePreset } from "../Sidebar.snooze";
+import {
+  pickSnoozePreset,
+  resolveSnoozePresets,
+  snoozeWakeLabel,
+  type SnoozePreset,
+} from "../Sidebar.snooze";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -441,7 +446,9 @@ export function SidebarThreadGroup(props: {
               <TopStatusIcon
                 icon={status.icon}
                 className={
-                  status.icon === "waiting" ? "size-3 text-info-foreground" : cn("size-3", status.className)
+                  status.icon === "waiting"
+                    ? "size-3 text-info-foreground"
+                    : cn("size-3", status.className)
                 }
               />
               <span className="sr-only">{status.label}</span>

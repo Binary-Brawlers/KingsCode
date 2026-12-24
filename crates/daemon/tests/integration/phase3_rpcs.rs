@@ -11,7 +11,9 @@ use std::time::Duration;
 use axum::http::header;
 use futures_util::{SinkExt, StreamExt};
 use kingscode_daemon::{DaemonConfig, DaemonHandle};
-use kingscode_protocol::{ClientFrame, DurableEvent, ServerFrame, ThreadStatus, TurnStatus};
+use kingscode_protocol::{
+    ClientFrame, DurableEvent, ServerFrame, ThreadStatus, ThreadSubagentMeta, TurnStatus,
+};
 use kingscode_test_fixtures::fake_claude_cli_bin_path;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -50,7 +52,7 @@ async fn start_daemon() -> (tempfile::TempDir, tempfile::TempDir, Arc<DaemonHand
     (data_dir, proj_dir, handle)
 }
 
-async fn connect(handle: &DaemonHandle) -> WsStream {
+pub(super) async fn connect(handle: &DaemonHandle) -> WsStream {
     let bootstrap = handle.bootstrap();
     let mut request = ok_or_panic(bootstrap.ws_url.as_str().into_client_request(), "ws req");
     request.headers_mut().insert(
@@ -75,7 +77,11 @@ async fn connect(handle: &DaemonHandle) -> WsStream {
 }
 
 /// Sends one RPC and returns its result, or the `(code, message)` of its error.
-async fn call(ws: &mut WsStream, method: &str, params: Value) -> Result<Value, (String, String)> {
+pub(super) async fn call(
+    ws: &mut WsStream,
+    method: &str,
+    params: Value,
+) -> Result<Value, (String, String)> {
     let req_id = uuid::Uuid::new_v4().to_string();
     let frame = ClientFrame::Req {
         id: req_id.clone(),
@@ -194,6 +200,54 @@ async fn send_and_wait(ws: &mut WsStream, handle: &DaemonHandle, thread_id: &str
         wait_for_turn_end(handle, thread_id).await,
         TurnStatus::Completed
     );
+}
+
+#[tokio::test]
+async fn thread_list_excerpts_subagent_text_only_when_asked() {
+    let (_data, project, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let (project_id, parent_id) = create_claude_thread(&mut ws, project.path()).await;
+    let prompt = "Audit the code. ".repeat(50);
+    let child = ok_or_panic(
+        handle
+            .state()
+            .store
+            .create_thread_with_subagent(
+                ok_or_panic(
+                    serde_json::from_value(json!({ "projectId": project_id, "title": "Child" })),
+                    "thread params",
+                ),
+                "claude-code",
+                Some(ThreadSubagentMeta {
+                    parent_thread_id: parent_id,
+                    task_id: "task".to_string(),
+                    parent_turn_id: None,
+                    prompt: prompt.clone(),
+                    role: None,
+                    result_summary: None,
+                }),
+            )
+            .await,
+        "create child",
+    );
+    for (params, expected_chars) in [
+        (Value::Null, prompt.len()),
+        (json!({}), prompt.len()),
+        (json!({ "excerptSubagents": true }), 160),
+    ] {
+        let list = call_ok(&mut ws, "threads.subscribe", params).await;
+        let listed_prompt = list
+            .get("threads")
+            .and_then(Value::as_array)
+            .and_then(|threads| {
+                threads
+                    .iter()
+                    .find(|thread| thread.get("id").and_then(Value::as_str) == Some(&child.id))
+            })
+            .and_then(|thread| thread.pointer("/subagent/prompt"))
+            .and_then(Value::as_str);
+        assert_eq!(listed_prompt.map(str::len), Some(expected_chars));
+    }
 }
 
 #[tokio::test]

@@ -392,6 +392,42 @@ export function getToolGroupStatus(tools: readonly ToolRow[]): ToolRow["status"]
   );
 }
 
+/** Rows a thread opens with: enough to fill a screen, so the newest message shows at once. */
+export const OPENING_ROW_COUNT = 24;
+const EARLIER_ROW_COUNT = 40;
+
+/** The timeline rows held back above the ones on screen. */
+export interface TimelineWindow {
+  readonly isLive: boolean;
+  readonly hiddenRowCount: number;
+  /** The reader has scrolled back, so later data must not hide rows again. */
+  readonly hasRevealed: boolean;
+}
+
+/** Hides all but the newest rows when a thread opens and when live rows replace cached ones. */
+export function openTimelineWindow(
+  current: TimelineWindow | undefined,
+  rowCount: number,
+  isLive: boolean,
+): TimelineWindow | undefined {
+  if (rowCount === 0 || current?.isLive === isLive) return current;
+  const hasRevealed = current?.hasRevealed ?? false;
+  return {
+    isLive,
+    hiddenRowCount: hasRevealed ? 0 : Math.max(0, rowCount - OPENING_ROW_COUNT),
+    hasRevealed,
+  };
+}
+
+/** Shows another batch of earlier rows. */
+export function revealEarlierRows(current: TimelineWindow): TimelineWindow {
+  return {
+    ...current,
+    hiddenRowCount: Math.max(0, current.hiddenRowCount - EARLIER_ROW_COUNT),
+    hasRevealed: true,
+  };
+}
+
 /** Follows live output until the reader moves more than 32 points away from the end. */
 export function isNearTimelineBottom(
   offsetY: number,

@@ -2097,11 +2097,7 @@ describe("filterThreadsNeedingAttention", () => {
 });
 
 describe("thread groups drag-and-drop and destinations", () => {
-  const threadItem = (
-    key: string,
-    section: SidebarSection,
-    group?: string,
-  ): SidebarListItem => ({
+  const threadItem = (key: string, section: SidebarSection, group?: string): SidebarListItem => ({
     kind: "thread",
     key,
     section,
@@ -2225,8 +2221,16 @@ describe("thread groups drag-and-drop and destinations", () => {
       environmentLabel: () => "MacBook",
     });
     expect(singleMachine).toEqual([
-      { projectRef: { environmentId: envA, projectId: proj1 }, projectLabel: "App", environmentLabel: null },
-      { projectRef: { environmentId: envA, projectId: proj2 }, projectLabel: "Docs", environmentLabel: null },
+      {
+        projectRef: { environmentId: envA, projectId: proj1 },
+        projectLabel: "App",
+        environmentLabel: null,
+      },
+      {
+        projectRef: { environmentId: envA, projectId: proj2 },
+        projectLabel: "Docs",
+        environmentLabel: null,
+      },
     ]);
 
     const multiMachine = threadGroupDestinations({

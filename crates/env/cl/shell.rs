@@ -609,7 +609,12 @@ fn missing_expected_probes(
         return true;
     }
     for agent in acp_agents {
-        if agent.enabled && agent.provider != ProviderKind::Subq {
+        if agent.enabled
+            && !matches!(
+                agent.provider,
+                ProviderKind::Subq | ProviderKind::KingscodeCloud
+            )
+        {
             let effective = resolve_agent_command_in_env(&agent.command, env_map);
             if resolve_command_in_env(&effective, env_map).is_none() {
                 return true;

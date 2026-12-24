@@ -184,9 +184,7 @@ export function ThreadComposer({
     savingModel.current = true;
     setIsSavingModel(true);
     try {
-      const startAgentRun = prepareAgentRun(environmentId, threadId);
       await session.dispatch(command);
-      startAgentRun();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not change the model.");
     } finally {
@@ -229,7 +227,9 @@ export function ThreadComposer({
         await uploaded.discard();
         return;
       }
+      const startAgentRun = prepareAgentRun(environmentId, threadId);
       await session.dispatch(command);
+      startAgentRun();
       setDraft("");
       attachments.clear();
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

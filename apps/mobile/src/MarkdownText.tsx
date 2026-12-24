@@ -2,17 +2,14 @@
 // headings, lists, tables, code and Mermaid diagrams read the same on both.
 import type { PhrasingContent, RootContent, Table } from "mdast";
 import { SymbolView } from "expo-symbols";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 
 import { spacing, useBrowserColors, withAlpha } from "./browserRows.tsx";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { MermaidDiagram } from "./MermaidDiagram.tsx";
+import { createMarkdownParser } from "./streamingMarkdown.ts";
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
 
 type Colors = ReturnType<typeof useBrowserColors>;
@@ -20,8 +17,9 @@ type Colors = ReturnType<typeof useBrowserColors>;
 /** Renders a message's markdown as native, selectable text and blocks. */
 export function MarkdownText({ text }: { readonly text: string }) {
   const colors = useBrowserColors();
-  const tree = useMemo(() => markdownParser.parse(text), [text]);
-  return <View style={styles.root}>{renderBlocks(tree.children, colors, "root")}</View>;
+  const [parseMarkdown] = useState(createMarkdownParser);
+  const blocks = useMemo(() => parseMarkdown(text), [parseMarkdown, text]);
+  return <View style={styles.root}>{renderBlocks(blocks, colors, "root")}</View>;
 }
 
 function renderBlocks(nodes: readonly RootContent[], colors: Colors, keyPrefix: string) {

@@ -263,56 +263,22 @@ it("loads a host image through the page's own route when there is no environment
   );
 });
 
-it("loads the <picture> source for the current theme through the image route", async () => {
+// Raw HTML is never parsed, whatever parseRawHtml says: it shows as the text it was written as.
+it.each([
+  '<picture><source media="(prefers-color-scheme: dark)" srcset="/work/dark.png"><img src="/work/light.png" alt="Shot"></picture>',
+  'Review in progress <img src="/work/spinner.gif" alt="spinner" width="14px" height="7px" />',
+  "<details><summary>First</summary>Hidden one</details>",
+])("shows raw HTML as text: %s", async (text) => {
   setup();
-  const pixel =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-  const hostImageUrl = (path: string) => `${pixel}#${path}`;
+  const hostImageUrl = vi.fn(() => "data:,");
   await using screen = await render(
     <HostImageUrlContext value={hostImageUrl}>
-      <ChatMarkdown
-        cwd={undefined}
-        text={
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="/work/dark.png"><img src="/work/light.png" alt="Shot"></picture>'
-        }
-      />
+      <ChatMarkdown cwd={undefined} parseRawHtml text={text} />
     </HostImageUrlContext>,
   );
-  await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", `${pixel}#/work/light.png`);
-
-  await act(() => {
-    appearance.value = "dark";
-    for (const listener of appearance.listeners) listener();
-  });
-  await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", `${pixel}#/work/dark.png`);
-});
-
-it("sizes a raw HTML image by width and height written with px units", async () => {
-  setup();
-  const largeImage = `data:image/svg+xml,${encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>',
-  )}`;
-  await using screen = await render(
-    <HostImageUrlContext value={() => largeImage}>
-      <ChatMarkdown
-        cwd={undefined}
-        parseRawHtml
-        text={
-          '### PR Review in progress <img src="/work/spinner.gif" alt="spinner" width="14px" height="7px" />'
-        }
-      />
-    </HostImageUrlContext>,
-  );
-  const image = screen.getByAltText("spinner");
-  await expect.element(image).toHaveAttribute("src", largeImage);
-  const element = image.element() as HTMLImageElement;
-  await element.decode();
-  const { width, height } = element.getBoundingClientRect();
-  expect({ width, height }).toEqual({ width: 14, height: 7 });
+  expect(screen.container.textContent).toBe(text);
+  expect(screen.container.querySelector("picture, img, details, button")).toBeNull();
+  expect(hostImageUrl).not.toHaveBeenCalled();
 });
 
 it("fades a streaming reply's blocks in once, not again when it remounts", async () => {
@@ -438,28 +404,6 @@ describe("ChatMarkdown link tooltips", () => {
     await userEvent.hover(screen.getByRole("link", { name: /Second/ }));
     await expect.element(page.getByText("https://example.org/b")).toBeVisible();
     expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(1);
-  });
-});
-
-describe("ChatMarkdown details", () => {
-  it("opens collapsed details by click, and by keyboard without losing focus", async () => {
-    setup();
-    await using screen = await render(
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text={
-          "<details><summary>First</summary>\n\nHidden one\n\n</details>\n\n<details><summary>Second</summary>\n\nHidden two\n\n</details>"
-        }
-      />,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "First" }));
-    await expect.element(screen.getByText("Hidden one")).toBeVisible();
-    await userEvent.tab();
-    const second = screen.getByRole("button", { name: "Second" });
-    await expect.element(second).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Hidden two")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
   });
 });
 
@@ -819,17 +763,15 @@ describe("ChatMarkdown headings", () => {
   it("never gives two headings the same id, even when a suffix matches another heading", async () => {
     setup();
     await using screen = await renderText(
-      '## Setup\n\n## Setup\n\n## Setup-1\n\n<h2 id="install-1">Pinned</h2>\n\n## Install\n\n## Install',
-      { parseRawHtml: true },
+      "## Setup\n\n## Setup\n\n## Setup-1\n\n## Install\n\n## Install",
     );
     const { container } = screen;
     expect([...container.querySelectorAll("h2")].map((heading) => heading.id)).toEqual([
       "user-content-setup",
       "user-content-setup-1",
       "user-content-setup-1-1",
-      "user-content-install-1",
       "user-content-install",
-      "user-content-install-2",
+      "user-content-install-1",
     ]);
   });
 });
@@ -1234,21 +1176,10 @@ describe("ChatMarkdown editor deep links", () => {
   const hrefs = (container: HTMLElement) =>
     [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
 
-  it("keeps local editor file links", async () => {
+  it("drops editor links and unknown schemes", async () => {
     setup();
     await using screen = await renderText(
-      "[file.md line 3](cursor://file/Users/me/repo/file.md:3) and [same](vscode://file/Users/me/repo/file.md:3:7)",
-    );
-    expect(hrefs(screen.container)).toEqual([
-      "cursor://file/Users/me/repo/file.md:3",
-      "vscode://file/Users/me/repo/file.md:3:7",
-    ]);
-  });
-
-  it("still drops other editor links and unknown schemes", async () => {
-    setup();
-    await using screen = await renderText(
-      "[prompt](cursor://anysphere.cursor-deeplink/prompt?text=hi) [user](cursor://me@file/Users/me/file.md) [unknown](foo://file/Users/me/file.md)",
+      "[file](cursor://file/Users/me/repo/file.md:3) [same](vscode://file/Users/me/repo/file.md:3:7) [prompt](cursor://anysphere.cursor-deeplink/prompt?text=hi) [user](cursor://me@file/Users/me/file.md) [unknown](foo://file/Users/me/file.md)",
     );
     expect(screen.container.innerHTML).not.toContain("://");
     expect(hrefs(screen.container).filter(Boolean)).toEqual([]);

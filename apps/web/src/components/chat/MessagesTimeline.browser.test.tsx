@@ -1158,7 +1158,7 @@ describe("MessagesTimeline messages", () => {
     );
   });
 
-  it("renders sanitized raw HTML in assistant messages", async () => {
+  it("shows raw HTML in assistant messages as text", async () => {
     await using screen = await renderTimeline([
       message(
         [
@@ -1172,13 +1172,12 @@ describe("MessagesTimeline messages", () => {
         { role: "assistant" },
       ),
     ]);
-    expect(screen.container.querySelector("[data-markdown-details]")?.textContent).toContain(
-      "Safe details",
-    );
-    expect(screen.text()).not.toContain("<details");
-    expect(screen.container.querySelector("script, [onclick], [onerror]")).toBeNull();
-    expect(screen.container.innerHTML).not.toContain("javascript:");
-    await click(screen.button("Safe details"));
+    expect(screen.text()).toContain("<summary>Safe details</summary>");
+    expect(
+      screen.container.querySelector(
+        "script, details, [data-markdown-details], [onclick], [onerror], [href^='javascript:']",
+      ),
+    ).toBeNull();
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
@@ -2272,11 +2271,16 @@ describe("MessagesTimeline thread find", () => {
     expect(sibling.scrollLeft).toBe(siblingOffset);
   });
 
-  it("reveals a match in a nested table clipped by the outer table", async () => {
+  it("reveals a match in a table column clipped by the table's own scroll", async () => {
     setup();
-    const columns = Array.from({ length: 12 }, (_, index) => `<td>DiagnosticsColumn${index}</td>`);
+    const columns = Array.from({ length: 12 }, (_, index) => `DiagnosticsColumn${index}`);
+    const row = (cells: ReadonlyArray<string>) => `| ${cells.join(" | ")} |`;
     const entry = message(
-      `<table><tbody><tr>${columns.join("")}<td><table><tbody><tr><td>needle</td></tr></tbody></table></td></tr></tbody></table>`,
+      [
+        row([...columns, "Last"]),
+        row([...columns, "Last"].map(() => "---")),
+        row([...columns, "needle"]),
+      ].join("\n"),
       { role: "assistant" },
     );
     const props = {
@@ -2288,13 +2292,13 @@ describe("MessagesTimeline thread find", () => {
       findQuery: "needle",
     };
     await using screen = await renderElement(<MessagesTimeline {...props} />);
-    const outerViewport = await vi.waitFor(() => {
+    const tableViewport = await vi.waitFor(() => {
       const viewport = screen.container.querySelector(
         '.chat-markdown-table-container [data-slot="scroll-area-viewport"]',
       );
-      const nestedCell = viewport?.querySelector("table table td");
-      expect(nestedCell?.textContent).toBe("needle");
-      expect(nestedCell!.getBoundingClientRect().left).toBeGreaterThan(
+      const lastCell = viewport?.querySelector("td:last-child");
+      expect(lastCell?.textContent).toBe("needle");
+      expect(lastCell!.getBoundingClientRect().left).toBeGreaterThan(
         viewport!.getBoundingClientRect().right,
       );
       return viewport!;
@@ -2311,7 +2315,7 @@ describe("MessagesTimeline thread find", () => {
       const [match] = CSS.highlights.get("t3-thread-find-active") ?? [];
       if (!(match instanceof Range)) throw new Error("Missing active match range");
       const bounds = match.getBoundingClientRect();
-      const clip = outerViewport.getBoundingClientRect();
+      const clip = tableViewport.getBoundingClientRect();
       expect(bounds.left).toBeGreaterThanOrEqual(clip.left - 1);
       expect(bounds.right).toBeLessThanOrEqual(clip.right + 1);
     });

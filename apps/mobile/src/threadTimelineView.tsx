@@ -45,7 +45,11 @@ import {
   expandTimelineRows,
   getToolGroupStatus,
   isNearTimelineBottom,
+  OPENING_ROW_COUNT,
+  openTimelineWindow,
+  revealEarlierRows,
   type TimelineRow,
+  type TimelineWindow,
   type ToolRow,
 } from "./threadTimeline.ts";
 import type { ThreadSession, ThreadView } from "./watchThread.ts";
@@ -134,6 +138,15 @@ export function ThreadTimeline({
       ),
     [groups, expanded, openChanges],
   );
+  const [timelineWindow, setTimelineWindow] = useState<TimelineWindow>();
+  const openedWindow = openTimelineWindow(timelineWindow, rows.length, projection !== null);
+  if (openedWindow !== timelineWindow) setTimelineWindow(openedWindow);
+  // Rows can shrink after a rollback, so never hide the newest screenful.
+  const hiddenRowCount = Math.min(
+    openedWindow?.hiddenRowCount ?? 0,
+    Math.max(0, rows.length - OPENING_ROW_COUNT),
+  );
+  const shownRows = useMemo(() => rows.slice(hiddenRowCount), [rows, hiddenRowCount]);
 
   function toggle(key: string) {
     setExpanded((current) => {
@@ -141,6 +154,10 @@ export function ThreadTimeline({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  }
+
+  function showEarlierRows() {
+    setTimelineWindow((current) => current && revealEarlierRows(current));
   }
 
   function followOutput() {
@@ -157,6 +174,11 @@ export function ThreadTimeline({
       layoutMeasurement.height,
       contentSize.height,
     );
+    if (hiddenRowCount > 0) {
+      // Reveal a screen ahead, so scrolling back never meets an edge.
+      if (contentOffset.y <= layoutMeasurement.height && !followsBottom.current) showEarlierRows();
+      return;
+    }
     if (
       contentOffset.y <= 48 &&
       !followsBottom.current &&
@@ -298,7 +320,8 @@ export function ThreadTimeline({
   return (
     <FlatList
       ref={list}
-      data={rows}
+      data={shownRows}
+      initialNumToRender={OPENING_ROW_COUNT}
       keyExtractor={(row) => row.key}
       renderItem={({ item }) => renderRow(item)}
       contentContainerStyle={[browserStyles.content, styles.listContent]}
@@ -318,7 +341,13 @@ export function ThreadTimeline({
       }}
       onMomentumScrollEnd={endScroll}
       ListHeaderComponent={
-        loadEarlier && view.historyStatus === "loading" ? (
+        hiddenRowCount > 0 ? (
+          <Pressable accessibilityRole="button" onPress={showEarlierRows} style={styles.history}>
+            <Text style={[styles.historyLabel, { color: colors.accent }]}>
+              Load earlier activity
+            </Text>
+          </Pressable>
+        ) : loadEarlier && view.historyStatus === "loading" ? (
           <ActivityIndicator style={styles.history} accessibilityLabel="Loading earlier activity" />
         ) : historyCursor !== null && loadEarlier ? (
           <Pressable accessibilityRole="button" onPress={loadEarlier} style={styles.history}>

@@ -46,7 +46,7 @@ const nextSteps: Record<"windows" | "mac" | "linux", readonly { title: string; n
   ],
   mac: [
     { title: "Open the file and move KingsCode to Applications." },
-    { title: "Right-click the app and choose Open.", note: "Your Mac will warn you, because our builds aren’t signed yet." },
+    { title: "Right-click the app and choose Open.", note: "Our builds aren’t signed yet." },
     { title: "Open a project and sign in to your agent." },
   ],
   linux: [
@@ -133,7 +133,7 @@ export function DownloadHub() {
         <div className="download-copy">
           {started && (system === "windows" || system === "mac" || system === "linux") ? (
             <div className="download-after" key="after">
-              <h2 ref={after} tabIndex={-1}>It’s on <span>its way.</span></h2>
+              <h2 ref={after} tabIndex={-1}>Your download <span>has started</span></h2>
               <ol className="download-steps">
                 {nextSteps[system].map(({ title, note }, i) => (
                   <li key={title}>
@@ -150,8 +150,8 @@ export function DownloadHub() {
             </div>
           ) : (
             <div key="before">
-              <h2>Download <span>KingsCode.</span></h2>
-              <p className="download-lede">Free and open source.</p>
+              <h2>Download <span>KingsCode</span></h2>
+              <p className="download-lede">KingsCode is in early alpha.</p>
               {platform ? (
                 <a ref={main} className="button primary download-cta"
                   href={source ? GITHUB_REPO_URL : installer ?? release.htmlUrl}
@@ -160,7 +160,7 @@ export function DownloadHub() {
                     if (installer && !source) window.setTimeout(() => setStarted(true), 350);
                   }}>
                   {source ? <Code2 size={22} /> : <ArrowDownToLine size={22} />}
-                  {source ? "Get the code" : installer ? `Download for ${name}` : "Find it on GitHub"}
+                  {source ? "Open the code on GitHub" : installer ? `Download for ${name}` : "Find the file on GitHub"}
                 </a>
               ) : (
                 <SendToDesktop />
@@ -192,7 +192,7 @@ export function DownloadHub() {
                       </span>
                     )}
                     <ul>
-                      {!source && <li><button type="button" onClick={() => choose("source")}>Build it yourself</button></li>}
+                      {!source && <li><button type="button" onClick={() => choose("source")}>Build from source</button></li>}
                       <li><a href={RELEASES_ALL_URL}>Older versions <ArrowUpRight size={13} /></a></li>
                       <li><a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>Checksums <ArrowUpRight size={13} /></a></li>
                     </ul>
