@@ -32,8 +32,8 @@ function actFor(moment: number, beat: number, answer: Answer): BotAct {
 }
 
 const outcomes = {
-  keep: "Kept. spike/new-editor stays right where it is.",
-  delete: "Deleted. spike/new-editor and its uncommitted work are gone.",
+  keep: "Kept spike/new-editor.",
+  delete: "Deleted spike/new-editor and its uncommitted work.",
 };
 
 // Art placed on the street's grid: squares from the middle, and up from the bottom.
@@ -267,12 +267,9 @@ export function BotShowcase() {
               </span>{" "}
               <span>work</span>
             </span>{" "}
-            <span className="court-title-tail">while you’re away.</span>
+            <span className="court-title-tail">while you’re away</span>
           </h2>
-          <p className="court-sub">
-            Give a bot a job and a time, or something to watch for. Here’s one Friday,
-            and five jobs done.
-          </p>
+          <p className="court-sub">Give a bot a job and a schedule, or an event to watch for.</p>
         </div>
 
         <div className="street" ref={street}>
@@ -317,17 +314,16 @@ export function BotShowcase() {
                   <p aria-live={i === 4 ? "polite" : undefined}>{i === 4 && answer ? outcomes[answer] : update}</p>
                   {i === 4 && (
                     <div className="street-answer" role="group" aria-label="Your answer">
-                      <button type="button" aria-pressed={answer === "keep"} onClick={() => setAnswer("keep")}>Keep it</button>
-                      <button type="button" aria-pressed={answer === "delete"} onClick={() => setAnswer("delete")}>Delete it</button>
+                      <button type="button" aria-pressed={answer === "keep"} onClick={() => setAnswer("keep")}>Keep branch</button>
+                      <button type="button" aria-pressed={answer === "delete"} onClick={() => setAnswer("delete")}>Delete branch</button>
                     </div>
                   )}
                 </div>
               ))}
               <div className="street-night" data-on={current === NIGHT}>
-                <h3>What should your first bot do?</h3>
+                <h3>Start with a ready-made bot</h3>
                 <p>
-                  Start from 19 ready-made bots, or describe your own in one sentence. They work
-                  whenever KingsCode is running.
+                  Choose from 19, or describe your own. Bots run while KingsCode is open.
                 </p>
                 <a className="button primary" href="#download">Download KingsCode</a>
               </div>

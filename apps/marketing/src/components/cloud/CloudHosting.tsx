@@ -1,5 +1,3 @@
-import { STARTER, estimate, formatDollars } from "@/lib/cloud";
-
 /*
  * What Cloud can host: four flat colour fields with icons drawn on the same
  * square grid as the kingdom. They are vectors, so they stay sharp anywhere.
@@ -95,40 +93,35 @@ const TILES = [
   {
     icon: "site",
     name: "Websites",
-    detail: "Portfolios, landing pages, docs and anything else that builds to plain files.",
-    cost: "Free for three at a time",
+    detail: "Portfolios, landing pages, docs and other static sites.",
   },
   {
     icon: "server",
     name: "Apps with a server",
-    detail: "Next.js, APIs and dashboards that need something running behind them.",
-    cost: `From ${formatDollars(estimate(STARTER).total)} for 30 days`,
+    detail: "Next.js apps, APIs and dashboards.",
   },
   {
     icon: "database",
     name: "Databases",
-    detail: "Set up by your agent, next to the app that needs them.",
-    cost: "Daily backups included",
+    detail: "Your agent sets them up. Backups run every day.",
   },
   {
     icon: "logs",
     name: "Logs and restarts",
-    detail: "Ask what went wrong. Your agent reads the logs and ships the fix from the same thread.",
-    cost: "Included with every app",
+    detail: "See an app’s logs and restart it from the same thread.",
   },
 ] as const;
 
 export function CloudHosting() {
   return (
     <section className="cloud-hosting" id="hosting" aria-labelledby="cloud-hosting-title">
-      <h2 id="cloud-hosting-title" className="cloud-wide" data-in="">Room for the whole project.</h2>
+      <h2 id="cloud-hosting-title" className="cloud-wide" data-in="">What you can host</h2>
       <ul data-in="">
-        {TILES.map(({ icon, name, detail, cost }) => (
+        {TILES.map(({ icon, name, detail }) => (
           <li key={name} className={`tile tile-${icon}`}>
             <PixelIcon name={icon} />
             <h3>{name}</h3>
             <p>{detail}</p>
-            <b>{cost}</b>
           </li>
         ))}
       </ul>

@@ -1090,3 +1090,11 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) { opacity: 0.25; }
     gap: 1px;
   }
 }
+
+/* The smallest phones: the whole header fits, menu button included. */
+@media (width < 23rem) {
+  .site-nav { column-gap: 6px; }
+  .wordmark svg { height: 24px; }
+  .nav-actions { gap: 0; }
+  .nav-download { padding: 0 10px; }
+}

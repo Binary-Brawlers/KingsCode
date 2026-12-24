@@ -118,11 +118,7 @@ html[data-live-bot] .build-pose { display: none; }
   width: min(582px, 50% + var(--c) * 17px - var(--gutter) - 28px);
 }
 .build-copy h2 {
-  font-size: calc(var(--u) * 19.3);
-  font-weight: 500;
-  line-height: 1.02;
-  letter-spacing: -0.05em;
-  white-space: nowrap;
+  margin-left: -0.04em;
 }
 .build-stones {
   display: flex;
@@ -175,27 +171,17 @@ html[data-live-bot] .build-pose { display: none; }
 .build .build-step p {
   max-width: 42ch;
   margin-top: 10px;
-  font-size: clamp(16px, 1.02vw, 19px);
-  line-height: 1.5;
-  text-wrap: pretty;
   color: var(--text-secondary);
 }
 .build .build-step .count {
   margin: 0;
   letter-spacing: -0.02em;
 }
-.build-step h3 {
-  margin-top: 4px;
-  font-size: calc(var(--u) * 15.3);
-  font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.045em;
-}
 .build-step button {
   margin-top: 12px;
   padding: 8px 0;
-  font-size: clamp(16px, 1.02vw, 19px);
-  letter-spacing: -0.02em;
+  font-size: var(--body);
+  letter-spacing: -0.01em;
   text-align: left;
   color: var(--text-secondary);
 }
@@ -268,11 +254,6 @@ html[data-live-bot] .build-pose { display: none; }
 .build-screen[data-frame="panel"] .kc-main { display: none; }
 
 .build-more { padding-block: clamp(64px, 8vw, 128px) clamp(120px, 11vw, 190px); }
-.build-more h3 {
-  font-size: clamp(30px, 3.2vw, 54px);
-  font-weight: 500;
-  letter-spacing: -0.045em;
-}
 .build-more ul {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -289,8 +270,6 @@ html[data-live-bot] .build-pose { display: none; }
 .build .build-more p {
   margin-top: 8px;
   max-width: 34ch;
-  font-size: 16px;
-  line-height: 1.55;
   color: var(--text-secondary);
 }
 /* Night falls: a pixel treeline leads into the agents section below. */
@@ -303,6 +282,9 @@ html[data-live-bot] .build-pose { display: none; }
   background: url("/treeline.svg") center bottom / auto 72px repeat-x;
 }
 
+@media (width >= 64rem) and (height < 760px) {
+  .build-step button { display: none; }
+}
 /* Narrower screens stack the words, the app and the building site. */
 @media (width < 80rem) and (width >= 64rem) {
   .build-stage { --u: 1.75px; }
@@ -348,9 +330,7 @@ html[data-live-bot] .build-pose { display: none; }
     gap: 14px;
     padding-top: 62px;
   }
-  .build-copy h2 { font-size: 31px; }
-  .build-step h3 { font-size: 25px; }
-  .build .build-step p { margin-top: 6px; line-height: 1.42; }
+  .build .build-step p { margin-top: 6px; }
   .build .build-step .count { margin: 0; }
   .build-step button { margin-top: 2px; }
   .build-stones { margin-top: 12px; }
@@ -361,9 +341,6 @@ html[data-live-bot] .build-pose { display: none; }
 }
 @media (width < 40rem) and (height < 720px) {
   .build-stage { gap: 8px; padding-top: 48px; }
-  .build-copy h2 { font-size: 26px; }
-  .build-step h3 { font-size: 21px; }
-  .build .build-step p { font-size: 14.5px; }
   .build-step button { display: none; }
   .build-stones, .build-steps { margin-top: 9px; }
 }
@@ -658,6 +635,9 @@ html[data-live-bot] .build-pose { display: none; }
   flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.kc-tool .mono + .mono {
+  color: var(--kc-muted);
 }
 .kc-tool em {
   overflow: hidden;

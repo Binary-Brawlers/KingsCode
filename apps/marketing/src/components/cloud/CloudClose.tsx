@@ -8,7 +8,7 @@ export function CloudClose() {
         <i data-drift="-0.16"><i className="sky-tower" /></i>
       </Sky>
       <div className="cloud-close-copy">
-        <h2 id="cloud-close-title" data-in="">Your project belongs up here.</h2>
+        <h2 id="cloud-close-title" data-in="">Deploy your first project</h2>
         <CloudActions />
       </div>
     </section>

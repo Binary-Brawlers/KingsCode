@@ -4,7 +4,7 @@ import { ArrowUpRight } from "./LineIcons";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
-import { GATE, leavingAt, liftAt, litAt, openAt, progressOf, readKeep, rideAt, riderAt, ROOMS, sceneAt, stopAt, wordsAt } from "@/lib/keep";
+import { GATE, leavingAt, liftAt, litAt, openAt, progressOf, readKeep, rideAt, riderAt, sceneAt, stopAt, wordsAt } from "@/lib/keep";
 import { GITHUB_REPO_URL } from "@/lib/kingscode-data";
 import { GitHubMark } from "./KingsCodeMark";
 import type { BotAct } from "./KingsBot";
@@ -15,34 +15,30 @@ import type { BotAct } from "./KingsBot";
  * lighting up in turn, then out to the front gate (see lib/keep.ts).
  */
 
-const rooms = [
-  { title: "You write your message.", detail: "The desktop app is the window you work in.", source: ["apps/desktop"] },
+const rooms: readonly { title: string; detail?: string }[] = [
+  { title: "You send a message" },
   {
-    title: "It’s passed to the right agent.",
-    detail: "The engine behind the app only answers your own computer, unless you turn on remote access.",
-    source: ["crates/daemon"],
+    title: "KingsCode passes it to your agent",
+    detail: "Other devices can’t connect unless you turn on remote access.",
   },
   {
-    title: "Your agents get to work.",
-    detail: "KingsCode runs the Claude Code, Codex and other agents you already have, with your own logins.",
-    source: ["crates/agents"],
+    title: "Your agent starts work",
+    detail: "KingsCode uses the agents you’ve installed, with your own logins.",
   },
   {
-    title: "Everything is written down.",
-    detail: "Projects, conversations and checkpoints are kept in a folder on your own disk.",
-    source: ["crates/core"],
+    title: "The thread is saved",
+    detail: "Projects and threads are kept in one local folder.",
   },
   {
-    title: "Commands run for real.",
-    detail: "Terminals are real terminals, and each task can have its own copy of your code.",
-    source: ["crates/pty", "crates/git"],
+    title: "Commands run in a real terminal",
+    detail: "Agents use the tools you already have.",
   },
 ];
-const ROOM_NAMES = ["The window room", "The post room", "The workshop", "The library", "The engine room"];
+const GATE_TITLE = "What leaves your computer";
 const leaves = [
-  ["Your messages", "and the code an agent reads go to that agent’s provider."],
-  ["Your commits", "go out when you push them."],
-  ["Usage reports", "stay off until you turn them on, and never include your prompts or code."],
+  ["Messages", "and the code an agent reads go to that agent’s provider."],
+  ["Commits", "leave when you push them."],
+  ["Usage reports", "are sent only if you turn them on. They never include messages or code."],
 ];
 const acts: readonly (readonly [BotAct, BotAct])[] = [
   ["Presenting", "Nodding"],
@@ -213,11 +209,11 @@ export function ArchitectureSection() {
       <div className="keep-track" ref={track}>
         <div className="keep-stage" ref={stage} data-bar="page">
           <div className="keep-copy">
-            <h2>KingsCode lives <span>on your computer.</span></h2>
-            <div className="keep-steps" role="group" aria-label="Rooms">
+            <h2>KingsCode runs <span>on your computer</span></h2>
+            <div className="keep-steps" role="group" aria-label="Steps">
               {stops.map((i) => (
                 <button key={i} type="button" className={i === GATE ? "to-gate" : undefined}
-                  aria-label={i === GATE ? "The front gate" : `Room ${i + 1}: ${ROOM_NAMES[i]}`}
+                  aria-label={`Step ${i + 1}: ${i === GATE ? GATE_TITLE : rooms[i].title}`}
                   aria-current={i === stop ? "step" : undefined} onClick={() => visit(i)}>
                   {i === GATE ? (
                     <svg viewBox="0 0 16 14" aria-hidden="true">
@@ -230,25 +226,19 @@ export function ArchitectureSection() {
                   )}
                 </button>
               ))}
-              <p className="sr-only">{stop === GATE ? "The front gate" : `Room ${stop + 1} of ${ROOMS}`}</p>
+              <p className="sr-only">Step {stop + 1} of {stops.length}</p>
             </div>
             <div className="keep-panels">
               {rooms.map((room, i) => (
                 <div key={room.title} className="keep-words" data-on={i === stop} inert={i !== stop}>
                   <h3>{room.title}</h3>
-                  <p>{room.detail}</p>
-                  <p className="keep-source">
-                    {room.source.map((path) => (
-                      <a key={path} href={`${GITHUB_REPO_URL}/tree/main/${path}`}>
-                        {path} <ArrowUpRight size={14} aria-hidden="true" />
-                      </a>
-                    ))}
-                  </p>
+                  {room.detail && <p>{room.detail}</p>}
                 </div>
               ))}
               <div className="keep-words" data-on={stop === GATE} inert={stop !== GATE}>
-                <h3>And this is what goes out.</h3>
+                <h3>{GATE_TITLE}</h3>
                 {leaves.map(([what, how]) => <p key={what}><b>{what}</b> {how}</p>)}
+                <a className="text-link" href={GITHUB_REPO_URL}><GitHubMark /> Read the source code <ArrowUpRight size={16} aria-hidden="true" /></a>
               </div>
             </div>
           </div>
@@ -280,13 +270,6 @@ export function ArchitectureSection() {
               <span className="build-pose" style={{ backgroundImage: `url(/site/pose-${[6, 0, 3, 0, 3, 5][stop]}.webp)` }} />
             </div>
           </div>
-        </div>
-      </div>
-
-      <div className="keep-open">
-        <div className="wrap">
-          <p>KingsCode is written in Rust, and it’s open source. You can read every line that runs on your computer.</p>
-          <a className="text-link" href={GITHUB_REPO_URL}><GitHubMark /> Read the code <ArrowUpRight size={16} aria-hidden="true" /></a>
         </div>
       </div>
     </section>
