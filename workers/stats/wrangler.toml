@@ -1,0 +1,19 @@
+name = "kingscode-stats"
+main = "src/index.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+routes = [{ pattern = "stats.kingscode.dev", custom_domain = true }]
+
+# Daily at 06:00 UTC, so events that offline devices send late still count for yesterday.
+[triggers]
+crons = ["0 6 * * *"]
+
+# The archive written by workers/telemetry-ingest. This Worker only reads it.
+[[d1_databases]]
+binding = "DB"
+database_name = "kingscode-telemetry"
+database_id = "b6f113fa-54d9-4771-ac39-bc3122130821"
+
+[[kv_namespaces]]
+binding = "SNAPSHOTS"
+id = "d1037b1db2c447cc9481ed2d47f66812"

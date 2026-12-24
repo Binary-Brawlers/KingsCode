@@ -3,7 +3,8 @@
  *
  * Shared by the Next.js build-time Server Component, the Cloudflare Pages
  * Function (`/api/releases`), and the client-side `ReleaseProvider` so every
- * layer parses release versions and download assets identically.
+ * layer parses release versions and download assets identically. KingsCode
+ * Cloud's `/v1/site/releases` serves the same shape.
  */
 
 export const GITHUB_REPO_SLUG = "Binary-Brawlers/KingsCode";

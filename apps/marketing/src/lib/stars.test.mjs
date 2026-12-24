@@ -13,7 +13,7 @@ test("resolveGitHubStarsFromRepoApi reads stargazers_count defensively", () => {
   assert.equal(resolveGitHubStarsFromRepoApi({ stargazers_count: -1 }), null);
 });
 
-test("isValidStarsSummary guards the /api/stars client boundary", () => {
+test("isValidStarsSummary guards the live stars client boundary", () => {
   assert.equal(isValidStarsSummary({ stars: 42 }), true);
   assert.equal(isValidStarsSummary({ stars: 0 }), true);
 
