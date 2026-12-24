@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@kingscode/contracts";
+import { type CloudApp, EnvironmentId, ProjectId, ThreadId } from "@kingscode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -9,6 +9,9 @@ import { render } from "../../../test/render";
 const cloud = vi.hoisted(() => ({
   signedIn: false,
   purchaseId: "first",
+  apps: [] as CloudApp[],
+  appsError: null as string | null,
+  isRunActive: false,
   refresh: vi.fn(),
   navigate: vi.fn(),
   openExternal: vi.fn(),
@@ -24,6 +27,10 @@ const cloud = vi.hoisted(() => ({
     verifyTwoFactor: vi.fn(),
     topUp: vi.fn(),
     setDefaultRegion: vi.fn(),
+    quoteAppAction: vi.fn(),
+    runAppAction: vi.fn(),
+    linkApp: vi.fn(),
+    unlinkApp: vi.fn(),
   },
 }));
 
@@ -47,6 +54,40 @@ const account = {
   staticDeploys: 4,
   deployLimit: 30,
 };
+
+const projectId = ProjectId.make("project");
+const shop: CloudApp = {
+  appId: "app-shop",
+  name: "shop",
+  isStatic: false,
+  linkedFolders: [{ projectId, directory: "." }],
+  services: [
+    {
+      serviceTag: "srv-shop",
+      name: "server",
+      serviceType: "server",
+      isRunning: true,
+      region: "weur",
+      url: "https://shop.example.com",
+      periodEnd: new Date(2027, 0, 20, 12).toISOString(),
+    },
+  ],
+};
+const docs: CloudApp = {
+  ...shop,
+  appId: "app-docs",
+  name: "docs",
+  isStatic: true,
+  linkedFolders: [{ projectId, directory: "apps/docs" }],
+  services: shop.services.map((service) => ({ ...service, serviceTag: "srv-docs", url: null })),
+};
+const deployments = ["newest", "live", "older"].map((id, index) => ({
+  id,
+  status: id === "newest" ? "FAILED" : "DEPLOYED",
+  startedAt: `2026-12-0${3 - index}T12:00:00Z`,
+  endedAt: null,
+  isRollback: false,
+}));
 
 const regions = [
   { code: "weur", name: "Western Europe" },
@@ -75,6 +116,13 @@ vi.mock(import("../../state/server"), async (original) => {
       cloudVerifyEmail: "verifyEmail" as never,
       cloudVerifyTwoFactor: "verifyTwoFactor" as never,
       cloudTopUp: "topUp" as never,
+      cloudApps: (() => "apps") as never,
+      cloudAppLogs: (() => "logs") as never,
+      cloudAppDeployments: (() => "deployments") as never,
+      cloudQuoteAppAction: "quoteAppAction" as never,
+      cloudRunAppAction: "runAppAction" as never,
+      cloudLinkApp: "linkApp" as never,
+      cloudUnlinkApp: "unlinkApp" as never,
     },
   };
 });
@@ -97,17 +145,36 @@ vi.mock(import("../../state/query"), async (original) => ({
           ? { signedIn: cloud.signedIn, defaultRegion: null }
           : query === "regions"
             ? regions
-            : cloud.signedIn
-              ? account
-              : null,
+            : query === "apps"
+              ? cloud.appsError === null
+                ? cloud.apps
+                : null
+              : query === "logs"
+                ? { text: "" }
+                : query === "deployments"
+                  ? deployments
+                  : cloud.signedIn
+                    ? account
+                    : null,
     isSuccess: true,
-    error: null,
+    isPending: false,
+    error: query === "apps" ? cloud.appsError : null,
     refresh: cloud.refresh,
   })) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: keyof typeof cloud.commands) => cloud.commands[command]) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => [
+    { id: "project", environmentId: "environment", title: "Store", workspaceRoot: "/store" },
+  ]) as never,
+  useQuietThreadShell: (() =>
+    cloud.isRunActive
+      ? { runtime: { status: "running" }, latestRun: { status: "running" } }
+      : null) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -139,6 +206,9 @@ beforeEach(() => {
   cloud.signedIn = false;
   account.features = [];
   cloud.purchaseId = "first";
+  cloud.apps = [];
+  cloud.appsError = null;
+  cloud.isRunActive = false;
 });
 
 // The dialog is driven by keyboard: in tests, Base UI's inert layer takes clicks on its footer.
@@ -375,6 +445,8 @@ it("drafts the deployment after existing text, or opens the settings when signed
   const button = (
     <ThreadDeployButton
       environmentId={environmentId}
+      projectId={projectId}
+      threadId={threadRef.threadId}
       composerTarget={threadRef}
       onComposerFocusRequest={focusComposer}
     />
@@ -479,4 +551,174 @@ it("requires a new confirmation and id after changing the amount", async () => {
     environmentId,
     input: { accountId: "account", amountMicros: 4_500_000, purchaseId: "second" },
   });
+});
+
+/** Clicks through the DOM: in tests, Base UI's inert layer takes clicks inside open dialogs. */
+async function clickInDialog(name: string) {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect.element(button).toBeEnabled();
+  (button.element() as HTMLButtonElement).click();
+}
+
+const restartQuote = {
+  sessionId: 7,
+  priceMicros: 2_500_000,
+  unit: "once",
+  balanceMicros: 12_400_000,
+  description: null,
+};
+
+it("lists apps with a renewal date only for the ones that are billed", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop, docs];
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+  await expect.element(page.getByText("Running · Western Europe · Renews Jan 20")).toBeVisible();
+  await expect.element(page.getByText("Running · Western Europe", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Linked to Store/apps/docs")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Restart docs" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Open shop", exact: true }).click();
+  expect(cloud.openExternal).toHaveBeenCalledWith("https://shop.example.com");
+});
+
+it("restarts an app only at the price the user confirmed", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop];
+  const quote = Promise.withResolvers<AsyncResult.AsyncResult<typeof restartQuote, Error>>();
+  cloud.commands.quoteAppAction.mockReturnValue(quote.promise);
+  cloud.commands.runAppAction.mockResolvedValue(AsyncResult.success({}));
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await page.getByRole("button", { name: "Restart shop" }).click();
+  const confirm = page.getByRole("button", { name: "Restart", exact: true });
+  await expect.element(page.getByText("Checking the price…")).toBeVisible();
+  await expect.element(confirm).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  quote.resolve(AsyncResult.success(restartQuote));
+  await expect
+    .element(page.getByText("This costs $2.50, charged now. Your balance is $12.40."))
+    .toBeVisible();
+  expect(cloud.commands.runAppAction).not.toHaveBeenCalled();
+
+  await clickInDialog("Restart");
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  const action = { type: "restart", serviceTag: "srv-shop" };
+  expect(cloud.commands.quoteAppAction).toHaveBeenCalledWith({ environmentId, input: { action } });
+  expect(cloud.commands.runAppAction).toHaveBeenCalledTimes(1);
+  expect(cloud.commands.runAppAction).toHaveBeenCalledWith({
+    environmentId,
+    input: { action, sessionId: 7, maxChargeMicros: 2_500_000 },
+  });
+});
+
+it("sends nothing when a restart is cancelled, even if its price arrives later", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop];
+  const quote = Promise.withResolvers<AsyncResult.AsyncResult<typeof restartQuote, Error>>();
+  cloud.commands.quoteAppAction.mockReturnValue(quote.promise);
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+  await page.getByRole("button", { name: "Restart shop" }).click();
+  await clickInDialog("Cancel");
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  quote.resolve(AsyncResult.success(restartQuote));
+  await quote.promise;
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(cloud.commands.runAppAction).not.toHaveBeenCalled();
+});
+
+it("closes the confirmation of a rollback that failed and shows why", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop];
+  cloud.commands.quoteAppAction.mockResolvedValue(
+    AsyncResult.success({ ...restartQuote, priceMicros: 0, unit: "free" }),
+  );
+  const message = "The operation may still be running there: check before repeating it.";
+  cloud.commands.runAppAction.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new Error(message))),
+  );
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+
+  await page.getByRole("button", { name: "Deployments of shop" }).click();
+  await expect.element(page.getByText("Live now")).toBeVisible();
+  // Only the older successful version: not the live one, nor the failed one.
+  const rollBack = page.getByText("Roll back to this");
+  await expect.element(rollBack).toBeVisible();
+  expect(rollBack.elements()).toHaveLength(1);
+  (rollBack.element() as HTMLElement).click();
+  await expect.element(page.getByText("This is free. Your balance is $12.40.")).toBeVisible();
+  await clickInDialog("Roll back");
+
+  await expect.element(page.getByRole("alert")).toHaveTextContent(message);
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(cloud.commands.runAppAction).toHaveBeenCalledTimes(1);
+  expect(cloud.commands.runAppAction).toHaveBeenCalledWith({
+    environmentId,
+    input: {
+      action: { type: "rollback", deploymentId: "older" },
+      sessionId: 7,
+      maxChargeMicros: 0,
+    },
+  });
+});
+
+it("warns that linking a folder replaces its current app", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop, { ...docs, linkedFolders: [] }];
+  cloud.commands.linkApp.mockResolvedValue(AsyncResult.success({}));
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+  await page.getByRole("button", { name: "Link to project: docs" }).click();
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "Store" }).click();
+  await expect
+    .element(page.getByText("This folder is linked to shop now. Saving links it to docs instead."))
+    .toBeVisible();
+  await clickInDialog("Save link");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(cloud.commands.linkApp).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId, directory: ".", appId: "app-docs", appName: "docs" },
+  });
+});
+
+it("offers an update for each linked folder, and a new deploy when none can be shown", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop, docs];
+  useComposerDraftStore.getState().setPrompt(threadRef, "");
+  // A new element each time, so a rerender is not skipped.
+  const deployButton = () => (
+    <ThreadDeployButton
+      environmentId={environmentId}
+      projectId={projectId}
+      threadId={threadRef.threadId}
+      composerTarget={threadRef}
+      onComposerFocusRequest={vi.fn()}
+    />
+  );
+  const newDeploy = page.getByRole("button", { name: "Deploy to KingsCode Cloud" });
+  {
+    cloud.isRunActive = true;
+    await using screen = await render(deployButton());
+    await expect
+      .element(page.getByRole("button", { name: "Update app shop Running" }))
+      .toBeVisible();
+    await expect.element(newDeploy).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Open shop" }).click();
+    expect(cloud.openExternal).toHaveBeenCalledWith("https://shop.example.com");
+    await page.getByRole("button", { name: "Update site docs (apps/docs) Running" }).click();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "Deploy the latest changes in the “apps/docs” folder to my existing KingsCode Cloud app “docs” and give me the public link.",
+    );
+
+    expect(cloud.refresh).not.toHaveBeenCalled();
+    cloud.isRunActive = false;
+    await screen.rerender(deployButton());
+    expect(cloud.refresh).toHaveBeenCalledTimes(1);
+  }
+  cloud.apps = [{ ...shop, linkedFolders: [] }];
+  {
+    await using _screen = await render(deployButton());
+    await expect.element(newDeploy).toBeVisible();
+  }
+  cloud.appsError = "Could not reach KingsCode Cloud.";
+  await using _screen = await render(deployButton());
+  await expect.element(newDeploy).toBeEnabled();
 });

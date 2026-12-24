@@ -408,6 +408,16 @@ import {
 } from "./computerUse.ts";
 import {
   CloudAccountResult,
+  CloudAppActionQuote,
+  CloudAppDeploymentsInput,
+  CloudAppDeploymentsResult,
+  CloudAppLogs,
+  CloudAppLogsInput,
+  CloudAppsResult,
+  CloudLinkAppInput,
+  CloudQuoteAppActionInput,
+  CloudRunAppActionInput,
+  CloudUnlinkAppInput,
   CloudAttemptInput,
   CloudCodeInput,
   CloudEmailSignIn,
@@ -673,6 +683,13 @@ export const WS_METHODS = {
   serverCloudSetAiDailyLimit: "server.cloudSetAiDailyLimit",
   serverCloudTopUp: "server.cloudTopUp",
   serverCloudSetDefaultRegion: "server.cloudSetDefaultRegion",
+  serverGetCloudApps: "server.getCloudApps",
+  serverGetCloudAppLogs: "server.getCloudAppLogs",
+  serverGetCloudAppDeployments: "server.getCloudAppDeployments",
+  serverCloudQuoteAppAction: "server.cloudQuoteAppAction",
+  serverCloudRunAppAction: "server.cloudRunAppAction",
+  serverCloudLinkApp: "server.cloudLinkApp",
+  serverCloudUnlinkApp: "server.cloudUnlinkApp",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1301,6 +1318,48 @@ const WsServerCloudTopUpRpc = Rpc.make(WS_METHODS.serverCloudTopUp, {
 const WsServerCloudSetDefaultRegionRpc = Rpc.make(WS_METHODS.serverCloudSetDefaultRegion, {
   payload: CloudSetDefaultRegionInput,
   success: CloudStatus,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudAppsRpc = Rpc.make(WS_METHODS.serverGetCloudApps, {
+  payload: Schema.Struct({}),
+  success: CloudAppsResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudAppLogsRpc = Rpc.make(WS_METHODS.serverGetCloudAppLogs, {
+  payload: CloudAppLogsInput,
+  success: CloudAppLogs,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudAppDeploymentsRpc = Rpc.make(WS_METHODS.serverGetCloudAppDeployments, {
+  payload: CloudAppDeploymentsInput,
+  success: CloudAppDeploymentsResult,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudQuoteAppActionRpc = Rpc.make(WS_METHODS.serverCloudQuoteAppAction, {
+  payload: CloudQuoteAppActionInput,
+  success: CloudAppActionQuote,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudRunAppActionRpc = Rpc.make(WS_METHODS.serverCloudRunAppAction, {
+  payload: CloudRunAppActionInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudLinkAppRpc = Rpc.make(WS_METHODS.serverCloudLinkApp, {
+  payload: CloudLinkAppInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudUnlinkAppRpc = Rpc.make(WS_METHODS.serverCloudUnlinkApp, {
+  payload: CloudUnlinkAppInput,
+  success: Schema.Struct({}),
   error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
 });
 
@@ -2740,6 +2799,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCloudSetAiDailyLimitRpc,
   WsServerCloudTopUpRpc,
   WsServerCloudSetDefaultRegionRpc,
+  WsServerGetCloudAppsRpc,
+  WsServerGetCloudAppLogsRpc,
+  WsServerGetCloudAppDeploymentsRpc,
+  WsServerCloudQuoteAppActionRpc,
+  WsServerCloudRunAppActionRpc,
+  WsServerCloudLinkAppRpc,
+  WsServerCloudUnlinkAppRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

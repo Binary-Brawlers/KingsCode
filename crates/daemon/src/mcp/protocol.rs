@@ -69,7 +69,14 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-const SERVER_INSTRUCTIONS: &str = "KingsCode app tools. Use request_secret to ask the user for a credential instead of asking in chat, send_to_user to show the user a message in the thread, report_background_task to keep work you left running (a command, a watch, a subagent) visible in the background-work bar, and preview_open/preview_navigate/preview_snapshot/preview_act/preview_evaluate/preview_wait_for to inspect and test web apps in the shared preview browser. When the user wants to deploy, host or publish a project and names no provider, use deploy_project. For a free <name>.kingscode.site address, use cloud_call `set_site_address`. To put a deployed site or app on the user's own domain or subdomain, use cloud_call `add_custom_domain`, add the CNAME and TXT records it returns at their DNS provider with any DNS proxy turned off (with the computer_* tools if they ask you to do it on their computer), then cloud_call `verify_custom_domain`.";
+const SERVER_INSTRUCTIONS: &str = concat!(
+    "KingsCode app tools. Use request_secret to ask the user for a credential instead of asking in chat, send_to_user to show the user a message in the thread, report_background_task to keep work you left running (a command, a watch, a subagent) visible in the background-work bar, and preview_open/preview_navigate/preview_snapshot/preview_act/preview_evaluate/preview_wait_for to inspect and test web apps in the shared preview browser. ",
+    "When the user wants to deploy, host or publish a project and names no provider, use deploy_project. ",
+    "For a free <name>.kingscode.site address, use cloud_call `set_site_address`. ",
+    "For a customer's own domain or subdomain on any deployed static site or server app, use cloud_call `list_custom_domains` to find an eligible service and the plan's limit, then `add_custom_domain`. ",
+    "Add exactly the returned CNAME (`edge.kingscode.site`) and TXT (`_kingscode-cloud.<hostname>`) records at their DNS provider with any DNS proxy turned off; if they ask you to do it on their computer, use the computer_* tools in their signed-in browser. If those tools are unavailable, ask the user to enable Settings → Computer use and grant the required OS permissions, or provide the records for manual entry; never type passwords. ",
+    "Then call `verify_custom_domain` to verify and connect it. `remove_custom_domain` is destructive and requires approval."
+);
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })

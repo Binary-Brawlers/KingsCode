@@ -4199,3 +4199,72 @@ async fn thread_group_rollbacks_keep_joined_groups_and_awake_members_block_snooz
 
     db.close().await;
 }
+
+#[tokio::test]
+async fn cloud_app_links_are_kept_per_folder_and_deleted_with_their_project() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: None,
+                setup_script: None,
+            })
+            .await,
+        "add project",
+    );
+    let id = project.id.as_str();
+
+    let root = store.save_cloud_app_link(id, "", "app-1", "shop").await;
+    let root = ok_or_panic(root, "link root");
+    assert_eq!(root.directory, ".");
+    for app in ["app-2", "app-3"] {
+        ok_or_panic(
+            store
+                .save_cloud_app_link(id, "./apps/web/", app, "web")
+                .await,
+            "link folder",
+        );
+    }
+    let folder = store.get_cloud_app_link(id, "apps/web").await;
+    let folder = ok_or_panic(folder, "get folder");
+    assert_eq!(folder.map(|link| link.app_id).as_deref(), Some("app-3"));
+    assert_eq!(
+        ok_or_panic(store.get_cloud_app_link(id, ".").await, "get root"),
+        Some(root)
+    );
+    for directory in ["../other", "web/../..", "/etc"] {
+        assert!(matches!(
+            store
+                .save_cloud_app_link(id, directory, "app-1", "shop")
+                .await,
+            Err(CoreError::InvalidInput(_))
+        ));
+    }
+    assert!(matches!(
+        store
+            .save_cloud_app_link("missing", ".", "app-1", "shop")
+            .await,
+        Err(CoreError::NotFound(_))
+    ));
+
+    assert!(ok_or_panic(
+        store.delete_cloud_app_link(id, ".").await,
+        "unlink"
+    ));
+    assert!(!ok_or_panic(
+        store.delete_cloud_app_link(id, ".").await,
+        "unlink again"
+    ));
+    let left = ok_or_panic(store.list_cloud_app_links().await, "list");
+    assert_eq!(left.len(), 1);
+    ok_or_panic(store.remove_project(id).await, "remove project");
+    let left = ok_or_panic(store.list_cloud_app_links().await, "list after removal");
+    assert!(left.is_empty());
+
+    db.close().await;
+}

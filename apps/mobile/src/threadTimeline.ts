@@ -115,17 +115,17 @@ function presentTool(item: ToolItem, key: string): ToolRow {
       output = item.output;
       break;
     case "dynamic_tool": {
-      const computerTool = resolveKingsCodeMcpToolDefinition(item.toolName, item.input);
-      const computerToolVerb =
-        computerTool?.summaryAction === "computer"
+      const toolDefinition = resolveKingsCodeMcpToolDefinition(item.toolName, item.input);
+      const toolVerb =
+        toolDefinition?.summaryAction === "computer" || toolDefinition?.summaryAction === "cloud"
           ? item.status === "completed"
-            ? computerTool.labels[2]
+            ? toolDefinition.labels[2]
             : item.status === "running" || item.status === "pending"
-              ? computerTool.labels[1]
-              : `Failed to ${computerTool.labels[0].toLowerCase()}`
+              ? toolDefinition.labels[1]
+              : `Failed to ${toolDefinition.labels[0].toLowerCase()}`
           : undefined;
       title =
-        (computerToolVerb ? `${computerToolVerb} ${computerTool?.labels[3]}` : undefined) ??
+        (toolVerb ? `${toolVerb} ${toolDefinition?.labels[3]}` : undefined) ??
         dynamicToolTitle(item.toolName, item.input, item.title) ??
         (item.title?.trim() || item.toolName || "Tool call");
       const input = acpToolCallInputSummary({

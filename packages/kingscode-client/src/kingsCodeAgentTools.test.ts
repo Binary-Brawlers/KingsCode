@@ -85,6 +85,12 @@ describe("secret request cards", () => {
     ).toMatchObject({ delivery: "file" });
   });
 
+  it("does not say an app's private variables reach a file or the agent", () => {
+    expect(
+      readSecretCard(secretSchema({ label: "Variables", reason: "deploy", delivery: "cloud" })),
+    ).toEqual({ label: "Variables", reason: "deploy" });
+  });
+
   it("builds a pending card and resolves it to saved, declined or cancelled", () => {
     const card = readSecretCard(secretSchema({ label: "Key", reason: "deploy" }));
     expect(card).not.toBeNull();

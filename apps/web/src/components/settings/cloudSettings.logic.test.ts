@@ -1,3 +1,4 @@
+import { type CloudApp, ProjectId } from "@kingscode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -5,12 +6,17 @@ import {
   dailyLimitMicros,
   purchaseAmountMicros,
   accountLabel,
+  appActionPriceText,
   canTopUp,
   claimCheckoutTab,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
+  isAppRunning,
   isCloudSignedIn,
+  linkedAppForFolder,
+  linkedDeployTargets,
+  liveDeploymentId,
   topUpKobo,
   uncoveredRenewals,
 } from "./cloudSettings.logic";
@@ -189,5 +195,86 @@ describe("claimCheckoutTab", () => {
     expect(
       await claimCheckoutTab({ kind: "desktop", openExternal: failing }).show(checkout),
     ).toEqual({ opened: false, message: "Unable to open link." });
+  });
+});
+
+describe("Cloud apps", () => {
+  const store = ProjectId.make("store");
+  const service = {
+    serviceTag: "db",
+    name: "database",
+    serviceType: "postgres",
+    isRunning: true,
+    region: "weur",
+    url: null,
+    periodEnd: null,
+  };
+  const app = (appId: string, directories: string[]): CloudApp => ({
+    appId,
+    name: appId,
+    isStatic: false,
+    linkedFolders: directories.map((directory) => ({ projectId: store, directory })),
+    services: [service, { ...service, serviceTag: "api", url: `https://${appId}.example.com` }],
+  });
+  const apps = [app("shop", [".", "web"]), app("docs", ["docs"]), app("unlinked", [])];
+
+  it("never shows a charge as free or rounded away", () => {
+    const balanceMicros = 12_400_000;
+    expect(appActionPriceText({ priceMicros: 0, unit: "free", balanceMicros })).toBe(
+      "This is free. Your balance is $12.40.",
+    );
+    expect(appActionPriceText({ priceMicros: 1_500, unit: "once", balanceMicros })).toBe(
+      "This costs $0.0015, charged now. Your balance is $12.40.",
+    );
+    expect(
+      appActionPriceText({ priceMicros: 5_000_000, unit: "per_30_days", balanceMicros }),
+    ).toContain("$5.00 for 30 days, charged now, and renews every 30 days.");
+  });
+
+  it("takes the newest successful deployment as the live one", () => {
+    const deployment = (id: string, status: string) => ({
+      id,
+      status,
+      startedAt: "2026-12-01T12:00:00Z",
+      endedAt: null,
+      isRollback: false,
+    });
+    expect(
+      liveDeploymentId([
+        deployment("4", "DEPLOYING"),
+        deployment("3", "FAILED"),
+        deployment("2", "DEPLOYED"),
+        deployment("1", "DEPLOYED"),
+      ]),
+    ).toBe("2");
+    expect(liveDeploymentId([deployment("1", "FAILED")])).toBe(null);
+  });
+
+  it("counts an app as running only when all its parts run", () => {
+    expect(isAppRunning({ services: [service] })).toBe(true);
+    expect(isAppRunning({ services: [service, { ...service, isRunning: false }] })).toBe(false);
+    expect(isAppRunning({ services: [] })).toBe(false);
+  });
+
+  it("finds the app a typed folder is linked to", () => {
+    expect(linkedAppForFolder(apps, store, "")?.appId).toBe("shop");
+    expect(linkedAppForFolder(apps, store, " ./docs/ ")?.appId).toBe("docs");
+    expect(linkedAppForFolder(apps, store, "docs/api")).toBe(null);
+    expect(linkedAppForFolder(apps, ProjectId.make("other"), "")).toBe(null);
+  });
+
+  it("gives the deploy button one row per linked folder of the project", () => {
+    expect(
+      linkedDeployTargets(apps, store).map(({ app: { appId }, directory, url }) => [
+        appId,
+        directory,
+        url,
+      ]),
+    ).toEqual([
+      ["shop", ".", "https://shop.example.com"],
+      ["shop", "web", "https://shop.example.com"],
+      ["docs", "docs", "https://docs.example.com"],
+    ]);
+    expect(linkedDeployTargets(apps, ProjectId.make("other"))).toEqual([]);
   });
 });

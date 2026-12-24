@@ -2,6 +2,7 @@
 //! endpoint, quote route and storage that records what reaches it.
 
 use std::fmt::Debug;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
-use kingscode_daemon::mcp::respond_cloud;
+use kingscode_daemon::mcp::{respond_cloud, respond_secret_rpc};
 use kingscode_daemon::{DaemonConfig, DaemonHandle, build_router};
 use kingscode_protocol::{
     InteractionMode, ProjectAddParams, Thread, ThreadCreateParams, UserInputAction,
@@ -28,6 +29,11 @@ const PENDING_UPLOAD: &str = "kingscode-cloud:pending-upload";
 const LOW_BALANCE: &str = "Your KingsCode Cloud balance is too low for this. It costs $6.82 for 30 days. Top up in Settings → Deployments. Nothing was charged.";
 const REDEPLOY_FAILED: &str = "The build failed: npm ERR! missing script.\n\nKingsCode Cloud refunded the charge for this call.";
 const NEW_SITE_URL: &str = "https://weur-gb1xiuh-m1.kingscode.site";
+const DATABASE_URL: &str = "postgres://app:db-password@db.internal/app";
+/// A value the user types on the secure card.
+const PRIVATE_VALUE: &str = "sk-live-PRIVATE-123";
+/// A value the app already had on Cloud.
+const KEPT_VALUE: &str = "kept-VALUE-456";
 const NAME_TAKEN: &str = "That address is taken. Try another name.";
 /// The hosting provider behind Cloud, which nothing a user or agent sees may name. Split so a
 /// search of the repository for it finds nothing.
@@ -65,6 +71,11 @@ struct FakeCloud {
     /// Lists no custom-domain tools, like a Cloud from before it had them.
     is_before_custom_domains: parking_lot::Mutex<bool>,
     address: parking_lot::Mutex<String>,
+    /// The account's apps: `list_apps` lists them, and deployments add to and change them.
+    apps: parking_lot::Mutex<Vec<Value>>,
+    is_app_list_broken: parking_lot::Mutex<bool>,
+    /// What `update_app` refuses with.
+    update_refusal: parking_lot::Mutex<Option<String>>,
 }
 
 impl FakeCloud {
@@ -88,9 +99,17 @@ impl FakeCloud {
     }
 }
 
-fn tool(name: &str, read_only: bool) -> Value {
+/// An app as `list_apps` describes it, with a database whose details agents may read.
+fn listed_app(id: &str, name: &str, custom_envs: Value) -> Value {
+    json!({ "id": id, "name": name, "is_static": false, "custom_envs": custom_envs,
+        "system_envs": [{ "key": "DATABASE_URL", "value": DATABASE_URL }],
+        "app_services": [{ "service_tag": "weur-gb1xiuh-m1" }] })
+}
+
+/// One entry of the tool list. Like the real Cloud's, it has no `annotations`.
+fn tool(name: &str) -> Value {
     json!({ "name": name, "description": format!("{name} on KingsCode Cloud."),
-        "inputSchema": { "type": "object" }, "annotations": { "readOnlyHint": read_only } })
+        "inputSchema": { "type": "object" } })
 }
 
 fn unauthorized() -> Response {
@@ -117,29 +136,33 @@ async fn fake_mcp(
     let request: Value = ok(serde_json::from_str(&body), "request");
     if request.get("method") == Some(&json!("tools/list")) {
         let mut tools = vec![
-            tool("list_regions", true),
-            tool("buy_ai_credits", false),
-            tool("set_ai_daily_limit", false),
-            tool("rotate_ai_key", false),
-            tool("get_app", true),
-            tool("watch_deployment", true),
-            tool("run_service_command", false),
-            tool("restart_service", false),
-            tool("resize_instance", false),
-            tool("redeploy_service", false),
-            tool("deploy_from_zip", false),
-            tool("update_app", false),
-            tool("create_zip_upload", false),
+            tool("list_regions"),
+            tool("buy_ai_credits"),
+            tool("set_ai_daily_limit"),
+            tool("rotate_ai_key"),
+            tool("get_app"),
+            tool("list_apps"),
+            tool("watch_deployment"),
+            tool("run_service_command"),
+            tool("restore_service_volume"),
+            tool("upgrade_database_version"),
+            tool("stop_service"),
+            tool("restart_service"),
+            tool("resize_instance"),
+            tool("redeploy_service"),
+            tool("deploy_from_zip"),
+            tool("update_app"),
+            tool("create_zip_upload"),
         ];
         if *fake.can_rename_sites.lock() {
-            tools.push(tool("set_site_address", false));
+            tools.push(tool("set_site_address"));
         }
         if !*fake.is_before_custom_domains.lock() {
             tools.extend([
-                tool("list_custom_domains", true),
-                tool("add_custom_domain", false),
-                tool("verify_custom_domain", false),
-                tool("remove_custom_domain", false),
+                tool("list_custom_domains"),
+                tool("add_custom_domain"),
+                tool("verify_custom_domain"),
+                tool("remove_custom_domain"),
             ]);
         }
         return json!({ "jsonrpc": "2.0", "id": 1, "result": { "tools": tools } })
@@ -177,17 +200,49 @@ async fn fake_mcp(
                 "Upload ready.",
             )
         }
-        "deploy_from_zip" => answer(
-            json!({ "deployment_id": "d1", "zip_url": STORED_ZIP, "source": STORED_ZIP,
-                "app": { "id": "a1", "app_services": [{ "service_tag": "weur-gb1xiuh-m1" }] } }),
+        "list_apps" if *fake.is_app_list_broken.lock() => {
+            answer(json!({ "message": "later" }), false, "Try later.")
+        }
+        "list_apps" => answer(
+            json!({ "result": fake.apps.lock().clone() }),
             false,
-            "Deployment started.",
+            "Apps listed.",
         ),
-        "update_app" => answer(
-            json!({ "deployment_id": "d2", "zip_url": STORED_ZIP, "source": STORED_ZIP }),
-            false,
-            "Deployment started.",
-        ),
+        "deploy_from_zip" => {
+            let mut apps = fake.apps.lock();
+            let id = format!("a{}", apps.len() + 1);
+            let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+                panic!("no name in {arguments}");
+            };
+            let app = listed_app(&id, name, json!(arguments.get("custom_envs")));
+            apps.push(app.clone());
+            answer(
+                json!({ "deployment_id": "d1", "zip_url": STORED_ZIP, "source": STORED_ZIP, "app": app }),
+                false,
+                "Deployment started.",
+            )
+        }
+        "update_app" => {
+            if let Some(refusal) = fake.update_refusal.lock().as_deref() {
+                return answer(json!({}), true, refusal);
+            }
+            let mut apps = fake.apps.lock();
+            let updated = apps
+                .iter_mut()
+                .find(|app| app.get("id") == arguments.get("app_id"));
+            // Like the real Cloud, a sent list replaces the whole one.
+            if let Some(Value::Object(app)) = updated
+                && let Some(custom_envs) = arguments.pointer("/payload/custom_envs")
+            {
+                app.insert("custom_envs".to_string(), custom_envs.clone());
+            }
+            answer(
+                json!({ "deployment_id": "d2", "zip_url": STORED_ZIP, "source": STORED_ZIP,
+                    "app": { "custom_envs": arguments.pointer("/payload/custom_envs") } }),
+                false,
+                "Deployment started.",
+            )
+        }
         "get_service_status" => answer(
             json!({ "service_tag": "weur-gb1xiuh-m1", "running": true, "public_url": NEW_SITE_URL }),
             false,
@@ -277,9 +332,10 @@ async fn fake_quote(
         Some(arguments) => arguments.clone(),
         None => panic!("no arguments in {request}"),
     };
+    let is_static = arguments.get("is_static") == Some(&json!(true));
     fake.quotes.lock().push((name.clone(), arguments));
     let quote = match name.as_str() {
-        "deploy_from_zip" => {
+        "deploy_from_zip" if is_static => {
             json!({ "price_micros": 0, "unit": "free", "balance_micros": 12_400_000,
             "refusal": null, "static_deploy": { "number": 4, "limit": 30 } })
         }
@@ -318,7 +374,88 @@ struct Harness {
     seen: parking_lot::Mutex<Vec<String>>,
 }
 
+/// A new thread of the project, working in `workspace` or else the project folder, and the token
+/// its agent calls tools with.
+async fn start_thread(
+    handle: &DaemonHandle,
+    project_id: &str,
+    workspace: Option<&Path>,
+) -> (Thread, String) {
+    let thread = ok(
+        handle
+            .state()
+            .store
+            .create_thread(
+                ThreadCreateParams {
+                    id: None,
+                    project_id: project_id.to_string(),
+                    title: None,
+                    provider: None,
+                    provider_agent_id: None,
+                    model: None,
+                    workspace_mode: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: workspace.map(|path| path.to_string_lossy().into_owned()),
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                    group: None,
+                },
+                "opencode",
+            )
+            .await,
+        "thread",
+    );
+    let provider = handle.state().mcp.provider();
+    let Some(grant) = provider
+        .grant(thread.id.clone(), "opencode".to_string())
+        .await
+    else {
+        panic!("no MCP grant");
+    };
+    (thread, grant.token)
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let output = ok(
+        std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(arguments)
+            .current_dir(folder)
+            .output(),
+        "run git",
+    );
+    assert!(output.status.success(), "git {arguments:?}: {output:?}");
+}
+
 impl Harness {
+    /// Later calls come from a new thread of the project at `root`, working in `workspace`.
+    async fn switch_thread(&mut self, root: &Path, workspace: &Path) {
+        let store = &self.handle.state().store;
+        let root_path = root.to_string_lossy().into_owned();
+        let projects = ok(store.list_projects().await, "projects");
+        let project_id = match projects
+            .iter()
+            .find(|project| project.root_path == root_path)
+        {
+            Some(project) => project.id.clone(),
+            None => {
+                let params = ProjectAddParams {
+                    id: None,
+                    root_path,
+                    name: None,
+                    setup_script: None,
+                };
+                ok(store.add_project(params).await, "project").id
+            }
+        };
+        (self.thread, self.token) = start_thread(&self.handle, &project_id, Some(workspace)).await;
+    }
+
     async fn start() -> Self {
         let fake = Arc::new(FakeCloud::default());
         let fake_listener = ok(TcpListener::bind("127.0.0.1:0").await, "bind fake");
@@ -354,41 +491,7 @@ impl Harness {
                 .await,
             "project",
         );
-        let thread = ok(
-            handle
-                .state()
-                .store
-                .create_thread(
-                    ThreadCreateParams {
-                        id: None,
-                        project_id: project.id,
-                        title: None,
-                        provider: None,
-                        provider_agent_id: None,
-                        model: None,
-                        workspace_mode: None,
-                        runtime_mode: None,
-                        interaction_mode: None,
-                        branch: None,
-                        base_ref: None,
-                        worktree_path: None,
-                        start_from_origin: None,
-                        initial_message: None,
-                        worktree_submodules: None,
-                        group: None,
-                    },
-                    "opencode",
-                )
-                .await,
-            "thread",
-        );
-        let provider = handle.state().mcp.provider();
-        let Some(grant) = provider
-            .grant(thread.id.clone(), "opencode".to_string())
-            .await
-        else {
-            panic!("no MCP grant");
-        };
+        let (thread, token) = start_thread(&handle, &project.id, None).await;
         let app = build_router(handle.state().clone());
         Self {
             data_dir,
@@ -397,7 +500,7 @@ impl Harness {
             app,
             fake,
             thread,
-            token: grant.token,
+            token,
             seen: parking_lot::Mutex::new(Vec::new()),
         }
     }
@@ -520,6 +623,69 @@ impl Harness {
         (card, answered)
     }
 
+    /// Waits for the secure card the running call shows, answers it (`None` declines) and returns
+    /// what the card said.
+    async fn answer_secret_card(&self, values: Option<Value>) -> String {
+        let state = self.handle.state();
+        for _ in 0..400 {
+            let pending = state
+                .store
+                .list_pending_user_inputs(Some(&self.thread.id))
+                .await;
+            // The card's row is stored a moment before it can be answered.
+            if let Some(card) = ok(pending, "cards")
+                .iter()
+                .find(|card| state.mcp.secrets.is_pending(&self.thread.id, &card.id))
+            {
+                let mut params = json!({ "threadId": self.thread.id, "requestId": card.id,
+                    "action": "decline" });
+                if let (Some(values), Some(params)) = (&values, params.as_object_mut()) {
+                    params.insert("action".to_string(), json!("save"));
+                    params.insert("values".to_string(), values.clone());
+                }
+                ok(respond_secret_rpc(state, params).await, "secret answer");
+                return card.requested_schema.to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no secure card appeared");
+    }
+
+    async fn linked_app_id(&self) -> Option<String> {
+        let store = &self.handle.state().store;
+        let link = store.get_cloud_app_link(&self.thread.project_id, ".").await;
+        ok(link, "link").map(|link| link.app_id)
+    }
+
+    /// The variables Cloud last received in an `update_app` call.
+    fn sent_custom_envs(&self) -> Option<Value> {
+        self.fake
+            .calls_to("update_app")
+            .last()
+            .and_then(|call| call.arguments.pointer("/payload/custom_envs").cloned())
+    }
+
+    /// Checks that no file of the daemon (database, logs, secret files) holds `value`.
+    fn assert_not_on_disk(&self, value: &str) {
+        let mut folders = vec![self.data_dir.path().to_path_buf()];
+        let mut checked_files = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in ok(std::fs::read_dir(&folder), "data folder") {
+                let path = ok(entry, "entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if let Ok(bytes) = std::fs::read(&path) {
+                    checked_files += 1;
+                    let is_found = bytes
+                        .windows(value.len())
+                        .any(|window| window == value.as_bytes());
+                    assert!(!is_found, "{} holds the value", path.display());
+                }
+            }
+        }
+        assert!(checked_files > 0);
+    }
+
     /// A signed-in daemon whose Cloud can rename sites.
     async fn start_with_site_addresses() -> Self {
         let h = Self::start().await;
@@ -529,7 +695,7 @@ impl Harness {
     }
 
     async fn deploy_new_site(&self) {
-        let site = json!({ "name": "site", "region": "eu-1", "isStatic": true });
+        let site = json!({ "name": "site", "region": "eu-1", "isStatic": true, "newApp": true });
         // A static site is free, so no approval card comes first.
         let (failed, text) = self.call_now("deploy_project", site).await;
         assert!(!failed, "{text}");
@@ -582,9 +748,14 @@ async fn signed_out_tools_say_how_to_sign_in_and_list_only_cloud_names() {
         .to_string();
     for guidance in [
         "set_site_address",
+        "list_custom_domains",
         "add_custom_domain",
         "verify_custom_domain",
+        "edge.kingscode.site",
+        "_kingscode-cloud.<hostname>",
         "DNS proxy turned off",
+        "Settings → Computer use",
+        "never type passwords",
     ] {
         assert!(listed.contains(guidance), "{guidance} missing from tools");
         assert!(
@@ -670,7 +841,6 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
     ));
 
     // A paid deployment ($2.20) asks before uploading; denying stops before any upload.
-    h.fake.calls.lock().clear();
     h.fake.uploads.lock().clear();
     let update = json!({ "appId": "a1", "buildCommand": "npm run build" });
     let (card, (failed, text)) = h
@@ -679,16 +849,16 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
     assert!(failed && text.contains("does not allow"), "{text}");
     assert!(card.contains("Deploy to KingsCode Cloud?"), "{card}");
     assert!(
-        card.contains("as a new version of app a1. $2.20 for this deploy, charged now from your balance of $12.40."),
+        card.contains("as a new version of app \\\"site\\\" (a1). $2.20 for this deploy, charged now from your balance of $12.40."),
         "{card}"
     );
-    assert!(h.fake.calls.lock().is_empty() && h.fake.uploads.lock().is_empty());
+    assert!(h.fake.calls_to("update_app").is_empty() && h.fake.uploads.lock().is_empty());
 
     // Allowing the paid deployment uploads and sends the approved cap.
     let (card, (failed, text)) = h.call_with_card("deploy_project", update, "allow").await;
     assert!(!failed, "{text}");
     assert!(
-        card.contains("as a new version of app a1. $2.20 for this deploy, charged now from your balance of $12.40."),
+        card.contains("as a new version of app \\\"site\\\" (a1). $2.20 for this deploy, charged now from your balance of $12.40."),
         "{card}"
     );
     let updated = h.fake.calls_to("update_app");
@@ -702,6 +872,34 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
     assert_eq!(
         updated.meta,
         Some(json!({ "kingscode.cloud/maxChargeMicros": 2_200_000 }))
+    );
+
+    // A new app with a server is priced, shown and deployed with an explicit size.
+    h.fake.quotes.lock().clear();
+    let server =
+        json!({ "name": "api", "region": "eu-1", "startCommand": "npm start", "newApp": true });
+    let (card, (failed, text)) = h.call_with_card("deploy_project", server, "allow").await;
+    assert!(!failed, "{text}");
+    assert!(
+        card.contains(
+            "Size: 512 MB memory, 1 processor, 1 GB storage, 1 GB traffic. $6.82 for 30 days"
+        ),
+        "{card}"
+    );
+    let arguments = |zip_url: &str| {
+        json!({ "name": "api", "az": ["eu-1"], "start_command": "npm start",
+        "ram": 512, "vcpu": 1, "volume": 1, "egress": 1, "zip_url": zip_url })
+    };
+    assert_eq!(
+        h.fake.quotes.lock().clone(),
+        [("deploy_from_zip".to_string(), arguments(PENDING_UPLOAD))]
+    );
+    assert_eq!(
+        h.fake
+            .calls_to("deploy_from_zip")
+            .last()
+            .map(|call| call.arguments.clone()),
+        Some(arguments(STORED_ZIP))
     );
 
     // Nothing outside the project can be uploaded, and nothing is priced for it.
@@ -725,7 +923,7 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
     let (failed, text) = h
         .call_now(
             "deploy_project",
-            json!({ "name": "site", "isStatic": true }),
+            json!({ "name": "site", "isStatic": true, "newApp": true }),
         )
         .await;
     assert!(!failed, "{text}");
@@ -739,7 +937,7 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
 }
 
 #[tokio::test]
-async fn only_charged_calls_show_a_card_and_refusals_skip_the_card() {
+async fn charged_and_risky_calls_show_a_card_and_refusals_skip_it() {
     let h = Harness::start().await;
     h.sign_in_as(SESSION);
 
@@ -772,13 +970,33 @@ async fn only_charged_calls_show_a_card_and_refusals_skip_the_card() {
     assert!(failed, "{text}");
     assert_eq!(text, REDEPLOY_FAILED);
 
-    // Free operational calls and reads proceed without prompting.
-    let command = json!({ "tool": "run_service_command", "reason": "clean up",
-        "arguments": { "service_tag": "web", "command": "rm -rf cache" } });
-    let (failed, text) = h.call_now("cloud_call", command).await;
-    assert!(!failed, "{text}");
-    assert_eq!(h.fake.calls_to("run_service_command").len(), 1);
+    // Free calls that can lose data or stop an app ask too, without a price.
     h.fake.quotes.lock().clear();
+    for tool in [
+        "restore_service_volume",
+        "run_service_command",
+        "upgrade_database_version",
+        "stop_service",
+    ] {
+        let risky = json!({ "tool": tool, "reason": "clean up",
+            "arguments": { "service_tag": "web" } });
+        let (card, (failed, text)) = h.call_with_card("cloud_call", risky.clone(), "deny").await;
+        assert!(failed && text.contains("does not allow"), "{text}");
+        assert!(card.contains(&format!("Run {tool} with")), "{card}");
+        assert!(!card.contains("Balance"), "{card}");
+        assert!(h.fake.calls_to(tool).is_empty());
+        let (_, (failed, text)) = h.call_with_card("cloud_call", risky, "allow").await;
+        assert!(!failed, "{text}");
+        assert_eq!(h.fake.calls_to(tool).len(), 1);
+    }
+    // Arguments too long to show in full are refused, never cut short.
+    let command = json!({ "tool": "run_service_command", "reason": "clean up",
+        "arguments": { "service_tag": "web", "command": "x".repeat(2_000) } });
+    let (failed, text) = h.call_now("cloud_call", command).await;
+    assert!(failed && text.contains("too long to show"), "{text}");
+    assert_eq!(h.fake.calls_to("run_service_command").len(), 1);
+
+    // Reads proceed without prompting.
     let read = json!({ "tool": "get_app", "reason": "look", "arguments": { "app_id": "a1" } });
     let (failed, text) = h.call_now("cloud_call", read).await;
     assert!(!failed, "{text}");
@@ -932,6 +1150,10 @@ async fn custom_domain_tools_are_free_and_only_removal_needs_approval() {
     let list = json!({ "tool": "list_custom_domains", "reason": "find the service" });
     assert!(!h.call_now("cloud_call", list).await.0);
     for (tool, arguments) in [
+        (
+            "set_site_address",
+            json!({ "service_tag": "web", "name": "shop" }),
+        ),
         (
             "add_custom_domain",
             json!({ "hostname": "app.example.com" }),
@@ -1116,6 +1338,8 @@ async fn keeping_or_dismissing_the_address_card_leaves_the_site_as_it_is() {
 #[tokio::test]
 async fn no_address_card_for_a_redeploy_a_failed_deployment_or_an_older_cloud() {
     let h = Harness::start_with_site_addresses().await;
+    let app = listed_app("a1", "site", json!([]));
+    h.fake.apps.lock().push(app);
     let update = json!({ "appId": "a1" });
     let (_, (failed, text)) = h.call_with_card("deploy_project", update, "allow").await;
     assert!(!failed, "{text}");
@@ -1146,5 +1370,314 @@ async fn no_address_card_for_a_redeploy_a_failed_deployment_or_an_older_cloud() 
     let (failed, text) = h.call_now("cloud_call", watch("d1")).await;
     assert!(!failed && !text.contains("addressChanged"), "{text}");
     assert!(h.fake.calls_to("get_service_status").is_empty());
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_folder_keeps_deploying_to_its_app_until_told_otherwise() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    let first = json!({ "name": "site", "region": "eu-1", "isStatic": true });
+    let (failed, text) = h.call_now("deploy_project", first).await;
+    assert!(!failed && text.contains("now linked to"), "{text}");
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a1"));
+
+    // The same folder again, spelled differently: an update, with no region and no default size.
+    let again = json!({ "directory": "./", "name": "site" });
+    let (card, (failed, text)) = h.call_with_card("deploy_project", again, "allow").await;
+    assert!(!failed, "{text}");
+    assert!(card.contains("(a1)"), "{card}");
+    assert_eq!(
+        h.fake
+            .calls_to("update_app")
+            .last()
+            .map(|call| call.arguments.clone()),
+        Some(json!({ "app_id": "a1", "payload": { "repo_url": STORED_ZIP } }))
+    );
+    assert_eq!(h.fake.calls_to("deploy_from_zip").len(), 1);
+
+    // Another name could mean another site, so the live one is not overwritten.
+    h.fake.uploads.lock().clear();
+    let other = |extra: Value| {
+        let mut arguments = json!({ "name": "other", "region": "eu-1", "isStatic": true });
+        if let (Some(arguments), Some(extra)) = (arguments.as_object_mut(), extra.as_object()) {
+            arguments.extend(extra.clone());
+        }
+        arguments
+    };
+    let (failed, text) = h.call_now("deploy_project", other(json!({}))).await;
+    assert!(
+        failed && text.contains("\"site\" (a1)") && text.contains("`newApp: true`"),
+        "{text}"
+    );
+    let both = other(json!({ "newApp": true, "appId": "a1" }));
+    assert!(h.call_now("deploy_project", both).await.0);
+    assert!(h.fake.uploads.lock().is_empty());
+
+    let (failed, text) = h
+        .call_now("deploy_project", other(json!({ "newApp": true })))
+        .await;
+    assert!(!failed, "{text}");
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a2"));
+
+    // Deleted, or another account's: never replaced by a new app without the user's word.
+    h.fake.apps.lock().clear();
+    h.fake.uploads.lock().clear();
+    h.fake.quotes.lock().clear();
+    let (failed, text) = h.call_now("deploy_project", json!({})).await;
+    assert!(
+        failed && text.contains("\"other\" (a2)") && text.contains("Ask the user"),
+        "{text}"
+    );
+    *h.fake.is_app_list_broken.lock() = true;
+    let (failed, text) = h.call_now("deploy_project", json!({})).await;
+    assert!(failed && text.contains("cannot read"), "{text}");
+    assert!(h.fake.uploads.lock().is_empty() && h.fake.quotes.lock().is_empty());
+    assert_eq!(h.fake.calls_to("deploy_from_zip").len(), 2);
+    h.assert_never_branded_otherwise();
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_app_another_chat_created_meanwhile_is_not_duplicated() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    let server = json!({ "name": "api", "region": "eu-1", "startCommand": "npm start" });
+    let running = tokio::spawn(h.call("deploy_project", server));
+    // The other chat's deployment is accepted while this one's price card is open.
+    for _ in 0..400 {
+        if !h.fake.quotes.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let store = &h.handle.state().store;
+    let project_id = &h.thread.project_id;
+    ok(
+        store
+            .save_cloud_app_link(project_id, ".", "a9", "api")
+            .await,
+        "link",
+    );
+    h.answer_card("allow").await;
+    let (failed, text) = ok(running.await, "deploy");
+    assert!(failed && text.contains("Another chat deployed"), "{text}");
+    assert!(h.fake.calls_to("deploy_from_zip").is_empty());
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a9"));
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn worktrees_share_the_projects_app_and_scratch_folders_do_not() {
+    let mut h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    let site = |name: &str| json!({ "name": name, "region": "eu-1", "isStatic": true });
+    let folders = ok(tempfile::tempdir(), "folders");
+    let at = |path: &str| folders.path().join(path);
+    for folder in ["repo/web", "scratch", "chats/one", "chats/two"] {
+        ok(std::fs::create_dir_all(at(folder)), "folder");
+        ok(std::fs::write(at(folder).join("index.html"), "hi"), "page");
+    }
+    ok(std::fs::write(at("repo/private.txt"), "not web"), "file");
+    git(&at("repo"), &["init", "--quiet"]);
+    git(&at("repo"), &["add", "."]);
+    git(&at("repo"), &["commit", "--quiet", "-m", "first"]);
+    git(&at("repo"), &["worktree", "add", "--quiet", "../worktree"]);
+
+    // The project is a subfolder of its repository; a worktree checks out all of it.
+    h.switch_thread(&at("repo/web"), &at("repo/web")).await;
+    let (failed, text) = h.call_now("deploy_project", site("shop")).await;
+    assert!(!failed, "{text}");
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a1"));
+    h.switch_thread(&at("repo/web"), &at("worktree")).await;
+    let (card, (failed, text)) = h.call_with_card("deploy_project", json!({}), "allow").await;
+    assert!(!failed && text.contains("\"files\":1"), "{text}");
+    assert!(card.contains("(a1)"), "{card}");
+
+    // A delegated scratch folder is not the project, so the project's app stays as it is.
+    h.switch_thread(&at("repo/web"), &at("scratch")).await;
+    let (failed, text) = h.call_now("deploy_project", site("draft")).await;
+    assert!(
+        !failed && text.contains("not part of the project"),
+        "{text}"
+    );
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a1"));
+
+    // Scratch chats share a project, and each keeps an app of its own.
+    for (chat, name) in [("chats/one", "one"), ("chats/two", "two")] {
+        h.switch_thread(&at("chats"), &at(chat)).await;
+        let (failed, text) = h.call_now("deploy_project", site(name)).await;
+        assert!(!failed && text.contains("now linked to"), "{text}");
+    }
+    assert_eq!(h.fake.calls_to("deploy_from_zip").len(), 4);
+    assert_eq!(h.fake.calls_to("update_app").len(), 1);
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn private_variables_go_from_the_card_to_cloud_and_nowhere_else() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    let deploy = json!({ "name": "site", "region": "eu-1", "isStatic": true,
+        "env": { "MODE": "live" }, "privateEnv": ["API_KEY"] });
+
+    // Declining uploads nothing.
+    let running = tokio::spawn(h.call("deploy_project", deploy.clone()));
+    h.answer_secret_card(None).await;
+    let (failed, text) = ok(running.await, "declined");
+    assert!(
+        failed && text.contains("Don't ask for it in chat"),
+        "{text}"
+    );
+    assert!(h.fake.uploads.lock().is_empty() && h.fake.calls.lock().is_empty());
+
+    let running = tokio::spawn(h.call("deploy_project", deploy));
+    let card = h
+        .answer_secret_card(Some(json!({ "API_KEY": PRIVATE_VALUE })))
+        .await;
+    assert!(
+        card.contains("KingsCode Cloud for the app") && card.contains("\"delivery\":\"cloud\""),
+        "{card}"
+    );
+    let (failed, created) = ok(running.await, "deploy");
+    assert!(!failed, "{created}");
+    assert_eq!(
+        h.fake
+            .calls_to("deploy_from_zip")
+            .last()
+            .and_then(|call| call.arguments.get("custom_envs").cloned()),
+        Some(
+            json!([{ "key": "MODE", "value": "live" }, { "key": "API_KEY", "value": PRIVATE_VALUE }])
+        )
+    );
+
+    // An update asks for the price first, then the value, and keeps what it does not mention.
+    let update = json!({ "env": { "MODE": null }, "privateEnv": ["SECOND_KEY"] });
+    let running = tokio::spawn(h.call("deploy_project", update));
+    let price_card = h.answer_card("allow").await;
+    assert!(
+        price_card
+            .contains("Variables removed: MODE. Private variables you enter next: SECOND_KEY."),
+        "{price_card}"
+    );
+    assert!(!price_card.contains(PRIVATE_VALUE), "{price_card}");
+    h.answer_secret_card(Some(json!({ "SECOND_KEY": KEPT_VALUE })))
+        .await;
+    let (failed, updated) = ok(running.await, "update");
+    assert!(!failed, "{updated}");
+    assert_eq!(
+        h.sent_custom_envs(),
+        Some(
+            json!([{ "key": "API_KEY", "value": PRIVATE_VALUE }, { "key": "SECOND_KEY", "value": KEPT_VALUE }])
+        )
+    );
+
+    // An update without variables does not send any.
+    let (_, (failed, text)) = h.call_with_card("deploy_project", json!({}), "allow").await;
+    assert!(!failed, "{text}");
+    assert_eq!(h.sent_custom_envs(), None);
+
+    let list = json!({ "tool": "list_apps", "reason": "look" });
+    let (failed, listed) = h.call_now("cloud_call", list).await;
+    assert!(!failed && listed.contains(DATABASE_URL), "{listed}");
+    assert!(listed.contains("\"valueHidden\":true"), "{listed}");
+
+    let events = h
+        .handle
+        .state()
+        .store
+        .subscribe_thread(&h.thread.id, 0)
+        .await;
+    let events = ok(
+        serde_json::to_string(&ok(events, "events").initial.events),
+        "events",
+    );
+    assert!(events.contains("SECOND_KEY"), "{events}");
+    let quotes = format!("{:?}", h.fake.quotes.lock());
+    for private in [PRIVATE_VALUE, KEPT_VALUE] {
+        for text in [&created, &updated, &listed, &events, &quotes] {
+            assert!(!text.contains(private), "{text}");
+        }
+        h.assert_not_on_disk(private);
+    }
+
+    // The turn ending while the card is open uploads nothing either.
+    h.fake.uploads.lock().clear();
+    let update = json!({ "name": "third", "region": "eu-1", "isStatic": true, "newApp": true,
+        "privateEnv": ["API_KEY"] });
+    let running = tokio::spawn(h.call("deploy_project", update));
+    let store = &h.handle.state().store;
+    let mut is_shown = false;
+    for _ in 0..400 {
+        let cards = store.list_pending_user_inputs(Some(&h.thread.id)).await;
+        if !ok(cards, "cards").is_empty() {
+            is_shown = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(is_shown, "no secure card appeared");
+    h.handle.state().mcp.provider().revoke(&h.token);
+    let ended = tokio::time::timeout(NO_CARD_WAIT, running).await;
+    let (failed, text) = ok(ok(ended, "the card kept waiting"), "ended deploy");
+    assert!(
+        failed && text.contains("Never ask for the values in chat"),
+        "{text}"
+    );
+    assert!(h.fake.uploads.lock().is_empty());
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn update_app_merges_variables_and_never_replaces_them_blindly() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    let current = json!([
+        { "key": "KEPT", "value": KEPT_VALUE }, { "key": "OLD", "value": "1" }, { "key": "SAME", "value": "2" },
+    ]);
+    h.fake
+        .apps
+        .lock()
+        .push(listed_app("a1", "site", current.clone()));
+    let update = json!({ "tool": "update_app", "reason": "new key", "arguments": { "app_id": "a1",
+        "payload": { "custom_envs": [
+            { "key": "NEW", "value": "3" }, { "key": "OLD", "value": null }, { "key": "SAME", "valueHidden": true },
+        ] } } });
+
+    let (card, (failed, text)) = h
+        .call_with_card("cloud_call", update.clone(), "allow")
+        .await;
+    assert!(!failed && !text.contains(KEPT_VALUE), "{text}");
+    assert!(card.contains("NEW") && !card.contains("KEPT"), "{card}");
+    assert_eq!(
+        h.sent_custom_envs(),
+        Some(json!([
+            { "key": "KEPT", "value": KEPT_VALUE }, { "key": "SAME", "value": "2" }, { "key": "NEW", "value": "3" },
+        ]))
+    );
+
+    // Cloud's error may quote what it was sent.
+    *h.fake.update_refusal.lock() = Some(format!("Bad value {KEPT_VALUE} for KEPT."));
+    let (_, (failed, text)) = h
+        .call_with_card("cloud_call", update.clone(), "allow")
+        .await;
+    assert!(failed, "{text}");
+    assert_eq!(text, "Bad value [hidden] for KEPT.");
+    *h.fake.update_refusal.lock() = None;
+
+    // Unreadable variables: nothing is sent by either tool, and nothing uploaded.
+    let sent = h.fake.calls_to("update_app").len();
+    *h.fake.apps.lock() = vec![listed_app("a1", "site", json!("unknown shape"))];
+    let (_, (failed, text)) = h
+        .call_with_card("cloud_call", update.clone(), "allow")
+        .await;
+    assert!(failed && text.contains("could not read"), "{text}");
+    let deploy = json!({ "appId": "a1", "env": { "NEW": "3" } });
+    let (failed, text) = h.call_now("deploy_project", deploy).await;
+    assert!(failed && text.contains("could not read"), "{text}");
+    *h.fake.is_app_list_broken.lock() = true;
+    assert!(h.call_with_card("cloud_call", update, "allow").await.1.0);
+    assert_eq!(h.fake.calls_to("update_app").len(), sent);
+    assert!(h.fake.uploads.lock().is_empty());
     h.handle.shutdown().await;
 }

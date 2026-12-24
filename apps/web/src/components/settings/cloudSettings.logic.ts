@@ -1,7 +1,16 @@
 // KingsCode Cloud settings helpers, kept free of React for tests.
 
-import type { CloudAiCredits, CloudBuyAiCreditsInput } from "@kingscode/contracts";
+import type {
+  CloudAiCredits,
+  CloudApp,
+  CloudAppActionQuote,
+  CloudAppDeployment,
+  CloudBuyAiCreditsInput,
+  ProjectId,
+} from "@kingscode/contracts";
+import { msg } from "gt-react";
 import { isWebUrl } from "../../browser/webUrl";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 /** The smallest and largest single top-up in naira, as KingsCode Cloud accepts them. */
 export const MIN_TOP_UP_NAIRA = 2_000;
@@ -173,4 +182,79 @@ export function confirmedPurchase(
   if (previous?.accountId === credits.accountId && previous.amountMicros === amountMicros)
     return previous;
   return { accountId: credits.accountId, amountMicros, purchaseId: credits.purchaseId };
+}
+
+/** What a restart or rollback costs and the balance it comes from, for its confirmation. */
+export function appActionPriceText(
+  quote: Pick<CloudAppActionQuote, "priceMicros" | "unit" | "balanceMicros">,
+  resolve: MessageResolver = m,
+): string {
+  const balance = formatUsdMicros(quote.balanceMicros);
+  if (quote.priceMicros <= 0) {
+    return resolve(msg("This is free. Your balance is {balance}.", { balance }));
+  }
+  // Every digit counts here: rounded to cents, a small charge would read as $0.00.
+  const price = (quote.priceMicros / 1_000_000).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
+  return quote.unit === "per_30_days"
+    ? resolve(
+        msg(
+          "This costs {price} for 30 days, charged now, and renews every 30 days. Your balance is {balance}.",
+          { price, balance },
+        ),
+      )
+    : resolve(
+        msg("This costs {price}, charged now. Your balance is {balance}.", { price, balance }),
+      );
+}
+
+/** The deployment visitors see now: the newest that succeeded. Expects newest first. */
+export function liveDeploymentId(deployments: ReadonlyArray<CloudAppDeployment>): string | null {
+  return deployments.find((deployment) => deployment.status === "DEPLOYED")?.id ?? null;
+}
+
+/** Whether every part of the app runs; an app without parts does not. */
+export function isAppRunning(app: Pick<CloudApp, "services">): boolean {
+  return app.services.length > 0 && app.services.every((service) => service.isRunning);
+}
+
+/** The app a folder deploys to, however the folder is typed: `./web/` is `web`, nothing the root. */
+export function linkedAppForFolder(
+  apps: ReadonlyArray<CloudApp>,
+  projectId: ProjectId,
+  typedDirectory: string,
+): CloudApp | null {
+  const directory =
+    typedDirectory
+      .trim()
+      .split("/")
+      .filter((folder) => folder !== "" && folder !== ".")
+      .join("/") || ".";
+  return (
+    apps.find((app) =>
+      app.linkedFolders.some(
+        (folder) => folder.projectId === projectId && folder.directory === directory,
+      ),
+    ) ?? null
+  );
+}
+
+/** The deploy button's rows: one for each folder of the project that has an app. */
+export function linkedDeployTargets(
+  apps: ReadonlyArray<CloudApp>,
+  projectId: ProjectId,
+): Array<{ readonly app: CloudApp; readonly directory: string; readonly url: string | null }> {
+  return apps.flatMap((app) =>
+    app.linkedFolders
+      .filter((folder) => folder.projectId === projectId)
+      .map(({ directory }) => ({
+        app,
+        directory,
+        url: app.services.find((service) => service.url !== null)?.url ?? null,
+      })),
+  );
 }

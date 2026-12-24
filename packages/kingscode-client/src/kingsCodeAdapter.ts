@@ -93,6 +93,10 @@ import type {
   SystemHostResourcesResult as DaemonSystemHostResourcesResult,
   ComputerUseStatus as DaemonComputerUseStatus,
   CloudAccount as DaemonCloudAccount,
+  CloudApp as DaemonCloudApp,
+  CloudAppActionQuote as DaemonCloudAppActionQuote,
+  CloudAppDeployment as DaemonCloudAppDeployment,
+  CloudAppLogs as DaemonCloudAppLogs,
   CloudEmailSignIn as DaemonCloudEmailSignIn,
   CloudGithubSignIn as DaemonCloudGithubSignIn,
   CloudRegion as DaemonCloudRegion,
@@ -252,9 +256,15 @@ import {
   type GitRunStackedActionResult,
   type ComputerUseRequestPermissionInput,
   type ComputerUseRevokeParams,
+  type CloudAppDeploymentsInput,
+  type CloudAppLogsInput,
   type CloudAttemptInput,
   type CloudCodeInput,
   CloudError,
+  type CloudLinkAppInput,
+  type CloudQuoteAppActionInput,
+  type CloudRunAppActionInput,
+  type CloudUnlinkAppInput,
   type CloudSetDefaultRegionInput,
   type CloudSignInEmailInput,
   type CloudBuyAiCreditsInput,
@@ -12462,6 +12472,58 @@ export function createKingsCodeRpcSessionLayer(
               return runDaemonRpc<DaemonCloudStatus>(
                 "cloud.set_default_region",
                 payload as CloudSetDefaultRegionInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverGetCloudApps:
+              return runDaemonRpc<DaemonCloudApp[]>("cloud.apps").pipe(
+                Effect.mapError(
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverGetCloudAppLogs:
+              return runDaemonRpc<DaemonCloudAppLogs>(
+                "cloud.app_logs",
+                payload as CloudAppLogsInput,
+              ).pipe(
+                Effect.mapError(
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverGetCloudAppDeployments:
+              return runDaemonRpc<DaemonCloudAppDeployment[]>(
+                "cloud.app_deployments",
+                payload as CloudAppDeploymentsInput,
+              ).pipe(
+                Effect.mapError(
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverCloudQuoteAppAction:
+              return runDaemonRpc<DaemonCloudAppActionQuote>(
+                "cloud.quote_app_action",
+                payload as CloudQuoteAppActionInput,
+              ).pipe(
+                Effect.mapError(
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverCloudRunAppAction:
+              return runDaemonRpc<Record<string, never>>(
+                "cloud.run_app_action",
+                payload as CloudRunAppActionInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudLinkApp:
+              return runDaemonRpc<Record<string, never>>(
+                "cloud.link_app",
+                payload as CloudLinkAppInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudUnlinkApp:
+              return runDaemonRpc<Record<string, never>>(
+                "cloud.unlink_app",
+                payload as CloudUnlinkAppInput,
               ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
             case WS_METHODS.serverGetSettings:
               return Effect.succeed(latestServerConfig.settings);

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { CloudAccountResult, CloudSignInResult, CloudStatus } from "./cloud.ts";
+import {
+  CloudAccountResult,
+  CloudAppAction,
+  CloudAppsResult,
+  CloudSignInResult,
+  CloudStatus,
+} from "./cloud.ts";
 
 const decodeSignIn = Schema.decodeUnknownSync(CloudSignInResult);
 const decodeAccount = Schema.decodeUnknownSync(CloudAccountResult);
@@ -50,5 +56,30 @@ describe("KingsCode Cloud contracts", () => {
       signedIn: false,
       defaultRegion: null,
     });
+  });
+
+  it("reads apps with a database that has no address, and only known actions", () => {
+    const service = {
+      serviceTag: "weur-db",
+      name: "db",
+      serviceType: "database",
+      isRunning: true,
+      region: "weur",
+      url: null,
+      periodEnd: null,
+    };
+    const app = {
+      appId: "app-1",
+      name: "shop",
+      isStatic: false,
+      linkedFolders: [{ projectId: "project-1", directory: "." }],
+      services: [service],
+    };
+    expect(Schema.decodeSync(CloudAppsResult)([app])).toEqual([app]);
+
+    const decodeAction = Schema.decodeUnknownSync(CloudAppAction);
+    const rollback = { type: "rollback", deploymentId: "d1" };
+    expect(decodeAction(rollback)).toEqual(rollback);
+    expect(() => decodeAction({ type: "delete", serviceTag: "weur-db" })).toThrow();
   });
 });

@@ -260,7 +260,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 
                     {show.deploy ? (
                       <ThreadDeployButton
+                        key={props.threadId}
                         environmentId={props.environmentId}
+                        projectId={props.projectId}
+                        threadId={props.threadId}
                         composerTarget={props.composerDraftTarget}
                         onComposerFocusRequest={props.onComposerFocusRequest}
                       />
