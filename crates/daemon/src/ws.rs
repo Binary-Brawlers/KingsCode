@@ -16,7 +16,7 @@ use kingscode_agents::text_generation::{
     BranchNamingMode, branch_name_prompt, prompt_suggestion_prompt, thread_title_prompt,
 };
 use kingscode_agents::{AgentError, TurnStartSignal};
-use kingscode_core::queue::NewQueuedMessage;
+use kingscode_core::queue::{NewQueuedMessage, QueuedMessagesMove};
 use kingscode_core::{CoreError, ThreadBroadcastItem};
 use kingscode_protocol::{
     AgentInstallParams, AgentInstallResult, AgentLoginIdParams, AgentLoginInputParams,
@@ -2279,6 +2279,12 @@ async fn dispatch_rpc_inner(
                     &parsed.thread_id,
                     parsed.model.as_deref(),
                     parsed.provider_agent_id.as_deref(),
+                    parsed.queued_config_values.as_deref().map(|config_values| {
+                        QueuedMessagesMove {
+                            config_values,
+                            can_operate_computer,
+                        }
+                    }),
                 )
                 .await
             {

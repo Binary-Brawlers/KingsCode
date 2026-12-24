@@ -77,35 +77,37 @@ export function usageLimitsBannerItem(
   };
 }
 
+/** Asks whether a new thread should use the fallback model while its default is out of usage. */
 export function modelFallbackBannerItem(
   {
     fallbackModelName,
+    fallbackProviderName,
     defaultProviderName,
-    defaultModelName,
     resetsAt,
     timestampFormat,
-    onUseDefault,
-    onDismiss,
+    onUseFallback,
+    onDecline,
   }: {
     readonly fallbackModelName: string;
+    readonly fallbackProviderName: string;
     readonly defaultProviderName: string;
-    readonly defaultModelName: string;
     readonly resetsAt: string | null;
     readonly timestampFormat: TimestampFormat;
-    readonly onUseDefault: () => void;
-    readonly onDismiss: () => void;
+    readonly onUseFallback: () => void;
+    readonly onDecline: () => void;
   },
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
+  const names = { model: fallbackModelName, provider: fallbackProviderName };
   return {
     id: "fallback-model",
     variant: "info",
     icon: <GaugeIcon />,
-    title: resolve(msg("Using {model}", { model: fallbackModelName })),
+    title: resolve(msg("{provider} is out of usage", { provider: defaultProviderName })),
     description: resetsAt
       ? resolve(
-          msg("{provider} is out of usage · resets {time}", {
-            provider: defaultProviderName,
+          msg("Use {model} on {provider} for this chat? · resets {time}", {
+            ...names,
             time: formatUpcomingTimestamp(
               resetsAt,
               timestampFormat,
@@ -115,14 +117,17 @@ export function modelFallbackBannerItem(
             ),
           }),
         )
-      : resolve(msg("{provider} is out of usage", { provider: defaultProviderName })),
+      : resolve(msg("Use {model} on {provider} for this chat?", names)),
     actions: (
-      <Button size="xs" variant="ghost" onClick={onUseDefault}>
-        {resolve(msg("Use {model}", { model: defaultModelName }))}
-      </Button>
+      <>
+        <Button size="xs" variant="ghost" onClick={onDecline}>
+          {resolve(msg("Not now"))}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={onUseFallback}>
+          {resolve(msg("Use {model}", { model: fallbackModelName }))}
+        </Button>
+      </>
     ),
-    dismissLabel: resolve(msg("Dismiss fallback model notice")),
-    onDismiss,
   };
 }
 

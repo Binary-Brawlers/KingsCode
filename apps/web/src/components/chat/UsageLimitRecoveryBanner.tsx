@@ -16,6 +16,7 @@ import {
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+  type FallbackRefusal,
 } from "@kingscode/shared/usageLimits";
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
@@ -27,6 +28,17 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { copyAdminRequest } from "./ThreadErrorBanner";
+
+/** Continuing on the fallback model, or why that is not possible. */
+export type LimitFallbackNotice =
+  | {
+      readonly refusal: null;
+      readonly modelName: string;
+      readonly pending: boolean;
+      readonly disabled: boolean;
+      readonly onContinue: () => void;
+    }
+  | { readonly refusal: FallbackRefusal; readonly onChooseFallback: () => void };
 
 type RecoveryProps = {
   runId: RunId;
@@ -40,6 +52,8 @@ type RecoveryProps = {
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
+  /** Absent when the thread cannot take messages or its limit has reset. */
+  fallback?: LimitFallbackNotice | null;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
@@ -48,6 +62,14 @@ function parseEpochMs(isoDate: string | null): number | null {
   const parsed = Date.parse(isoDate);
   return Number.isFinite(parsed) ? parsed : null;
 }
+
+const REFUSAL_TEXT = {
+  inUse: msg("Already on your fallback model"),
+  otherAccount: msg("Your fallback model is on another account of the same provider"),
+  signedOut: msg("Your fallback model is signed out"),
+  atLimit: msg("Your fallback model is also at its limit"),
+  unavailable: msg("Your fallback model is unavailable"),
+} satisfies Record<Exclude<FallbackRefusal, "notSet">, string>;
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
@@ -89,14 +111,27 @@ export function usageLimitRecoveryBannerItem(
           : resolve(msg("Resets {time}", { time: formattedTime }))
       : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
+    const { fallback = null } = props;
+    const refusal = fallback?.refusal ?? null;
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
-      description: resetDescription,
-      actions: recoveryActions,
+      description:
+        refusal === null || refusal === "notSet"
+          ? resetDescription
+          : `${resetDescription} · ${resolve(REFUSAL_TEXT[refusal])}`,
+      actions:
+        fallback !== null && (refusal === null || refusal === "notSet") ? (
+          <>
+            {recoveryActions}
+            <FallbackAction fallback={fallback} resolve={resolve} />
+          </>
+        ) : (
+          recoveryActions
+        ),
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -124,6 +159,34 @@ export function usageLimitRecoveryBannerItem(
       </>
     ),
   };
+}
+
+function FallbackAction({
+  fallback,
+  resolve,
+}: {
+  readonly fallback: LimitFallbackNotice;
+  readonly resolve: MessageResolver;
+}) {
+  return (
+    <span className="flex items-center px-1">
+      {fallback.refusal === null ? (
+        <InlineButton
+          touchTarget="padded"
+          disabled={fallback.disabled}
+          onClick={fallback.onContinue}
+        >
+          {fallback.pending
+            ? resolve(msg("Continuing..."))
+            : resolve(msg("Continue with {model}", { model: fallback.modelName }))}
+        </InlineButton>
+      ) : (
+        <InlineButton touchTarget="padded" onClick={fallback.onChooseFallback}>
+          {resolve(msg("Choose a fallback model"))}
+        </InlineButton>
+      )}
+    </span>
+  );
 }
 
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {

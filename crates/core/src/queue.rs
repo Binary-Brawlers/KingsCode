@@ -4,8 +4,9 @@
 //! rebuild it from thread replay like any other thread state. Draining (starting the next
 //! message when a turn ends) is the agent manager's job; this module only stores.
 
-use kingscode_protocol::{AgentConfigValue, AttachmentRef, DurableEvent, QueuedMessage};
+use kingscode_protocol::{AgentConfigValue, AttachmentRef, DurableEvent, QueuedMessage, Thread};
 use sqlx::sqlite::SqliteRow;
+use sqlx::{Sqlite, SqliteExecutor, Transaction};
 use uuid::Uuid;
 
 use crate::CoreError;
@@ -31,6 +32,17 @@ pub struct NewQueuedMessage {
     pub provider_agent_id: Option<String>,
     /// Whether the message came from a caller allowed to operate the computer. Set by the daemon
     /// from the caller's permissions, never from client input, and not part of the protocol type.
+    pub can_operate_computer: bool,
+}
+
+/// Moves the messages queued for a thread's current agent and model along with the thread when it
+/// switches to another one.
+#[derive(Debug, Clone, Copy)]
+pub struct QueuedMessagesMove<'a> {
+    /// Replaces the moved messages' options, which only suit the model they were queued for.
+    pub config_values: &'a [AgentConfigValue],
+    /// Whether the caller may operate the computer. One who may not takes that permission away
+    /// from the messages they move, since they choose what those run on.
     pub can_operate_computer: bool,
 }
 
@@ -125,6 +137,87 @@ fn encode_context(context_json: Option<&serde_json::Value>) -> Result<Option<Str
     }
 }
 
+async fn read_queue(
+    executor: impl SqliteExecutor<'_>,
+    thread_id: &str,
+) -> Result<Vec<QueuedMessage>, CoreError> {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {QUEUE_COLUMNS} FROM queued_messages WHERE thread_id = ? \
+         ORDER BY position ASC, created_at_ms ASC"
+    )))
+    .bind(thread_id)
+    .fetch_all(executor)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(err) => return Err(db_err("list_queued_messages", err)),
+    };
+    let mut list = Vec::with_capacity(rows.len());
+    for row in &rows {
+        match row_to_queued_message(row) {
+            Ok(item) => list.push(item),
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(list)
+}
+
+/// Applies a [`QueuedMessagesMove`] inside the transaction that switches the thread. Messages
+/// queued for another agent or model keep it. Returns the new queue when any message changed.
+pub(crate) async fn move_queued_messages_to_model(
+    tx: &mut Transaction<'_, Sqlite>,
+    previous: &Thread,
+    next_agent_id: &str,
+    next_model: Option<&str>,
+    queue_move: QueuedMessagesMove<'_>,
+) -> Result<Option<Vec<QueuedMessage>>, CoreError> {
+    let config_values_json = match encode_json(&queue_move.config_values, "queued config values") {
+        Ok(json) => json,
+        Err(err) => return Err(err),
+    };
+    // A message that names only another model meant that model on the agent the thread is leaving.
+    let pinned = match sqlx::query(
+        "UPDATE queued_messages SET provider_agent_id = ? \
+         WHERE thread_id = ? AND provider_agent_id IS NULL \
+         AND model IS NOT NULL AND model IS NOT ?",
+    )
+    .bind(&previous.provider_agent_id)
+    .bind(&previous.id)
+    .bind(&previous.model)
+    .execute(&mut **tx)
+    .await
+    {
+        Ok(result) => result.rows_affected(),
+        Err(err) => return Err(db_err("pin queued messages to their agent", err)),
+    };
+    let moved = match sqlx::query(
+        "UPDATE queued_messages SET provider_agent_id = ?, model = ?, config_values_json = ?, \
+         can_operate_computer = can_operate_computer AND ? \
+         WHERE thread_id = ? AND (provider_agent_id IS NULL OR provider_agent_id = ?) \
+         AND (model IS NULL OR model = ?)",
+    )
+    .bind(next_agent_id)
+    .bind(next_model)
+    .bind(&config_values_json)
+    .bind(queue_move.can_operate_computer)
+    .bind(&previous.id)
+    .bind(&previous.provider_agent_id)
+    .bind(&previous.model)
+    .execute(&mut **tx)
+    .await
+    {
+        Ok(result) => result.rows_affected(),
+        Err(err) => return Err(db_err("move_queued_messages_to_model", err)),
+    };
+    if pinned + moved == 0 {
+        return Ok(None);
+    }
+    match read_queue(&mut **tx, &previous.id).await {
+        Ok(queue) => Ok(Some(queue)),
+        Err(err) => Err(err),
+    }
+}
+
 fn not_found(queued_message_id: &str) -> CoreError {
     CoreError::NotFound(format!("queued message '{queued_message_id}'"))
 }
@@ -135,25 +228,7 @@ impl CoreStore {
         &self,
         thread_id: &str,
     ) -> Result<Vec<QueuedMessage>, CoreError> {
-        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {QUEUE_COLUMNS} FROM queued_messages WHERE thread_id = ? \
-             ORDER BY position ASC, created_at_ms ASC"
-        )))
-        .bind(thread_id)
-        .fetch_all(self.db().reader())
-        .await
-        {
-            Ok(rows) => rows,
-            Err(err) => return Err(db_err("list_queued_messages", err)),
-        };
-        let mut list = Vec::with_capacity(rows.len());
-        for row in &rows {
-            match row_to_queued_message(row) {
-                Ok(item) => list.push(item),
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(list)
+        read_queue(self.db().reader(), thread_id).await
     }
 
     /// One queued message by ID, or the next to run when `queued_message_id` is `None`.

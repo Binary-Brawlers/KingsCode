@@ -4127,6 +4127,16 @@ describe("kingsCodeAdapter", () => {
             },
           } as unknown as OrchestrationV2Command);
           yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.model-selection.set",
+            threadId: "thread-1",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5",
+              options: [{ id: "effort", value: "high" }],
+            },
+            moveQueuedMessages: true,
+          } as unknown as OrchestrationV2Command);
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
             type: "thread.visit",
             threadId: "thread-1",
           } as unknown as OrchestrationV2Command);
@@ -4154,6 +4164,12 @@ describe("kingsCodeAdapter", () => {
         threadId: "thread-1",
         model: "gpt-5",
         providerAgentId: "codex-acp",
+      },
+      {
+        threadId: "thread-1",
+        model: "gpt-5",
+        providerAgentId: "codex-acp",
+        queuedConfigValues: [{ configId: "effort", value: "high" }],
       },
     ]);
   });

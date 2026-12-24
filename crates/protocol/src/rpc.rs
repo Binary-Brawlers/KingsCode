@@ -604,6 +604,11 @@ pub struct ThreadUpdateModelParams {
     #[serde(default)]
     #[ts(optional)]
     pub provider_agent_id: Option<String>,
+    /// When set (even to an empty list), messages queued for the thread's current agent and model
+    /// move with the thread and run with these options. Left out, the queue does not change.
+    #[serde(default)]
+    #[ts(optional)]
+    pub queued_config_values: Option<Vec<AgentConfigValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

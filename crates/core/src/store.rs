@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::bus::{EventBus, GlobalBroadcastItem, ThreadBroadcastItem};
 use crate::db::CoreDb;
+use crate::queue::{QueuedMessagesMove, move_queued_messages_to_model};
 use crate::rules::{
     ApprovalRule, PermissionSubject, RuleDecision, RuleSubject, RuleVerdict, evaluate_rules,
     validate_rule_pattern,
@@ -3219,11 +3220,16 @@ impl CoreStore {
         Ok(())
     }
 
+    /// Sets the thread's model and agent; another agent also clears the provider session.
+    ///
+    /// Queued messages stay as they are unless `queue_move` is given. The switch and the move are
+    /// one transaction, so a failure leaves both the thread and its queue unchanged.
     pub async fn update_thread_model_selection(
         &self,
         thread_id: &str,
         model: Option<&str>,
         provider_agent_id: Option<&str>,
+        queue_move: Option<QueuedMessagesMove<'_>>,
     ) -> Result<Thread, CoreError> {
         let existing = match self.get_thread(thread_id).await {
             Ok(thread) => thread,
@@ -3245,13 +3251,22 @@ impl CoreStore {
         let clear_session = next_agent_id != existing.provider_agent_id;
         let now_ms = now_epoch_ms();
 
-        let res = match if clear_session {
-            // The provider follows the agent, so a thread moved off Claude Code no longer
-            // launches the new agent as Claude Code.
-            let next_provider = match self.provider_for_agent(&next_agent_id).await {
-                Ok(provider) => provider,
+        // The provider follows the agent, so a thread moved off Claude Code no longer
+        // launches the new agent as Claude Code.
+        let next_provider = if clear_session {
+            match self.provider_for_agent(&next_agent_id).await {
+                Ok(provider) => Some(provider),
                 Err(err) => return Err(err),
-            };
+            }
+        } else {
+            None
+        };
+        let mut tx = match self.db.writer().begin().await {
+            Ok(tx) => tx,
+            Err(err) => return Err(db_err("begin update_thread_model_selection tx", err)),
+        };
+
+        let res = match if let Some(next_provider) = next_provider {
             sqlx::query(
                 "UPDATE threads SET model = ?, provider = ?, provider_agent_id = ?, provider_session_id = NULL, updated_at_ms = ? WHERE id = ?",
             )
@@ -3260,7 +3275,7 @@ impl CoreStore {
             .bind(&next_agent_id)
             .bind(now_ms)
             .bind(thread_id)
-            .execute(self.db.writer())
+            .execute(&mut *tx)
             .await
         } else {
             sqlx::query(
@@ -3270,7 +3285,7 @@ impl CoreStore {
             .bind(&next_agent_id)
             .bind(now_ms)
             .bind(thread_id)
-            .execute(self.db.writer())
+            .execute(&mut *tx)
             .await
         } {
             Ok(res) => res,
@@ -3279,6 +3294,39 @@ impl CoreStore {
 
         if res.rows_affected() == 0 {
             return Err(CoreError::NotFound(format!("thread '{thread_id}'")));
+        }
+
+        let moved_queue = match queue_move {
+            Some(queue_move) => match move_queued_messages_to_model(
+                &mut tx,
+                &existing,
+                &next_agent_id,
+                next_model.as_deref(),
+                queue_move,
+            )
+            .await
+            {
+                Ok(queue) => queue,
+                Err(err) => return Err(err),
+            },
+            None => None,
+        };
+        let committed = match moved_queue {
+            Some(queued) => {
+                let event = DurableEvent::QueueUpdated {
+                    thread_id: thread_id.to_string(),
+                    queued,
+                };
+                self.commit_with_thread_event(tx, thread_id.to_string(), None, event)
+                    .await
+            }
+            None => match tx.commit().await {
+                Ok(()) => Ok(()),
+                Err(err) => Err(db_err("commit update_thread_model_selection tx", err)),
+            },
+        };
+        if let Err(err) = committed {
+            return Err(err);
         }
 
         let updated = match self.get_thread(thread_id).await {
@@ -4059,7 +4107,8 @@ impl CoreStore {
         Ok(())
     }
 
-    pub(crate) async fn append_peer_request_event(
+    /// Appends one durable event to `tx`, commits it, and then broadcasts the event.
+    pub(crate) async fn commit_with_thread_event(
         &self,
         mut tx: Transaction<'_, Sqlite>,
         thread_id: String,
@@ -4070,7 +4119,7 @@ impl CoreStore {
             Ok(json) => json,
             Err(err) => {
                 return Err(CoreError::Serialization(format!(
-                    "serialize peer request: {err}"
+                    "serialize thread event: {err}"
                 )));
             }
         };

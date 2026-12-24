@@ -159,6 +159,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly limitRecovery?: import("@kingscode/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
+  /** With `modelSelection`: also moves messages queued for the thread's current model to it. */
+  readonly moveQueuedMessages?: boolean;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly regenerateTitle?: boolean;
@@ -768,6 +770,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId: result === null ? commandId : CommandId.make(`${commandId}:model-selection`),
         threadId: input.threadId,
         modelSelection: input.modelSelection,
+        ...(input.moveQueuedMessages === true ? { moveQueuedMessages: true } : {}),
       });
     }
     return result ?? { sequence: 0 };

@@ -3,14 +3,14 @@
 
 use std::fmt::Debug;
 
-use kingscode_core::queue::NewQueuedMessage;
+use kingscode_core::queue::{NewQueuedMessage, QueuedMessagesMove};
 use kingscode_core::rules::{RuleVerdict, permission_subject, rule_candidate};
 use kingscode_core::{CoreDb, CoreError, CoreStore, reconcile_on_startup};
 use kingscode_protocol::{
-    AcpAgentConfig, AcpAgentEnvVar, AppSettings, ApprovalDecision, ApprovalRuleDecision,
-    ApprovalRulesUpsertParams, ApprovalStatus, CheckpointFileSummary, DurableEvent, EphemeralDelta,
-    InteractionMode, Project, ProjectAddParams, ProviderKind, RuntimeMode, Thread,
-    ThreadCreateParams, ThreadEventRecord, ThreadStatus, TurnStatus,
+    AcpAgentConfig, AcpAgentEnvVar, AgentConfigValue, AppSettings, ApprovalDecision,
+    ApprovalRuleDecision, ApprovalRulesUpsertParams, ApprovalStatus, CheckpointFileSummary,
+    DurableEvent, EphemeralDelta, InteractionMode, Project, ProjectAddParams, ProviderKind,
+    RuntimeMode, Thread, ThreadCreateParams, ThreadEventRecord, ThreadStatus, TurnStatus,
 };
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -545,7 +545,7 @@ async fn update_thread_model_selection_updates_model_and_clears_session_on_agent
 
     let same_agent = ok_or_panic(
         store
-            .update_thread_model_selection(&thread.id, Some("opus"), Some("opencode"))
+            .update_thread_model_selection(&thread.id, Some("opus"), Some("opencode"), None)
             .await,
         "same agent model change",
     );
@@ -555,7 +555,12 @@ async fn update_thread_model_selection_updates_model_and_clears_session_on_agent
 
     let switched_agent = ok_or_panic(
         store
-            .update_thread_model_selection(&thread.id, Some("sonnet"), Some("claude-agent-acp"))
+            .update_thread_model_selection(
+                &thread.id,
+                Some("sonnet"),
+                Some("claude-agent-acp"),
+                None,
+            )
             .await,
         "switched agent model change",
     );
@@ -567,19 +572,218 @@ async fn update_thread_model_selection_updates_model_and_clears_session_on_agent
     // The provider follows the agent both onto Claude Code and off it.
     let to_claude = ok_or_panic(
         store
-            .update_thread_model_selection(&thread.id, Some("opus"), Some("claude-code"))
+            .update_thread_model_selection(&thread.id, Some("opus"), Some("claude-code"), None)
             .await,
         "switch to claude code",
     );
     assert_eq!(to_claude.provider, ProviderKind::ClaudeCode);
     let off_claude = ok_or_panic(
         store
-            .update_thread_model_selection(&thread.id, None, Some("opencode"))
+            .update_thread_model_selection(&thread.id, None, Some("opencode"), None)
             .await,
         "switch off claude code",
     );
     assert_eq!(off_claude.provider, ProviderKind::Acp);
     assert_eq!(off_claude.provider_agent_id, "opencode");
+
+    db.close().await;
+}
+
+#[tokio::test]
+async fn a_model_switch_moves_only_the_messages_queued_for_the_old_model_and_only_when_asked() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: None,
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let thread = ok_or_panic(
+        store
+            .create_thread(
+                ThreadCreateParams {
+                    id: None,
+                    project_id: project.id,
+                    title: None,
+                    provider: None,
+                    provider_agent_id: None,
+                    model: Some("limited".to_string()),
+                    workspace_mode: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: None,
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                    group: None,
+                },
+                "opencode",
+            )
+            .await,
+        "create_thread",
+    );
+    let effort = |value: &str| {
+        vec![AgentConfigValue {
+            config_id: "effort".to_string(),
+            value: value.to_string(),
+        }]
+    };
+    for (text, agent, model) in [
+        ("follows the thread", None, None),
+        ("limited model", None, Some("limited")),
+        ("limited agent and model", Some("opencode"), Some("limited")),
+        ("other model", None, Some("other")),
+        ("other agent", Some("gemini"), Some("limited")),
+    ] {
+        ok_or_panic(
+            store
+                .enqueue_message(
+                    &thread.id,
+                    NewQueuedMessage {
+                        text: text.to_string(),
+                        model: model.map(str::to_string),
+                        provider_agent_id: agent.map(str::to_string),
+                        config_values: effort("old"),
+                        can_operate_computer: true,
+                        ..NewQueuedMessage::default()
+                    },
+                    false,
+                )
+                .await,
+            "enqueue",
+        );
+    }
+    let before = ok_or_panic(store.list_queued_messages(&thread.id).await, "queue before");
+
+    // An ordinary model change leaves the queue alone.
+    for model in ["elsewhere", "limited"] {
+        ok_or_panic(
+            store
+                .update_thread_model_selection(&thread.id, Some(model), None, None)
+                .await,
+            "ordinary change",
+        );
+    }
+    let unchanged = ok_or_panic(store.list_queued_messages(&thread.id).await, "queue kept");
+    assert_eq!(unchanged, before);
+
+    let fallback_options = effort("new");
+    let switch = || {
+        store.update_thread_model_selection(
+            &thread.id,
+            Some("fallback"),
+            Some("codex"),
+            Some(QueuedMessagesMove {
+                config_values: &fallback_options,
+                can_operate_computer: false,
+            }),
+        )
+    };
+
+    // When the queue cannot be changed, the thread does not switch either.
+    ok_or_panic(
+        sqlx::query(
+            "CREATE TRIGGER refuse_queue_change BEFORE UPDATE ON queued_messages \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .execute(db.writer())
+        .await,
+        "create trigger",
+    );
+    assert!(switch().await.is_err());
+    let kept = ok_or_panic(store.get_thread(&thread.id).await, "get thread");
+    assert_eq!(kept.provider_agent_id, "opencode");
+    assert_eq!(kept.model.as_deref(), Some("limited"));
+    ok_or_panic(
+        sqlx::query("DROP TRIGGER refuse_queue_change")
+            .execute(db.writer())
+            .await,
+        "drop trigger",
+    );
+
+    let mut sub = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "subscribe");
+    let switched = ok_or_panic(switch().await, "switch");
+    assert_eq!(switched.provider_agent_id, "codex");
+    assert_eq!(switched.model.as_deref(), Some("fallback"));
+
+    let queue = ok_or_panic(store.list_queued_messages(&thread.id).await, "queue after");
+    let targets: Vec<_> = queue
+        .iter()
+        .map(|item| {
+            (
+                item.text.as_str(),
+                item.provider_agent_id.as_deref(),
+                item.model.as_deref(),
+                item.config_values.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            (
+                "follows the thread",
+                Some("codex"),
+                Some("fallback"),
+                effort("new")
+            ),
+            (
+                "limited model",
+                Some("codex"),
+                Some("fallback"),
+                effort("new")
+            ),
+            (
+                "limited agent and model",
+                Some("codex"),
+                Some("fallback"),
+                effort("new")
+            ),
+            // Named only its model, so it is pinned to the agent it was queued for.
+            (
+                "other model",
+                Some("opencode"),
+                Some("other"),
+                effort("old")
+            ),
+            (
+                "other agent",
+                Some("gemini"),
+                Some("limited"),
+                effort("old")
+            ),
+        ]
+    );
+    // The caller may not operate the computer, so neither may the messages it moved.
+    for item in &queue {
+        let can_operate = ok_or_panic(
+            store
+                .queued_message_can_operate_computer(&thread.id, &item.id)
+                .await,
+            "read permission",
+        );
+        assert_eq!(can_operate, item.model.as_deref() != Some("fallback"));
+    }
+    match sub.live_rx.try_recv() {
+        Ok(kingscode_core::ThreadBroadcastItem::Durable(record)) => assert_eq!(
+            record.event,
+            DurableEvent::QueueUpdated {
+                thread_id: thread.id.clone(),
+                queued: queue,
+            }
+        ),
+        other => panic!("expected the queue update, got {other:?}"),
+    }
 
     db.close().await;
 }
