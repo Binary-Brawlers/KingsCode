@@ -32,6 +32,11 @@ describe("Usage page preferences", () => {
     expect(readUsagePagePreferences()).toEqual({ metric: "tokens", windowDays: 30 });
   });
 
+  it.each(["week", "month"] as const)("round-trips the calendar %s", (windowDays) => {
+    saveUsagePagePreferences({ metric: "cost", windowDays });
+    expect(readUsagePagePreferences()).toEqual({ metric: "cost", windowDays });
+  });
+
   // regression: #10189 an invalid saved usage selection was never replaced
   it.each([
     "not-json",

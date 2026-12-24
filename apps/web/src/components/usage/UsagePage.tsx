@@ -52,7 +52,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
@@ -94,6 +93,7 @@ import {
   METRIC_OPTIONS,
   WINDOW_OPTIONS,
   resolveUsageShortcut,
+  usagePeriodWindow,
   type UsageMetric,
 } from "./usageShortcuts";
 import {
@@ -106,14 +106,16 @@ import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
   type UsagePagePreferences,
+  type UsagePeriod,
 } from "./usagePagePreferences";
 
 function isUsageMetric(value: string | null | undefined): value is UsageMetric {
   return METRIC_OPTIONS.some((option) => option.value === value);
 }
 
-function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
-  return WINDOW_OPTIONS.some((option) => option.days === value);
+/** The period a toggle or select value names. */
+function parseUsagePeriod(value: string | null | undefined): UsagePeriod | undefined {
+  return WINDOW_OPTIONS.find((option) => String(option.period) === value)?.period;
 }
 
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
@@ -193,12 +195,8 @@ export function UsagePage() {
       : m(option.label);
   };
   const [windowSelection, setWindowSelection] = useState(() => ({
-    days: preferences.windowDays,
-    window: makeWindow(
-      preferences.windowDays,
-      undefined,
-      preferences.windowDays === 1 ? "hour" : "day",
-    ),
+    period: preferences.windowDays,
+    window: usagePeriodWindow(preferences.windowDays),
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
@@ -210,8 +208,7 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
-  const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const { period, window } = windowSelection;
   const {
     merged: answeredUsage,
     environments,
@@ -242,13 +239,10 @@ export function UsagePage() {
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
-  const selectWindow = (days: number) => {
-    if (!isUsageWindowDays(days)) return;
-    updatePreferences({ windowDays: days });
-    setWindowSelection({
-      days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-    });
+  const selectPeriod = (nextPeriod: UsagePeriod | undefined) => {
+    if (nextPeriod === undefined) return;
+    updatePreferences({ windowDays: nextPeriod });
+    setWindowSelection({ period: nextPeriod, window: usagePeriodWindow(nextPeriod) });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
@@ -297,7 +291,7 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption && !showingLimits) selectWindow(periodOption.days);
+    if (periodOption && !showingLimits) selectPeriod(periodOption.period);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -318,14 +312,14 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow = usagePeriodWindow(period);
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
       nextWindow.untilTime !== window.untilTime
     ) {
-      setWindowSelection({ days: windowDays, window: nextWindow });
+      setWindowSelection({ period, window: nextWindow });
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
@@ -375,7 +369,7 @@ export function UsagePage() {
           start: formatDayShort(shownWindow.sinceDay, locale),
           end: formatDayShort(shownWindow.untilDay, locale),
         });
-  const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
+  const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.period === period)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
@@ -420,14 +414,15 @@ export function UsagePage() {
           <ToggleGroup
             aria-label={gt("Usage period")}
             variant="segmented"
-            value={[String(windowDays)]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value) selectWindow(Number(value));
-            }}
+            value={[String(period)]}
+            onValueChange={(next) => selectPeriod(parseUsagePeriod(next[0]))}
           >
             {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+              <Toggle
+                key={option.period}
+                value={String(option.period)}
+                title={shortcutTitle(option)}
+              >
                 {m(option.label)}
               </Toggle>
             ))}
@@ -461,7 +456,10 @@ export function UsagePage() {
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
         {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
+          <Select
+            value={String(period)}
+            onValueChange={(value) => selectPeriod(parseUsagePeriod(value))}
+          >
             <SelectTrigger
               aria-label={gt("Usage period")}
               size="compact"
@@ -473,8 +471,8 @@ export function UsagePage() {
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {WINDOW_OPTIONS.map((option) => (
                 <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
+                  key={option.period}
+                  value={String(option.period)}
                   title={shortcutTitle(option)}
                 >
                   {m(option.label)}
