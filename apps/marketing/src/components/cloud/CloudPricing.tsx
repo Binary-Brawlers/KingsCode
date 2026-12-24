@@ -115,7 +115,7 @@ const ROWS: readonly [string, ReactNode, ReactNode, ReactNode][] = [
   ["Websites online at once", "3", "10", "50"],
   [UPDATES, "30", "100", "500"],
   ["Apps with a server and databases", "No", "Pay for each", "Pay for each"],
-  ["Your own domain", "No", "No", "3 for each app"],
+  ["Your own domain", "1 for each website", "1 for each app", "3 for each app"],
   ["Priority email support", "No", "No", "Yes"],
 ];
 
