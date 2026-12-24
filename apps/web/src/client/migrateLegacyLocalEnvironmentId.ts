@@ -4,7 +4,7 @@
  *
  * Covers `localStorage` keys/values (drafts, layout/panel state, connection catalog,
  * selected environment, routing grants, theme markers), IndexedDB caches
- * (`kingscode:connection-runtime`, `kingscode:project-favicons`, `kingscode:browser-history:v1`),
+ * (`t3code:connection-runtime`, `t3code:project-favicons`, `t3code:browser-history:v1`),
  * route hashes (`#/<environmentId>/<threadId>`), and incoming native notification payloads.
  */
 import type { NotificationClickPayload } from "../bridge/nativeNotifications";
@@ -14,9 +14,9 @@ const LEGACY_LOCAL_ENVIRONMENT_ID = "kingscode-local";
 export const LEGACY_LOCAL_ENVIRONMENT_MIGRATION_KEY = "kingscode:migrated-local-env-id:v1";
 
 const INDEXED_DB_NAMES = [
-  "kingscode:connection-runtime",
-  "kingscode:project-favicons",
-  "kingscode:browser-history:v1",
+  "t3code:connection-runtime",
+  "t3code:project-favicons",
+  "t3code:browser-history:v1",
 ] as const;
 
 export interface LegacyMigrationLocationLike {

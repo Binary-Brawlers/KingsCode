@@ -1,4 +1,31 @@
 (() => {
+  // KingsCode 0.3.5 and older saved drafts, themes and settings under `t3` names. This is the first
+  // script to run, so move them here, before anything reads the new names.
+  try {
+    const storage = window.localStorage;
+    for (const key of Object.keys(storage)) {
+      const renamedKey = key.replace(/^t3(?:code)?(?=[:.])/, "kingscode");
+      const value = renamedKey === key ? null : storage.getItem(key);
+      if (value === null || storage.getItem(renamedKey) !== null) continue;
+      // Theme values name built-in themes, whose ids changed with the keys.
+      const renamedValue = /^kingscode:theme(?:-halves:v1)?$/.test(renamedKey)
+        ? value.replace(
+            /(^|")t3-(?=(?:chat|chat-dark|grove|ocean|ember|iris)(?:$|"))/g,
+            "$1kingscode-",
+          )
+        : value;
+      // Remove first: a large draft may not fit in the storage quota twice.
+      storage.removeItem(key);
+      try {
+        storage.setItem(renamedKey, renamedValue);
+      } catch {
+        storage.setItem(key, value);
+      }
+    }
+  } catch {
+    // Storage is blocked; the app then starts with defaults, as it does without saved state.
+  }
+
   const LIGHT_BACKGROUND = "#ffffff";
   const DARK_BACKGROUND = "#000000";
   const CUSTOM_THEMES_STORAGE_KEY = "kingscode:themes:v1";

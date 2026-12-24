@@ -5,7 +5,8 @@ import {
   PROJECT_FAVICON_THUMBNAIL_SIZE,
 } from "@kingscode/client-runtime/project-favicon-cache";
 
-const DATABASE_NAME = "kingscode:project-favicons";
+// Keeps the name existing installs use: IndexedDB databases cannot be renamed.
+const DATABASE_NAME = "t3code:project-favicons";
 const DATABASE_VERSION = 2;
 const STORE_NAME = "images";
 let database: Promise<IDBDatabase> | undefined;

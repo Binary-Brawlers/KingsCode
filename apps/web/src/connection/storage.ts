@@ -47,7 +47,8 @@ import { m } from "../i18n/messages";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
-const DATABASE_NAME = "kingscode:connection-runtime";
+// Keeps the name existing installs use: IndexedDB databases cannot be renamed.
+const DATABASE_NAME = "t3code:connection-runtime";
 const DATABASE_VERSION = 6;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";

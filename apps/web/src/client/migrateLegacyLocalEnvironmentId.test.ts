@@ -192,7 +192,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     });
 
     const fakeIdb = new FakeIDBFactory();
-    fakeIdb.seed("kingscode:connection-runtime", "catalog", [
+    fakeIdb.seed("t3code:connection-runtime", "catalog", [
       [
         "document",
         JSON.stringify({
@@ -200,7 +200,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("kingscode:connection-runtime", "shell", [
+    fakeIdb.seed("t3code:connection-runtime", "shell", [
       [
         "kingscode-local",
         JSON.stringify({
@@ -210,7 +210,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("kingscode:connection-runtime", "thread", [
+    fakeIdb.seed("t3code:connection-runtime", "thread", [
       [
         "kingscode-local:thread-1",
         JSON.stringify({
@@ -220,7 +220,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("kingscode:connection-runtime", "query", [
+    fakeIdb.seed("t3code:connection-runtime", "query", [
       [
         "kingscode-local:v1:prs",
         {
@@ -231,9 +231,9 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         },
       ],
     ]);
-    fakeIdb.seed("kingscode:browser-history:v1", "history", [
+    fakeIdb.seed("t3code:browser-history:v1", "history", [
       [
-        "kingscode:browser-history:v1",
+        "t3code:browser-history:v1",
         {
           byProjectKey: { "kingscode-local:proj-1": [{ url: "http://localhost:3000" }] },
           projectKeyByThreadKey: { "kingscode-local:thread-1": "kingscode-local:proj-1" },
@@ -293,7 +293,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     expect(location.hash).toBe(`#/${REAL_ENV_ID}/thread-1`);
 
     // IndexedDB stores rewritten and nonexistent DBs not created.
-    const runtimeDb = fakeIdb.databases.get("kingscode:connection-runtime")!;
+    const runtimeDb = fakeIdb.databases.get("t3code:connection-runtime")!;
     expect(JSON.parse(runtimeDb.get("catalog")!.get("document") as string)).toEqual({
       entries: [{ environmentId: REAL_ENV_ID }],
     });
@@ -312,9 +312,9 @@ describe("migrateLegacyLocalEnvironmentId", () => {
       bytes: 2,
     });
     const historyRecord = fakeIdb.databases
-      .get("kingscode:browser-history:v1")!
+      .get("t3code:browser-history:v1")!
       .get("history")!
-      .get("kingscode:browser-history:v1") as {
+      .get("t3code:browser-history:v1") as {
       byProjectKey: Record<string, unknown>;
       projectKeyByThreadKey: Record<string, string>;
     };
@@ -324,7 +324,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     expect(historyRecord.projectKeyByThreadKey[`${REAL_ENV_ID}:thread-1`]).toBe(
       `${REAL_ENV_ID}:proj-1`,
     );
-    expect(fakeIdb.databases.has("kingscode:project-favicons")).toBe(false);
+    expect(fakeIdb.databases.has("t3code:project-favicons")).toBe(false);
 
     // Marker recorded; second run is an idempotent no-op for storage & IndexedDB.
     expect(storage.getItem(LEGACY_LOCAL_ENVIRONMENT_MIGRATION_KEY)).toBe(REAL_ENV_ID);

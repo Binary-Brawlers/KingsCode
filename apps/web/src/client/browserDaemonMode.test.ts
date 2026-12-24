@@ -228,7 +228,7 @@ describe("daemon-served browser mode", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it("activates browser mode when credential-free /.well-known/kingscode/environment succeeds", async () => {
+    it("activates browser mode when credential-free /.well-known/t3/environment succeeds", async () => {
       installBrowserWindow("https://box.tailnet.ts.net/pair#token=secret");
       const fetchMock = vi.fn(async () =>
         jsonResponse({
@@ -254,7 +254,7 @@ describe("daemon-served browser mode", () => {
       expect(isKingsCodeBrowserMode()).toBe(true);
       expect(isKingsCodeDaemonActive()).toBe(true);
       expect(fetchMock).toHaveBeenCalledWith(
-        "https://box.tailnet.ts.net/.well-known/kingscode/environment",
+        "https://box.tailnet.ts.net/.well-known/t3/environment",
         expect.objectContaining({ credentials: "omit" }),
       );
     });

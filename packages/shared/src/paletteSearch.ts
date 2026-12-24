@@ -1104,11 +1104,11 @@ export interface SearchMatchHint {
 }
 
 // Most threads' branches start with the app's own worktree prefix ("kingscode/", and
-// "kingscode/" before it, "kingscode-<hex>" when a "kingscode" branch blocks nested refs), so
+// "t3/" before it, "kingscode-<hex>" when a "kingscode" branch blocks nested refs), so
 // "kingscode connect" would match nearly every thread.
 // Only before more text, so typing "kingscode/" does not empty the list for a keystroke.
 const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(
-  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|kingscode)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3|t3code)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
 );
 
 // The flat prefix anywhere in a query, while its hex is still being typed, so

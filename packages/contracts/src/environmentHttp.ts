@@ -535,10 +535,13 @@ export const KINGSCODE_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-host-runs-an-older-kingscode",
   "kingscode-connect-returned-an-error",
 ] as const;
-export type KingsCodeConnectTroubleshootingSection = (typeof KINGSCODE_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
+export type KingsCodeConnectTroubleshootingSection =
+  (typeof KINGSCODE_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
-export function kingsCodeConnectTroubleshootingUrl(section: KingsCodeConnectTroubleshootingSection): string {
+export function kingsCodeConnectTroubleshootingUrl(
+  section: KingsCodeConnectTroubleshootingSection,
+): string {
   return `https://github.com/Binary-Brawlers/KingsCode/blob/main/docs/user/kingscode-connect-troubleshooting.md#${section}`;
 }
 
@@ -597,8 +600,9 @@ export const AuthOtherClientSessionsRevokeResult = Schema.Struct({
 });
 export type AuthOtherClientSessionsRevokeResult = typeof AuthOtherClientSessionsRevokeResult.Type;
 
+// Requested under its `t3` name because daemons up to 0.3.5 serve no other.
 class EnvironmentMetadataHttpApi extends HttpApiGroup.make("metadata").add(
-  HttpApiEndpoint.get("descriptor", "/.well-known/kingscode/environment", {
+  HttpApiEndpoint.get("descriptor", "/.well-known/t3/environment", {
     success: ExecutionEnvironmentDescriptor,
   }),
 ) {}

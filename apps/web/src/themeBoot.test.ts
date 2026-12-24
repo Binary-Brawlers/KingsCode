@@ -35,6 +35,8 @@ type BootResult = {
 function runBootScript(options: {
   storage?: Record<string, string>;
   storageThrows?: boolean;
+  /** Replaces the read-only storage built from `storage`. */
+  localStorage?: object;
   prefersDark: boolean;
 }): BootResult {
   const classes = new Set<string>();
@@ -69,7 +71,7 @@ function runBootScript(options: {
     querySelectorAll: (selector: string) => (selector === 'meta[name="theme-color"]' ? [meta] : []),
   };
   const fakeWindow = {
-    localStorage: {
+    localStorage: options.localStorage ?? {
       getItem: (key: string): string | null => {
         if (options.storageThrows) throw new Error("storage blocked");
         return options.storage?.[key] ?? null;
@@ -184,7 +186,10 @@ describe("index.html boot script", () => {
     },
     {
       name: "a legacy kingscode-grove preference resolves through the alias",
-      storage: { [THEME_STORAGE_KEY]: "kingscode-grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      storage: {
+        [THEME_STORAGE_KEY]: "kingscode-grove",
+        [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
+      },
       prefersDark: true,
     },
     {
@@ -398,5 +403,64 @@ describe("index.html boot script", () => {
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
     expect(dark.isDark).toBe(true);
+  });
+});
+
+describe("state saved by KingsCode 0.3.5 and older", () => {
+  function boot(entries: Record<string, string>, maxLength = Infinity) {
+    const storage: Record<string, string> = { ...entries };
+    const define = (name: string, value: unknown) =>
+      Object.defineProperty(storage, name, { value, enumerable: false });
+    define("getItem", (key: string) => (Object.hasOwn(storage, key) ? storage[key] : null));
+    define("removeItem", (key: string) => void delete storage[key]);
+    define("setItem", (key: string, value: string) => {
+      const used = Object.entries(storage).reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+      if (used + key.length + value.length > maxLength) throw new Error("quota exceeded");
+      storage[key] = value;
+    });
+    const { themeId } = runBootScript({ localStorage: storage, prefersDark: false });
+    return { storage: { ...storage }, themeId };
+  }
+
+  it("moves drafts, settings and pull request preferences to their new names", () => {
+    expect(
+      boot({
+        "t3code:composer-drafts:v1": '{"text":"see t3-chat"}',
+        "t3code.diffFileTreeOpen": "true",
+        "t3.pullRequests.savedViews": "[]",
+        "t3:chatgpt-sharing-welcome:v1": "seen",
+        "t3chat-unrelated": "kept",
+        "kingscode:bots:pet": "on",
+      }).storage,
+    ).toEqual({
+      "kingscode:composer-drafts:v1": '{"text":"see t3-chat"}',
+      "kingscode.diffFileTreeOpen": "true",
+      "kingscode.pullRequests.savedViews": "[]",
+      "kingscode:chatgpt-sharing-welcome:v1": "seen",
+      "t3chat-unrelated": "kept",
+      "kingscode:bots:pet": "on",
+    });
+  });
+
+  it("keeps the chosen theme, leaving custom theme ids alone", () => {
+    const { storage, themeId } = boot({
+      "t3code:theme": "t3-chat-dark",
+      "t3code:theme-halves:v1": '{"light":"t3-chat","dark":"my-t3-chat"}',
+    });
+    expect(themeId).toBe("kingscode-chat");
+    expect(storage).toEqual({
+      "kingscode:theme": "kingscode-chat-dark",
+      "kingscode:theme-halves:v1": '{"light":"kingscode-chat","dark":"my-t3-chat"}',
+    });
+  });
+
+  it("never replaces newer state", () => {
+    const entries = { "t3code:theme": "ocean", "kingscode:theme": "grove" };
+    expect(boot(entries).storage).toEqual(entries);
+  });
+
+  it("keeps the old entry when the new one does not fit", () => {
+    const entries = { "t3code:composer-drafts:v1": "x".repeat(100) };
+    expect(boot(entries, 126).storage).toEqual(entries);
   });
 });

@@ -34,7 +34,7 @@ describe("discoverKingsCodeLocalEnvironment", () => {
 
     expect(identity).toEqual({ environmentId: ENV_ID, label: "build-box" });
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:4100/.well-known/kingscode/environment",
+      "http://127.0.0.1:4100/.well-known/t3/environment",
       expect.objectContaining({ credentials: "omit" }),
     );
   });

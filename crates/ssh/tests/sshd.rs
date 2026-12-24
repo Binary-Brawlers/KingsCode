@@ -39,7 +39,7 @@ mod openssh {
     const ALIAS: &str = "kingscode-sshd-test";
     const VERSION: &str = "9.9.9";
     const ENVIRONMENT_ID: &str = "69c0cdf4-4697-467c-8f14-61aeb6dc71f8";
-    const DESCRIPTOR_PATH: &str = "/.well-known/kingscode/environment";
+    const DESCRIPTOR_PATH: &str = "/.well-known/t3/environment";
     const PAIR_CODE: &str = "fixture-pair-code";
 
     struct NoPassword;

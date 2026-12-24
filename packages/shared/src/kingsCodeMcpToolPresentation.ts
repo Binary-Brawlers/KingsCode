@@ -113,10 +113,8 @@ function tool(
 const KINGSCODE_MCP_SERVER_ALIASES = new Set([
   "kingscode",
   "kingscode_code",
-  "kingscode",
   "kingscode-direct",
   "kingscode_code_direct",
-  "kingscode",
 ]);
 
 const KINGSCODE_MCP_TOOLS: Readonly<Record<string, KingsCodeMcpToolDefinition>> = {
@@ -501,7 +499,8 @@ function resolveKingsCodeMcpToolName(value: string): string | null {
 
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
 function parseKingsCodeMcpToolName(value: string): string | null {
-  const label = normalizeKingsCodeMcpToolLabel(value);
+  // Threads from 0.3.5 and older recorded `t3_preview_close`.
+  const label = normalizeKingsCodeMcpToolLabel(value).replace(/(^|__)t3_/, "$1kingscode_");
   if (Object.hasOwn(KINGSCODE_MCP_TOOLS, label)) return label;
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
   if (mcpMatch?.groups) {

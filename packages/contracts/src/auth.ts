@@ -184,8 +184,9 @@ export const AuthAdministrativeClientScopes = [
 export const AuthTokenExchangeGrantType =
   "urn:ietf:params:oauth:grant-type:token-exchange" as const;
 export const AuthAccessTokenType = "urn:ietf:params:oauth:token-type:access_token" as const;
+/** Sent under its `t3` name because daemons up to 0.3.5 accept no other. */
 export const AuthEnvironmentBootstrapTokenType =
-  "urn:kingscode:params:oauth:token-type:environment-bootstrap" as const;
+  "urn:t3:params:oauth:token-type:environment-bootstrap" as const;
 
 export const ServerAuthDescriptor = Schema.Struct({
   policy: ServerAuthPolicy,

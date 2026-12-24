@@ -381,7 +381,7 @@ mod tests {
             panic!("stored page is not UTF-8");
         };
         assert!(stored.starts_with("<!doctype html><html><head><meta charset=\"utf-8\">"));
-        assert!(stored.contains("<style id=\"kingscode-theme\">"));
+        assert!(stored.contains("<style id=\"t3-theme\">"));
         assert!(stored.ends_with("<body><h1>Architecture → v2</h1></body></html>"));
 
         // Deleting the thread cleans up the thread-scoped blob.

@@ -48,7 +48,7 @@ pub async fn run(args: InfoArgs) -> i32 {
     let mut advertised_endpoints: Vec<Value> = Vec::new();
 
     if let Ok(client) = DaemonHttpClient::connect(&args.data_dir)
-        && let Ok(descriptor) = client.get_json("/.well-known/kingscode/environment").await
+        && let Ok(descriptor) = client.get_json("/.well-known/t3/environment").await
     {
         running = true;
         pid = Some(client.info().pid);

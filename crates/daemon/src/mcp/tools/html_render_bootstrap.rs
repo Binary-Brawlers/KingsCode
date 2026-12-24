@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn bootstrap_asset_is_the_theme_style_and_script() {
-        assert!(BOOTSTRAP_HEAD.starts_with("<style id=\"kingscode-theme\">"));
+        assert!(BOOTSTRAP_HEAD.starts_with("<style id=\"t3-theme\">"));
         assert!(BOOTSTRAP_HEAD.ends_with("</script>"));
     }
 
