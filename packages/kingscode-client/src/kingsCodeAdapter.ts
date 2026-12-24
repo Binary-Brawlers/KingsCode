@@ -4915,6 +4915,8 @@ export class IncrementalThreadProjection {
 
       case "permission_requested": {
         const requestId = RuntimeRequestId.make(evt.approval_id);
+        // The daemon answers these itself, so the user must never be shown a card to answer.
+        const isAutoResolved = evt.auto_resolved === true;
         const runId = toRunId(evt.turn_id);
         const nodeId = NodeId.make(`node-approval-${evt.approval_id}`);
         this.runtimeRequestsById.set(evt.approval_id, {
@@ -4923,7 +4925,7 @@ export class IncrementalThreadProjection {
           providerTurnId: null,
           nativeRequestRef: null,
           kind: "permission",
-          status: "pending",
+          status: isAutoResolved ? "resolved" : "pending",
           responseCapability: {
             type: "live",
             providerSessionId: ProviderSessionId.make(
@@ -4931,7 +4933,7 @@ export class IncrementalThreadProjection {
             ),
           },
           createdAt: evtTimestamp,
-          resolvedAt: null,
+          resolvedAt: isAutoResolved ? evtTimestamp : null,
         });
         this.runtimeRequestsVersion += 1;
         const idx = this.rawItems.length;
@@ -4947,10 +4949,10 @@ export class IncrementalThreadProjection {
           nativeItemRef: null,
           parentItemId: null,
           ordinal: idx,
-          status: "running",
+          status: isAutoResolved ? "completed" : "running",
           title: evt.tool_name,
           startedAt: evtTimestamp,
-          completedAt: null,
+          completedAt: isAutoResolved ? evtTimestamp : null,
           updatedAt: evtTimestamp,
           type: "approval_request",
           requestId,
