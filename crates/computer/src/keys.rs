@@ -150,7 +150,7 @@ fn leaves_the_app(platform: &str, press: &KeyPress) -> bool {
             // Lock screen and log out.
             Key::Character('q') => command && (control || shift),
             // Screenshots, which would capture other apps.
-            Key::Character('3' | '4' | '5' | '6') => command && shift,
+            Key::Character('3'..='6') => command && shift,
             _ => false,
         };
     }
