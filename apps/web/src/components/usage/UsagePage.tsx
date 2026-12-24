@@ -371,6 +371,29 @@ export function UsagePage() {
         });
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.period === period)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+  const periodSelect = (className?: string) => (
+    <Select value={String(period)} onValueChange={(value) => selectPeriod(parseUsagePeriod(value))}>
+      <SelectTrigger
+        aria-label={gt("Usage period")}
+        size="compact"
+        variant="ghost"
+        className={cn("w-auto min-w-0", className)}
+      >
+        <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {WINDOW_OPTIONS.map((option) => (
+          <SelectItem
+            key={option.period}
+            value={String(option.period)}
+            title={shortcutTitle(option)}
+          >
+            {m(option.label)}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt("Usage breadcrumb")} className="min-w-0">
@@ -409,24 +432,28 @@ export function UsagePage() {
       ) : null}
       <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
         {/* Limits are always current, so they have no period. The period sits before the metric
-            tabs so dropping it never moves them. */}
+            tabs so dropping it never moves them. All six fit beside the filters only when wide. */}
         {showingLimits ? null : (
-          <ToggleGroup
-            aria-label={gt("Usage period")}
-            variant="segmented"
-            value={[String(period)]}
-            onValueChange={(next) => selectPeriod(parseUsagePeriod(next[0]))}
-          >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle
-                key={option.period}
-                value={String(option.period)}
-                title={shortcutTitle(option)}
-              >
-                {m(option.label)}
-              </Toggle>
-            ))}
-          </ToggleGroup>
+          <>
+            {periodSelect("@6xl/usage-header:hidden")}
+            <ToggleGroup
+              aria-label={gt("Usage period")}
+              variant="segmented"
+              className="hidden @6xl/usage-header:flex"
+              value={[String(period)]}
+              onValueChange={(next) => selectPeriod(parseUsagePeriod(next[0]))}
+            >
+              {WINDOW_OPTIONS.map((option) => (
+                <Toggle
+                  key={option.period}
+                  value={String(option.period)}
+                  title={shortcutTitle(option)}
+                >
+                  {m(option.label)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </>
         )}
         <ToggleGroup
           aria-label={gt("Usage metric")}
@@ -455,32 +482,7 @@ export function UsagePage() {
         </Button>
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select
-            value={String(period)}
-            onValueChange={(value) => selectPeriod(parseUsagePeriod(value))}
-          >
-            <SelectTrigger
-              aria-label={gt("Usage period")}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.period}
-                  value={String(option.period)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
+        {showingLimits ? null : periodSelect()}
         <Select
           value={metric}
           onValueChange={(value) => {
