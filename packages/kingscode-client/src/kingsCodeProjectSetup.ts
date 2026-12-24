@@ -1,5 +1,5 @@
-import type { ProjectId, ProjectScript } from "@t3tools/contracts";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import type { ProjectId, ProjectScript } from "@kingscode/contracts";
+import { resolveProjectScripts } from "@kingscode/shared/projectScripts";
 
 /** Settings that decide which actions run when a worktree is created. */
 export const PROJECT_SCRIPT_SETTING_KEYS = [
@@ -17,7 +17,7 @@ export function patchTouchesProjectScripts(patch: object | undefined): boolean {
 }
 
 /**
- * The daemon runs one `project.setup_script` when it creates a worktree. T3 runs every action
+ * The daemon runs one `project.setup_script` when it creates a worktree. KingsCode runs every action
  * marked "run on worktree creation", so the daemon's script is those actions' commands in order,
  * or empty when none is marked (which clears it).
  */

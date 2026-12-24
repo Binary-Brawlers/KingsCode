@@ -1,10 +1,10 @@
-import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+} from "@kingscode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@kingscode/contracts";
+import type { RelayClientEnvironmentRecord } from "@kingscode/contracts/relay";
 import { ServerIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
@@ -17,7 +17,7 @@ import {
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
+import { KINGSCODE_CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -29,7 +29,7 @@ import {
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { useT3ChatLink } from "./useT3ChatLink";
+import { useKingsCodeChatLink } from "./useKingsCodeChatLink";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -49,7 +49,7 @@ function endpointLabel(
     : resolve(msg("Activity publishing only"));
 }
 
-function T3ConnectEnvironmentRow(props: {
+function KingsCodeConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
@@ -130,9 +130,9 @@ function T3ConnectEnvironmentRow(props: {
   );
 }
 
-function T3ConnectTunnelUsage() {
+function KingsCodeConnectTunnelUsage() {
   const usage = useManagedTunnelUsage();
-  const t3Chat = useT3ChatLink();
+  const kingsCodeChat = useKingsCodeChatLink();
   const gt = useGT();
   const m = useMessages();
   if (usage.used === null || usage.limit === null) return null;
@@ -141,16 +141,16 @@ function T3ConnectTunnelUsage() {
       <TunnelUsageMeter used={usage.used} limit={usage.limit} />
       {usage.upgrade ? (
         <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
-          {usage.upgrade === "link" && t3Chat.linkUrl ? (
+          {usage.upgrade === "link" && kingsCodeChat.linkUrl ? (
             <T>
               Confirm on{" "}
               <a
                 className="underline"
-                href={t3Chat.linkUrl}
+                href={kingsCodeChat.linkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                t3.chat
+                kingscode.dev
               </a>
               , then select Refresh.
             </T>
@@ -158,17 +158,17 @@ function T3ConnectTunnelUsage() {
             <>
               {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
               {usage.upgrade === "link" ? (
-                <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
-                  {t3Chat.pending === "link" ? gt("Opening…") : gt("Link T3 Chat")}
+                <InlineButton disabled={kingsCodeChat.pending !== null} onClick={() => void kingsCodeChat.link()}>
+                  {kingsCodeChat.pending === "link" ? gt("Opening…") : gt("Link KingsCode Chat")}
                 </InlineButton>
               ) : (
                 <a
                   className="underline"
-                  href={T3CHAT_SUBSCRIPTION_URL}
+                  href={KINGSCODE_CHAT_SUBSCRIPTION_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <T>Upgrade on T3 Chat</T>
+                  <T>Upgrade on KingsCode Chat</T>
                 </a>
               )}
             </>
@@ -179,7 +179,7 @@ function T3ConnectTunnelUsage() {
   );
 }
 
-export function T3ConnectUserProfilePage() {
+export function KingsCodeConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
@@ -235,7 +235,7 @@ export function T3ConnectUserProfilePage() {
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt("Could not deregister the server.");
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not deregister environment", {
+    console.error("[kingscode-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
       message,
       traceId,
@@ -288,7 +288,7 @@ export function T3ConnectUserProfilePage() {
       }
     >
       <div>
-        <T3ConnectTunnelUsage />
+        <KingsCodeConnectTunnelUsage />
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">
@@ -305,7 +305,7 @@ export function T3ConnectUserProfilePage() {
         ) : environments.length > 0 ? (
           <ul className="border-t">
             {environments.map((environment) => (
-              <T3ConnectEnvironmentRow
+              <KingsCodeConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
                 confirmationOpen={confirmingEnvironmentId === environment.environmentId}

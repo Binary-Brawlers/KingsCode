@@ -1,4 +1,4 @@
-import { scheduleLabel } from "@t3tools/client-runtime/scheduled-task-presentation";
+import { scheduleLabel } from "@kingscode/client-runtime/scheduled-task-presentation";
 import {
   EnvironmentId,
   ProjectId,
@@ -8,7 +8,7 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -38,7 +38,7 @@ function member(id: string, environmentId: EnvironmentId): SidebarProjectGroupMe
   return {
     id: ProjectId.make(id),
     environmentId,
-    title: "T3 Code",
+    title: "KingsCode",
     workspaceRoot: `/repos/${id}`,
     physicalProjectKey: `${environmentId}:/repos/${id}`,
     environmentLabel:
@@ -80,7 +80,7 @@ function group(
 }
 
 const sameIdElsewhere = member("first", serverId);
-const groups = [group("t3code", [first, second, third]), group("other", [other, sameIdElsewhere])];
+const groups = [group("kingscode", [first, second, third]), group("other", [other, sameIdElsewhere])];
 const tasks = [first, second, third, other, sameIdElsewhere].map((project, index) => ({
   id: `task-${index}`,
   environmentId: project.environmentId,
@@ -91,12 +91,12 @@ describe("scheduled task settings scope", () => {
   it.each<{ search: SettingsScopeSearch; expected: string[] }>([
     { search: {}, expected: ["task-0", "task-1", "task-2", "task-3", "task-4"] },
     { search: { machine: laptopId }, expected: ["task-0", "task-1"] },
-    { search: { project: "t3code" }, expected: ["task-0", "task-1", "task-2"] },
-    { search: { project: "t3code", machine: serverId }, expected: ["task-2"] },
-    { search: { project: "t3code", checkout: second.physicalProjectKey }, expected: ["task-1"] },
+    { search: { project: "kingscode" }, expected: ["task-0", "task-1", "task-2"] },
+    { search: { project: "kingscode", machine: serverId }, expected: ["task-2"] },
+    { search: { project: "kingscode", checkout: second.physicalProjectKey }, expected: ["task-1"] },
     { search: { project: "missing" }, expected: [] },
     { search: { machine: "removed" }, expected: [] },
-    { search: { project: "t3code", checkout: "removed" }, expected: [] },
+    { search: { project: "kingscode", checkout: "removed" }, expected: [] },
     { search: { project: "other", machine: laptopId }, expected: [] },
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
@@ -115,7 +115,7 @@ describe("scheduled task settings scope", () => {
       archivedAt,
     });
     const all = resolveSettingsScope({}, groups, environments);
-    const scoped = resolveSettingsScope({ project: "t3code" }, groups, environments);
+    const scoped = resolveSettingsScope({ project: "kingscode" }, groups, environments);
     expect(
       defaultScheduledTaskProjectId([project("a", null, null), project("b", at, null)], all),
     ).toBe("b");
@@ -134,7 +134,7 @@ describe("scheduled task settings scope", () => {
     ).toBe(true);
     expect(
       matchesScheduledTaskScope(
-        resolveSettingsScope({ project: "t3code" }, groups, environments),
+        resolveSettingsScope({ project: "kingscode" }, groups, environments),
         laptopId,
         removedProject,
       ),

@@ -6,15 +6,15 @@ import {
   PreviewInvalidUrlError,
   ThreadId,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   PrimaryConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
+import { presentThreadShell } from "@kingscode/client-runtime/state/models";
+import { asLaunchingThread, isThreadWorking } from "@kingscode/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

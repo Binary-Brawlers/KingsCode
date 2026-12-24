@@ -10,7 +10,7 @@ const MAX_PAIRING_ALTERNATES = 8;
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
-const APP_LINK_PROTOCOL = /^(?:kingscode|t3code)(?:-[a-z]+)?:$/;
+const APP_LINK_PROTOCOL = /^(?:kingscode|kingscode)(?:-[a-z]+)?:$/;
 const SUPPORTED_REMOTE_BACKEND_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
 
 export const readHashParams = (url: URL): URLSearchParams =>
@@ -252,7 +252,7 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
 export const buildPairingAppLink = (pairingUrl: string): string =>
   `kingscode://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
 
-/** Reads the pairing URL from a `kingscode://pair` (or legacy `t3code://pair`) link on any app channel scheme. */
+/** Reads the pairing URL from a `kingscode://pair` (or legacy `kingscode://pair`) link on any app channel scheme. */
 export const readPairingAppLink = (value: string): string | null => {
   const url = parseUrl(value);
   if (!url) return null;

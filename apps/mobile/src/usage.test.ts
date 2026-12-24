@@ -5,7 +5,7 @@ import {
   ProviderInstanceId,
   UsageLimitSourceId,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { limitWindowResetText, nextUsageRefill, presentUsage } from "./usage.ts";
 
 const now = Date.parse("2026-12-11T12:00:00Z");

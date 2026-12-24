@@ -3,11 +3,11 @@ import {
   AuthSettingsWriteScope,
   type CloudBuyAiCreditsInput,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";

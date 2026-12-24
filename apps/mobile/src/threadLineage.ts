@@ -1,7 +1,7 @@
 // Derives subagent lineage rows and stop targets from mobile thread snapshots.
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { scopeThreadRef, scopedThreadKey } from "@kingscode/client-runtime/environment";
+import type { LinkedThreadTarget } from "@kingscode/client-runtime/linked-thread";
+import { formatSubagentDisplayTitle } from "@kingscode/client-runtime/state/subagent-display";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 type LineageThread = Pick<
   OrchestrationV2AppThread,

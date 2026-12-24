@@ -273,7 +273,7 @@ async function fetchEnvironmentDescriptor(page, ready) {
       const res = await fetch(url, { credentials: "omit" });
       return { status: res.status, descriptor: res.ok ? await res.json() : null };
     },
-    `${ready.httpUrl.replace(/\/+$/, "")}/.well-known/t3/environment`,
+    `${ready.httpUrl.replace(/\/+$/, "")}/.well-known/kingscode/environment`,
   );
   if (descriptor === null) {
     throw new Error(`Environment descriptor request failed with HTTP ${status}`);

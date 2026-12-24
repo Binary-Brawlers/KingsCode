@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
+import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@kingscode/contracts";
 import { createQuitShortcutController, QUIT_CONFIRM_WINDOW_MS } from "./quitShortcut";
 
 function setup(mode: QuitConfirmationMode) {

@@ -1,5 +1,5 @@
-import { type AdvertisedEndpoint, type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
-import { buildPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { type AdvertisedEndpoint, type DesktopWslState, EnvironmentId } from "@kingscode/contracts";
+import { buildPairingAppLink, resolveRemotePairingTarget } from "@kingscode/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
@@ -59,7 +59,7 @@ describe("parseManualDesktopSshTarget", () => {
 
 describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
-    ["t3code://app/settings/connections", null],
+    ["kingscode://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
     ["http://localhost:5173/", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
@@ -274,7 +274,7 @@ describe("direct advertised endpoint pairing URLs", () => {
     compatibility: { hostedHttpsApp: "compatible", desktopApp: "compatible" },
   };
 
-  it("points directly at the advertised endpoint for both LAN HTTP and Tailscale HTTPS and round-trips via @t3tools/shared/remote", () => {
+  it("points directly at the advertised endpoint for both LAN HTTP and Tailscale HTTPS and round-trips via @kingscode/shared/remote", () => {
     vi.stubGlobal("window", { location: { origin: "tauri://localhost" } });
     try {
       const lanUrl = resolveAdvertisedEndpointPairingUrl(lanEndpoint, "PAIR-LAN-123");

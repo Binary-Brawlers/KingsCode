@@ -45,7 +45,7 @@ pub fn preset_dimensions(preset_id: &str, orientation: Option<&str>) -> Option<(
     }
 }
 
-/// Tagged viewport setting matching `PreviewViewportSetting` in `@t3tools/contracts`.
+/// Tagged viewport setting matching `PreviewViewportSetting` in `@kingscode/contracts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum PreviewViewportSetting {
@@ -82,7 +82,7 @@ pub struct PreviewFileDownload {
     pub file_name: String,
 }
 
-/// Tagged navigation status matching `PreviewNavStatus` in `@t3tools/contracts`.
+/// Tagged navigation status matching `PreviewNavStatus` in `@kingscode/contracts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum PreviewNavStatus {
@@ -185,7 +185,7 @@ pub struct PreviewResizeEventRequest {
     pub clear: Option<String>,
 }
 
-/// Server event broadcast on `preview.subscribe`, matching `PreviewEvent` in `@t3tools/contracts`.
+/// Server event broadcast on `preview.subscribe`, matching `PreviewEvent` in `@kingscode/contracts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PreviewEvent {

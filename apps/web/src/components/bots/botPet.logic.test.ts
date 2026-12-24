@@ -1,5 +1,5 @@
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import type { ThreadPendingApproval } from "@kingscode/client-runtime/state/thread-requests";
+import { RuntimeRequestId } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

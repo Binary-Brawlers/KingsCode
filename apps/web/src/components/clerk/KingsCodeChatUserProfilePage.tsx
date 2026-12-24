@@ -1,39 +1,39 @@
-import { T3CHAT_PLAN_TUNNEL_LIMITS, type RelayT3ChatLink } from "@t3tools/contracts/relay";
+import { KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS, type RelayKingsCodeChatLink } from "@kingscode/contracts/relay";
 import { MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import type { ReactNode } from "react";
 
 import { useManagedTunnelUsage } from "../../cloud/managedRelayState";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
+import { KINGSCODE_CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button } from "../ui/button";
 import {
   ClerkUserProfilePage,
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
-import { useT3ChatLink } from "./useT3ChatLink";
+import { useKingsCodeChatLink } from "./useKingsCodeChatLink";
 
-function planLabel(link: RelayT3ChatLink): ReactNode {
+function planLabel(link: RelayKingsCodeChatLink): ReactNode {
   switch (link.plan) {
     case "premier":
       return (
         <T>
-          Premier · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var> tunnels
+          Premier · up to <Var>{KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS.premier}</Var> tunnels
         </T>
       );
     case "pro":
       return (
         <T>
-          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
+          Pro · up to <Var>{KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
           <a
             className="underline"
-            href={T3CHAT_SUBSCRIPTION_URL}
+            href={KINGSCODE_CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
+            Upgrade on KingsCode Chat
           </a>{" "}
-          to Premier for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
+          to Premier for <Var>{KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
         </T>
       );
     case "free":
@@ -41,11 +41,11 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
         <T>
           <a
             className="underline"
-            href={T3CHAT_SUBSCRIPTION_URL}
+            href={KINGSCODE_CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
+            Upgrade on KingsCode Chat
           </a>{" "}
           for more tunnels
         </T>
@@ -53,9 +53,9 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
   }
 }
 
-/** Links a T3 Chat account so paid subscribers get more tunnels. */
-export function T3ChatUserProfilePage() {
-  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useT3ChatLink();
+/** Links a KingsCode Chat account so paid subscribers get more tunnels. */
+export function KingsCodeChatUserProfilePage() {
+  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useKingsCodeChatLink();
   const usage = useManagedTunnelUsage();
   const gt = useGT();
 
@@ -64,10 +64,10 @@ export function T3ChatUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title="T3 Chat"
+      title="KingsCode Chat"
       description={gt(
-        "Link a paid T3 Chat account for more KingsCode Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
-        { pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro, premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier },
+        "Link a paid KingsCode Chat account for more KingsCode Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
+        { pro: KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS.pro, premier: KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS.premier },
       )}
       action={
         <ClerkUserProfileRefreshButton
@@ -80,13 +80,13 @@ export function T3ChatUserProfilePage() {
       {linkState.error ? (
         <div className="border-t py-3 text-xs" role="alert">
           <p className="font-medium text-destructive-foreground">
-            <T>Could not load T3 Chat link</T>
+            <T>Could not load KingsCode Chat link</T>
           </p>
           <p className="mt-0.5 text-muted-foreground">{linkState.error}</p>
         </div>
       ) : data === null ? null : !data.available ? (
         <p className="border-t py-4 text-xs text-muted-foreground">
-          <T>This KingsCode Connect server does not support T3 Chat linking.</T>
+          <T>This KingsCode Connect server does not support KingsCode Chat linking.</T>
         </p>
       ) : (
         <ul className="border-t">
@@ -108,12 +108,12 @@ export function T3ChatUserProfilePage() {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        t3.chat
+                        kingscode.dev
                       </a>
                       , then select Refresh.
                     </T>
                   ) : (
-                    gt("You confirm the link on t3.chat.")
+                    gt("You confirm the link on kingscode.dev.")
                   )}
                 </p>
               </div>
@@ -128,7 +128,7 @@ export function T3ChatUserProfilePage() {
                 </Button>
               ) : (
                 <Button size="sm" disabled={pending !== null} onClick={() => void handleLink()}>
-                  {pending === "link" ? gt("Opening…") : gt("Link T3 Chat")}
+                  {pending === "link" ? gt("Opening…") : gt("Link KingsCode Chat")}
                 </Button>
               )}
             </div>

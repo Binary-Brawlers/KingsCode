@@ -4,7 +4,7 @@ import type {
   PreviewOpenTunnelParams,
   PreviewOpenTunnelResult,
 } from "@kingscode/protocol";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { PreparedConnection } from "@kingscode/client-runtime/connection";
 import type {
   EditorId,
   PreviewAdjustInput,
@@ -21,7 +21,7 @@ import type {
   PreviewResizeInput,
   PreviewSessionLookupError,
   PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 

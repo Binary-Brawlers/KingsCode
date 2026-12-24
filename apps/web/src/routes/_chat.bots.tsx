@@ -1,4 +1,4 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@kingscode/shared/assistantCitations";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { KINGSCODE_SUPPORTS } from "../kingsCodeFeatures";

@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentIdentificationMode } from "@t3tools/contracts";
+import type { EnvironmentIdentificationMode } from "@kingscode/contracts";
 import { useId } from "react";
 
 import { APP_STAGE_LABEL } from "../branding";
 import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
-import { KINGSCODE_CROWN_PATHS, KINGSCODE_CROWN_VIEW_BOX } from "@t3tools/shared/kingsCodeCrown";
+import { KINGSCODE_CROWN_PATHS, KINGSCODE_CROWN_VIEW_BOX } from "@kingscode/shared/kingsCodeCrown";
 
 export type SidebarStageBackdropVariant = "beta" | "dev";
 export type EnvironmentIdentificationPillLabel = "Dev" | "Beta";
@@ -29,9 +29,9 @@ export function resolveEnvironmentIdentificationPillLabel(
   stageLabel: string,
 ): EnvironmentIdentificationPillLabel | null {
   const normalized = stageLabel.trim().toLowerCase();
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
+  // oxlint-disable-next-line kingscode/no-untranslated-copy -- release channel names
   if (normalized === "dev") return "Dev";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
+  // oxlint-disable-next-line kingscode/no-untranslated-copy -- release channel names
   if (normalized === "beta") return "Beta";
   return null;
 }

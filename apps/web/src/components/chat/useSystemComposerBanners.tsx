@@ -1,17 +1,17 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@kingscode/contracts";
 import { T, msg, useGT, useMessages } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type EnvironmentId } from "@t3tools/contracts";
-import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import { type EnvironmentId } from "@kingscode/contracts";
+import { type EnvironmentConnectionPresentation } from "@kingscode/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import { AlertTriangleIcon, WifiOffIcon } from "lucide-react";
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
 import {

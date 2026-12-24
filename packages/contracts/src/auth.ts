@@ -184,6 +184,7 @@ export const AuthAdministrativeClientScopes = [
 export const AuthTokenExchangeGrantType =
   "urn:ietf:params:oauth:grant-type:token-exchange" as const;
 export const AuthAccessTokenType = "urn:ietf:params:oauth:token-type:access_token" as const;
+/** Sent under its `t3` name because daemons up to 0.3.5 accept no other. */
 export const AuthEnvironmentBootstrapTokenType =
   "urn:t3:params:oauth:token-type:environment-bootstrap" as const;
 
@@ -381,7 +382,7 @@ export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Typ
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /**
- * A short code both sides show for a T3 Connect device, read from its proof key thumbprint.
+ * A short code both sides show for a KingsCode Connect device, read from its proof key thumbprint.
  * The waiting device and the approver compare it so an approval lands on the device in hand.
  */
 export function connectDeviceVerificationCode(proofKeyThumbprint: string): string {
@@ -404,7 +405,7 @@ export const AuthClientMetadata = Schema.Struct({
 });
 export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 
-/** A T3 Connect device waiting for someone on this environment to approve it. */
+/** A KingsCode Connect device waiting for someone on this environment to approve it. */
 export const AuthConnectDeviceRequest = Schema.Struct({
   verificationCode: TrimmedNonEmptyString,
   /** What the device said about itself when it first asked. Absent until it does. */
@@ -419,12 +420,12 @@ export const AuthPairingLink = Schema.Struct({
   label: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
-  /** Set while a T3 Connect device waits for approval. Older servers never send it. */
+  /** Set while a KingsCode Connect device waits for approval. Older servers never send it. */
   connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
 });
 export type AuthPairingLink = typeof AuthPairingLink.Type;
 
-/** A T3 Connect device key this environment trusts to connect without asking again. */
+/** A KingsCode Connect device key this environment trusts to connect without asking again. */
 export const AuthConnectDevice = Schema.Struct({
   proofKeyThumbprint: TrimmedNonEmptyString,
   verificationCode: TrimmedNonEmptyString,
@@ -627,7 +628,7 @@ export type AuthMcpAuthorizationServerMetadata = typeof AuthMcpAuthorizationServ
  * to this one. Its session is then a peer link: the work it starts here stays
  * within that link. Claiming it only ever adds limits.
  */
-export const MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
+export const MCP_PEER_LINK_SOFTWARE_ID = "kingscode-peer-link";
 
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),

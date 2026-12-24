@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import { RuntimeRequestId } from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 import { agentRunEvent } from "./agentRunStatus.ts";
 

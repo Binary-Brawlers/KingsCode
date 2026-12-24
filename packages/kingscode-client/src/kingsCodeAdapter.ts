@@ -1,7 +1,7 @@
 /**
  * Protocol adapter translating between the KingsCode Rust daemon's domain/RPC
- * types (`@kingscode/protocol`) and `@t3tools/client-runtime`'s Effect RPC
- * session interface (`RpcSessionFactory` / `@t3tools/contracts`).
+ * types (`@kingscode/protocol`) and `@kingscode/client-runtime`'s Effect RPC
+ * session interface (`RpcSessionFactory` / `@kingscode/contracts`).
  */
 import type {
   AcpAgentConfig,
@@ -436,29 +436,29 @@ import {
   type WorktreeSetupStageStatus,
   type WorktreeSetupStreamEvent,
   type WorktreeSetupSubscribeInput,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
   type ConnectionAttemptError,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
+} from "@kingscode/client-runtime/connection";
 import {
   applyAuthAccessStreamEvent,
   EMPTY_AUTH_ACCESS_SNAPSHOT,
-} from "@t3tools/client-runtime/state/auth";
+} from "@kingscode/client-runtime/state/auth";
 import {
   RpcSessionFactory,
   type RpcSession,
   type WsRpcProtocolClient,
-} from "@t3tools/client-runtime/rpc";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+} from "@kingscode/client-runtime/rpc";
+import { deriveThreadTitleSeed } from "@kingscode/client-runtime/operations";
 import {
   type ComposerContextInlineContent,
   type ComposerContextThreadReadTool,
   projectComposerContextForProvider,
-} from "@t3tools/shared/composerContextReferences";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+} from "@kingscode/shared/composerContextReferences";
+import { compareSemverVersions, parseSemver } from "@kingscode/shared/semver";
 import { resolveComposerContextInline } from "./kingsCodeContextInline.ts";
 import {
   patchTouchesProjectScripts,
@@ -521,16 +521,16 @@ import {
   setActiveKingsCodePullRequests,
   threadLinkShellFields,
 } from "./kingsCodePullRequests.ts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { parseGitRemoteRepository } from "@t3tools/shared/git";
-import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
-import { resolveBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { compileResolvedKeybindingRule } from "@t3tools/shared/keybindings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { tokenizeCliArgs } from "@kingscode/shared/cliArgs";
+import { projectScriptTerminalInput } from "@kingscode/shared/projectScripts";
+import { parseGitRemoteRepository } from "@kingscode/shared/git";
+import { PROJECT_FAVICON_FALLBACK_MARKER } from "@kingscode/shared/projectFavicon";
+import { resolveBackgroundActivitySettings } from "@kingscode/shared/backgroundActivitySettings";
+import { compileResolvedKeybindingRule } from "@kingscode/shared/keybindings";
+import { resolveProjectSettings } from "@kingscode/shared/projectSettings";
+import { applyServerSettingsPatch } from "@kingscode/shared/serverSettings";
+import { searchableMessageSegments, searchablePlanSegments } from "@kingscode/shared/threadFindText";
+import { findThreadSearchOccurrences } from "@kingscode/shared/threadSearch";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1548,7 +1548,7 @@ export function resolveTextGenerationAgent(
 }
 
 /**
- * What writes a blank commit message, following T3: the Source Control writer model when one is
+ * What writes a blank commit message, following KingsCode: the Source Control writer model when one is
  * set and its provider can run, otherwise the text generation model (see
  * `resolveTextGenerationAgent`), plus the Source Control writing style. Pass settings with the
  * project's overrides already applied. Null when no provider can run.
@@ -1649,7 +1649,7 @@ function driverForAgent(agent: AcpAgentConfig): ProviderDriverKind {
 
 /**
  * The agent's name when the user chose it, or undefined when it is still the daemon's bundled
- * default (`Claude Code (ACP)`, ...), so the UI shows the driver's own label ("Claude") as T3
+ * default (`Claude Code (ACP)`, ...), so the UI shows the driver's own label ("Claude") as KingsCode
  * Code does.
  */
 function customDisplayName(agent: AcpAgentConfig, driver: ProviderDriverKind): string | undefined {
@@ -2434,7 +2434,7 @@ export function usageSummaryParams(input: UsageSummaryInput, settings: ServerSet
 }
 
 /**
- * Decodes daemon usage totals as T3's `UsageSummary`, which leaves absent bucket fields out
+ * Decodes daemon usage totals as KingsCode's `UsageSummary`, which leaves absent bucket fields out
  * where the daemon sends null. The applied filter is the one the page asked for.
  */
 export function decodeUsageSummary(
@@ -2476,8 +2476,8 @@ export function decodeUsageSummary(
 }
 
 /**
- * Converts daemon `SystemInfo`, `EnvHealth`, and `AppSettings` into a T3 `ServerConfig`
- * populated with configured ACP/Claude providers and valid `@t3tools/contracts` editor IDs.
+ * Converts daemon `SystemInfo`, `EnvHealth`, and `AppSettings` into a KingsCode `ServerConfig`
+ * populated with configured ACP/Claude providers and valid `@kingscode/contracts` editor IDs.
  * `probesByAgentId` supplies each agent's models and sign-in state; an agent without a probe
  * reports unknown sign-in.
  */
@@ -3137,7 +3137,7 @@ function mapDaemonWorktreeSetupSnapshot(snap: DaemonWorktreeSetupSnapshot): Work
 }
 
 /**
- * A daemon pull request as T3's resolved pull request. Throws when gh reported a state T3 has
+ * A daemon pull request as KingsCode's resolved pull request. Throws when gh reported a state KingsCode has
  * no name for, which `parse_gh_pr_json` already rules out.
  */
 function mapDaemonResolvedPullRequest(
@@ -3491,7 +3491,7 @@ function mapThreadForkedFrom(thread: DaemonThread): OrchestrationV2AppThread["fo
 }
 
 /**
- * The thread's sidebar filing (pin, settle, Active order, snooze, auto-settle) in T3's shape.
+ * The thread's sidebar filing (pin, settle, Active order, snooze, auto-settle) in KingsCode's shape.
  * Unset values are null, matching a thread the user never filed.
  */
 function mapThreadOrganization(thread: DaemonThread): {
@@ -3534,12 +3534,12 @@ function mapThreadOrganization(thread: DaemonThread): {
   };
 }
 
-/** Epoch milliseconds of an ISO timestamp or a DateTime value from a T3 command. */
+/** Epoch milliseconds of an ISO timestamp or a DateTime value from a KingsCode command. */
 function epochMsOf(value: DateTime.Utc | string): number {
   return typeof value === "string" ? Date.parse(value) : DateTime.toEpochMillis(value);
 }
 
-/** The daemon's `thread.organize` action for one of T3's sidebar filing commands. */
+/** The daemon's `thread.organize` action for one of KingsCode's sidebar filing commands. */
 function mapThreadOrganizeAction(
   cmd: Extract<
     OrchestrationV2Command,
@@ -3614,7 +3614,7 @@ function requireGithubProvider(provider: string | undefined): void {
   }
 }
 
-/** Git and the GitHub CLI as T3's source control discovery result. */
+/** Git and the GitHub CLI as KingsCode's source control discovery result. */
 function mapDaemonSourceControlDiscovery(
   discovery: DaemonSourceControlDiscoveryResult,
 ): SourceControlDiscoveryResult {
@@ -3671,7 +3671,7 @@ const PROJECT_CLONE_STAGES = [
 ] as const;
 
 /**
- * A daemon clone job as T3's clone snapshot. The daemon's `stage` is the job's lifecycle
+ * A daemon clone job as KingsCode's clone snapshot. The daemon's `stage` is the job's lifecycle
  * (`completed`, `failed`, `cancelled`, or still working) and its `phase` is git's progress step.
  */
 function mapDaemonCloneSnapshot(snapshot: DaemonGitCloneJobSnapshot): ProjectCloneSnapshot {
@@ -3729,7 +3729,7 @@ function resolveCloneSource(input: {
 
 /**
  * Shows provider-native subagents (Claude Task/Agent, Antigravity `invoke_subagent`, Codex
- * `spawn_agent`) as T3 subagent cards and builds matching `OrchestrationV2Subagent` records with
+ * `spawn_agent`) as KingsCode subagent cards and builds matching `OrchestrationV2Subagent` records with
  * deterministic synthetic child thread IDs so they appear in Lineage and open read-only in the
  * side panel. Calls a `web-fetch` agent made are dropped: its own row already shows the fetch.
  */
@@ -4618,7 +4618,7 @@ export class IncrementalThreadProjection {
       }
 
       case "agent_handed_off": {
-        // The thread moved to another agent at the start of this turn; shown as T3's handoff row.
+        // The thread moved to another agent at the start of this turn; shown as KingsCode's handoff row.
         const fromInstanceId = instanceIdForAgentId(evt.from_agent_id);
         const toInstanceId = instanceIdForAgentId(evt.to_agent_id);
         const fromModel = evt.from_model?.trim() || evt.from_agent_id;
@@ -4763,7 +4763,7 @@ export class IncrementalThreadProjection {
           type: "command_execution",
           input: acc.input,
         });
-        // Calls to KingsCode's own tools are shown as the `dynamic_tool` items T3's UI presents.
+        // Calls to KingsCode's own tools are shown as the `dynamic_tool` items KingsCode's UI presents.
         const startedItem = this.rawItems.at(-1);
         if (startedItem !== undefined) {
           this.rawItems[this.rawItems.length - 1] = this.presentToolItem(
@@ -7074,7 +7074,7 @@ interface ProviderSignInDependencies {
 }
 
 /**
- * Runs the T3 provider sign-in RPCs on the daemon's `agent.login.*` commands, keeping one
+ * Runs the KingsCode provider sign-in RPCs on the daemon's `agent.login.*` commands, keeping one
  * `ProviderAuthState` per provider instance and streaming its changes to subscribers.
  */
 function createProviderSignInController({
@@ -8971,7 +8971,7 @@ export function createKingsCodeRpcSessionLayer(
           );
         }
 
-        // T3's server settles idle threads on its own timer; the daemon only applies
+        // KingsCode's server settles idle threads on its own timer; the daemon only applies
         // `auto_settle` (re-checking that no turn started after the snapshot), so the
         // "Auto-settle inactive threads" sweep runs here.
         const sweepAutoSettle = Effect.tryPromise({
@@ -9488,7 +9488,7 @@ export function createKingsCodeRpcSessionLayer(
         };
 
         /**
-         * KingsCode agents have no `t3_thread_read`, so @-mentioned threads and replied-to
+         * KingsCode agents have no `kingscode_thread_read`, so @-mentioned threads and replied-to
          * responses are inlined into the provider text from the referenced thread's messages.
          */
         const resolveInlineContext = async (
@@ -12583,7 +12583,7 @@ export function createKingsCodeRpcSessionLayer(
               return saveAgents.pipe(
                 Effect.andThen(saveAppSettings),
                 Effect.andThen(() => {
-                  // Merged like the T3 server does, so per-project overrides, `null` removals and
+                  // Merged like the KingsCode server does, so per-project overrides, `null` removals and
                   // model favorites / hidden / order changes are applied rather than overwritten.
                   const nextServerSettings: ServerSettings = {
                     ...applyServerSettingsPatch(

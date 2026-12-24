@@ -1,6 +1,6 @@
 // Formats scheduled tasks for both desktop and native lists.
-import type { ScheduledTaskRunStatus, ScheduledTaskSchedule } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { ScheduledTaskRunStatus, ScheduledTaskSchedule } from "@kingscode/contracts";
+import type { TimestampFormat } from "@kingscode/contracts/settings";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 

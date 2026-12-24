@@ -4,7 +4,7 @@ import {
   IMAGE_ATTACHMENT_MAX_EDGE,
   isHeicImageFile,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
-} from "@t3tools/client-runtime/image-attachment-size";
+} from "@kingscode/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
@@ -31,7 +31,7 @@ export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
 export {
   isHeicImageFile,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
-} from "@t3tools/client-runtime/image-attachment-size";
+} from "@kingscode/client-runtime/image-attachment-size";
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;

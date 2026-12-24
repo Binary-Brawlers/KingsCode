@@ -4,7 +4,7 @@
  * worktree setup scripts, and agent sessions.
  */
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 import type { ProjectListResult, ProjectUpdateResult } from "@kingscode/protocol";
 import { ClipboardPasteIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

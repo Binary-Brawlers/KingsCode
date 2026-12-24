@@ -1,14 +1,14 @@
 import {
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
 import {
   EnvironmentId,
   WS_METHODS,
   type DesktopBridge,
   type FilesystemBrowseResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { HttpClient } from "effect/http";
@@ -355,7 +355,7 @@ describe("daemon-served browser mode", () => {
       vi.stubGlobal("fetch", fetchMock);
 
       // Build a fresh primary HTTP client bound to the test fetch + current browser origin.
-      const { makeEnvironmentHttpApiClient } = await import("@t3tools/client-runtime/rpc");
+      const { makeEnvironmentHttpApiClient } = await import("@kingscode/client-runtime/rpc");
       const { PrimaryEnvironmentHttpClient } = await import("../environments/primary/httpClient");
       __setPrimaryHttpRunnerForTests((effect) =>
         Effect.runPromise(
@@ -585,7 +585,7 @@ describe("daemon-served browser mode", () => {
         label: "Box",
       });
 
-      const { makeEnvironmentHttpApiClient } = await import("@t3tools/client-runtime/rpc");
+      const { makeEnvironmentHttpApiClient } = await import("@kingscode/client-runtime/rpc");
       const { PrimaryEnvironmentHttpClient } = await import("../environments/primary/httpClient");
       vi.stubGlobal(
         "fetch",

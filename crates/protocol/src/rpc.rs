@@ -257,7 +257,7 @@ pub struct ThreadCreateResult {
     pub thread: Thread,
 }
 
-/// One sidebar filing action for `thread.organize`, mirroring T3's thread commands.
+/// One sidebar filing action for `thread.organize`, mirroring KingsCode's thread commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ThreadOrganizeAction {

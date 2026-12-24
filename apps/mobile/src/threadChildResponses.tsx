@@ -1,5 +1,5 @@
 // Follows children that have pending requests and shows their cards in the parent timeline.
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@kingscode/contracts";
 import { useEffect, useState } from "react";
 import { Text } from "react-native";
 

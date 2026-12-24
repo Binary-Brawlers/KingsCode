@@ -6,7 +6,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

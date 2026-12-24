@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 

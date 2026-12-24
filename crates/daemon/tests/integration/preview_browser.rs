@@ -223,7 +223,7 @@ async fn mcp_preview_tools_and_live_stream_control_handoff() {
         "preview_resize",
         "preview_set_appearance",
         "preview_dialog",
-        "t3_preview_close",
+        "kingscode_preview_close",
     ] {
         assert!(names.contains(&expected), "missing MCP tool {expected}");
     }
@@ -470,7 +470,7 @@ async fn mcp_preview_tools_and_live_stream_control_handoff() {
         .mcp_rpc(
             &mcp_token,
             "tools/call",
-            json!({ "name": "t3_preview_close", "arguments": { "tabId": tab_id } }),
+            json!({ "name": "kingscode_preview_close", "arguments": { "tabId": tab_id } }),
         )
         .await;
     assert_eq!(closed.pointer("/result/isError"), Some(&json!(false)));

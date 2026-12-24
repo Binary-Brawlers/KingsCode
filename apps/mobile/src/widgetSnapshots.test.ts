@@ -7,7 +7,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 import type { OfflineShell } from "./offlineSnapshots.ts";
 import { buildAgentsWidgetSnapshot, buildUsageWidgetSnapshot } from "./widgetSnapshots.ts";

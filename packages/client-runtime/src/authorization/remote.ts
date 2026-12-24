@@ -11,9 +11,9 @@ import {
   type AuthPushTokenUnregistrationRequest,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
-} from "@t3tools/contracts";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+} from "@kingscode/contracts";
+import { encodeOAuthScope } from "@kingscode/shared/oauthScope";
+import { hashTelemetryId } from "@kingscode/shared/telemetryId";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -54,7 +54,7 @@ export interface ClientOwnerParams {
 }
 
 /**
- * Tells the environment, for analytics, which T3 Connect account and device
+ * Tells the environment, for analytics, which KingsCode Connect account and device
  * are connecting, so it can count the environment as theirs.
  */
 export const readClientOwnerParams = Effect.gen(function* () {

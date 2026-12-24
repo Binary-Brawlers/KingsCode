@@ -1,8 +1,8 @@
-//! Preview browser MCP tools (`preview_*`, `t3_preview_close`).
+//! Preview browser MCP tools (`preview_*`, `kingscode_preview_close`).
 //!
 //! Exposes the daemon-hosted headless Chromium browser to every agent session, scoped strictly
 //! to the calling session's thread (`ctx.session.thread_id`), with ownership/control handoff
-//! matching T3Code's `packages/contracts/src/previewAutomation.ts`.
+//! matching KingsCode's `packages/contracts/src/previewAutomation.ts`.
 
 use std::sync::Arc;
 
@@ -420,7 +420,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
-            name: "t3_preview_close",
+            name: "kingscode_preview_close",
             description: "Close one preview browser tab (`tabId`) or all preview tabs belonging to this thread.",
             input_schema: json!({
                 "type": "object",

@@ -29,7 +29,7 @@ use crate::spawn_group;
 
 const PROJECT_MISSING: &str = "The project does not exist or is outside this peer grant.";
 const THREAD_MISSING: &str = "The thread was not found.";
-const MODE_HEADER_REQUIRED: &str = "A valid T3-Mode-Limit is required for peer mutations.";
+const MODE_HEADER_REQUIRED: &str = "A valid KingsCode-Mode-Limit is required for peer mutations.";
 
 #[derive(Clone, Copy)]
 enum ThreadTool {
@@ -400,9 +400,13 @@ fn peer_mode(
     }
 }
 
-/// Parses the single runtime cap sent by a calling daemon.
+/// Parses the single runtime cap sent by a calling daemon. Daemons send it as `T3-Mode-Limit`, the
+/// name 0.3.5 and older read; more than one value, under either name, is refused.
 pub(in crate::mcp) fn parse_mode_header(headers: &axum::http::HeaderMap) -> Option<RuntimeMode> {
-    let mut values = headers.get_all("T3-Mode-Limit").iter();
+    let mut values = headers
+        .get_all("KingsCode-Mode-Limit")
+        .iter()
+        .chain(headers.get_all("T3-Mode-Limit").iter());
     let raw = if let Some(raw) = values.next().and_then(|value| value.to_str().ok()) {
         raw
     } else {
@@ -824,7 +828,7 @@ pub(super) async fn outbound_call(
         let escape =
             |id: &str| url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
         let thread_link = format!(
-            "<t3-thread://v2/{}/{}>",
+            "<kingscode-thread://v2/{}/{}>",
             escape(&environment_id),
             escape(id)
         );
@@ -847,5 +851,38 @@ fn strip_group_fields(value: &mut Value) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, HeaderValue};
+    use kingscode_protocol::RuntimeMode;
+
+    use super::parse_mode_header;
+
+    fn parse(values: &[(&'static str, &'static str)]) -> Option<RuntimeMode> {
+        let mut headers = HeaderMap::new();
+        for (name, value) in values {
+            headers.append(*name, HeaderValue::from_static(value));
+        }
+        parse_mode_header(&headers)
+    }
+
+    #[test]
+    fn mode_limit_is_read_under_either_name_but_only_once() {
+        let full = "full-access";
+        for name in ["kingscode-mode-limit", "t3-mode-limit"] {
+            assert_eq!(parse(&[(name, full)]), Some(RuntimeMode::FullAccess));
+            assert_eq!(parse(&[(name, full), (name, full)]), None);
+        }
+        assert_eq!(
+            parse(&[
+                ("t3-mode-limit", "approval-required"),
+                ("kingscode-mode-limit", full)
+            ]),
+            None
+        );
+        assert_eq!(parse(&[]), None);
     }
 }

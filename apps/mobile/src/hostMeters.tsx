@@ -1,5 +1,5 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
-import { RESOURCE_METER_POLL_MS, resourceMeters } from "@t3tools/shared/hostResourceMeters";
+import type { HostResourcesSnapshot } from "@kingscode/contracts";
+import { RESOURCE_METER_POLL_MS, resourceMeters } from "@kingscode/shared/hostResourceMeters";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 

@@ -1,6 +1,6 @@
 // KingsCode Cloud settings helpers, kept free of React for tests.
 
-import type { CloudAiCredits, CloudBuyAiCreditsInput } from "@t3tools/contracts";
+import type { CloudAiCredits, CloudBuyAiCreditsInput } from "@kingscode/contracts";
 import { isWebUrl } from "../../browser/webUrl";
 
 /** The smallest and largest single top-up in naira, as KingsCode Cloud accepts them. */

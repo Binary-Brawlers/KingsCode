@@ -1,4 +1,4 @@
-import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateChannel, DesktopUpdateState } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -145,7 +145,7 @@ describe("localUpdaterStaysPut", () => {
     const blocked = { enabled: false, channelBlockedByPolicy: true as const };
     expect(localUpdaterStaysPut(blocked, "stable")).toBe(false);
     expect(localUpdaterStaysPut(blocked, "beta")).toBe(true);
-    // Off for another reason too, such as T3CODE_DISABLE_AUTO_UPDATE or a .deb install.
+    // Off for another reason too, such as KINGSCODE_DISABLE_AUTO_UPDATE or a .deb install.
     expect(localUpdaterStaysPut({ enabled: false }, "stable")).toBe(true);
     expect(localUpdaterStaysPut({ enabled: true }, "beta")).toBe(false);
   });

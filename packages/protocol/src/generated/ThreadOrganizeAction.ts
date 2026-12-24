@@ -2,6 +2,6 @@
 import type { ThreadGroup } from "./ThreadGroup";
 
 /**
- * One sidebar filing action for `thread.organize`, mirroring T3's thread commands.
+ * One sidebar filing action for `thread.organize`, mirroring KingsCode's thread commands.
  */
 export type ThreadOrganizeAction = { "action": "pin", order_key?: string, } | { "action": "unpin" } | { "action": "pin_reorder", order_key: string, } | { "action": "active_reorder", order_key: string, } | { "action": "settle", expected_latest_turn_id?: string, settled_at_ms?: number, } | { "action": "auto_settle", snapshot_at_ms: number, settled_at_ms?: number, } | { "action": "unsettle", restore_unsettled_at_ms?: number, } | { "action": "set_auto_settle", enabled: boolean, } | { "action": "snooze", snoozed_until_ms: number, } | { "action": "unsnooze" } | { "action": "set_group", group: ThreadGroup | null, expected_group?: ThreadGroup | null, };

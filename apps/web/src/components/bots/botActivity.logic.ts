@@ -2,7 +2,7 @@
  * Formatting for the bot Activity tab: what woke a run, and how long it took. Kept pure so the
  * labels and durations can be tested without rendering.
  */
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

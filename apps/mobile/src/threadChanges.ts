@@ -2,14 +2,14 @@
 import {
   repositoryFilePath,
   turnDiffSections,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+} from "@kingscode/client-runtime/state/thread-repositories";
+import { deriveThreadCheckpointSummaries } from "@kingscode/client-runtime/state/thread-checkpoints";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type OrchestrationGetFullThreadDiffResult,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+} from "@kingscode/contracts";
+import { unquoteGitPatchPath } from "@kingscode/shared/gitPatchPath";
 
 export interface ChangedFile {
   readonly key: string;

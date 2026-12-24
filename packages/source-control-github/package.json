@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-github",
+  "name": "@kingscode/source-control-github",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,10 +14,10 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/provider-core": "workspace:*",
+    "@kingscode/shared": "workspace:*",
+    "@kingscode/source-control-core": "workspace:*",
     "effect": "catalog:",
     "yaml": "catalog:"
   },

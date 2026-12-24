@@ -1,6 +1,6 @@
 import {
-  T3_CODE_DARK_THEME_COLORS,
-  T3_CODE_LIGHT_THEME_COLORS,
+  KINGSCODE_DARK_THEME_COLORS,
+  KINGSCODE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
@@ -242,6 +242,7 @@ const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 // Custom bridge forwards app shortcuts because focused frames otherwise capture them.
+// Pages saved by `html_render` contain these names, so they must keep matching older pages.
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
@@ -425,8 +426,8 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),
  * `htmlRenderBootstrapAsset.test.ts` keeps in sync.
  */
 export function htmlRenderBootstrapHead(): string {
-  const dark = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");
-  const light = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
+  const dark = htmlRenderTheme(KINGSCODE_DARK_THEME_COLORS, "dark");
+  const light = htmlRenderTheme(KINGSCODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}${BASE_CSS}`;
   return `<style id="t3-theme">${defaultCss}</style><script>${BOOTSTRAP_SCRIPT}</script>`;
 }
@@ -489,9 +490,9 @@ export function injectHtmlRenderBootstrap(html: string): string {
   return `<!doctype html><head>${markup}</head>${html}`;
 }
 
-const FILE_PREVIEW_SCROLL_METHOD = "t3/notifications/file-preview-scroll";
-const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "t3/file-preview/restore-scroll";
-const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "t3/notifications/file-preview-scroll-restored";
+const FILE_PREVIEW_SCROLL_METHOD = "kingscode/notifications/file-preview-scroll";
+const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "kingscode/file-preview/restore-scroll";
+const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "kingscode/notifications/file-preview-scroll-restored";
 
 export interface FilePreviewScroll {
   readonly x: number;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CommandId, ProviderInstanceId, ThreadId, type ModelSelection } from "@t3tools/contracts";
+import { CommandId, ProviderInstanceId, ThreadId, type ModelSelection } from "@kingscode/contracts";
 
 import { buildThreadModelSelectionCommand } from "./threadModelSelection.ts";
 

@@ -1,16 +1,16 @@
 import {
   createMcpApprovalCodeCommand,
   createPeerPairingCodeCommand,
-} from "@t3tools/client-runtime/state/peerPairingCode";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+} from "@kingscode/client-runtime/state/peerPairingCode";
+import { runAtomCommand, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import type { PreparedConnection } from "@kingscode/client-runtime/connection";
 import {
   AdvertisedEndpoint,
   type AuthMcpClientAccess,
   type AuthPairingCredentialResult,
   type AuthPeerPairingGrant,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";

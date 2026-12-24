@@ -103,7 +103,7 @@ pub enum SessionMethod {
 }
 
 impl SessionMethod {
-    /// Returns the T3 wire representation (`"bearer-access-token"` or `"browser-session-cookie"`).
+    /// Returns the KingsCode wire representation (`"bearer-access-token"` or `"browser-session-cookie"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Bearer => "bearer-access-token",
@@ -839,7 +839,7 @@ pub fn serialize_stored_scopes(scopes: &[AuthScope]) -> Result<String, DaemonErr
     }
 }
 
-/// Filters `scopes` down to the legacy T3 `scopes` array subset.
+/// Filters `scopes` down to the legacy KingsCode `scopes` array subset.
 pub fn legacy_scopes_for(scopes: &[AuthScope]) -> Vec<AuthScope> {
     scopes
         .iter()

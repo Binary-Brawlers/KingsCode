@@ -1,12 +1,12 @@
 import { WorkLogBlock } from "./WorkLog";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentThreadDetails } from "../../state/threads";
 import {
   subagentGroupSummary,
   summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@kingscode/client-runtime/state/subagent-display";
 import { useGT, useMessages } from "gt-react";
 import { memo, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";

@@ -10,7 +10,7 @@ import type {
   DesktopPreviewColorScheme,
   PreviewViewportSetting,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 

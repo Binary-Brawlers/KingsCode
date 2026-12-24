@@ -28,7 +28,7 @@ export function useBotSummary(
     error: null,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's runs, items and triggers from the daemon when the bot changes or the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's runs, items and triggers from the daemon when the bot changes or the bots topic pushes
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -73,7 +73,7 @@ export function useBotSummaries(
 ): ReadonlyMap<string, BotSummary> {
   const [summaries, setSummaries] = useState<ReadonlyMap<string, BotSummary>>(() => new Map());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads each bot's runs, items and triggers from the daemon whenever the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads each bot's runs, items and triggers from the daemon whenever the bots topic pushes
   useEffect(() => {
     let active = true;
     Promise.all(

@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveProviderInstanceDisplayName as agentName } from "@kingscode/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
@@ -11,8 +11,8 @@ import {
   type ScopedProjectRef,
   type ServerProvider,
   isManagedDriverAllowed,
-} from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+} from "@kingscode/contracts";
+import { scopeProjectRef } from "@kingscode/client-runtime/environment";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -111,7 +111,7 @@ export function KingsCodeWelcomePage({
     });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider install and auth status when opening onboarding for an environment
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes provider install and auth status when opening onboarding for an environment
   useEffect(() => {
     void refreshServerProviders({ environmentId, input: {} });
   }, [environmentId, refreshServerProviders]);

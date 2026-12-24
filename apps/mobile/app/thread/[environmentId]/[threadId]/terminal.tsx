@@ -1,6 +1,6 @@
-import { ThreadId, type TerminalSummary } from "@t3tools/contracts";
-import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
-import { getTerminalLabel, nextTerminalId } from "@t3tools/shared/terminalLabels";
+import { ThreadId, type TerminalSummary } from "@kingscode/contracts";
+import { projectScriptCwd, projectScriptRuntimeEnv } from "@kingscode/shared/projectScripts";
+import { getTerminalLabel, nextTerminalId } from "@kingscode/shared/terminalLabels";
 import { randomUUID } from "expo-crypto";
 import { useKeepAwake } from "expo-keep-awake";
 import { useLocalSearchParams } from "expo-router";

@@ -3,8 +3,8 @@ import type {
   KeybindingCommand,
   ResolvedKeybindingsConfig,
   UsageSummaryInput,
-} from "@t3tools/contracts";
-import { makeCalendarWindow, makeWindow } from "@t3tools/shared/usageFormat";
+} from "@kingscode/contracts";
+import { makeCalendarWindow, makeWindow } from "@kingscode/shared/usageFormat";
 import type { UsagePeriod } from "./usagePagePreferences";
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";

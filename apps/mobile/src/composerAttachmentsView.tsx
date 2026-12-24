@@ -4,12 +4,12 @@ import {
   fitImageAttachmentSize,
   isHeicImageFile,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
-} from "@t3tools/client-runtime/image-attachment-size";
-import { inferImageMimeTypeForUnknownFile } from "@t3tools/client-runtime/state/attachments";
+} from "@kingscode/client-runtime/image-attachment-size";
+import { inferImageMimeTypeForUnknownFile } from "@kingscode/client-runtime/state/attachments";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { getDocumentAsync, type DocumentPickerAsset } from "expo-document-picker";
 import { File, UploadType } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";

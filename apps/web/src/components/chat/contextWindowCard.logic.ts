@@ -1,4 +1,4 @@
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@kingscode/client-runtime/state/context-window";
 
 /**
  * One part of the context window: what the agent's instructions and tools take, the

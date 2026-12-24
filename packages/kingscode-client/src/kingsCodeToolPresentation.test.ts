@@ -1,5 +1,5 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@kingscode/contracts";
+import { NodeId, RunId, ThreadId, TurnItemId } from "@kingscode/contracts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -137,15 +137,15 @@ describe("ACP tool call presentation", () => {
 
   it("labels web searches and fetches", () => {
     expect(
-      present({ title: "WebSearch", toolKind: "fetch", rawInput: { query: "t3 code" } }).title,
-    ).toBe("Searched the web for t3 code");
+      present({ title: "WebSearch", toolKind: "fetch", rawInput: { query: "kingscode code" } }).title,
+    ).toBe("Searched the web for kingscode code");
     expect(
       present({
-        title: '"site:github.com t3code"',
+        title: '"site:github.com kingscode"',
         toolKind: "search",
-        rawInput: { query: "site:github.com t3code" },
+        rawInput: { query: "site:github.com kingscode" },
       }).title,
-    ).toBe("Searched site:github.com t3code");
+    ).toBe("Searched site:github.com kingscode");
   });
 
   it("reads tool names from titles", () => {

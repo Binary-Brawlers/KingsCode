@@ -165,7 +165,7 @@ async fn environment_descriptor_and_cors_preflight() {
         let req = ok_or_panic(
             Request::builder()
                 .method(Method::GET)
-                .uri("/.well-known/t3/environment")
+                .uri("/.well-known/kingscode/environment")
                 .header(header::HOST, &expected_host)
                 .header(header::ORIGIN, origin)
                 .body(Body::empty()),
@@ -245,7 +245,7 @@ async fn environment_descriptor_and_cors_preflight() {
         let preflight = ok_or_panic(
             Request::builder()
                 .method(Method::OPTIONS)
-                .uri("/.well-known/t3/environment")
+                .uri("/.well-known/kingscode/environment")
                 .header(header::HOST, &expected_host)
                 .header(header::ORIGIN, origin)
                 .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
@@ -337,7 +337,7 @@ async fn environment_descriptor_and_cors_preflight() {
         for method in [Method::GET, Method::OPTIONS] {
             let mut builder = Request::builder()
                 .method(method)
-                .uri("/.well-known/t3/environment")
+                .uri("/.well-known/kingscode/environment")
                 .header(header::HOST, host);
             if let Some(origin_val) = origin {
                 builder = builder.header(header::ORIGIN, origin_val);

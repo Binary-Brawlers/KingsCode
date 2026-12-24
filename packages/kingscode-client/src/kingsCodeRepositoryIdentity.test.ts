@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts";
+import { repositoryGroupingKeyOf } from "@kingscode/contracts";
 import {
   decodeProjectIcon,
   mapProjectToShell,
@@ -9,23 +9,23 @@ import {
 describe("repositoryIdentityFromGit", () => {
   it("keys SSH and HTTPS remotes of one repository alike", () => {
     const ssh = repositoryIdentityFromGit({
-      rootPath: "/a/t3code",
+      rootPath: "/a/kingscode",
       remoteName: "origin",
-      remoteUrl: "git@github.com:PingDotGG/T3Code.git",
+      remoteUrl: "git@github.com:Binary-Brawlers/KingsCode.git",
     });
     const https = repositoryIdentityFromGit({
-      rootPath: "/b/t3code",
+      rootPath: "/b/kingscode",
       remoteName: "origin",
-      remoteUrl: "https://github.com/pingdotgg/t3code",
+      remoteUrl: "https://github.com/binary-brawlers/kingscode",
     });
-    expect(ssh?.canonicalKey).toBe("github.com/pingdotgg/t3code");
+    expect(ssh?.canonicalKey).toBe("github.com/binary-brawlers/kingscode");
     expect(ssh && repositoryGroupingKeyOf(ssh)).toBe(https && repositoryGroupingKeyOf(https));
     expect(ssh).toMatchObject({
       provider: "github",
-      owner: "pingdotgg",
-      name: "t3code",
-      rootPath: "/a/t3code",
-      webUrl: "https://github.com/pingdotgg/t3code",
+      owner: "binary-brawlers",
+      name: "kingscode",
+      rootPath: "/a/kingscode",
+      webUrl: "https://github.com/binary-brawlers/kingscode",
       locator: { source: "git-remote", remoteName: "origin" },
     });
   });

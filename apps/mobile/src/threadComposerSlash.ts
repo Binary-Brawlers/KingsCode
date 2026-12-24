@@ -4,15 +4,15 @@ import {
   extendReplacementRangeForTrailingSpace,
   searchSlashCommandItems,
   type ComposerSlashMenuItem,
-} from "@t3tools/client-runtime/composer-slash-commands";
+} from "@kingscode/client-runtime/composer-slash-commands";
 import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
-import type { ServerProvider } from "@t3tools/contracts";
-import { detectComposerTrigger, replaceTextRange } from "@t3tools/shared/composerTrigger";
+} from "@kingscode/client-runtime/providerSkills";
+import type { ServerProvider } from "@kingscode/contracts";
+import { detectComposerTrigger, replaceTextRange } from "@kingscode/shared/composerTrigger";
 
 /** Finds a command at the start of the draft, leaving arguments and paths intact. */
 export function leadingSlashTrigger(text: string) {

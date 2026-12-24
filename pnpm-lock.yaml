@@ -332,13 +332,13 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: 2.2.0
         version: 2.2.0(react-native@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))
-      '@t3tools/client-runtime':
+      '@kingscode/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@xterm/addon-fit':
@@ -531,22 +531,22 @@ importers:
       '@rive-app/webgpu':
         specifier: 2.59.0
         version: 2.59.0
-      '@t3tools/client-runtime':
+      '@kingscode/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
-      '@t3tools/secret-provider-definitions':
+      '@kingscode/secret-provider-definitions':
         specifier: workspace:*
         version: link:../../packages/secret-provider-definitions
-      '@t3tools/secret-provider-onepassword':
+      '@kingscode/secret-provider-onepassword':
         specifier: workspace:*
         version: link:../../packages/secret-provider-onepassword
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@tanstack/react-pacer':
@@ -763,55 +763,55 @@ importers:
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/issue-tracker-linear':
+      '@kingscode/issue-tracker-linear':
         specifier: workspace:*
         version: link:../issue-tracker-linear
-      '@t3tools/provider-acp-registry':
+      '@kingscode/provider-acp-registry':
         specifier: workspace:*
         version: link:../provider-acp-registry
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/provider-cursor':
+      '@kingscode/provider-cursor':
         specifier: workspace:*
         version: link:../provider-cursor
-      '@t3tools/provider-fx':
+      '@kingscode/provider-fx':
         specifier: workspace:*
         version: link:../provider-fx
-      '@t3tools/provider-grok':
+      '@kingscode/provider-grok':
         specifier: workspace:*
         version: link:../provider-grok
-      '@t3tools/provider-kingscode-cloud':
+      '@kingscode/provider-kingscode-cloud':
         specifier: workspace:*
         version: link:../provider-kingscode-cloud
-      '@t3tools/provider-kiro':
+      '@kingscode/provider-kiro':
         specifier: workspace:*
         version: link:../provider-kiro
-      '@t3tools/provider-muse':
+      '@kingscode/provider-muse':
         specifier: workspace:*
         version: link:../provider-muse
-      '@t3tools/provider-opencode':
+      '@kingscode/provider-opencode':
         specifier: workspace:*
         version: link:../provider-opencode
-      '@t3tools/provider-pi':
+      '@kingscode/provider-pi':
         specifier: workspace:*
         version: link:../provider-pi
-      '@t3tools/provider-subq':
+      '@kingscode/provider-subq':
         specifier: workspace:*
         version: link:../provider-subq
-      '@t3tools/secret-provider-definitions':
+      '@kingscode/secret-provider-definitions':
         specifier: workspace:*
         version: link:../secret-provider-definitions
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
-      '@t3tools/source-control-definitions':
+      '@kingscode/source-control-definitions':
         specifier: workspace:*
         version: link:../source-control-definitions
       effect:
@@ -867,10 +867,10 @@ importers:
 
   packages/issue-tracker-linear:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -895,13 +895,13 @@ importers:
       '@kingscode/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@t3tools/client-runtime':
+      '@kingscode/client-runtime':
         specifier: workspace:*
         version: link:../client-runtime
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -925,13 +925,13 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -953,10 +953,10 @@ importers:
 
   packages/provider-core:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -981,13 +981,13 @@ importers:
       '@cursor/sdk':
         specifier: 1.5.0
         version: 1.5.0(zod@4.6.7)
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1015,13 +1015,13 @@ importers:
 
   packages/provider-fx:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1043,13 +1043,13 @@ importers:
 
   packages/provider-grok:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1071,13 +1071,13 @@ importers:
 
   packages/provider-kingscode-cloud:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1099,13 +1099,13 @@ importers:
 
   packages/provider-kiro:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1130,13 +1130,13 @@ importers:
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1170,13 +1170,13 @@ importers:
       '@opencode/schema':
         specifier: 2.0.28
         version: 2.0.28
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1198,13 +1198,13 @@ importers:
 
   packages/provider-pi:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1226,13 +1226,13 @@ importers:
 
   packages/provider-subq:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1254,7 +1254,7 @@ importers:
 
   packages/secret-provider-core:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
       effect:
@@ -1276,25 +1276,25 @@ importers:
 
   packages/secret-provider-definitions:
     dependencies:
-      '@t3tools/secret-provider-core':
+      '@kingscode/secret-provider-core':
         specifier: workspace:*
         version: link:../secret-provider-core
-      '@t3tools/secret-provider-onepassword':
+      '@kingscode/secret-provider-onepassword':
         specifier: workspace:*
         version: link:../secret-provider-onepassword
 
   packages/secret-provider-onepassword:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/secret-provider-core':
+      '@kingscode/secret-provider-core':
         specifier: workspace:*
         version: link:../secret-provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1322,7 +1322,7 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
       effect:
@@ -1413,13 +1413,13 @@ importers:
 
   packages/source-control-azure-devops:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       diff:
@@ -1444,16 +1444,16 @@ importers:
 
   packages/source-control-bitbucket:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1475,10 +1475,10 @@ importers:
 
   packages/source-control-core:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
       effect:
@@ -1500,16 +1500,16 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.5
         version: 4.1.5(effect@4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a))(redis@6.4.0)
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1528,46 +1528,46 @@ importers:
 
   packages/source-control-definitions:
     dependencies:
-      '@t3tools/source-control-azure-devops':
+      '@kingscode/source-control-azure-devops':
         specifier: workspace:*
         version: link:../source-control-azure-devops
-      '@t3tools/source-control-bitbucket':
+      '@kingscode/source-control-bitbucket':
         specifier: workspace:*
         version: link:../source-control-bitbucket
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
-      '@t3tools/source-control-cursor-origin':
+      '@kingscode/source-control-cursor-origin':
         specifier: workspace:*
         version: link:../source-control-cursor-origin
-      '@t3tools/source-control-forgejo':
+      '@kingscode/source-control-forgejo':
         specifier: workspace:*
         version: link:../source-control-forgejo
-      '@t3tools/source-control-gitcafe':
+      '@kingscode/source-control-gitcafe':
         specifier: workspace:*
         version: link:../source-control-gitcafe
-      '@t3tools/source-control-github':
+      '@kingscode/source-control-github':
         specifier: workspace:*
         version: link:../source-control-github
-      '@t3tools/source-control-gitlab':
+      '@kingscode/source-control-gitlab':
         specifier: workspace:*
         version: link:../source-control-gitlab
-      '@t3tools/source-control-tanstack-source':
+      '@kingscode/source-control-tanstack-source':
         specifier: workspace:*
         version: link:../source-control-tanstack-source
 
   packages/source-control-forgejo:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1589,16 +1589,16 @@ importers:
 
   packages/source-control-gitcafe:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1620,16 +1620,16 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.5
         version: 4.1.5(effect@4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a))(redis@6.4.0)
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
+      '@kingscode/provider-core':
         specifier: workspace:*
         version: link:../provider-core
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1654,13 +1654,13 @@ importers:
 
   packages/source-control-gitlab:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:
@@ -1682,13 +1682,13 @@ importers:
 
   packages/source-control-tanstack-source:
     dependencies:
-      '@t3tools/contracts':
+      '@kingscode/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/shared':
+      '@kingscode/shared':
         specifier: workspace:*
         version: link:../shared
-      '@t3tools/source-control-core':
+      '@kingscode/source-control-core':
         specifier: workspace:*
         version: link:../source-control-core
       effect:

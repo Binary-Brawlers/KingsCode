@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-muse",
+  "name": "@kingscode/provider-muse",
   "private": true,
   "type": "module",
   "exports": {
@@ -18,9 +18,9 @@
   },
   "dependencies": {
     "@muse-code/sdk": "1.4.6",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/provider-core": "workspace:*",
+    "@kingscode/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -127,7 +127,7 @@ describe("resolveWelcomeOnboardingDecision", () => {
     });
   });
 
-  it("delegates to T3 first-run decision when running without the KingsCode daemon", () => {
+  it("delegates to KingsCode first-run decision when running without the KingsCode daemon", () => {
     expect(
       resolveWelcomeOnboardingDecision({
         ...baseInput,

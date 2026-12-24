@@ -15,7 +15,7 @@ import {
   type EnvironmentId,
   type PreviewAnnotationElementTarget,
   type PreviewAnnotationSubmissionResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 import { randomUUID } from "~/lib/utils";
 

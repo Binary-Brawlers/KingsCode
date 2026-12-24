@@ -425,6 +425,12 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .route(preview::PROXY_PATH_PATTERN, any(preview::proxy_handler))
         .route("/oauth/token", post(auth_http::oauth_token_handler))
         .route(
+            "/.well-known/kingscode/environment",
+            get(http::environment_descriptor_handler),
+        )
+        // What clients up to 0.3.5 ask for. Current clients still do too, so they can reach
+        // daemons that haven't been updated.
+        .route(
             "/.well-known/t3/environment",
             get(http::environment_descriptor_handler),
         )

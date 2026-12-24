@@ -1,11 +1,38 @@
 (() => {
+  // KingsCode 0.3.5 and older saved drafts, themes and settings under `t3` names. This is the first
+  // script to run, so move them here, before anything reads the new names.
+  try {
+    const storage = window.localStorage;
+    for (const key of Object.keys(storage)) {
+      const renamedKey = key.replace(/^t3(?:code)?(?=[:.])/, "kingscode");
+      const value = renamedKey === key ? null : storage.getItem(key);
+      if (value === null || storage.getItem(renamedKey) !== null) continue;
+      // Theme values name built-in themes, whose ids changed with the keys.
+      const renamedValue = /^kingscode:theme(?:-halves:v1)?$/.test(renamedKey)
+        ? value.replace(
+            /(^|")t3-(?=(?:chat|chat-dark|grove|ocean|ember|iris)(?:$|"))/g,
+            "$1kingscode-",
+          )
+        : value;
+      // Remove first: a large draft may not fit in the storage quota twice.
+      storage.removeItem(key);
+      try {
+        storage.setItem(renamedKey, renamedValue);
+      } catch {
+        storage.setItem(key, value);
+      }
+    }
+  } catch {
+    // Storage is blocked; the app then starts with defaults, as it does without saved state.
+  }
+
   const LIGHT_BACKGROUND = "#ffffff";
   const DARK_BACKGROUND = "#000000";
-  const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-  const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-  const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-  const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-  const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+  const CUSTOM_THEMES_STORAGE_KEY = "kingscode:themes:v1";
+  const ENVIRONMENT_THEMES_STORAGE_KEY = "kingscode:environment-themes:v1";
+  const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "kingscode:theme-follow-system";
+  const THEME_APPEARANCE_MODE_STORAGE_KEY = "kingscode:theme-appearance-mode";
+  const THEME_HALVES_STORAGE_KEY = "kingscode:theme-halves:v1";
   const SPLASH_COLORS = {
     light: {
       background: "#ffffff",
@@ -39,7 +66,7 @@
   // Keep this small boot-time copy in sync with the built-in palettes so
   // the selected theme is visible before the app has mounted.
   const BUILT_IN_THEME_PALETTES = {
-    "t3-chat": {
+    "kingscode-chat": {
       light: {
         background: "oklch(0.982446 0.010114 325.653)",
         foreground: "oklch(0.325698 0.116116 325.037)",
@@ -117,16 +144,16 @@
     "system",
     "light",
     "dark",
-    "t3-chat",
+    "kingscode-chat",
     "grove",
     "ocean",
     "ember",
     "iris",
-    "t3-chat-dark",
-    "t3-grove",
-    "t3-ocean",
-    "t3-ember",
-    "t3-iris",
+    "kingscode-chat-dark",
+    "kingscode-grove",
+    "kingscode-ocean",
+    "kingscode-ember",
+    "kingscode-iris",
   ];
   const setThemeColor = (color) => {
     for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
@@ -199,18 +226,18 @@
   };
 
   try {
-    const storedTheme = window.localStorage.getItem("t3code:theme");
+    const storedTheme = window.localStorage.getItem("kingscode:theme");
     const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     const LEGACY_THEME_IDS = {
-      "t3-chat-dark": "t3-chat",
-      "t3-grove": "grove",
-      "t3-ocean": "ocean",
-      "t3-ember": "ember",
-      "t3-iris": "iris",
+      "kingscode-chat-dark": "kingscode-chat",
+      "kingscode-grove": "grove",
+      "kingscode-ocean": "ocean",
+      "kingscode-ember": "ember",
+      "kingscode-iris": "iris",
     };
-    const isLegacyT3ChatDark = storedTheme === "t3-chat-dark";
+    const isLegacyKingsCodeChatDark = storedTheme === "kingscode-chat-dark";
     const themeId = storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);
-    const legacyMode = isLegacyT3ChatDark ? "dark" : null;
+    const legacyMode = isLegacyKingsCodeChatDark ? "dark" : null;
     const builtInModes = BUILT_IN_THEME_MODES[themeId] ?? null;
     const customTheme = builtInModes ? null : findCustomTheme(themeId);
     const themeModes =

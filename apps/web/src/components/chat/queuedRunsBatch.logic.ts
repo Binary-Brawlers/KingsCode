@@ -6,9 +6,9 @@
 import {
   isAttachmentOnlyBootstrapPrompt,
   restoreAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@t3tools/contracts";
+} from "@kingscode/shared/composerContextReferences";
+import { isSlashCommand } from "@kingscode/shared/composerTrigger";
+import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@kingscode/contracts";
 
 export interface BatchableQueuedRun {
   readonly runId: RunId;

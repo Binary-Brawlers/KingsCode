@@ -3,7 +3,7 @@
  * migrates UI state saved under the legacy `"kingscode-local"` id.
  */
 import type { DaemonBootstrap } from "@kingscode/protocol";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@kingscode/contracts";
 
 import { isTauriRuntime } from "../bridge/tauriNative";
 import { isGuestPage } from "../guestPage";

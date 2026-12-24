@@ -1,5 +1,5 @@
 // Looks up display names through the machine that holds the peer links.
-import type { PeerLinkName } from "@t3tools/contracts";
+import type { PeerLinkName } from "@kingscode/contracts";
 import { useEffect, useState } from "react";
 
 import type { PeerLinkSession } from "./watchPeerThread.ts";

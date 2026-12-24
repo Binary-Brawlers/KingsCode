@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@kingscode/contracts";
 import { isRunningInExpoGo } from "expo";
 import type { Widget } from "expo-widgets";
 import { useCallback, useEffect, useRef, useState } from "react";

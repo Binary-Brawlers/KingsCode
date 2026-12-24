@@ -11,7 +11,7 @@ const SKIPPED_FOLDERS: &[&str] = &["node_modules", "target", "dist", "build", "v
 /// Scans stop here so a huge folder cannot stall the request.
 const MAX_SCANNED_FOLDERS: usize = 512;
 
-/// Where projects usually keep their icon, in the order they are tried (T3 Code's list).
+/// Where projects usually keep their icon, in the order they are tried (KingsCode's list).
 const FAVICON_CANDIDATES: &[&str] = &[
     "favicon.svg",
     "favicon.ico",

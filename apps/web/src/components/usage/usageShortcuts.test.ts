@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { enumerateDays } from "@t3tools/shared/usageFormat";
+import { enumerateDays } from "@kingscode/shared/usageFormat";
 
 import { WINDOW_OPTIONS, usagePeriodWindow } from "./usageShortcuts";
 

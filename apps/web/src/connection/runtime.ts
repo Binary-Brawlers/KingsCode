@@ -1,12 +1,12 @@
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import { Connection } from "@t3tools/client-runtime/connection";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import { layerRemoteHttpClient } from "@kingscode/client-runtime/rpc";
+import { Connection } from "@kingscode/client-runtime/connection";
+import { ShellSnapshotLoader } from "@kingscode/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
   ThreadSnapshotLoader,
-} from "@t3tools/client-runtime/state/threads";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+} from "@kingscode/client-runtime/state/threads";
+import { PullRequestDiffLoader } from "@kingscode/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";

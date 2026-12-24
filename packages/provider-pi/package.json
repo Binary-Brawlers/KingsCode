@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-pi",
+  "name": "@kingscode/provider-pi",
   "private": true,
   "type": "module",
   "exports": {
@@ -17,9 +17,9 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/provider-core": "workspace:*",
+    "@kingscode/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,14 +1,14 @@
-import { attachmentContextRecord } from "@t3tools/client-runtime/state/attachments";
+import { attachmentContextRecord } from "@kingscode/client-runtime/state/attachments";
 import {
   capitalizeTerm,
   sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
+} from "@kingscode/client-runtime/source-control-clients";
 import {
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -28,15 +28,15 @@ import type {
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { decodeMsg, msg } from "gt-react";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
-import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { upgradeLegacyContextMessage } from "@kingscode/shared/composerContextLegacy";
+import { encodeComposerContextFragment } from "@kingscode/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@kingscode/shared/composerContextReferences";
 
 import {
   type ComposerContextReference,
@@ -524,7 +524,7 @@ export function uploadedAttachmentContextRecord(
     : attachmentContextRecord({ attachment, attachmentId, contextId });
 }
 
-export { attachmentContextRecord } from "@t3tools/client-runtime/state/attachments";
+export { attachmentContextRecord } from "@kingscode/client-runtime/state/attachments";
 
 export function buildMessageContext(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;

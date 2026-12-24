@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
+import { EnvironmentId } from "@kingscode/contracts";
+import { isPrivateNetworkHost, isPublicFaviconHost } from "@kingscode/shared/hostClassification";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { setKingsCodeBrowserDaemonMode } from "@kingscode/client/daemonBootstrap";
 

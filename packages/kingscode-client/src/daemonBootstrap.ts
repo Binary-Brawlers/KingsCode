@@ -3,7 +3,7 @@
  * Keeps the per-launch token in memory.
  */
 import type { DaemonBootstrap } from "@kingscode/protocol";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 
 export interface KingsCodeLocalEnvironmentIdentity {
   readonly environmentId: EnvironmentId;

@@ -2,7 +2,7 @@
  * Pull requests and issues for the KingsCode adapter, read and written through the GitHub CLI.
  * The daemon runs one vetted `gh` command per call (`gh.run`) and stores thread links
  * (`thread.set_links`); everything else lives here: building the `gh` arguments, mapping `gh`'s
- * JSON to the T3 contract shapes the UI decodes, thread ↔ pull request/issue links, and keeping
+ * JSON to the KingsCode contract shapes the UI decodes, thread ↔ pull request/issue links, and keeping
  * linked pull request snapshots fresh so merged threads can settle.
  *
  * Only GitHub projects are served. Other hosts answer `provider-unsupported`; a missing or
@@ -109,8 +109,8 @@ import {
   type PullRequestViewerPermissions,
   type RepositoryIdentity,
   type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+} from "@kingscode/contracts";
+import { PullRequestDiffLoader } from "@kingscode/client-runtime/state/pull-requests";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

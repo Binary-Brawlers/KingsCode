@@ -1,17 +1,17 @@
 import { KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import { filterComposerPullRequestMatches } from "@t3tools/shared/composerPullRequestMatches";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { threadPullRequestKeyOf } from "@kingscode/client-runtime/thread-pull-requests";
+import { filterComposerPullRequestMatches } from "@kingscode/shared/composerPullRequestMatches";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@kingscode/contracts";
 import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
-} from "@t3tools/shared/assistantCitations";
+} from "@kingscode/shared/assistantCitations";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+} from "@kingscode/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -26,7 +26,7 @@ import {
   isPathSuggestionCurrent,
   replaceTextRange,
 } from "./composer-logic";
-import { slashCommandItemsForPromptPosition } from "@t3tools/client-runtime/composer-slash-commands";
+import { slashCommandItemsForPromptPosition } from "@kingscode/client-runtime/composer-slash-commands";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -385,35 +385,35 @@ describe("filterComposerPullRequestMatches", () => {
       host: "github.com",
       number: 7,
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: "2026-09-01T12:00:00.000Z",
     },
     {
       host: "github.com",
       number: 8987,
       projectId: "project-1",
-      repository: "T3Tools/T3Code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: "2026-09-03T12:00:00.000Z",
     },
     {
       host: "github.com",
       number: 27,
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: "2026-09-02T12:00:00.000Z",
     },
     {
       host: "github.com",
       number: 27,
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: "2026-09-01T13:00:00.000Z",
     },
     {
       host: "github.com",
       number: 70,
       projectId: "project-2",
-      repository: "t3tools/other",
+      repository: "kingscode/other",
       updatedAt: "2026-09-04T12:00:00.000Z",
     },
   ];
@@ -424,7 +424,7 @@ describe("filterComposerPullRequestMatches", () => {
         keyOf: threadPullRequestKeyOf,
         entries,
         projectId: "project-1",
-        repository: "t3tools/t3code",
+        repository: "Binary-Brawlers/KingsCode",
         query: "7",
         limit: 10,
       }).map((entry) => entry.number),
@@ -436,21 +436,21 @@ describe("filterComposerPullRequestMatches", () => {
       host: "github.com",
       number: 7,
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: "2020-01-01T00:00:00.000Z",
     };
     const newerSubstringMatches = Array.from({ length: 12 }, (_unused, index) => ({
       host: "github.com",
       number: 700 + index,
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
     }));
     const matches = filterComposerPullRequestMatches({
       keyOf: threadPullRequestKeyOf,
       entries: [...newerSubstringMatches, exact],
       projectId: "project-1",
-      repository: "t3tools/t3code",
+      repository: "Binary-Brawlers/KingsCode",
       query: "7",
       limit: 10,
     });

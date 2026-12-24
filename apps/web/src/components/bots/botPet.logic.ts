@@ -1,6 +1,6 @@
 // The desktop pet's protocol with the main window, kept free of React and Tauri for tests.
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { ThreadPendingApproval } from "@kingscode/client-runtime/state/thread-requests";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 import type { KingsBotEvent } from "./kingsBotEvents";
 import type { BotMood } from "./botAvatar.logic";

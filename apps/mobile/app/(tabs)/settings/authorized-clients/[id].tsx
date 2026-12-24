@@ -1,4 +1,4 @@
-import type { AuthClientSession } from "@t3tools/contracts";
+import type { AuthClientSession } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";

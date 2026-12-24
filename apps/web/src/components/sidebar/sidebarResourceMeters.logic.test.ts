@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,7 +6,7 @@ import {
   formatBytes,
   formatUsedOfTotal,
   resourceMeters,
-} from "@t3tools/shared/hostResourceMeters";
+} from "@kingscode/shared/hostResourceMeters";
 import { toggledResourceMeterMode } from "./sidebarResourceMeters.logic";
 
 const GIB = 1024 ** 3;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CommandId, RunId, ThreadId } from "@t3tools/contracts";
+import { CommandId, RunId, ThreadId } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {

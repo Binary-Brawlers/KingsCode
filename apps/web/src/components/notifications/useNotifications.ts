@@ -9,8 +9,8 @@ import type {
   NotificationMarkReadResult,
 } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import { ThreadId } from "@kingscode/contracts";
 import { useCallback, useEffect, useState } from "react";
 
 import { httpUrlOrNull } from "@kingscode/client/notificationActions";
@@ -46,7 +46,7 @@ export function useNotifications(): NotificationsState {
     setLoaded(true);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
   useEffect(() => {
     if (!KINGSCODE_SUPPORTS.bots || !daemonActive) {
       setNotifications([]);

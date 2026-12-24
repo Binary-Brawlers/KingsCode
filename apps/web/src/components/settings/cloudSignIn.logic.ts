@@ -1,7 +1,7 @@
 // The steps of signing in to KingsCode Cloud, kept free of React so the unit tests cover them.
 // The dialog sends the requests and runs the poll timer; this decides what comes next.
 
-import type { CloudSignInResult } from "@t3tools/contracts";
+import type { CloudSignInResult } from "@kingscode/contracts";
 
 export type CloudSignInMethod = "github" | "email";
 

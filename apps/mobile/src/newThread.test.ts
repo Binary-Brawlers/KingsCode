@@ -8,8 +8,8 @@ import {
   ThreadId,
   type ModelSelection,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+} from "@kingscode/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 
 import {
   buildLaunchThreadInput,

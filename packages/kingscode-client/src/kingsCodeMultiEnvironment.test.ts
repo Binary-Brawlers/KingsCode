@@ -10,8 +10,8 @@ import {
   ConnectionBlockedError,
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
 import {
   AuthAccessStreamError,
   AuthSessionId,
@@ -22,7 +22,7 @@ import {
   type FilesystemBrowseResult,
   type OrchestrationV2ShellStreamItem,
   type ServerLifecycleStreamEvent,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

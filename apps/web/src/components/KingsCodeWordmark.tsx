@@ -4,13 +4,13 @@ import {
   KINGSCODE_BRAND_GRADIENT,
   KINGSCODE_CROWN_PATHS,
   KINGSCODE_CROWN_VIEW_BOX,
-} from "@t3tools/shared/kingsCodeCrown";
+} from "@kingscode/shared/kingsCodeCrown";
 
 /**
  * The KingsCode crown mark (export name preserved to avoid breaking upstream imports).
  * `currentColor` by default; `tone="brand"` paints it in the brand gradient.
  */
-export function T3Wordmark({
+export function KingsCodeWordmark({
   tone = "mono",
   ...props
 }: SVGProps<SVGSVGElement> & { readonly tone?: "mono" | "brand" }) {

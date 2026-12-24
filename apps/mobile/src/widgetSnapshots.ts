@@ -1,4 +1,4 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@kingscode/contracts";
 import { getThreadStatus, isLiveThread } from "./inbox.ts";
 import type { OfflineShell } from "./offlineSnapshots.ts";
 import { presentUsage } from "./usage.ts";

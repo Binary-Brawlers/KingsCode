@@ -51,7 +51,7 @@ describe("remote", () => {
     expect(
       resolveRemotePairingTarget({
         pairingUrl:
-          "https://app.t3.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
+          "https://app.kingscode.dev/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
       }),
     ).toEqual({
       credential: "pairing-token",
@@ -293,7 +293,7 @@ describe("remote", () => {
     expect(appLink.startsWith("kingscode://pair?")).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
     expect(readPairingAppLink(appLink.replace("kingscode:", "kingscode-dev:"))).toBe(pairingUrl);
-    expect(readPairingAppLink(appLink.replace("kingscode:", "t3code-dev:"))).toBe(pairingUrl);
+    expect(readPairingAppLink(appLink.replace("kingscode:", "kingscode-dev:"))).toBe(pairingUrl);
     expect(readPairingAppLink("kingscode://pair")).toBeNull();
     expect(readPairingAppLink(appLink.replace("//pair?", "//pair/other?"))).toBeNull();
     expect(

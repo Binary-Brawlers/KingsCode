@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
-import { resourceMeters } from "@t3tools/shared/hostResourceMeters";
+import type { HostResourcesSnapshot } from "@kingscode/contracts";
+import { resourceMeters } from "@kingscode/shared/hostResourceMeters";
 
 const GIB = 1024 ** 3;
 const GB = 1000 ** 3;

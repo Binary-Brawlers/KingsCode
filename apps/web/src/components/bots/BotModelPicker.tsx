@@ -8,8 +8,8 @@ import type {
   ModelSelection,
   ProviderInstanceId,
   ProviderOptionSelection,
-} from "@t3tools/contracts";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+} from "@kingscode/contracts";
+import { createModelSelection, pickModelSelection } from "@kingscode/shared/model";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";

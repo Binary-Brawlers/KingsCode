@@ -1,8 +1,10 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts";
+import { isLocalEditorFileUrl } from "@kingscode/contracts";
 import type { Root } from "hast";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
+import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplates.ts";
+import { parseComposerContextHref } from "./composerContextReferences.ts";
 import { parseFileUrlHref } from "./fileLinks.ts";
 import {
   isWindowsDrivePathHref,
@@ -10,6 +12,7 @@ import {
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
 import { isNetworkPath } from "./path.ts";
+import { parseThreadLinkHref } from "./threadLinks.ts";
 
 type MarkdownImageHastNode = {
   type?: string;
@@ -118,10 +121,34 @@ export function rehypePreserveImageSourceMeta() {
   };
 }
 
-const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const IN_APP_HREF_PROTOCOLS = [
+  "kingscode-citation",
+  "kingscode-context",
+  "kingscode-thread",
+  // Read-only fallback for legacy persisted messages.
+  "t3-citation",
+  "t3-context",
+  "t3-thread",
+] as const;
 
-// The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first.
-function normalizeLocalFileHref(href: string): string {
+const IMAGE_SRC_PROTOCOLS = [
+  ...(defaultSchema.protocols?.src ?? []),
+  "file",
+  "kingscode-context",
+  // Read-only fallback for legacy persisted messages.
+  "t3-context",
+];
+
+// The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first
+// and drop malformed in-app scheme URLs before sanitization.
+function normalizeLocalFileHref(href: string): string | undefined {
+  if (/^(?:kingscode|t3)-(?:citation|context|thread):/i.test(href)) {
+    return parseAssistantCitationHref(href) ||
+      parseComposerContextHref(href) ||
+      parseThreadLinkHref(href)
+      ? href
+      : undefined;
+  }
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
@@ -160,7 +187,11 @@ export function rehypeNormalizeLocalFileLinks() {
           normalized !== href ||
           node.properties?.dataLocalHref !== undefined
         ) {
-          const { dataLocalHref: _authoredLocalHref, ...rest } = node.properties ?? {};
+          const {
+            dataLocalHref: _authoredLocalHref,
+            href: _previousHref,
+            ...rest
+          } = node.properties ?? {};
           node.properties = {
             ...rest,
             ...(typeof normalized === "string" ? { href: normalized } : {}),
@@ -202,7 +233,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   },
   protocols: {
     ...defaultSchema.protocols,
-    href: ["http", "https"],
+    href: ["http", "https", ...IN_APP_HREF_PROTOCOLS],
     src: IMAGE_SRC_PROTOCOLS,
     dataDarkSrc: IMAGE_SRC_PROTOCOLS,
     dataLightSrc: IMAGE_SRC_PROTOCOLS,

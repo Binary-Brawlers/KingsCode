@@ -1,11 +1,11 @@
 // Reads the thread's current PR link or the PR reported for its checked-out branch.
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import { resolveThreadCurrentPullRequestLink } from "@kingscode/client-runtime/thread-pull-requests";
 import type {
   OrchestrationV2ThreadProjection,
   PullRequestRef,
   PullRequestSummary,
   VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { useIsFocused } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";

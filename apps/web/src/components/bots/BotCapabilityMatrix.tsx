@@ -76,7 +76,7 @@ export function BotCapabilityMatrix({ bot }: { readonly bot: Bot }) {
   const [saved, setSaved] = useState<{ previous: Bot; updated: Bot } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the daemon's project list for the scope picker
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the daemon's project list for the scope picker
   useEffect(() => {
     let active = true;
     getKingsCodeDaemonClient()

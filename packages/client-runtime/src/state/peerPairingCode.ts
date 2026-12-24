@@ -9,7 +9,7 @@ import {
   type AuthMcpClientAccess,
   type AuthPeerPairingGrant,
   type AuthPairingCredentialResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";

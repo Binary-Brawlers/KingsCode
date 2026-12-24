@@ -721,16 +721,16 @@ async function main() {
       );
     }
 
-    const envRes = await rawHttpGet(ready.port, "/.well-known/t3/environment");
+    const envRes = await rawHttpGet(ready.port, "/.well-known/kingscode/environment");
     if (envRes.status !== 200) {
       throw new Error(
-        `Expected unauthenticated GET /.well-known/t3/environment to return 200, got ${envRes.status}`,
+        `Expected unauthenticated GET /.well-known/kingscode/environment to return 200, got ${envRes.status}`,
       );
     }
     const envJson = JSON.parse(envRes.body);
     if (envJson.environmentId !== ready.environmentId) {
       throw new Error(
-        `Expected /.well-known/t3/environment environmentId=${ready.environmentId}, got ${envRes.body}`,
+        `Expected /.well-known/kingscode/environment environmentId=${ready.environmentId}, got ${envRes.body}`,
       );
     }
 

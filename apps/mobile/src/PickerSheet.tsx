@@ -1,5 +1,5 @@
 // A native page sheet listing choices in grouped rounded cards, with optional search, like the
-// context pickers in T3 Code's new-task screen. Used for machine, project, model, effort and branch.
+// context pickers in KingsCode's new-task screen. Used for machine, project, model, effort and branch.
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useMemo, useState } from "react";
 import { Modal, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";

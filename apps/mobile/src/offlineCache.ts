@@ -1,5 +1,5 @@
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@kingscode/contracts";
 
 import {
   decodeOfflineShell,

@@ -3,9 +3,9 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory, type WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory, type WsRpcProtocolClient } from "@kingscode/client-runtime/rpc";
+import { EnvironmentId, ThreadId } from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 
 import type { KingsCodeDaemonClient } from "./daemonClient.ts";

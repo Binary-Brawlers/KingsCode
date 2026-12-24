@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-azure-devops",
+  "name": "@kingscode/source-control-azure-devops",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,9 +13,9 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/shared": "workspace:*",
+    "@kingscode/source-control-core": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:"
   },

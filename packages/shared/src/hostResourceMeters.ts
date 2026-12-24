@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@kingscode/contracts";
 
 /** How often the meters ask for a new sample while the meters are visible. */
 export const RESOURCE_METER_POLL_MS = 3_000;

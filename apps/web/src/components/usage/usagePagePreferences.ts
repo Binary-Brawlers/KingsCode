@@ -1,9 +1,9 @@
-import { UsageProviderKind } from "@t3tools/contracts";
+import { UsageProviderKind } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
-const STORAGE_KEY = "t3code:usage-page-preferences:v1";
+const STORAGE_KEY = "kingscode:usage-page-preferences:v1";
 /** Rolling periods by their length in days, or the calendar week or month so far. */
 const UsagePeriod = Schema.Literals([1, 7, 30, 90, "week", "month"]);
 export type UsagePeriod = typeof UsagePeriod.Type;

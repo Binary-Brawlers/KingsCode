@@ -1,7 +1,7 @@
 // Validates workspace-relative destinations and bounds the text passed to native layout.
-import type { ProjectEntry, ProjectReadFileResult } from "@t3tools/contracts";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { isHostPath } from "@t3tools/shared/path";
+import type { ProjectEntry, ProjectReadFileResult } from "@kingscode/contracts";
+import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
+import { isHostPath } from "@kingscode/shared/path";
 
 const entryCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const FILE_PAGE_MAX_ROWS = 80;

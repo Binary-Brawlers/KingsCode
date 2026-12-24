@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-opencode",
+  "name": "@kingscode/provider-opencode",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,9 +21,9 @@
     "@opencode/client": "2.0.28",
     "@opencode/protocol": "2.0.28",
     "@opencode/schema": "2.0.28",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/provider-core": "workspace:*",
+    "@kingscode/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

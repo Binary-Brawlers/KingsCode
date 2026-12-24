@@ -1,5 +1,5 @@
 import type { AgentBackgroundTask } from "@kingscode/protocol";
-import { type OrchestrationV2PendingBackgroundTask, TurnItemId } from "@t3tools/contracts";
+import { type OrchestrationV2PendingBackgroundTask, TurnItemId } from "@kingscode/contracts";
 
 /** The pending-work kind for an agent's own task type (Claude Code's `local_bash`, …). */
 function pendingTaskKind(taskType: string): OrchestrationV2PendingBackgroundTask["kind"] {

@@ -1,5 +1,5 @@
-import { hasCompactableConversation } from "@t3tools/client-runtime/state/context-window";
-import { EnvironmentId, ThreadId, type RunId } from "@t3tools/contracts";
+import { hasCompactableConversation } from "@kingscode/client-runtime/state/context-window";
+import { EnvironmentId, ThreadId, type RunId } from "@kingscode/contracts";
 import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView, type SFSymbol } from "expo-symbols";

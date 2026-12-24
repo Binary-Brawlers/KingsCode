@@ -3,11 +3,11 @@
  * deploy projects to. That environment's daemon signs in and keeps the session; this page never
  * sees it. Paying happens on Cloud's checkout page in the browser.
  */
-import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type EnvironmentId } from "@kingscode/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 

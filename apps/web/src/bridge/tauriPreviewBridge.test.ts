@@ -3,7 +3,7 @@ import {
   PreviewAnnotationSubmissionResultSchema,
   type DesktopPreviewOpenLinkEvent,
   type DesktopPreviewTabState,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { Schema } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 

@@ -153,7 +153,7 @@ export function ComposerImageMarkupDialog({
     };
   }, [image.file]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the canvas to the available dialog space while preserving the image aspect ratio
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fits the canvas to the available dialog space while preserving the image aspect ratio
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     if (!surface || !loadedImage) return;

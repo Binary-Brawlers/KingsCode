@@ -1,17 +1,17 @@
-import { type EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import { type EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@kingscode/contracts";
 import {
   clampFileAttachmentUploadBytes,
   classifyComposerAttachmentFile,
   inferImageMimeTypeForUnknownFile,
   isDngFile,
   fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@kingscode/client-runtime/state/attachments";
 import { msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { isVideoAttachment } from "../../types";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { isSvgAttachment } from "@kingscode/shared/image";
 
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
@@ -105,7 +105,7 @@ export function rememberComposerImageSource(source: File, prepared: File): void 
 export {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@kingscode/client-runtime/state/attachments";
 
 export function isPreviewableComposerVideo(
   file: ComposerFileAttachment,

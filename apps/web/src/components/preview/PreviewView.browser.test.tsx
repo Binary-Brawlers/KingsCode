@@ -7,7 +7,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewTabId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";

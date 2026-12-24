@@ -12,7 +12,7 @@ import type {
   BotListResult,
 } from "@kingscode/protocol";
 
-import { formatFutureScheduledRun } from "@t3tools/client-runtime/scheduled-task-presentation";
+import { formatFutureScheduledRun } from "@kingscode/client-runtime/scheduled-task-presentation";
 
 /** Bot reads and chat/item actions on a paired machine's authenticated socket. */
 export interface BotSession {

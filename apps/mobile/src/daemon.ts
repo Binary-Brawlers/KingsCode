@@ -29,18 +29,18 @@ import {
   registerRemotePushToken,
   unregisterRemoteLiveActivityToken,
   unregisterRemotePushToken,
-} from "@t3tools/client-runtime/authorization";
-import { BearerConnectionTarget, ConnectionBlockedError } from "@t3tools/client-runtime/connection";
-import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+} from "@kingscode/client-runtime/authorization";
+import { BearerConnectionTarget, ConnectionBlockedError } from "@kingscode/client-runtime/connection";
+import { fetchRemoteEnvironmentDescriptor } from "@kingscode/client-runtime/environment";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
   RpcSessionFactory,
-} from "@t3tools/client-runtime/rpc";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { applyShellStreamEvent } from "@t3tools/client-runtime/state/shell";
-import { applyTerminalMetadataStreamEvent } from "@t3tools/client-runtime/state/terminal";
+} from "@kingscode/client-runtime/rpc";
+import { resolveAssetUrl } from "@kingscode/client-runtime/state/assets";
+import { applyShellStreamEvent } from "@kingscode/client-runtime/state/shell";
+import { applyTerminalMetadataStreamEvent } from "@kingscode/client-runtime/state/terminal";
 import {
   applyWorkflowRunsUpdate,
   AuthComputerOperateScope,
@@ -55,8 +55,8 @@ import {
   type ThreadId,
   type VcsStatusResult,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
-import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
+} from "@kingscode/contracts";
+import { applyGitStatusStreamEvent } from "@kingscode/shared/git";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

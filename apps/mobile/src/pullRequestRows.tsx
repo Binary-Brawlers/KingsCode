@@ -1,5 +1,5 @@
 // Presents the same PR state and check labels on the list and the Changes screen.
-import type { PullRequestChecksState, PullRequestRef, PullRequestState } from "@t3tools/contracts";
+import type { PullRequestChecksState, PullRequestRef, PullRequestState } from "@kingscode/contracts";
 import type { Href } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
 

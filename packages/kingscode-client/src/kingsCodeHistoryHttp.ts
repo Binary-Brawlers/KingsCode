@@ -4,7 +4,7 @@
  * WebSocket instead, so this HTTP client answers that request from the KingsCode adapter's open
  * thread streams and sends every other request to the network unchanged.
  */
-import { OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts";
+import { OrchestrationV2ThreadHistoryPage } from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

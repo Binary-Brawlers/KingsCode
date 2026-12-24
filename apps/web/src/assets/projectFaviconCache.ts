@@ -3,8 +3,9 @@ import {
   createProjectFaviconImageLoader,
   PROJECT_FAVICON_MAX_DATA_URL_LENGTH,
   PROJECT_FAVICON_THUMBNAIL_SIZE,
-} from "@t3tools/client-runtime/project-favicon-cache";
+} from "@kingscode/client-runtime/project-favicon-cache";
 
+// Keeps the name existing installs use: IndexedDB databases cannot be renamed.
 const DATABASE_NAME = "t3code:project-favicons";
 const DATABASE_VERSION = 2;
 const STORE_NAME = "images";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { countAgentGraph, deriveAgentGraph, resolveAgentGraphRootThreadId } from "./agentGraph.ts";

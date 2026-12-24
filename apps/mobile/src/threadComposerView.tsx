@@ -1,7 +1,7 @@
 // The thread's message bar: a rounded Liquid Glass field with circular send and stop buttons,
-// laid out like T3 Code's mobile composer.
-import type { ComposerSlashMenuItem } from "@t3tools/client-runtime/composer-slash-commands";
-import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+// laid out like KingsCode's mobile composer.
+import type { ComposerSlashMenuItem } from "@kingscode/client-runtime/composer-slash-commands";
+import { resolveProvidersForCwd } from "@kingscode/client-runtime/providerSkills";
 import {
   CommandId,
   DEFAULT_CLIENT_SETTINGS,
@@ -11,8 +11,8 @@ import {
   type ModelSelection,
   type OrchestrationProjectShell,
   type ThreadId,
-} from "@t3tools/contracts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+} from "@kingscode/contracts";
+import { draftModelPickMatchesThread } from "@kingscode/shared/model";
 import { randomUUID } from "expo-crypto";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import * as Haptics from "expo-haptics";

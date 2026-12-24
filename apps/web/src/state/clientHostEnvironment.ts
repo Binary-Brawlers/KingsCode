@@ -1,5 +1,5 @@
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { ConnectionTarget } from "@kingscode/client-runtime/connection";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 import { isKingsCodeBrowserMode } from "@kingscode/client/daemonBootstrap";
 import { isLoopbackHostname } from "../environments/primary/target";

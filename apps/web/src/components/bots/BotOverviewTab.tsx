@@ -4,7 +4,7 @@
  * activity.
  */
 import type { Bot, BotItem, BotRun } from "@kingscode/protocol";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, CircleHelpIcon, MessageSquareIcon } from "lucide-react";

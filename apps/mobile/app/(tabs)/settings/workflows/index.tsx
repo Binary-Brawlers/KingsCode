@@ -1,4 +1,4 @@
-import { groupWorkflowRuns, workflowTriggerLine } from "@t3tools/client-runtime/workflows";
+import { groupWorkflowRuns, workflowTriggerLine } from "@kingscode/client-runtime/workflows";
 
 import {
   AutomationGroup,

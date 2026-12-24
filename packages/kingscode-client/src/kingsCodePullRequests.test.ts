@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { PullRequestCheck, PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts";
+import { PullRequestCheck, PullRequestListEntry, PullRequestSummary } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 
 import {

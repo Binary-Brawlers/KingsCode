@@ -2,18 +2,18 @@ import {
   scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
+} from "@kingscode/client-runtime/environment";
 import {
   type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   type ScopedProjectRef,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { normalizePreviewUrl } from "@kingscode/shared/preview";
 import {
   previewStateAtom,
   previewThreadRefsAtom,
@@ -44,7 +44,7 @@ import {
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@kingscode/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -176,7 +176,9 @@ export function migratePersistedBrowserHistoryState(persistedState: unknown): {
   return { byProjectKey: evictExcessProjects(byProjectKey) };
 }
 
-const BROWSER_HISTORY_STORAGE_KEY = "t3code:browser-history:v1";
+const BROWSER_HISTORY_STORAGE_KEY = "kingscode:browser-history:v1";
+// Keeps the name existing installs use: IndexedDB databases cannot be renamed.
+const BROWSER_HISTORY_DATABASE_NAME = "t3code:browser-history:v1";
 
 const MAX_PERSISTED_THREAD_MAPPINGS = 100;
 const PENDING_MAX_PER_THREAD = 10;
@@ -316,7 +318,7 @@ function invalidateHistoryDatabase(opening: Promise<IDBDatabase>): void {
 function openHistoryDatabase() {
   if (historyDatabase) return historyDatabase;
   const opening = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(BROWSER_HISTORY_STORAGE_KEY, 1);
+    const request = indexedDB.open(BROWSER_HISTORY_DATABASE_NAME, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(HISTORY_OBJECT_STORE);
     request.onsuccess = () => {
       const db = request.result;
@@ -350,7 +352,7 @@ async function transactIndexedHistory(update?: UpdateHistory, retry = true) {
 
   return new Promise<{ history: PersistedBrowserHistory; changed: boolean }>((resolve, reject) => {
     const store = transaction.objectStore(HISTORY_OBJECT_STORE);
-    const request = store.get(BROWSER_HISTORY_STORAGE_KEY);
+    const request = store.get(BROWSER_HISTORY_DATABASE_NAME);
     let history: PersistedBrowserHistory;
     let changed = false;
     request.onsuccess = () => {
@@ -363,7 +365,7 @@ async function transactIndexedHistory(update?: UpdateHistory, retry = true) {
       const next = update?.(previous) ?? previous;
       history = next === previous ? previous : boundThreadMappings(previous, next);
       changed = history !== saved;
-      if (update && changed) store.put(history, BROWSER_HISTORY_STORAGE_KEY);
+      if (update && changed) store.put(history, BROWSER_HISTORY_DATABASE_NAME);
     };
     transaction.oncomplete = () => {
       // Keep the migration source until the IndexedDB snapshot has committed.

@@ -3,11 +3,11 @@ import { requestIdFromSecretItemId } from "@kingscode/client/kingsCodeAgentTools
 import {
   secretRequestAnswerInput,
   type SecretRequestItem,
-} from "@t3tools/client-runtime/secret-request";
+} from "@kingscode/client-runtime/secret-request";
 import {
   buildPendingUserInputAnswers,
   type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+} from "@kingscode/client-runtime/state/pending-user-input";
 import type {
   CommandId,
   OrchestrationV2Command,
@@ -17,7 +17,7 @@ import type {
   ProviderUserInputAnswers,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 const defaultApprovalOptions = [
   { decision: "decline", label: "Decline" },

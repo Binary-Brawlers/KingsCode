@@ -5,8 +5,8 @@ import {
   OrchestrationV2ThreadShellJson,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+} from "@kingscode/contracts";
+import { sentMessageFromToolItem } from "@kingscode/shared/toolOutput";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 

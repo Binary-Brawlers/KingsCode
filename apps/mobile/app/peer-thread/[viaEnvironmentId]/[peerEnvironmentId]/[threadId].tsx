@@ -1,6 +1,6 @@
 // Displays a peer's transcript through the paired machine that owns the link.
-import { LINKED_THREAD_RETRY_MS } from "@t3tools/client-runtime/linked-thread";
-import { EnvironmentId, ThreadId, type OrchestrationV2GetTurnItemInput } from "@t3tools/contracts";
+import { LINKED_THREAD_RETRY_MS } from "@kingscode/client-runtime/linked-thread";
+import { EnvironmentId, ThreadId, type OrchestrationV2GetTurnItemInput } from "@kingscode/contracts";
 import { Link, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";

@@ -10,7 +10,7 @@ import type {
   BotTemplateCategory,
   ScheduledTaskUpsertSchedule,
 } from "@kingscode/protocol";
-import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
+import type { ModelSelection, RuntimeMode } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CalendarClockIcon, CheckIcon, PlusIcon, SparklesIcon, ZapIcon } from "lucide-react";
@@ -149,7 +149,7 @@ export function NewBotDialog({
     setStep("profile");
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the gallery from the daemon each time the dialog opens or Retry is pressed
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the gallery from the daemon each time the dialog opens or Retry is pressed
   useEffect(() => {
     if (!open) return;
     let active = true;

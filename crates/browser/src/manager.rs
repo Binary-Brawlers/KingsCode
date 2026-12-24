@@ -28,7 +28,7 @@ use crate::types::{
 };
 use crate::url_policy::normalize_preview_url;
 
-/// Maximum open tabs across all threads at once (matches T3Code's 32-tab cap).
+/// Maximum open tabs across all threads at once (matches KingsCode's 32-tab cap).
 pub const MAX_OPEN_TABS: usize = 32;
 /// Default browser profile id.
 pub const DEFAULT_PROFILE_ID: &str = "default";

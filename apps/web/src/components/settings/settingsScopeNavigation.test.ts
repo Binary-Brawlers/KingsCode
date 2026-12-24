@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@kingscode/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -20,9 +20,9 @@ vi.mock("../../kingsCodeFeatures", () => ({
 }));
 
 const checkoutSearch = {
-  project: "repository:t3code",
+  project: "repository:kingscode",
   machine: "remote-server",
-  checkout: "remote-server:/home/user/T3 Code",
+  checkout: "remote-server:/home/user/KingsCode",
 };
 
 function createSettingsRouter(initialEntry = "/settings/general") {
@@ -119,7 +119,7 @@ describe("settings scope navigation", () => {
       const router = createSettingsRouter();
       await router.navigate({ to, search: checkoutSearch });
 
-      const regroupedCheckout = { ...checkoutSearch, project: "separate:t3code" };
+      const regroupedCheckout = { ...checkoutSearch, project: "separate:kingscode" };
       await router.navigate({
         from: "/settings",
         to: router.state.location.pathname,

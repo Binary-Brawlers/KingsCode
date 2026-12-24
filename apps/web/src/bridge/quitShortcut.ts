@@ -1,4 +1,4 @@
-import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
+import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@kingscode/contracts";
 
 /** A second Quit press within this window quits (holding the shortcut repeats the press). */
 export const QUIT_CONFIRM_WINDOW_MS = 1_500;

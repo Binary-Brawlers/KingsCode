@@ -8,7 +8,7 @@ import {
   EnvironmentScopeRequiredError,
   type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -47,7 +47,7 @@ export class SessionStateLoader extends Context.Service<
       prepared: PreparedConnection,
     ) => Effect.Effect<AuthSessionState, RemoteEnvironmentRequestError>;
   }
->()("@t3tools/client-runtime/state/session/SessionStateLoader") {}
+>()("@kingscode/client-runtime/state/session/SessionStateLoader") {}
 
 function initialConfigOption<E>(
   initialConfig: Effect.Effect<ServerConfig, E>,

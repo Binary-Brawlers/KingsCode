@@ -23,7 +23,7 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
   type QuitShortcutHintEvent,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -713,7 +713,7 @@ export async function installTauriDesktopBridge(): Promise<void> {
       const discovered = await discoverKingsCodeLocalEnvironment(bootstrap);
       return discovered?.environmentId ?? null;
     },
-    // Keep empty so T3's `makePrimaryBroker` skips HTTP `/api/auth/ws-token` exchange;
+    // Keep empty so KingsCode's `makePrimaryBroker` skips HTTP `/api/auth/ws-token` exchange;
     // the Rust daemon authenticates via first-frame WebSocket `auth` in `KingsCodeDaemonClient`.
     getLocalEnvironmentBearerToken: async () => "",
     getClientSettings: async () => readBrowserClientSettings(),

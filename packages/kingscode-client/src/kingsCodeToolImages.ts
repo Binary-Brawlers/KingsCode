@@ -9,8 +9,8 @@
  * blob here and in `resolveToolOutputImage`.
  */
 import type { ToolOutputImageRef } from "@kingscode/protocol";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import type { OrchestrationV2TurnItem } from "@kingscode/contracts";
+import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
 
 type CommandExecutionItem = Extract<
   OrchestrationV2TurnItem,

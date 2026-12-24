@@ -36,7 +36,7 @@ export function BotSkillsSection({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes guides on bot snapshots and after local mutations
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes guides on bot snapshots and after local mutations
   useEffect(() => {
     if (busy) return;
     let active = true;

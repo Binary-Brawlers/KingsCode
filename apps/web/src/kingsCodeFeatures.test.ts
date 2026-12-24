@@ -236,7 +236,7 @@ describe("KingsCode feature gating", () => {
     expect(paletteSettingsIds.has("linked-environments-beta")).toBe(true);
 
     for (const hiddenId of [
-      "t3-connect",
+      "kingscode-connect",
       "connect-device-approval",
       "hold-webhooks-while-offline",
       "publish-agent-activity",

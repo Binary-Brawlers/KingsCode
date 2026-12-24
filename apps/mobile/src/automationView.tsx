@@ -1,5 +1,5 @@
 // Shares one live snapshot per machine between an automation list and its detail screens.
-import type { ScheduledTaskListResult, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { ScheduledTaskListResult, WorkflowRunsSnapshot } from "@kingscode/contracts";
 import { useIsFocused, usePathname } from "expo-router";
 import {
   createContext,

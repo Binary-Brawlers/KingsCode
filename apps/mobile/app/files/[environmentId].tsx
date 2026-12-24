@@ -1,6 +1,6 @@
 // Resolves file routes to a paired project's known root or a thread's worktree.
-import type { ProjectEntryKind } from "@t3tools/contracts";
-import { projectScriptCwd } from "@t3tools/shared/projectScripts";
+import type { ProjectEntryKind } from "@kingscode/contracts";
+import { projectScriptCwd } from "@kingscode/shared/projectScripts";
 import { useRouter } from "expo-router";
 import { useRoute, type RouteProp } from "expo-router/react-navigation";
 import { ActivityIndicator, Text, View } from "react-native";

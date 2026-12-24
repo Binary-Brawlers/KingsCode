@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@kingscode/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -147,9 +147,9 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
-    "./t3ProjectFile": {
-      "types": "./src/t3ProjectFile.ts",
-      "import": "./src/t3ProjectFile.ts"
+    "./kingsCodeProjectFile": {
+      "types": "./src/kingsCodeProjectFile.ts",
+      "import": "./src/kingsCodeProjectFile.ts"
     },
     "./orchestrationTiming": {
       "types": "./src/orchestrationTiming.ts",
@@ -363,9 +363,9 @@
       "types": "./src/orchestrationV2Timeline.ts",
       "import": "./src/orchestrationV2Timeline.ts"
     },
-    "./t3McpToolPresentation": {
-      "types": "./src/t3McpToolPresentation.ts",
-      "import": "./src/t3McpToolPresentation.ts"
+    "./kingsCodeMcpToolPresentation": {
+      "types": "./src/kingsCodeMcpToolPresentation.ts",
+      "import": "./src/kingsCodeMcpToolPresentation.ts"
     },
     "./Array": {
       "types": "./src/Array.ts",
@@ -555,7 +555,7 @@
   "dependencies": {
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",

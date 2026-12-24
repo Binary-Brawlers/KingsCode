@@ -3,8 +3,8 @@
  * the selected chat embedded as the usual conversation.
  */
 import type { Bot, BotChatsListResult } from "@kingscode/protocol";
-import { ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ThreadId } from "@kingscode/contracts";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { MessageSquarePlusIcon } from "lucide-react";
@@ -35,7 +35,7 @@ export function BotChatTab({ bot }: { readonly bot: Bot }) {
   const [reloadToken, setReloadToken] = useState(0);
   const [creating, setCreating] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's chats from the daemon when the bot changes or a new chat is made
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's chats from the daemon when the bot changes or a new chat is made
   useEffect(() => {
     let active = true;
     setError(null);

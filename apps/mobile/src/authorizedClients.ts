@@ -6,7 +6,7 @@ import {
   sessionGrantsScope,
   type AuthClientSession,
   type AuthRevokeClientSessionInput,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 type ClientRevocation =

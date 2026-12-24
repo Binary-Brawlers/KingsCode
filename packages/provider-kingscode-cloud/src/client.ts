@@ -1,10 +1,10 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@kingscode/contracts";
+import { defineProviderClient } from "@kingscode/provider-core/client";
 import {
   KINGSCODE_BRAND_GRADIENT,
   KINGSCODE_CROWN_PATHS,
   KINGSCODE_CROWN_VIEW_BOX,
-} from "@t3tools/shared/kingsCodeCrown";
+} from "@kingscode/shared/kingsCodeCrown";
 
 import { KingsCodeCloudSettings } from "./settings.ts";
 

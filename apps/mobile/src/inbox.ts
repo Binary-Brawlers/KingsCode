@@ -3,7 +3,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 type ThreadActivity = Pick<
   OrchestrationV2ThreadShell,

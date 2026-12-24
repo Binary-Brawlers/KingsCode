@@ -2,13 +2,13 @@ import {
   limitRecoveryOwnsSnooze,
   limitRecoveryScheduleState,
   toggleLimitRecovery,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@kingscode/client-runtime/state/thread-execution";
 import type {
   CommandId,
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
-import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+} from "@kingscode/contracts";
+import { formatDuration } from "@kingscode/shared/usageLimitsCopy";
 import * as DateTime from "effect/DateTime";
 
 type LimitThread = Pick<

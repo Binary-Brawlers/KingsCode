@@ -291,7 +291,7 @@ describe("buildFullChangelog", () => {
 });
 
 describe("formatReleaseNotes", () => {
-  it("formats compact T3-style notes without extra headings or duplicate contributors", () => {
+  it("formats compact KingsCode-style notes without extra headings or duplicate contributors", () => {
     const { body, highlightsText } = formatReleaseNotes({
       tag: "v0.1.0-beta.2",
       commitsCount: 10,

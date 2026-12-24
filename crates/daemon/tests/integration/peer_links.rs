@@ -845,7 +845,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         launched,
         json!({
             "environmentId": b_id, "threadId": thread_id, "started": true,
-            "threadLink": format!("<t3-thread://v2/{b_id}/{thread_id}>"),
+            "threadLink": format!("<kingscode-thread://v2/{b_id}/{thread_id}>"),
         })
     );
     let thread = ok(

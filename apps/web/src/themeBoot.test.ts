@@ -10,7 +10,7 @@ import {
   isKnownThemePreference,
   publishedThemeDefinitions,
   resolveThemeAppearance,
-  T3_CHAT_THEME,
+  KINGSCODE_CHAT_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -20,7 +20,7 @@ import {
   toCanonicalThemeColor,
 } from "./themePalette";
 
-const THEME_STORAGE_KEY = "t3code:theme";
+const THEME_STORAGE_KEY = "kingscode:theme";
 const DEFAULT_DARK_CHROME = getDefaultThemeColors("dark").chrome;
 
 type BootResult = {
@@ -35,6 +35,8 @@ type BootResult = {
 function runBootScript(options: {
   storage?: Record<string, string>;
   storageThrows?: boolean;
+  /** Replaces the read-only storage built from `storage`. */
+  localStorage?: object;
   prefersDark: boolean;
 }): BootResult {
   const classes = new Set<string>();
@@ -69,7 +71,7 @@ function runBootScript(options: {
     querySelectorAll: (selector: string) => (selector === 'meta[name="theme-color"]' ? [meta] : []),
   };
   const fakeWindow = {
-    localStorage: {
+    localStorage: options.localStorage ?? {
       getItem: (key: string): string | null => {
         if (options.storageThrows) throw new Error("storage blocked");
         return options.storage?.[key] ?? null;
@@ -149,14 +151,14 @@ describe("index.html boot script", () => {
   }> = [
     { name: "no stored preference on a dark OS", storage: {}, prefersDark: true },
     {
-      name: "T3 Chat follows a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "t3-chat", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      name: "KingsCode Chat follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "kingscode-chat", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
       prefersDark: true,
     },
     {
-      name: "an explicit global dark mode applies to T3 Chat",
+      name: "an explicit global dark mode applies to KingsCode Chat",
       storage: {
-        [THEME_STORAGE_KEY]: "t3-chat",
+        [THEME_STORAGE_KEY]: "kingscode-chat",
         [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",
         [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "false",
       },
@@ -183,13 +185,16 @@ describe("index.html boot script", () => {
       prefersDark: true,
     },
     {
-      name: "a legacy t3-grove preference resolves through the alias",
-      storage: { [THEME_STORAGE_KEY]: "t3-grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      name: "a legacy kingscode-grove preference resolves through the alias",
+      storage: {
+        [THEME_STORAGE_KEY]: "kingscode-grove",
+        [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
+      },
       prefersDark: true,
     },
     {
-      name: "legacy t3-chat-dark resolves to dark T3 Chat",
-      storage: { [THEME_STORAGE_KEY]: "t3-chat-dark" },
+      name: "legacy kingscode-chat-dark resolves to dark KingsCode Chat",
+      storage: { [THEME_STORAGE_KEY]: "kingscode-chat-dark" },
       prefersDark: true,
     },
     {
@@ -304,7 +309,7 @@ describe("index.html boot script", () => {
   });
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+    for (const theme of [KINGSCODE_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
       expect(theme.appearance).toBe("light");
       for (const mode of ["light", "dark"] as const) {
         const colors = getThemeColorsForMode(theme, mode);
@@ -329,9 +334,9 @@ describe("index.html boot script", () => {
 
   it("applies the matching half of an automatic mix to the splash", () => {
     const storage = {
-      [THEME_STORAGE_KEY]: "t3-chat",
+      [THEME_STORAGE_KEY]: "kingscode-chat",
       [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-      "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+      "kingscode:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
     };
 
     const dark = runBootScript({ storage, prefersDark: true });
@@ -343,9 +348,9 @@ describe("index.html boot script", () => {
 
     const light = runBootScript({ storage, prefersDark: false });
     expect(light.isDark).toBe(false);
-    expect(light.themeId).toBe("t3-chat");
+    expect(light.themeId).toBe("kingscode-chat");
     expect(light.bootVariables["--boot-background"]).toBe(
-      getThemeColorsForMode(T3_CHAT_THEME, "light")!.canvas,
+      getThemeColorsForMode(KINGSCODE_CHAT_THEME, "light")!.canvas,
     );
   });
 
@@ -354,7 +359,7 @@ describe("index.html boot script", () => {
       storage: {
         [THEME_STORAGE_KEY]: "gone-theme",
         [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-        "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+        "kingscode:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
       },
       prefersDark: true,
     });
@@ -398,5 +403,64 @@ describe("index.html boot script", () => {
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
     expect(dark.isDark).toBe(true);
+  });
+});
+
+describe("state saved by KingsCode 0.3.5 and older", () => {
+  function boot(entries: Record<string, string>, maxLength = Infinity) {
+    const storage: Record<string, string> = { ...entries };
+    const define = (name: string, value: unknown) =>
+      Object.defineProperty(storage, name, { value, enumerable: false });
+    define("getItem", (key: string) => (Object.hasOwn(storage, key) ? storage[key] : null));
+    define("removeItem", (key: string) => void delete storage[key]);
+    define("setItem", (key: string, value: string) => {
+      const used = Object.entries(storage).reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+      if (used + key.length + value.length > maxLength) throw new Error("quota exceeded");
+      storage[key] = value;
+    });
+    const { themeId } = runBootScript({ localStorage: storage, prefersDark: false });
+    return { storage: { ...storage }, themeId };
+  }
+
+  it("moves drafts, settings and pull request preferences to their new names", () => {
+    expect(
+      boot({
+        "t3code:composer-drafts:v1": '{"text":"see t3-chat"}',
+        "t3code.diffFileTreeOpen": "true",
+        "t3.pullRequests.savedViews": "[]",
+        "t3:chatgpt-sharing-welcome:v1": "seen",
+        "t3chat-unrelated": "kept",
+        "kingscode:bots:pet": "on",
+      }).storage,
+    ).toEqual({
+      "kingscode:composer-drafts:v1": '{"text":"see t3-chat"}',
+      "kingscode.diffFileTreeOpen": "true",
+      "kingscode.pullRequests.savedViews": "[]",
+      "kingscode:chatgpt-sharing-welcome:v1": "seen",
+      "t3chat-unrelated": "kept",
+      "kingscode:bots:pet": "on",
+    });
+  });
+
+  it("keeps the chosen theme, leaving custom theme ids alone", () => {
+    const { storage, themeId } = boot({
+      "t3code:theme": "t3-chat-dark",
+      "t3code:theme-halves:v1": '{"light":"t3-chat","dark":"my-t3-chat"}',
+    });
+    expect(themeId).toBe("kingscode-chat");
+    expect(storage).toEqual({
+      "kingscode:theme": "kingscode-chat-dark",
+      "kingscode:theme-halves:v1": '{"light":"kingscode-chat","dark":"my-t3-chat"}',
+    });
+  });
+
+  it("never replaces newer state", () => {
+    const entries = { "t3code:theme": "ocean", "kingscode:theme": "grove" };
+    expect(boot(entries).storage).toEqual(entries);
+  });
+
+  it("keeps the old entry when the new one does not fit", () => {
+    const entries = { "t3code:composer-drafts:v1": "x".repeat(100) };
+    expect(boot(entries, 126).storage).toEqual(entries);
   });
 });

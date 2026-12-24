@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 
 import {

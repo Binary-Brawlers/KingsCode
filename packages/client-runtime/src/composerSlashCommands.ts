@@ -2,13 +2,13 @@ import type {
   ProviderDriverKind,
   ServerProviderSkill,
   ServerProviderSlashCommand,
-} from "@t3tools/contracts";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+} from "@kingscode/contracts";
+import { formatProviderSkillDisplayName } from "@kingscode/shared/inlineSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
+} from "@kingscode/shared/searchRanking";
 
 import { dedupeProviderSkillsByName, isProviderSkillUserInvocable } from "./providerSkills.ts";
 

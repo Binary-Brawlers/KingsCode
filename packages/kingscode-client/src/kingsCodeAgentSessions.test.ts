@@ -1,4 +1,4 @@
-import { AgentSessionImportProjectChangedError, ProjectId } from "@t3tools/contracts";
+import { AgentSessionImportProjectChangedError, ProjectId } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
