@@ -54,6 +54,7 @@
     transition-delay: 80ms;
   }
 
+
   /* ── Tactile button, link, and navigation micro-interactions ─────────────── */
   .button {
     transition:
@@ -118,6 +119,7 @@
   .tracks button:active {
     transform: scale(0.97);
   }
+
 
   /* ── Workflow stage scene transitions & diff stagger ─────────────────────── */
   .scene-copy {

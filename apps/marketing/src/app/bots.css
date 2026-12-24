@@ -40,11 +40,7 @@
   translate: 0 calc(-1 * var(--dock-lift));
   z-index: -1;
   border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--accent) 16%, transparent),
-    transparent 66%
-  );
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 16%, transparent), transparent 66%);
 }
 .court .main-bot {
   position: absolute;
@@ -97,20 +93,19 @@
 }
 
 /* Concentric landing rings expand as the guide descends. */
-.main-bot::before,
-.main-bot::after {
+.main-bot::before, .main-bot::after {
   content: "";
   position: absolute;
   inset: 81% 5% 1%;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 50%;
   background: radial-gradient(ellipse, #287dff33, transparent 65%);
-  transform: scale(calc(0.62 + 0.38 * var(--arrival, 1)));
+  transform: scale(calc(.62 + .38 * var(--arrival, 1)));
 }
 .main-bot::after {
   inset: 76% -5% -3%;
   border-style: dashed;
-  opacity: 0.52;
+  opacity: .52;
   background: none;
 }
 .bot-companion {
@@ -122,6 +117,7 @@
   aspect-ratio: 1;
   pointer-events: none;
   will-change: transform;
+
 }
 .bot-companion:not([style]),
 .bot-companion:has(canvas[data-ready="false"]) {
@@ -134,25 +130,22 @@
     animation: companion-enter 2.7s both paused;
     animation-delay: var(--peek-time, 0s);
   }
+
 }
 @keyframes companion-enter {
-  0%,
-  11% {
+  0%, 11% {
     translate: 0 calc(var(--floor) + var(--peek-size) * 0.55);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.25, 1);
+    animation-timing-function: cubic-bezier(.4, 0, .25, 1);
   }
-  29%,
-  63% {
+  29%, 63% {
     translate: 0 calc(var(--floor) - var(--peek-size) * 0.46);
-    animation-timing-function: cubic-bezier(0.46, 0, 0.18, 1);
+    animation-timing-function: cubic-bezier(.46, 0, .18, 1);
   }
   88% {
     translate: 0 calc(var(--peek-size) * -0.05);
     animation-timing-function: ease-in-out;
   }
-  100% {
-    translate: 0 0;
-  }
+  100% { translate: 0 0; }
 }
 .bot-companion[data-over="control"]:not(:focus-within) a {
   pointer-events: none;
@@ -240,17 +233,16 @@
 }
 @media (width < 40rem) {
   /* Scales with the phone, so the bot always keeps its place in the first line. */
-  .court-title {
-    font-size: min(10.6vw, 46px);
-  }
+  .court-title { font-size: min(10.6vw, 46px); }
 
   .bots {
     padding-block: 116px 40px;
   }
 }
 
-.court[data-render-status]:not([data-render-status="ready"])
-  :is(.main-bot::before, .main-bot::after) {
+
+
+.court[data-render-status]:not([data-render-status="ready"]) :is(.main-bot::before, .main-bot::after) {
   visibility: hidden;
 }
 
@@ -274,16 +266,10 @@
   transition: color 0.6s;
 }
 @media (width >= 100rem) and (height >= 860px) {
-  .street-stage {
-    --c: 3;
-    --bot: 150px;
-  }
+  .street-stage { --c: 3; --bot: 150px; }
 }
 @media (width >= 144rem) and (height >= 1140px) {
-  .street-stage {
-    --c: 4;
-    --bot: 200px;
-  }
+  .street-stage { --c: 4; --bot: 200px; }
 }
 .street-stage i {
   display: block;
@@ -296,26 +282,12 @@
   inset: 0;
 }
 /* Each picture gets its own layer, so fading it never means redrawing it. */
-.street-stage :is(.day, .dusk, .night) {
-  opacity: 0;
-  will-change: opacity;
-}
-.street-clouds i,
-.street-world {
-  will-change: transform;
-}
-.street-sky i:nth-child(1) {
-  background: linear-gradient(#9ccbf8, #d3e6f8 40%, #ffeedd 78%);
-}
-.street-sky i:nth-child(2) {
-  background: linear-gradient(#82c2fe, #d8ecfd 80%);
-}
-.street-sky i:nth-child(3) {
-  background: linear-gradient(#86b0f2, #d9c8ea 45%, #ffdcb4 80%);
-}
-.street-sky i:nth-child(4) {
-  background: linear-gradient(#070d33, #26298a 82%);
-}
+.street-stage :is(.day, .dusk, .night) { opacity: 0; will-change: opacity; }
+.street-clouds i, .street-world { will-change: transform; }
+.street-sky i:nth-child(1) { background: linear-gradient(#9ccbf8, #d3e6f8 40%, #ffeedd 78%); }
+.street-sky i:nth-child(2) { background: linear-gradient(#82c2fe, #d8ecfd 80%); }
+.street-sky i:nth-child(3) { background: linear-gradient(#86b0f2, #d9c8ea 45%, #ffdcb4 80%); }
+.street-sky i:nth-child(4) { background: linear-gradient(#070d33, #26298a 82%); }
 /* The sun crosses the sky with the day, and the moon comes up after it. */
 .street-sky b {
   position: absolute;
@@ -325,45 +297,16 @@
   aspect-ratio: 1;
   background: var(--art) 0 0 / 100% 100%;
   image-rendering: pixelated;
-  transform: translate(
-    calc((var(--x0) + var(--across, 0) * var(--x1)) * 1vw),
-    calc((var(--y0) - var(--height, 0) * var(--y1)) * 1svh)
-  );
+  transform: translate(calc((var(--x0) + var(--across, 0) * var(--x1)) * 1vw), calc((var(--y0) - var(--height, 0) * var(--y1)) * 1svh));
   will-change: transform;
 }
-.street-sun {
-  --n: 26;
-  --art: url("/bots/sun.webp");
-  --x0: 31;
-  --x1: 46;
-  --y0: 74;
-  --y1: 60;
-}
-.street-moon {
-  --n: 24;
-  --art: url("/bots/moon.webp");
-  --x0: 52;
-  --x1: 14;
-  --y0: 78;
-  --y1: 62;
-}
+.street-sun { --n: 26; --art: url("/bots/sun.webp"); --x0: 31; --x1: 46; --y0: 74; --y1: 60; }
+.street-moon { --n: 24; --art: url("/bots/moon.webp"); --x0: 52; --x1: 14; --y0: 78; --y1: 62; }
 @media (width < 54rem) {
-  .street-sun {
-    --x0: 4;
-    --x1: 74;
-    --y0: 76;
-    --y1: 27;
-  }
-  .street-moon {
-    --x0: 50;
-    --x1: 22;
-    --y0: 78;
-    --y1: 28;
-  }
+  .street-sun { --x0: 4; --x1: 74; --y0: 76; --y1: 27; }
+  .street-moon { --x0: 50; --x1: 22; --y0: 78; --y1: 28; }
 }
-.street-sky .edge {
-  background: linear-gradient(var(--dawn), transparent 45%);
-}
+.street-sky .edge { background: linear-gradient(var(--dawn), transparent 45%); }
 .street-clouds i {
   position: absolute;
   left: var(--left);
@@ -372,21 +315,9 @@
   aspect-ratio: var(--nw) / var(--nh);
   background: var(--art) 0 0 / 100% 100%;
 }
-.street-clouds [data-kind="1"] {
-  --nw: 752;
-  --nh: 240;
-  --art: url("/cloud/cloud-1-day.webp");
-}
-.street-clouds [data-kind="2"] {
-  --nw: 528;
-  --nh: 184;
-  --art: url("/cloud/cloud-2-day.webp");
-}
-.street-clouds [data-kind="3"] {
-  --nw: 392;
-  --nh: 136;
-  --art: url("/cloud/cloud-3-day.webp");
-}
+.street-clouds [data-kind="1"] { --nw: 752; --nh: 240; --art: url("/cloud/cloud-1-day.webp"); }
+.street-clouds [data-kind="2"] { --nw: 528; --nh: 184; --art: url("/cloud/cloud-2-day.webp"); }
+.street-clouds [data-kind="3"] { --nw: 392; --nh: 136; --art: url("/cloud/cloud-3-day.webp"); }
 
 .street-world {
   position: absolute;
@@ -402,44 +333,22 @@
   max-width: none;
   background-size: 100% 100%;
 }
-.street-far {
-  background-image: url("/bots/far-day.webp");
-}
-.street-far.dusk {
-  background-image: url("/bots/far-dusk.webp");
-}
-.street-far.night {
-  background-image: url("/bots/far-night.webp");
-}
-.street-art {
-  background-image: url("/bots/street-day.webp");
-}
-.street-art.dusk {
-  background-image: url("/bots/street-dusk.webp");
-}
-.street-art.night {
-  background-image: url("/bots/street-night.webp");
-}
+.street-far { background-image: url("/bots/far-day.webp"); }
+.street-far.dusk { background-image: url("/bots/far-dusk.webp"); }
+.street-far.night { background-image: url("/bots/far-night.webp"); }
+.street-art { background-image: url("/bots/street-day.webp"); }
+.street-art.dusk { background-image: url("/bots/street-dusk.webp"); }
+.street-art.night { background-image: url("/bots/street-night.webp"); }
 .street-light {
   background-image: var(--art);
   opacity: 0;
   transition: opacity 0.5s steps(3);
 }
-.street-light[data-shop="guard"] {
-  --art: url("/bots/awake-guard.webp");
-}
-.street-light[data-shop="post"] {
-  --art: url("/bots/awake-post.webp");
-}
-.street-light[data-shop="signal"] {
-  --art: url("/bots/awake-signal.webp");
-}
-.street-light[data-shop="printer"] {
-  --art: url("/bots/awake-printer.webp");
-}
-.street-light[data-shop="barn"] {
-  --art: url("/bots/awake-barn.webp");
-}
+.street-light[data-shop="guard"] { --art: url("/bots/awake-guard.webp"); }
+.street-light[data-shop="post"] { --art: url("/bots/awake-post.webp"); }
+.street-light[data-shop="signal"] { --art: url("/bots/awake-signal.webp"); }
+.street-light[data-shop="printer"] { --art: url("/bots/awake-printer.webp"); }
+.street-light[data-shop="barn"] { --art: url("/bots/awake-barn.webp"); }
 .street-light[data-awake="true"] {
   opacity: 1;
   transition-delay: 0.45s;
@@ -456,16 +365,10 @@
 }
 .street-log {
   background-image: url("/bots/log-day.webp");
-  transition:
-    opacity 0.4s steps(3),
-    transform 0.4s steps(6);
+  transition: opacity 0.4s steps(3), transform 0.4s steps(6);
 }
-.street-stage[data-moment="4"] .street-log {
-  background-image: url("/bots/log-dusk.webp");
-}
-.street-stage[data-moment="5"] .street-log {
-  background-image: url("/bots/log-night.webp");
-}
+.street-stage[data-moment="4"] .street-log { background-image: url("/bots/log-dusk.webp"); }
+.street-stage[data-moment="5"] .street-log { background-image: url("/bots/log-night.webp"); }
 .street-log[data-gone="true"] {
   opacity: 0;
   transform: translateX(calc(var(--c) * 14px));
@@ -475,10 +378,7 @@
   fill: #1e264e;
   shape-rendering: crispEdges;
 }
-.street-alarm {
-  opacity: 0;
-  background: radial-gradient(closest-side, #1e264e 96%, transparent);
-}
+.street-alarm { opacity: 0; background: radial-gradient(closest-side, #1e264e 96%, transparent); }
 
 /* The bot's place in the road, for phones and for the still poses. The
    flying companion works out the same spot itself. */
@@ -501,8 +401,7 @@
   inset: 0;
 }
 
-.street-copy,
-.street-day {
+.street-copy, .street-day {
   position: absolute;
   top: clamp(72px, 8.5svh, 96px);
 }
@@ -551,13 +450,8 @@
   visibility: hidden;
   pointer-events: none;
 }
-.street-job,
-.street-night {
-  will-change: transform, opacity;
-}
-.street-copy .street-time[data-on="false"] {
-  visibility: hidden;
-}
+.street-job, .street-night { will-change: transform, opacity; }
+.street-copy .street-time[data-on="false"] { visibility: hidden; }
 .street-night {
   grid-row: 1 / 3;
   width: min(100vw - 2 * var(--gutter), 860px);
@@ -570,12 +464,8 @@
   letter-spacing: -0.05em;
   text-wrap: balance;
 }
-.street-night p {
-  margin-top: 24px !important;
-}
-.street-night .button {
-  margin-top: 28px;
-}
+.street-night p { margin-top: 24px !important; }
+.street-night .button { margin-top: 28px; }
 .street-answer {
   display: flex;
   gap: 10px;
@@ -589,10 +479,7 @@
   color: #0c1933;
   font-size: 16px;
   font-weight: 550;
-  transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.2s;
+  transition: background 0.2s, color 0.2s, transform 0.2s;
 }
 .street-answer button:first-child:not([aria-pressed="false"]),
 .street-answer button[aria-pressed="true"],
@@ -604,9 +491,7 @@
   background: #fff;
   color: #0c1933;
 }
-.street-answer button:active {
-  transform: scale(0.97);
-}
+.street-answer button:active { transform: scale(0.97); }
 
 .street-day {
   right: max(var(--gutter), (100% - 1680px) / 2);
@@ -624,16 +509,9 @@
   color: var(--soft);
   transition: color 0.4s;
 }
-.street-day li small {
-  font-size: 1em;
-}
-.street-day li button:hover,
-.street-day li button[aria-current] {
-  color: var(--ink);
-}
-.street-day li button[aria-current] {
-  font-weight: 550;
-}
+.street-day li small { font-size: 1em; }
+.street-day li button:hover, .street-day li button[aria-current] { color: var(--ink); }
+.street-day li button[aria-current] { font-weight: 550; }
 .street-day .play-toggle {
   display: grid;
   place-items: center;
@@ -643,9 +521,7 @@
   color: var(--soft);
 }
 /* The sky darkens behind the small text before night turns it light. */
-.street-stage[data-moment="4"] {
-  --soft: #17233f;
-}
+.street-stage[data-moment="4"] { --soft: #17233f; }
 .street-stage[data-moment="5"] {
   --ink: #f3f7ff;
   --soft: #b8c5de;
@@ -656,34 +532,21 @@
   --ink: #f3f7ff;
   --soft: #b8c5de;
 }
-.dark .street-stage[data-moment="-1"] .street-log {
-  background-image: url("/bots/log-night.webp");
-}
+.dark .street-stage[data-moment="-1"] .street-log { background-image: url("/bots/log-night.webp"); }
 
 /* Smaller skies keep their clouds clear of the words. */
 @media (width < 80rem) {
-  .street-clouds i:nth-child(2),
-  .street-clouds i:nth-child(3) {
-    display: none;
-  }
-  .street-clouds i:nth-child(1) {
-    --top: 44% !important;
-  }
+  .street-clouds i:nth-child(2), .street-clouds i:nth-child(3) { display: none; }
+  .street-clouds i:nth-child(1) { --top: 44% !important; }
 }
 @media (width < 54rem) {
-  .street-clouds i:nth-child(5) {
-    display: none;
-  }
+  .street-clouds i:nth-child(5) { display: none; }
 }
 @media (width < 64rem) {
-  .block-section.bots {
-    --day: calc(100svh + 6 * 58svh);
-  }
+  .block-section.bots { --day: calc(100svh + 6 * 58svh); }
 }
 @media (width < 54rem) {
-  .street-copy {
-    top: 118px;
-  }
+  .street-copy { top: 118px; }
   .street-day {
     top: 66px;
     left: var(--gutter);
@@ -709,80 +572,35 @@
     height: 1px;
     overflow: hidden;
   }
-  .street-day .play-toggle {
-    margin: 0 -14px 0 4px;
-  }
-  .street-copy .street-time {
-    font-size: min(19vw, 11svh, 92px);
-  }
-  .street-night h3 {
-    font-size: min(11vw, 6.4svh, 54px);
-  }
-  .street-answer {
-    margin-top: 14px;
-  }
+  .street-day .play-toggle { margin: 0 -14px 0 4px; }
+  .street-copy .street-time { font-size: min(19vw, 11svh, 92px); }
+  .street-night h3 { font-size: min(11vw, 6.4svh, 54px); }
+  .street-answer { margin-top: 14px; }
 }
 /* Short phones: a smaller street and tighter words, so they never meet. */
 @media (width < 54rem) and (height < 720px) {
-  .street-stage {
-    --c: 1.5;
-    --bot: 90px;
-  }
-  .street-day {
-    top: 52px;
-  }
-  .street-copy {
-    top: 98px;
-  }
-  .street-copy .street-time {
-    font-size: 54px;
-  }
-  .street-job {
-    padding-top: 10px;
-  }
-  .street-job h3 {
-    font-size: 23px;
-  }
-  .street-copy p:not(.street-time) {
-    margin-top: 6px;
-    font-size: 16px;
-    line-height: 1.4;
-  }
-  .street-night h3 {
-    font-size: 36px;
-  }
-  .street-night p {
-    margin-top: 12px !important;
-  }
-  .street-night .button {
-    margin-top: 14px;
-  }
-  .street-answer {
-    margin-top: 10px;
-  }
-  .street-clouds {
-    display: none;
-  }
+  .street-stage { --c: 1.5; --bot: 90px; }
+  .street-day { top: 52px; }
+  .street-copy { top: 98px; }
+  .street-copy .street-time { font-size: 54px; }
+  .street-job { padding-top: 10px; }
+  .street-job h3 { font-size: 23px; }
+  .street-copy p:not(.street-time) { margin-top: 6px; font-size: 16px; line-height: 1.4; }
+  .street-night h3 { font-size: 36px; }
+  .street-night p { margin-top: 12px !important; }
+  .street-night .button { margin-top: 14px; }
+  .street-answer { margin-top: 10px; }
+  .street-clouds { display: none; }
 }
 @media (width < 54rem) and (height < 620px) {
-  .street-stage {
-    --c: 1;
-    --bot: 72px;
-  }
+  .street-stage { --c: 1; --bot: 72px; }
 }
 
 /* Without motion the day is one still scene, and its times are buttons. */
 @media (prefers-reduced-motion: reduce) {
-  .block-section.bots {
-    --day: 100svh;
-  }
-  .street-stage {
-    position: relative;
-  }
-  .street-stage,
-  .street-stage * {
-    transition: none !important;
-  }
+  .block-section.bots { --day: 100svh; }
+  .street-stage { position: relative; }
+  .street-stage, .street-stage * { transition: none !important; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .street-stage[data-live="true"] .street-alarm[data-awake="true"] {
@@ -790,7 +608,5 @@
   }
 }
 @keyframes alarm {
-  50% {
-    opacity: 1;
-  }
+  50% { opacity: 1; }
 }

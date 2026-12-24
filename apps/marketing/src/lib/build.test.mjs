@@ -28,26 +28,18 @@ test("something is being built for as long as you scroll", () => {
   for (let at = 0; at < 7; at += 0.01) {
     total++;
     const approved = at >= 3.4;
-    if (JSON.stringify(sceneAt(at, approved)) === JSON.stringify(sceneAt(at + 0.01, approved)))
-      still++;
+    if (JSON.stringify(sceneAt(at, approved)) === JSON.stringify(sceneAt(at + 0.01, approved))) still++;
   }
-  assert.ok(
-    still / total < 0.06,
-    `nothing moves for ${Math.round((still / total) * 100)}% of the way`,
-  );
+  assert.ok(still / total < 0.06, `nothing moves for ${Math.round((still / total) * 100)}% of the way`);
 });
 
 test("scrolling never makes a piece jump", () => {
-  const flat = (at) =>
-    Object.entries(sceneAt(at, true)).flatMap(([key, value]) =>
-      /Rope/.test(key) ? [] : [value].flat(),
-    );
+  const flat = (at) => Object.entries(sceneAt(at, true)).flatMap(([key, value]) =>
+    /Rope/.test(key) ? [] : [value].flat());
   let last = flat(0);
   for (let at = 0; at <= 7; at += 0.005) {
     const now = flat(at);
-    now.forEach((value, i) =>
-      assert.ok(Math.abs(value - last[i]) < 0.08, `piece ${i} jumps at ${at}`),
-    );
+    now.forEach((value, i) => assert.ok(Math.abs(value - last[i]) < 0.08, `piece ${i} jumps at ${at}`));
     last = now;
   }
 });

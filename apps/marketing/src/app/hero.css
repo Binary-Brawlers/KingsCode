@@ -9,9 +9,7 @@
   color: var(--text-primary);
   translate: 0 -160%;
 }
-.skip-link:focus {
-  translate: 0 0;
-}
+.skip-link:focus { translate: 0 0; }
 
 /* Navigation: no slab. At the start of a page and in the scenes it sits on an
    empty sky; lib/header.ts keeps it away from anything you are reading. */
@@ -31,12 +29,8 @@
   pointer-events: none;
 }
 /* The bar itself lets clicks through; only what is on it can be pressed. */
-.site-header:not(.open) {
-  pointer-events: none;
-}
-.site-header:not(.tucked) :is(a, button) {
-  pointer-events: auto;
-}
+.site-header:not(.open) { pointer-events: none; }
+.site-header:not(.tucked) :is(a, button) { pointer-events: auto; }
 /* Over text it brings its own mist, so words fade out beneath it. */
 .site-header::before {
   content: "";
@@ -48,14 +42,8 @@
   pointer-events: none;
   transition: opacity 0.3s;
 }
-.site-header.text::before {
-  opacity: 1;
-}
-.site-header.open::before {
-  inset: 0;
-  opacity: 1;
-  background: var(--surface);
-}
+.site-header.text::before { opacity: 1; }
+.site-header.open::before { inset: 0; opacity: 1; background: var(--surface); }
 /* The ink suits the sky it is on, whatever the theme. */
 .site-header[data-ink="light"] {
   --text-primary: #f3f7ff;
@@ -70,17 +58,11 @@
   --border-strong: #142f5b36;
 }
 @media (prefers-reduced-motion: reduce) {
-  .site-header {
-    transition: none;
-  }
+  .site-header { transition: none; }
 }
 /* Clouds thin out while the header is among them. */
-:is(.street-clouds, .build-clouds) {
-  transition: opacity 0.5s;
-}
-html[data-bar-shown] :is(.street-clouds, .build-clouds) {
-  opacity: 0.25;
-}
+:is(.street-clouds, .build-clouds) { transition: opacity 0.5s; }
+html[data-bar-shown] :is(.street-clouds, .build-clouds) { opacity: 0.25; }
 .site-nav {
   width: var(--page);
   margin: auto;
@@ -422,22 +404,12 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   border-radius: 6px;
   background: color-mix(in srgb, var(--tag) 16%, transparent);
   color: var(--tag);
-  font:
-    600 9.5px var(--font-geist),
-    sans-serif;
+  font: 600 9.5px var(--font-geist), sans-serif;
 }
-.live-tag[data-tag="FN"] {
-  --tag: #6a48f2;
-}
-.live-tag[data-tag="ST"] {
-  --tag: #0f7a43;
-}
-.dark .live-tag[data-tag="FN"] {
-  --tag: #a48cff;
-}
-.dark .live-tag[data-tag="ST"] {
-  --tag: #4ade80;
-}
+.live-tag[data-tag="FN"] { --tag: #6a48f2; }
+.live-tag[data-tag="ST"] { --tag: #0f7a43; }
+.dark .live-tag[data-tag="FN"] { --tag: #a48cff; }
+.dark .live-tag[data-tag="ST"] { --tag: #4ade80; }
 .live-spinner {
   flex: none;
   width: 13px;
@@ -537,15 +509,9 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   margin-left: auto;
   font-weight: 500;
 }
-.live-status[data-status="working"] {
-  color: var(--working);
-}
-.live-status[data-status="approval"] {
-  color: var(--asking);
-}
-.live-status[data-status="done"] {
-  color: var(--good);
-}
+.live-status[data-status="working"] { color: var(--working); }
+.live-status[data-status="approval"] { color: var(--asking); }
+.live-status[data-status="done"] { color: var(--good); }
 @media (hover: hover) {
   .live-threads button:hover {
     background: color-mix(in srgb, var(--raised) 60%, transparent);
@@ -622,9 +588,7 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font:
-    500 14px/1.6 var(--font-code),
-    monospace;
+  font: 500 14px/1.6 var(--font-code), monospace;
   letter-spacing: 0;
   color: var(--fg);
 }
@@ -638,12 +602,8 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-.live-count span:first-child {
-  color: var(--good);
-}
-.live-count span + span {
-  color: var(--bad);
-}
+.live-count span:first-child { color: var(--good); }
+.live-count span + span { color: var(--bad); }
 .live-working,
 .live-worked {
   display: flex;
@@ -673,15 +633,9 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   font-weight: 500;
   color: var(--asking);
 }
-.live-ask[data-answer="running"] {
-  color: var(--working);
-}
-.live-ask[data-answer="passed"] {
-  color: var(--good);
-}
-.live-ask[data-answer="declined"] {
-  color: var(--muted);
-}
+.live-ask[data-answer="running"] { color: var(--working); }
+.live-ask[data-answer="passed"] { color: var(--good); }
+.live-ask[data-answer="declined"] { color: var(--muted); }
 .live-buttons {
   display: flex;
   gap: 8px;
@@ -860,9 +814,7 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
 }
 .live-line i,
 .live-line code {
-  font:
-    500 13.5px/25px var(--font-code),
-    monospace;
+  font: 500 13.5px/25px var(--font-code), monospace;
   letter-spacing: 0;
 }
 .live-line i {
@@ -881,21 +833,11 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   border-color: var(--bad);
   background: var(--removed);
 }
-.live-line[data-kind="add"] i {
-  color: var(--good);
-}
-.live-line[data-kind="del"] i {
-  color: var(--bad);
-}
-.live [data-token="key"] {
-  color: var(--key);
-}
-.live [data-token="name"] {
-  color: var(--name);
-}
-.live [data-token="note"] {
-  color: var(--muted);
-}
+.live-line[data-kind="add"] i { color: var(--good); }
+.live-line[data-kind="del"] i { color: var(--bad); }
+.live [data-token="key"] { color: var(--key); }
+.live [data-token="name"] { color: var(--name); }
+.live [data-token="note"] { color: var(--muted); }
 
 @media (prefers-reduced-motion: no-preference) {
   .live-spinner {
@@ -910,16 +852,11 @@ html[data-bar-shown] :is(.street-clouds, .build-clouds) {
   .live-threads button,
   .live-buttons button,
   .live-merge button {
-    transition:
-      background-color 0.18s ease,
-      border-color 0.18s ease,
-      opacity 0.18s ease;
+    transition: background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
   }
 }
 @keyframes live-spin {
-  to {
-    rotate: 1turn;
-  }
+  to { rotate: 1turn; }
 }
 @keyframes live-in {
   from {

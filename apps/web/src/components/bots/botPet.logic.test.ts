@@ -1,3 +1,5 @@
+import type { ThreadPendingApproval } from "@kingscode/client-runtime/state/thread-requests";
+import { RuntimeRequestId } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,6 +9,7 @@ import {
   isPetSnapshot,
   isPetTranscript,
   isPetVoiceState,
+  petApproval,
   petLiveEvent,
 } from "./botPet.logic";
 
@@ -31,12 +34,79 @@ describe("isPetRequest", () => {
     expect(isPetRequest([{ type: "open" }])).toBe(false);
   });
 
+  it("accepts only a one-time yes or no to a named approval", () => {
+    const answer = { type: "approval", id: "bot", requestId: "1", approvalId: "ask-1" };
+    expect(isPetRequest({ ...answer, decision: "accept" })).toBe(true);
+    expect(isPetRequest({ ...answer, decision: "decline" })).toBe(true);
+    expect(isPetRequest({ ...answer, decision: "acceptAlways" })).toBe(false);
+    expect(isPetRequest({ ...answer, approvalId: undefined, decision: "accept" })).toBe(false);
+  });
+
   it("accepts only known voice note actions", () => {
     expect(isPetRequest({ type: "voice", action: "start" })).toBe(true);
     expect(isPetRequest({ type: "voice", action: "stop" })).toBe(true);
     expect(isPetRequest({ type: "voice", action: "cancel" })).toBe(true);
     expect(isPetRequest({ type: "voice", action: "listen" })).toBe(false);
     expect(isPetRequest({ type: "voice" })).toBe(false);
+  });
+});
+
+describe("petApproval", () => {
+  const pending: ThreadPendingApproval = {
+    requestId: RuntimeRequestId.make("ask-1"),
+    requestKind: "permission",
+    createdAt: "2026-12-24T10:00:00.000Z",
+    detail: "Run pnpm test",
+    rawInput: '{ "command": "pnpm test" }',
+    options: [
+      { decision: "decline", label: "Decline" },
+      { decision: "acceptAlways", label: "Always allow" },
+      { decision: "accept", label: "Approve" },
+    ],
+    responseCapability: "live",
+  };
+
+  it("shows everything a short request asks for", () => {
+    expect(petApproval([])).toBeNull();
+    expect(petApproval([pending])).toEqual({
+      requestId: "ask-1",
+      details: {
+        text: "Run pnpm test",
+        rawInput: '{ "command": "pnpm test" }',
+        appName: null,
+        reason: null,
+      },
+    });
+    expect(petApproval([{ ...pending, rawInput: "Run pnpm test" }])?.details?.rawInput).toBeNull();
+  });
+
+  it("takes the oldest request first", () => {
+    const older = {
+      ...pending,
+      requestId: RuntimeRequestId.make("ask-0"),
+      createdAt: "2026-12-24T09:00:00.000Z",
+    };
+    expect(petApproval([pending, older])?.requestId).toBe("ask-0");
+  });
+
+  it.each<[string, Partial<ThreadPendingApproval>]>([
+    ["is too long to read in the pet", { rawInput: "x".repeat(600) }],
+    ["does not say what it wants", { detail: "" }],
+    ["can no longer be answered", { responseCapability: "not_resumable" }],
+    ["names push hooks", { pushHooks: { branch: "main", files: ["pre-push"], commands: [] } }],
+    ["needs its own explanation", { fullAccessOverride: "provider_check" }],
+    [
+      "warns about approving",
+      {
+        options: [
+          { decision: "decline", label: "Decline" },
+          { decision: "accept", label: "Approve", warning: "This leaves the project" },
+        ],
+      },
+    ],
+    ["has no plain yes", { options: [{ decision: "decline", label: "Decline" }] }],
+  ])("leaves a request to KingsCode when it %s", (_, change) => {
+    expect(petApproval([{ ...pending, ...change }])).toEqual({ requestId: "ask-1", details: null });
   });
 });
 

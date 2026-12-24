@@ -4,6 +4,7 @@ import { resolveModelShortName } from "@kingscode/client-runtime/provider-client
 export type ModelEsque = {
   slug: string;
   name: string;
+  description?: string | undefined;
   shortName?: string | undefined;
   subProvider?: string | undefined;
   aliases?: ReadonlyArray<string> | undefined;

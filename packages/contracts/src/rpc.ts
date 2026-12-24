@@ -419,6 +419,9 @@ import {
   CloudSignInResult,
   CloudStatus,
   CloudTopUp,
+  CloudAiCredits,
+  CloudBuyAiCreditsInput,
+  CloudSetAiDailyLimitInput,
   CloudTopUpInput,
 } from "./cloud.ts";
 import {
@@ -665,6 +668,9 @@ export const WS_METHODS = {
   serverCloudVerifyEmail: "server.cloudVerifyEmail",
   serverCloudVerifyTwoFactor: "server.cloudVerifyTwoFactor",
   serverCloudSignOut: "server.cloudSignOut",
+  serverGetCloudAiCredits: "server.getCloudAiCredits",
+  serverCloudBuyAiCredits: "server.cloudBuyAiCredits",
+  serverCloudSetAiDailyLimit: "server.cloudSetAiDailyLimit",
   serverCloudTopUp: "server.cloudTopUp",
   serverCloudSetDefaultRegion: "server.cloudSetDefaultRegion",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
@@ -1265,6 +1271,24 @@ const WsServerCloudVerifyTwoFactorRpc = Rpc.make(WS_METHODS.serverCloudVerifyTwo
 const WsServerCloudSignOutRpc = Rpc.make(WS_METHODS.serverCloudSignOut, {
   payload: Schema.Struct({}),
   success: CloudStatus,
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetCloudAiCreditsRpc = Rpc.make(WS_METHODS.serverGetCloudAiCredits, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(CloudAiCredits),
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudBuyAiCreditsRpc = Rpc.make(WS_METHODS.serverCloudBuyAiCredits, {
+  payload: CloudBuyAiCreditsInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCloudSetAiDailyLimitRpc = Rpc.make(WS_METHODS.serverCloudSetAiDailyLimit, {
+  payload: CloudSetAiDailyLimitInput,
+  success: Schema.Struct({}),
   error: Schema.Union([CloudError, EnvironmentAuthorizationError]),
 });
 
@@ -2711,6 +2735,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCloudVerifyEmailRpc,
   WsServerCloudVerifyTwoFactorRpc,
   WsServerCloudSignOutRpc,
+  WsServerGetCloudAiCreditsRpc,
+  WsServerCloudBuyAiCreditsRpc,
+  WsServerCloudSetAiDailyLimitRpc,
   WsServerCloudTopUpRpc,
   WsServerCloudSetDefaultRegionRpc,
   WsServerGetProcessResourceHistoryRpc,

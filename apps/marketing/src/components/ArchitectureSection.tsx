@@ -4,21 +4,7 @@ import { ArrowUpRight } from "./LineIcons";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
-import {
-  GATE,
-  leavingAt,
-  liftAt,
-  litAt,
-  openAt,
-  progressOf,
-  readKeep,
-  rideAt,
-  riderAt,
-  ROOMS,
-  sceneAt,
-  stopAt,
-  wordsAt,
-} from "@/lib/keep";
+import { GATE, leavingAt, liftAt, litAt, openAt, progressOf, readKeep, rideAt, riderAt, ROOMS, sceneAt, stopAt, wordsAt } from "@/lib/keep";
 import { GITHUB_REPO_URL } from "@/lib/kingscode-data";
 import { GitHubMark } from "./KingsCodeMark";
 import type { BotAct } from "./KingsBot";
@@ -30,21 +16,15 @@ import type { BotAct } from "./KingsBot";
  */
 
 const rooms = [
-  {
-    title: "You write your message.",
-    detail: "The desktop app is the window you work in.",
-    source: ["apps/desktop"],
-  },
+  { title: "You write your message.", detail: "The desktop app is the window you work in.", source: ["apps/desktop"] },
   {
     title: "It’s passed to the right agent.",
-    detail:
-      "The engine behind the app only answers your own computer, unless you turn on remote access.",
+    detail: "The engine behind the app only answers your own computer, unless you turn on remote access.",
     source: ["crates/daemon"],
   },
   {
     title: "Your agents get to work.",
-    detail:
-      "KingsCode runs the Claude Code, Codex and other agents you already have, with your own logins.",
+    detail: "KingsCode runs the Claude Code, Codex and other agents you already have, with your own logins.",
     source: ["crates/agents"],
   },
   {
@@ -58,13 +38,7 @@ const rooms = [
     source: ["crates/pty", "crates/git"],
   },
 ];
-const ROOM_NAMES = [
-  "The window room",
-  "The post room",
-  "The workshop",
-  "The library",
-  "The engine room",
-];
+const ROOM_NAMES = ["The window room", "The post room", "The workshop", "The library", "The engine room"];
 const leaves = [
   ["Your messages", "and the code an agent reads go to that agent’s provider."],
   ["Your commits", "go out when you push them."],
@@ -81,17 +55,13 @@ const acts: readonly (readonly [BotAct, BotAct])[] = [
 const banners = ["/claude.svg", "/codex.svg", "/antigravity.png", "/opencode.svg"];
 const stops = [...rooms.keys(), GATE];
 
-const at = (x: number, y: number, w: number, h: number) =>
-  ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
+const at = (x: number, y: number, w: number, h: number) => ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
 
 /** A small window of the progress row: dark, or lit. */
 function Pane({ lit }: { lit?: boolean }) {
   return (
     <svg viewBox="0 0 10 14" data-lit={lit} aria-hidden="true">
-      <path
-        className="frame"
-        d="M2 0h6v1H2zM1 1h1v1H1zM8 1h1v1H8zM0 2h1v10H0zM9 2h1v10H9zM0 12h10v2H0z"
-      />
+      <path className="frame" d="M2 0h6v1H2zM1 1h1v1H1zM8 1h1v1H8zM0 2h1v10H0zM9 2h1v10H9zM0 12h10v2H0z" />
       <path className="glass" d="M2 1h6v1H2zM1 2h8v10H1z" />
       {lit && <path fill="#fff0b0" d="M2 2h3v4H2z" />}
       <path className="bars" d="M4 1h2v11H4zM1 6h8v1H1z" />
@@ -156,11 +126,7 @@ function painter(stage: HTMLElement) {
     birds.forEach((bird, i) => {
       // They fly out over the wall and away above the road, one after the other.
       const flown = Math.max(0, out * 1.35 - i * 0.42);
-      move(
-        bird,
-        236 - flown * 150,
-        496 - Math.min(1, flown * 2.4) * (24 - i * 8) + Math.sin(flown * 12) * 2.5,
-      );
+      move(bird, 236 - flown * 150, 496 - Math.min(1, flown * 2.4) * (24 - i * 8) + Math.sin(flown * 12) * 2.5);
       bird.style.opacity = Math.min(1, flown * 5).toFixed(3);
     });
     move(cart, 128 - out * 44, 518);
@@ -174,12 +140,7 @@ function painter(stage: HTMLElement) {
       element.style.transform = `translateY(${(-drift * (drift > 0 ? 10 : 20)).toFixed(1)}px)`;
     });
   }
-  return {
-    paint,
-    measure: () => {
-      view = readKeep(stage);
-    },
-  };
+  return { paint, measure: () => { view = readKeep(stage); } };
 }
 
 export function ArchitectureSection() {
@@ -252,48 +213,28 @@ export function ArchitectureSection() {
       <div className="keep-track" ref={track}>
         <div className="keep-stage" ref={stage} data-bar="page">
           <div className="keep-copy">
-            <h2>
-              KingsCode lives <span>on your computer.</span>
-            </h2>
+            <h2>KingsCode lives <span>on your computer.</span></h2>
             <div className="keep-steps" role="group" aria-label="Rooms">
               {stops.map((i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className={i === GATE ? "to-gate" : undefined}
+                <button key={i} type="button" className={i === GATE ? "to-gate" : undefined}
                   aria-label={i === GATE ? "The front gate" : `Room ${i + 1}: ${ROOM_NAMES[i]}`}
-                  aria-current={i === stop ? "step" : undefined}
-                  onClick={() => visit(i)}
-                >
+                  aria-current={i === stop ? "step" : undefined} onClick={() => visit(i)}>
                   {i === GATE ? (
                     <svg viewBox="0 0 16 14" aria-hidden="true">
-                      <path
-                        className="frame"
-                        d="M0 2h2V1h1v1h1V1h1v1h6V1h1v1h1V1h1v1h2v12h-3V8h-1V6H4v2H3v6H0z"
-                      />
+                      <path className="frame" d="M0 2h2V1h1v1h1V1h1v1h6V1h1v1h1V1h1v1h2v12h-3V8h-1V6H4v2H3v6H0z" />
                       <path className="glass" d="M4 6h8v2h1v6H3V8h1z" />
                       <path className="glow" d="M4 6h8v2h1v6H3V8h1z" />
                     </svg>
                   ) : (
-                    <>
-                      <Pane />
-                      <Pane lit />
-                    </>
+                    <><Pane /><Pane lit /></>
                   )}
                 </button>
               ))}
-              <p className="sr-only">
-                {stop === GATE ? "The front gate" : `Room ${stop + 1} of ${ROOMS}`}
-              </p>
+              <p className="sr-only">{stop === GATE ? "The front gate" : `Room ${stop + 1} of ${ROOMS}`}</p>
             </div>
             <div className="keep-panels">
               {rooms.map((room, i) => (
-                <div
-                  key={room.title}
-                  className="keep-words"
-                  data-on={i === stop}
-                  inert={i !== stop}
-                >
+                <div key={room.title} className="keep-words" data-on={i === stop} inert={i !== stop}>
                   <h3>{room.title}</h3>
                   <p>{room.detail}</p>
                   <p className="keep-source">
@@ -307,11 +248,7 @@ export function ArchitectureSection() {
               ))}
               <div className="keep-words" data-on={stop === GATE} inert={stop !== GATE}>
                 <h3>And this is what goes out.</h3>
-                {leaves.map(([what, how]) => (
-                  <p key={what}>
-                    <b>{what}</b> {how}
-                  </p>
-                ))}
+                {leaves.map(([what, how]) => <p key={what}><b>{what}</b> {how}</p>)}
               </div>
             </div>
           </div>
@@ -324,22 +261,11 @@ export function ArchitectureSection() {
               <i className="keep-castle art" style={at(170, 0, 428, 586)} />
               <i className="keep-dark art" style={at(392, 122, 188, 420)} />
               {rooms.map((room, i) => (
-                <i
-                  key={room.title}
-                  className="keep-light art"
-                  style={{ ...at(392, 122 + 84 * i, 188, 80), "--room": i } as CSSProperties}
-                />
+                <i key={room.title} className="keep-light art" style={{ ...at(392, 122 + 84 * i, 188, 80), "--room": i } as CSSProperties} />
               ))}
               {banners.map((src, i) => (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  key={src}
-                  className="keep-mark art"
-                  src={src}
-                  alt=""
-                  style={at(411 + i * 45, 306, 14, 14)}
-                  data-flip={i % 2 === 1}
-                />
+                <img key={src} className="keep-mark art" src={src} alt="" style={at(411 + i * 45, 306, 14, 14)} data-flip={i % 2 === 1} />
               ))}
               <i className="keep-rope art" style={at(355, 131, 2, 100)} />
               <i className="keep-lift art" style={at(0, 0, 56, 64)} />
@@ -351,10 +277,7 @@ export function ArchitectureSection() {
               <i className="keep-front right art" style={at(453, 122, 137, 420)} />
             </div>
             <div className="keep-bot">
-              <span
-                className="build-pose"
-                style={{ backgroundImage: `url(/site/pose-${[6, 0, 3, 0, 3, 5][stop]}.webp)` }}
-              />
+              <span className="build-pose" style={{ backgroundImage: `url(/site/pose-${[6, 0, 3, 0, 3, 5][stop]}.webp)` }} />
             </div>
           </div>
         </div>
@@ -362,13 +285,8 @@ export function ArchitectureSection() {
 
       <div className="keep-open">
         <div className="wrap">
-          <p>
-            KingsCode is written in Rust, and it’s open source. You can read every line that runs on
-            your computer.
-          </p>
-          <a className="text-link" href={GITHUB_REPO_URL}>
-            <GitHubMark /> Read the code <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
+          <p>KingsCode is written in Rust, and it’s open source. You can read every line that runs on your computer.</p>
+          <a className="text-link" href={GITHUB_REPO_URL}><GitHubMark /> Read the code <ArrowUpRight size={16} aria-hidden="true" /></a>
         </div>
       </div>
     </section>

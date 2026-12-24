@@ -126,7 +126,11 @@ export function StarsBadge({
   if (stars === null || stars < MIN_STARS_SHOWN) return null;
   return (
     <span className={`inline-flex items-center gap-1 tabular-nums ${className}`}>
-      <Star aria-hidden="true" className={`h-3 w-3 ${starClassName}`} animated={false} />
+      <Star
+        aria-hidden="true"
+        className={`h-3 w-3 ${starClassName}`}
+        animated={false}
+      />
       <span>{formatStarCount(stars)}</span>
     </span>
   );

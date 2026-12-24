@@ -1,5 +1,5 @@
 //! KingsCode's MCP tools for native providers: those whose agent loop the daemon runs itself
-//! (SubQ today) instead of a CLI or ACP agent that speaks MCP on its own.
+//! instead of a CLI or ACP agent that speaks MCP on its own.
 //!
 //! [`KingsCodeTools`] takes a per-session grant from the same [`McpSessionProvider`] Claude Code
 //! and ACP agents use, talks to the daemon's `/mcp` endpoint as an MCP client, and gives the

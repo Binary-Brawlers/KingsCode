@@ -3,6 +3,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@kingscode/contracts";
+import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
@@ -94,6 +95,7 @@ export function useProviderStatusBannerDismissed(bannerKey: string | null): bool
 
 export function hasProviderSetup(status: ServerProvider): boolean {
   return (
+    status.driver === "kingscodeCloud" ||
     status.driver === "antigravity" ||
     status.setup?.canAuthenticate === true ||
     status.setup?.canInstall === true
@@ -122,6 +124,7 @@ export function getProviderStatusMessage(
     );
   }
   if (status.auth.status === "unauthenticated") {
+    if (status.driver === "kingscodeCloud") return resolve(msg("Sign in to KingsCode Cloud"));
     if (hasProviderSetup(status)) {
       return status.driver === "antigravity"
         ? resolve(msg("Open provider setup to sign in with Google."))
@@ -212,7 +215,15 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               {message}
             </SharedTooltipTrigger>
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {onOpenProviderSetup && hasProviderSetup(status) ? (
+              {status.driver === "kingscodeCloud" && status.auth.status === "unauthenticated" ? (
+                <Link
+                  className="underline"
+                  to="/settings/deployments"
+                  search={{ machine: environmentId }}
+                >
+                  {gt("Sign in to KingsCode Cloud")}
+                </Link>
+              ) : onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
                 </InlineButton>

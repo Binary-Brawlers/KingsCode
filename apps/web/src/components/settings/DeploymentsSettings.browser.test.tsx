@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@kingscode/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,10 +8,14 @@ import { render } from "../../../test/render";
 
 const cloud = vi.hoisted(() => ({
   signedIn: false,
+  purchaseId: "first",
   refresh: vi.fn(),
   navigate: vi.fn(),
   openExternal: vi.fn(),
   commands: {
+    refreshProviders: vi.fn(),
+    buy: vi.fn(),
+    setLimit: vi.fn(),
     signOut: vi.fn(),
     signInGithub: vi.fn(),
     poll: vi.fn(),
@@ -23,6 +28,7 @@ const cloud = vi.hoisted(() => ({
 }));
 
 const account = {
+  features: [] as string[],
   email: "ada@example.com",
   login: "ada",
   plan: "payg",
@@ -54,6 +60,10 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      refreshProviders: "refreshProviders" as never,
+      cloudAiCredits: (() => "credits") as never,
+      cloudBuyAiCredits: "buy" as never,
+      cloudSetAiDailyLimit: "setLimit" as never,
       cloudStatus: (() => "status") as never,
       cloudAccount: (() => "account") as never,
       cloudRegions: (() => "regions") as never,
@@ -72,13 +82,25 @@ vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((query: unknown) => ({
     data:
-      query === "status"
-        ? { signedIn: cloud.signedIn, defaultRegion: null }
-        : query === "regions"
-          ? regions
-          : cloud.signedIn
-            ? account
-            : null,
+      query === "credits"
+        ? {
+            accountId: "account",
+            purchaseId: cloud.purchaseId,
+            walletMicros: 12_400_000,
+            balanceMicros: 0,
+            pendingMicros: 0,
+            spentTodayMicros: 0,
+            dailyLimitMicros: 2_000_000,
+            monthToDate: [],
+          }
+        : query === "status"
+          ? { signedIn: cloud.signedIn, defaultRegion: null }
+          : query === "regions"
+            ? regions
+            : cloud.signedIn
+              ? account
+              : null,
+    isSuccess: true,
     error: null,
     refresh: cloud.refresh,
   })) as never,
@@ -106,6 +128,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ThreadDeployButton } from "../chat/ThreadDeployButton";
+import { CloudAiCreditsSection } from "./CloudAiCreditsSection";
 import { DeploymentsSettingsPanel } from "./DeploymentsSettings";
 
 const environmentId = EnvironmentId.make("environment");
@@ -114,6 +137,8 @@ const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 beforeEach(() => {
   vi.clearAllMocks();
   cloud.signedIn = false;
+  account.features = [];
+  cloud.purchaseId = "first";
 });
 
 // The dialog is driven by keyboard: in tests, Base UI's inert layer takes clicks on its footer.
@@ -156,6 +181,10 @@ it("signs in by email, takes a retyped code, then an authenticator code", async 
     input: { attemptId: "a2", code: "654321" },
   });
   await expect.element(page.getByLabelText("Authenticator code")).not.toBeInTheDocument();
+  expect(cloud.commands.refreshProviders).toHaveBeenCalledWith({
+    environmentId,
+    input: { refreshModels: true },
+  });
   expect(cloud.refresh).toHaveBeenCalled();
 });
 
@@ -367,4 +396,87 @@ it("drafts the deployment after existing text, or opens the settings when signed
     "Fix the title.\n\nDeploy this project to KingsCode Cloud and give me the public link.",
   );
   expect(focusComposer).toHaveBeenCalledTimes(2);
+});
+
+it("directs signed-out users to Deployments and hides spending for ineligible accounts", async () => {
+  {
+    await using _screen = await render(<CloudAiCreditsSection environmentId={environmentId} />);
+    await page.getByRole("button", { name: "Sign in to KingsCode Cloud" }).click();
+    expect(cloud.navigate).toHaveBeenCalledWith({
+      to: "/settings/deployments",
+      search: { machine: environmentId },
+    });
+  }
+  cloud.signedIn = true;
+  await using _screen = await render(<CloudAiCreditsSection environmentId={environmentId} />);
+  await expect.element(page.getByText("AI isn’t available on this account yet.")).toBeVisible();
+  await expect.element(page.getByLabelText("Amount in USD")).not.toBeInTheDocument();
+});
+
+it("only transfers confirmed AI credits and retries with the original purchase id", async () => {
+  cloud.signedIn = true;
+  account.features = ["ai"];
+  const first = Promise.withResolvers<AsyncResult.AsyncResult<never, Error>>();
+  cloud.commands.buy.mockReturnValueOnce(first.promise).mockResolvedValue(AsyncResult.success({}));
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+  const amount = page.getByLabelText("Amount in USD");
+  await amount.fill("3.07");
+  const buy = page.getByRole("button", { name: "Buy credits" });
+  await buy.click();
+  await expect
+    .element(
+      page.getByText(
+        "Move $3.07 from your KingsCode Cloud wallet to AI credits? This purchase is not refundable.",
+      ),
+    )
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(amount).toBeVisible();
+  expect(cloud.commands.buy).not.toHaveBeenCalled();
+  await buy.click();
+  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+  await expect.element(confirm).toBeVisible();
+  (confirm.element() as HTMLButtonElement).click();
+  await expect.element(confirm).toBeDisabled();
+  (confirm.element() as HTMLButtonElement).click();
+  const request = {
+    environmentId,
+    input: { accountId: "account", amountMicros: 3_070_000, purchaseId: "first" },
+  };
+  expect(cloud.commands.buy).toHaveBeenCalledTimes(1);
+  expect(cloud.commands.buy).toHaveBeenCalledWith(request);
+  cloud.purchaseId = "fresh";
+  first.resolve(AsyncResult.failure(Cause.fail(new Error("Try again"))));
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Try again");
+  (confirm.element() as HTMLButtonElement).click();
+  await expect.element(amount).toHaveValue("");
+  expect(cloud.commands.buy).toHaveBeenCalledTimes(2);
+  expect(cloud.commands.buy).toHaveBeenLastCalledWith(request);
+});
+
+it("requires a new confirmation and id after changing the amount", async () => {
+  cloud.signedIn = true;
+  account.features = ["ai"];
+  cloud.commands.buy.mockResolvedValue(AsyncResult.success({}));
+  await using _screen = await render(<CloudAiCreditsSection environmentId={environmentId} />);
+  const amount = page.getByLabelText("Amount in USD");
+  const buy = page.getByRole("button", { name: "Buy credits" });
+  await amount.fill("2");
+  await buy.click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await amount.fill("4");
+  await expect.element(buy).toBeDisabled();
+  expect(cloud.refresh).toHaveBeenCalled();
+  cloud.purchaseId = "second";
+  await amount.fill("4.50");
+  await buy.click();
+  expect(cloud.commands.buy).not.toHaveBeenCalled();
+  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+  await expect.element(confirm).toBeVisible();
+  (confirm.element() as HTMLButtonElement).click();
+  expect(cloud.commands.buy).toHaveBeenCalledWith({
+    environmentId,
+    input: { accountId: "account", amountMicros: 4_500_000, purchaseId: "second" },
+  });
 });

@@ -610,6 +610,24 @@ describe("instance-scoped model selection", () => {
     }
   });
 
+  it("uses the first Cloud model and never invents one for a signed-out account", () => {
+    const driver = ProviderDriverKind.make("kingscodeCloud");
+    const instanceId = ProviderInstanceId.make("kingscodeCloud");
+    for (const models of [[], ["recommended", "alternative"]]) {
+      const state = deriveEffectiveComposerModelState({
+        threadStarted: false,
+        draft: null,
+        providers: [provider({ provider: driver, instanceId, models })],
+        selectedProvider: driver,
+        selectedInstanceId: instanceId,
+        threadModelSelection: null,
+        projectModelSelection: null,
+        settings: settingsWithProviderInstances(),
+      });
+      expect(state.selectedModel).toBe(models[0] ?? "");
+    }
+  });
+
   it("does not borrow a default model while a new Antigravity account has no catalog", () => {
     const driver = ProviderDriverKind.make("antigravity");
     const instanceId = ProviderInstanceId.make("antigravity_work");

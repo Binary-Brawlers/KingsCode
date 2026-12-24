@@ -545,6 +545,8 @@ const USAGE_COMMAND_LABELS: Record<
   "usage.period.week": msg("Usage: Period: 7 days"),
   "usage.period.month": msg("Usage: Period: 30 days"),
   "usage.period.quarter": msg("Usage: Period: 90 days"),
+  "usage.period.thisWeek": msg("Usage: Period: This week"),
+  "usage.period.thisMonth": msg("Usage: Period: This month"),
 };
 
 const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {

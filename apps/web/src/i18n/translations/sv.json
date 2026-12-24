@@ -13009,5 +13009,21 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "85ed47d29d173b57": "AI-krediter",
+  "988751efe6f862f3": "Logga in på KingsCode Cloud",
+  "8f7a5bb22976c95b": "AI är ännu inte tillgängligt för det här kontot.",
+  "08b520468c16029e": "{held} reserverat för pågående förfrågningar · {spent} använt i dag",
+  "05736cc396a1e0bb": "Daglig gräns (USD)",
+  "39c031d0863e8b8b": "Återställs vid midnatt UTC. Ange 0 för att pausa AI.",
+  "4be3ac2e60ed00be": "Kostnad per modell den här månaden",
+  "73fb80540b29f8d1": "Köp krediter",
+  "1ddaf758fe3150ea": "Saldo i plånboken {balance} · minst 1 USD, endast hela cent",
+  "07a074f273c837d3": "Belopp i USD",
+  "90c4ee7e55af7b8d": "Flytta {amount} från din KingsCode Cloud-plånbok till AI-krediter? Köpet kan inte återbetalas.",
+  "56e9fabcabc90c46": "Bekräfta",
+  "8f7c8996c2ecceb9": "Kontrollera inloggningsstatus för KingsCode Cloud, Claude Code, Codex, Antigravity eller OpenCode.",
+  "6667e00585f65eaa": "KingsCode Cloud AI-krediter daglig gräns",
+  "874d3705b30da727": "Inte inloggad",
+  "136d25e5efc907bc": "Fyll på"
 }

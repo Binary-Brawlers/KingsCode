@@ -16,6 +16,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
   slug: string;
   name: string;
+  description?: string | undefined;
   subProvider?: string | undefined;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
@@ -78,6 +79,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
           }}
         >
           {getDisplayModelName(model)}
+          {props.description ? (
+            <span className="block whitespace-normal text-xs text-muted-foreground">
+              {props.description}
+            </span>
+          ) : null}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>

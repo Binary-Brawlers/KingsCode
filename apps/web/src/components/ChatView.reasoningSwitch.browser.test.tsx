@@ -31,6 +31,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+// The sidebar's live KingsBot needs WebGL; without a GPU its shaders stall the page for seconds.
+vi.mock(import("./bots/SidebarBotDock"), async (original) => ({
+  ...(await original()),
+  SidebarBotDock: (() => null) as never,
+}));
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
@@ -133,15 +138,15 @@ it("keeps a reasoning level picked after switching models in a started thread", 
     ),
   );
 
-  // The composer saves and releases the pick, then the daemon's optionless thread update
-  // arrives. The level must stay on Low instead of snapping back to the model default.
-  await vi.waitFor(() => expect(draftReleased()).toBe(true));
+  // The daemon's optionless thread update arrives. The level must stay on Low instead of
+  // snapping back to the model default, so the draft keeps the pick that holds it.
   await emitShellThreadUpdate(thread.id, {
     modelSelection: { instanceId: CODEX, model: "model-b" },
   });
   await expect
     .element(page.getByRole("radio", { name: "Low" }))
     .toHaveAttribute("aria-checked", "true");
+  expect(draftReleased()).toBe(false);
 
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("button", { name: /Model B,? Low/ })).toBeInTheDocument();

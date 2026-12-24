@@ -1,8 +1,20 @@
-import { beforeAll, expect, it, vi } from "vite-plus/test";
+import { beforeAll, expect, it as test, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import "../../index.css";
 import { BotAvatar } from "./BotAvatar";
 import { KINGSBOT } from "./botAvatar.logic";
+
+// Without a GPU, as on CI runners, compiling the shaders takes longer than these tests wait and
+// stalls every other test in the same browser.
+function rendersInSoftware(): boolean {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (!gl) return true;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return /swiftshader|llvmpipe|software/i.test(renderer);
+}
+const it = test.skipIf(rendersInSoftware());
 
 // Windows prefers WebGPU. Test the WebGL renderer everywhere, since context loss is specific to it.
 beforeAll(() => {

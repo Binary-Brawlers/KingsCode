@@ -1,17 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  GATE,
-  leavingAt,
-  litAt,
-  openAt,
-  progressOf,
-  rideAt,
-  riderAt,
-  sceneAt,
-  stopAt,
-  wordsAt,
-} from "./keep.ts";
+import { GATE, leavingAt, litAt, openAt, progressOf, rideAt, riderAt, sceneAt, stopAt, wordsAt } from "./keep.ts";
 
 const screens = [
   { width: 1912, height: 994, cell: 3, right: 1788, narrow: false },
@@ -23,9 +12,7 @@ const screens = [
 
 test("something always moves: the front, the lift, or what leaves", () => {
   for (let p = 0.002; p <= 1; p += 0.002) {
-    const moved =
-      Math.abs(openAt(p) - openAt(p - 0.002)) +
-      Math.abs(rideAt(p) - rideAt(p - 0.002)) +
+    const moved = Math.abs(openAt(p) - openAt(p - 0.002)) + Math.abs(rideAt(p) - rideAt(p - 0.002)) +
       Math.abs(leavingAt(p) - leavingAt(p - 0.002));
     assert.ok(moved > 0.0003, `stands still at ${p}`);
     assert.ok(rideAt(p) - rideAt(p - 0.002) < 0.035, `jumps at ${p}`);
@@ -56,6 +43,5 @@ test("the bot stays on screen, only ever going down and then out", () => {
 });
 
 test("the ground never lifts off the bottom of the screen", () => {
-  for (const view of screens)
-    assert.ok(Math.abs(sceneAt(GATE, view).y + 586 * view.cell - view.height) < 1e-6);
+  for (const view of screens) assert.ok(Math.abs(sceneAt(GATE, view).y + 586 * view.cell - view.height) < 1e-6);
 });

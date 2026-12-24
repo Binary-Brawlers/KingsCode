@@ -65,9 +65,7 @@ export function layoutAt(moment: Moment, remaining: number, view: EveningView) {
   const base = ground - mix(6.7, 21, moment.turn) * cell;
   const kingdom = view.narrow ? pad - 70 * cell - 704 * small + 10 : view.left - 108 * small;
   // Clear of the header, which sits on this sky.
-  const top = view.narrow
-    ? rest - 264 * cell
-    : Math.min(Math.max(12 * cell, 78 - 4 * cell), rest - 244 * cell);
+  const top = view.narrow ? rest - 264 * cell : Math.min(Math.max(12 * cell, 78 - 4 * cell), rest - 244 * cell);
   const drop = { from: top + 177 * cell, to: rest - 60 * cell };
   return {
     rest,
@@ -84,11 +82,7 @@ export function layoutAt(moment: Moment, remaining: number, view: EveningView) {
       y: Math.min(drop.to, mix(drop.from, drop.to, moment.lowered)) - moment.arriving * 30 * cell,
     },
     /** The name stands behind the hills, with their towers in front of it. */
-    word: mix(
-      base + 30 * cell,
-      base - 72 * small - view.name,
-      ease(clamp((moment.turn - 0.08) / 0.74)),
-    ),
+    word: mix(base + 30 * cell, base - 72 * small - view.name, ease(clamp((moment.turn - 0.08) / 0.74))),
     bot: { x: pad - 39 * cell, y: rest - 29 * cell },
   };
 }
@@ -96,8 +90,7 @@ export function layoutAt(moment: Moment, remaining: number, view: EveningView) {
 /** Reads a scene's measurements from its styles. */
 export function readEvening(stage: HTMLElement): EveningView {
   const style = getComputedStyle(stage);
-  const read = (name: string, fallback: number) =>
-    parseFloat(style.getPropertyValue(name)) || fallback;
+  const read = (name: string, fallback: number) => parseFloat(style.getPropertyValue(name)) || fallback;
   const frame = stage.querySelector<HTMLElement>(".eve-frame")!;
   return {
     width: stage.clientWidth,

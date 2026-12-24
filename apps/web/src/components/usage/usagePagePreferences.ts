@@ -4,9 +4,14 @@ import * as Schema from "effect/Schema";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const STORAGE_KEY = "kingscode:usage-page-preferences:v1";
+/** Rolling periods by their length in days, or the calendar week or month so far. */
+const UsagePeriod = Schema.Literals([1, 7, 30, 90, "week", "month"]);
+export type UsagePeriod = typeof UsagePeriod.Type;
+
 const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits"]),
-  windowDays: Schema.Literals([1, 7, 30, 90]),
+  // Named for the rolling periods older saves hold.
+  windowDays: UsagePeriod,
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;

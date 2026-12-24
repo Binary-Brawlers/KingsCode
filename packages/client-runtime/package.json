@@ -705,6 +705,7 @@
     "@kingscode/provider-cursor": "workspace:*",
     "@kingscode/provider-fx": "workspace:*",
     "@kingscode/provider-grok": "workspace:*",
+    "@kingscode/provider-kingscode-cloud": "workspace:*",
     "@kingscode/provider-kiro": "workspace:*",
     "@kingscode/provider-muse": "workspace:*",
     "@kingscode/provider-opencode": "workspace:*",

@@ -85,38 +85,20 @@ function Ask() {
       <i className="sheet-clouds" aria-hidden="true" />
       <div className="cloud-wide sheet-copy">
         <h2>Ask the agent you already use.</h2>
-        <p>
-          It packs the project, leaves your .env files behind and works out the hosting it needs.
-        </p>
+        <p>It packs the project, leaves your .env files behind and works out the hosting it needs.</p>
         <div className="composer">
-          <p>
-            {trip === "ready"
-              ? "Deploy this project."
-              : `${AGENTS[agent][0]} is packing your project.`}
-          </p>
+          <p>{trip === "ready" ? "Deploy this project." : `${AGENTS[agent][0]} is packing your project.`}</p>
           <div className="composer-bar">
             <div role="group" aria-label="Choose an agent">
               {AGENTS.map(([name, mark], i) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-pressed={agent === i}
-                  aria-label={name}
-                  title={name}
-                  onClick={() => setAgent(i)}
-                >
+                <button key={name} type="button" aria-pressed={agent === i} aria-label={name} title={name}
+                  onClick={() => setAgent(i)}>
                   <Image src={mark} alt="" width={22} height={22} />
                 </button>
               ))}
             </div>
             <span>{AGENTS[agent][0]}</span>
-            <button
-              type="button"
-              className="composer-send"
-              aria-label="Send"
-              disabled={trip !== "ready"}
-              onClick={send}
-            >
+            <button type="button" className="composer-send" aria-label="Send" disabled={trip !== "ready"} onClick={send}>
               <ArrowUp size={20} />
             </button>
           </div>
@@ -134,13 +116,13 @@ function Approve() {
   return (
     <Sheet name="approve">
       <div className="rampart" data-open={answer === "allow"} aria-hidden="true">
-        <span>
-          <i />
-        </span>
+        <span><i /></span>
       </div>
       <div className="cloud-wide sheet-copy">
         <h2>Nothing passes without you.</h2>
-        <p>Anything that costs money waits for your answer, whatever permissions the agent has.</p>
+        <p>
+          Anything that costs money waits for your answer, whatever permissions the agent has.
+        </p>
       </div>
       <div className="cloud-wide permit-place">
         <div className="permit">
@@ -149,35 +131,20 @@ function Approve() {
             <strong>{formatDollars(PRICE)}</strong> for 30 days
           </p>
           <dl>
-            <div>
-              <dt>New app</dt>
-              <dd>48 files, 1.2 MB</dd>
-            </div>
-            <div>
-              <dt>Region</dt>
-              <dd>Germany</dd>
-            </div>
-            <div>
-              <dt>Balance after</dt>
-              <dd>{formatDollars(answer === "deny" ? BALANCE : BALANCE - PRICE)}</dd>
-            </div>
+            <div><dt>New app</dt><dd>48 files, 1.2 MB</dd></div>
+            <div><dt>Region</dt><dd>Germany</dd></div>
+            <div><dt>Balance after</dt><dd>{formatDollars(answer === "deny" ? BALANCE : BALANCE - PRICE)}</dd></div>
           </dl>
           <div className="permit-answer">
             {answer === null ? (
               <>
-                <button type="button" onClick={() => setAnswer("deny")}>
-                  Don’t allow
-                </button>
-                <button type="button" className="strong" onClick={() => setAnswer("allow")}>
-                  Allow
-                </button>
+                <button type="button" onClick={() => setAnswer("deny")}>Don’t allow</button>
+                <button type="button" className="strong" onClick={() => setAnswer("allow")}>Allow</button>
               </>
             ) : (
               <>
                 <p role="status">{answer === "allow" ? "Approved." : "Nothing charged."}</p>
-                <button type="button" onClick={() => setAnswer(null)}>
-                  Ask again
-                </button>
+                <button type="button" onClick={() => setAnswer(null)}>Ask again</button>
               </>
             )}
           </div>

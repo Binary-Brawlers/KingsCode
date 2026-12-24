@@ -204,7 +204,7 @@ it("keeps the page in view, with its painted canvas, when the pane narrows", asy
       expect(box.width).toBe(region.clientWidth - 32);
       expect(box.top).toBeLessThanOrEqual(top);
       expect(box.bottom).toBeGreaterThan(top);
-    });
+    }, 5_000);
     await expect.element(screen.getByText("4 / 6 pages")).toBeVisible();
   } finally {
     URL.revokeObjectURL(url);

@@ -3,7 +3,9 @@
 import { useEffect } from "react";
 import { smoothWheel } from "@/lib/smooth-wheel";
 
-const REVEAL_SELECTOR = ["main .block-section .intro"].join(", ");
+const REVEAL_SELECTOR = [
+  "main .block-section .intro",
+].join(", ");
 
 /**
  * Progressive-enhancement scroll reveal controller. Uses a single shared
@@ -67,12 +69,8 @@ export function ScrollMotion() {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           const target = entry.target as HTMLElement;
-          if (
-            target.matches(".stack") &&
-            entry.intersectionRatio < 0.3 &&
-            entry.boundingClientRect.height < window.innerHeight * 2
-          )
-            continue;
+          if (target.matches(".stack") && entry.intersectionRatio < 0.3 &&
+              entry.boundingClientRect.height < window.innerHeight * 2) continue;
           target.dataset.revealed = "true";
           observer.unobserve(target);
         }

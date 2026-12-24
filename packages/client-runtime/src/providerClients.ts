@@ -11,6 +11,7 @@ import { modelShortName } from "@kingscode/provider-core/modelShortName";
 import { cursorClient } from "@kingscode/provider-cursor/client";
 import { fxClient } from "@kingscode/provider-fx/client";
 import { grokClient } from "@kingscode/provider-grok/client";
+import { kingsCodeCloudClient } from "@kingscode/provider-kingscode-cloud/client";
 import { kiroClient } from "@kingscode/provider-kiro/client";
 import { museClient } from "@kingscode/provider-muse/client";
 import { openCodeClient } from "@kingscode/provider-opencode/client";
@@ -57,6 +58,7 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
+  kingsCodeCloudClient,
   subqClient,
   acpRegistryClient,
 ]);

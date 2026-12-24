@@ -77,6 +77,7 @@ import { hasRuntimeModelCatalog, isRuntimeModelDefaultAlias } from "../../provid
 type ModelPickerItem = {
   slug: string;
   name: string;
+  description?: string | undefined;
   shortName?: string;
   subProvider?: string;
   badge?: "new";
@@ -203,12 +204,14 @@ function modelJumpLabelsByKey(
 }
 
 function ModelPickerProviderNotices({
+  environmentId,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  environmentId: EnvironmentId | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -235,7 +238,17 @@ function ModelPickerProviderNotices({
                 className="mt-1"
                 onClick={() => {
                   onRequestClose?.();
-                  onOpenProviderSetup?.(entry.instanceId);
+                  if (
+                    entry.driverKind === "kingscodeCloud" &&
+                    entry.snapshot.auth.status === "unauthenticated"
+                  ) {
+                    void navigate({
+                      to: "/settings/deployments",
+                      search: environmentId ? { machine: environmentId } : {},
+                    });
+                  } else {
+                    onOpenProviderSetup?.(entry.instanceId);
+                  }
                 }}
               >
                 {setupEntries.length > 1
@@ -612,6 +625,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         out.push({
           slug: model.slug,
           name: model.name,
+          description: model.description,
           ...(model.shortName ? { shortName: model.shortName } : {}),
           ...(model.subProvider ? { subProvider: model.subProvider } : {}),
           ...(model.badge ? { badge: model.badge } : {}),
@@ -1216,6 +1230,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     index={index}
                     slug={model.slug}
                     name={model.name}
+                    description={model.description}
                     subProvider={model.subProvider}
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
@@ -1241,6 +1256,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
+              environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={

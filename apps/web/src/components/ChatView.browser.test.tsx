@@ -128,6 +128,11 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
+// The sidebar's live KingsBot needs WebGL; without a GPU its shaders stall the page for seconds.
+vi.mock(import("./bots/SidebarBotDock"), async (original) => ({
+  ...(await original()),
+  SidebarBotDock: (() => null) as never,
+}));
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
@@ -888,11 +893,19 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     shown.push(new WeakRef(appAtomRegistry.get(structureAtom)!.projection));
     await open(other.id, "Answer 2 for other.");
   }
-  await cdp().send("HeapProfiler.collectGarbage");
 
-  // The thread keeps its latest structure, and the timeline may remember the one before it.
-  const kept = shown.slice(0, -2).flatMap((structure, round) => (structure.deref() ? [round] : []));
-  expect(kept).toEqual([]);
+  // The thread keeps its latest structure, and the timeline may remember the one before it. Work
+  // still finishing after the last switch can hold an older one briefly, so collect until it's gone.
+  await vi.waitFor(
+    async () => {
+      await cdp().send("HeapProfiler.collectGarbage");
+      const kept = shown
+        .slice(0, -2)
+        .flatMap((structure, round) => (structure.deref() ? [round] : []));
+      expect(kept).toEqual([]);
+    },
+    { timeout: 5_000, interval: 250 },
+  );
 });
 
 it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel", async () => {

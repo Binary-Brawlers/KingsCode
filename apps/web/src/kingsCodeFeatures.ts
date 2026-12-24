@@ -189,6 +189,7 @@ export const KINGSCODE_SUPPORTED_PROVIDER_DRIVERS: ReadonlySet<string> = new Set
   "fx",
   // SubQ's API, called by the daemon itself (no CLI).
   "subq",
+  "kingscodeCloud",
 ]);
 
 /**

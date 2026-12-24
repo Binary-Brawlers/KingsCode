@@ -13011,5 +13011,21 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "85ed47d29d173b57": "AI credits",
+  "988751efe6f862f3": "Sign in to KingsCode Cloud",
+  "8f7a5bb22976c95b": "AI isn’t available on this account yet.",
+  "08b520468c16029e": "{held} held for running requests · {spent} spent today",
+  "05736cc396a1e0bb": "Daily limit (USD)",
+  "39c031d0863e8b8b": "Resets at midnight UTC. Set to 0 to pause AI.",
+  "4be3ac2e60ed00be": "Spend by model this month",
+  "73fb80540b29f8d1": "Buy credits",
+  "1ddaf758fe3150ea": "Wallet balance {balance} · $1 minimum, whole cents only",
+  "07a074f273c837d3": "Amount in USD",
+  "90c4ee7e55af7b8d": "Move {amount} from your KingsCode Cloud wallet to AI credits? This purchase is not refundable.",
+  "56e9fabcabc90c46": "Confirm",
+  "8f7c8996c2ecceb9": "Check sign-in status for KingsCode Cloud, Claude Code, Codex, Antigravity, or OpenCode.",
+  "6667e00585f65eaa": "KingsCode Cloud AI credits daily limit",
+  "874d3705b30da727": "Not signed in",
+  "136d25e5efc907bc": "Top up"
 }

@@ -325,18 +325,20 @@ it("preserves keyboard activation of a file-options button", async () => {
   await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
 });
 
-it("opens an editor link over the desktop bridge on a click and on a middle-click", async () => {
+it("does not open an editor link on a click or a middle-click", async () => {
   using _setup = setup();
-  const href = "vscode://file/work/docs/readme.md:3";
-  await using screen = await renderMarkdown(`[Open in editor](${href})`);
+  await using screen = await renderMarkdown(
+    "[Open in editor](vscode://file/work/docs/readme.md:3)",
+  );
+  // The sanitizer allows only web links, so the label stays and nothing is left to open.
+  expect(screen.container.textContent).toBe("Open in editor");
+  expect(screen.container.querySelector("a[href]")).toBeNull();
   for (const [type, button] of [
     ["click", 0],
     ["auxclick", 1],
   ] as const) {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
-    await act(async () => screen.anchor().dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.openExternal).toHaveBeenLastCalledWith(href);
+    await act(async () => screen.getByText("Open in editor").element().dispatchEvent(event));
   }
-  expect(state.openExternal).toHaveBeenCalledTimes(2);
+  expect(state.openExternal).not.toHaveBeenCalled();
 });

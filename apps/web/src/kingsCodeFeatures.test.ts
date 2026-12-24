@@ -8,7 +8,7 @@ import {
   settingsForThisPlatform,
   settingsNavGroups,
 } from "./components/settings/settingsSearch";
-import { KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
+import { KINGSCODE_SUPPORTED_PROVIDER_DRIVERS, KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
 
 describe("SSH feature gating", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -31,6 +31,10 @@ describe("SSH feature gating", () => {
 });
 
 describe("KingsCode feature gating", () => {
+  it("offers KingsCode Cloud in Add provider", () => {
+    expect(KINGSCODE_SUPPORTED_PROVIDER_DRIVERS.has("kingscodeCloud")).toBe(true);
+  });
+
   it("leaves unsupported settings pages out of the sidebar, with no empty groups", () => {
     const groups = settingsNavGroups(false);
 

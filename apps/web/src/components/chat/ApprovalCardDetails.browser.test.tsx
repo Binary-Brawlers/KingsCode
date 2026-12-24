@@ -10,11 +10,17 @@ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 
 const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
 
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
-vi.mock("../../state/threads", () => ({
-  childThreadApprovalsAtom: () => state.approvalsAtom,
-  threadEnvironment: { respondToApproval: {} },
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => state.respond) as never,
+}));
+vi.mock(import("../../state/threads"), async (original) => ({
+  ...(await original()),
+  childThreadApprovalsAtom: (() => state.approvalsAtom) as never,
 }));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";

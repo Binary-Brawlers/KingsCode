@@ -14,9 +14,9 @@ use tracing::warn;
 use crate::antigravity;
 use crate::claude;
 use crate::codex::{self, CodexScanState, contains};
+use crate::ledger;
 use crate::opencode::{self, OpenCodeDbCursor};
 use crate::records::{RollupBuilder, UsageRecord, UsageRollup, rollup_malformed_timestamps};
-use crate::subq;
 
 /// Bump when parsing or cache representation changes, so older caches are migrated or rebuilt.
 const SCAN_CACHE_VERSION: u32 = 2;
@@ -78,9 +78,11 @@ pub(crate) fn list_files_for_provider(
         UsageProviderKind::Antigravity => list_files_matching(root, since_ms, |path| {
             path.file_name().and_then(|name| name.to_str()) == Some("transcript.jsonl")
         }),
-        UsageProviderKind::Subq => list_files_matching(root, since_ms, |path| {
-            path.extension().and_then(|extension| extension.to_str()) == Some("jsonl")
-        }),
+        UsageProviderKind::Subq | UsageProviderKind::KingscodeCloud => {
+            list_files_matching(root, since_ms, |path| {
+                path.extension().and_then(|extension| extension.to_str()) == Some("jsonl")
+            })
+        }
     }
 }
 
@@ -358,8 +360,11 @@ pub(crate) fn read_transcript(
     } else {
         String::new()
     };
-    let subq_session_id = if provider == UsageProviderKind::Subq {
-        subq::session_id_from_path(path)
+    let ledger_session_id = if matches!(
+        provider,
+        UsageProviderKind::Subq | UsageProviderKind::KingscodeCloud
+    ) {
+        ledger::session_id_from_path(path)
     } else {
         String::new()
     };
@@ -389,9 +394,9 @@ pub(crate) fn read_transcript(
                     records.extend(antigravity::parse_line(&line, &antigravity_session_id));
                 }
             }
-            UsageProviderKind::Subq => {
-                if contains(&line, subq::USAGE_MARKER) {
-                    records.extend(subq::parse_line(&line, &subq_session_id));
+            UsageProviderKind::Subq | UsageProviderKind::KingscodeCloud => {
+                if contains(&line, ledger::USAGE_MARKER) {
+                    records.extend(ledger::parse_line(provider, &line, &ledger_session_id));
                 }
             }
             UsageProviderKind::OpenCode => {}

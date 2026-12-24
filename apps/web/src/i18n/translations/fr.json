@@ -13002,5 +13002,21 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "85ed47d29d173b57": "Crédits d’IA",
+  "988751efe6f862f3": "Se connecter à KingsCode Cloud",
+  "8f7a5bb22976c95b": "L’IA n’est pas encore disponible pour ce compte.",
+  "08b520468c16029e": "{held} réservés aux requêtes en cours · {spent} dépensés aujourd’hui",
+  "05736cc396a1e0bb": "Limite quotidienne (USD)",
+  "39c031d0863e8b8b": "Réinitialisation à minuit UTC. Saisissez 0 pour suspendre l’IA.",
+  "4be3ac2e60ed00be": "Dépenses par modèle ce mois-ci",
+  "73fb80540b29f8d1": "Acheter des crédits",
+  "1ddaf758fe3150ea": "Solde du portefeuille {balance} · minimum de 1 $ US, en centimes entiers",
+  "07a074f273c837d3": "Montant en USD",
+  "90c4ee7e55af7b8d": "Transférer {amount} de votre portefeuille KingsCode Cloud vers vos crédits d’IA ? Cet achat n’est pas remboursable.",
+  "56e9fabcabc90c46": "Confirmer",
+  "8f7c8996c2ecceb9": "Vérifiez l’état de la connexion à KingsCode Cloud, Claude Code, Codex, Antigravity ou OpenCode.",
+  "6667e00585f65eaa": "KingsCode Cloud crédits d’IA limite quotidienne",
+  "874d3705b30da727": "Non connecté",
+  "136d25e5efc907bc": "Recharger"
 }

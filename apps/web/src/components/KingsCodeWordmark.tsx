@@ -4,7 +4,7 @@ import {
   KINGSCODE_BRAND_GRADIENT,
   KINGSCODE_CROWN_PATHS,
   KINGSCODE_CROWN_VIEW_BOX,
-} from "./kingsCodeCrown";
+} from "@kingscode/shared/kingsCodeCrown";
 
 /**
  * The KingsCode crown mark (export name preserved to avoid breaking upstream imports).

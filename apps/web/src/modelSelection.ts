@@ -28,6 +28,7 @@ import {
   hasRuntimeModelCatalog,
   isRuntimeModelDefaultAlias,
   resolveSelectableProvider,
+  usesAccountModelCatalog,
 } from "./providerModels";
 import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
@@ -49,7 +50,7 @@ export function readInstanceCustomModels(
   instanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
 ): ReadonlyArray<CustomModelDefinition> {
-  if (driverKind === "antigravity") return [];
+  if (usesAccountModelCatalog(driverKind)) return [];
   const instance = settings.providerInstances?.[instanceId];
   const config = instance?.config;
   if (config !== null && typeof config === "object") {
@@ -64,6 +65,7 @@ export function readInstanceCustomModels(
 export interface AppModelOption {
   slug: string;
   name: string;
+  description?: string | undefined;
   shortName?: string;
   subProvider?: string;
   aliases?: ReadonlyArray<string>;
@@ -100,6 +102,7 @@ function toAppModelOption(
   const option: AppModelOption = {
     slug: model.slug,
     name: model.name,
+    ...(model.description ? { description: model.description } : {}),
     isCustom: model.isCustom,
   };
   const shortName = resolveModelShortName(model, driverKind);

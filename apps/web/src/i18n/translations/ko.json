@@ -12935,5 +12935,21 @@
   "27d76249d09eb69f": "검토 가이드 준비됨",
   "faa3bb26abb39c93": "검토 가이드 실패",
   "b7df38b7d8792d78": "가이드 열기",
-  "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다"
+  "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다",
+  "85ed47d29d173b57": "AI 크레딧",
+  "988751efe6f862f3": "KingsCode Cloud에 로그인",
+  "8f7a5bb22976c95b": "이 계정에서는 아직 AI를 사용할 수 없습니다.",
+  "08b520468c16029e": "진행 중인 요청에 {held} 예약됨 · 오늘 {spent} 사용",
+  "05736cc396a1e0bb": "일일 한도(USD)",
+  "39c031d0863e8b8b": "매일 자정(UTC)에 초기화됩니다. AI를 일시 중지하려면 0으로 설정하세요.",
+  "4be3ac2e60ed00be": "이번 달 모델별 지출",
+  "73fb80540b29f8d1": "크레딧 구매",
+  "1ddaf758fe3150ea": "지갑 잔액 {balance} · 최소 1달러, 1센트 단위",
+  "07a074f273c837d3": "금액(USD)",
+  "90c4ee7e55af7b8d": "KingsCode Cloud 지갑에서 {amount}을 AI 크레딧으로 옮기시겠습니까? 이 구매는 환불할 수 없습니다.",
+  "56e9fabcabc90c46": "확인",
+  "8f7c8996c2ecceb9": "KingsCode Cloud, Claude Code, Codex, Antigravity 또는 OpenCode의 로그인 상태를 확인하세요.",
+  "6667e00585f65eaa": "KingsCode Cloud AI 크레딧 일일 한도",
+  "874d3705b30da727": "로그인하지 않음",
+  "136d25e5efc907bc": "충전"
 }

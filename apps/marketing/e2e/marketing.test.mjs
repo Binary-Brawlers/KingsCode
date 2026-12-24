@@ -18,9 +18,7 @@ const catalog = resolveReleaseCatalogFromGitHubApi([
 for (const width of [320, 390, 1440]) {
   test(`marketing export at ${width}px`, async (t) => {
     const liveBot = process.env.TEST_RIVE === "1" && width >= 1024;
-    const browser = await browserType.launch(
-      liveBot ? { channel: "chrome", args: ["--enable-gpu"] } : {},
-    );
+    const browser = await browserType.launch(liveBot ? { channel: "chrome", args: ["--enable-gpu"] } : {});
     t.after(() => browser.close());
     const page = await browser.newPage({
       viewport: { width, height: 900 },
@@ -54,21 +52,14 @@ for (const width of [320, 390, 1440]) {
       await page.locator(".site-header:not(.tucked)").waitFor();
     };
     // The places along the night horizon lead back up; small screens list them.
-    const tour = (name) =>
-      (width < 1024
-        ? page.getByRole("contentinfo")
-        : page.getByRole("navigation", { name: "Back into the kingdom" })
-      ).getByRole("link", { name, exact: true });
+    const tour = (name) => (width < 1024 ? page.getByRole("contentinfo") : page.getByRole("navigation", { name: "Back into the kingdom" }))
+      .getByRole("link", { name, exact: true });
     const checkWidth = async () =>
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await checkWidth();
     await page.keyboard.press("Tab");
-    assert.equal(
-      await page
-        .getByRole("link", { name: "Skip to main content" })
-        .evaluate((el) => document.activeElement === el),
-      true,
-    );
+    assert.equal(await page.getByRole("link", { name: "Skip to main content" })
+      .evaluate((el) => document.activeElement === el), true);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.id === "main-content");
     const companion = page.locator(".bot-companion");
@@ -83,17 +74,14 @@ for (const width of [320, 390, 1440]) {
     const app = page.locator("#interface");
     const phone = width < 640;
     const conversation = async (title, status) => {
-      if (phone && (await button("Back to the conversations").isVisible()))
-        await button("Back to the conversations").click();
+      if (phone && await button("Back to the conversations").isVisible()) await button("Back to the conversations").click();
       await app.getByRole("button", { name: `${title}, ${status}`, exact: true }).click();
       assert.equal(await app.locator(".live-side").isVisible(), !phone);
       if (phone) await page.waitForFunction(() => document.activeElement?.matches(".live-back"));
     };
     await app.scrollIntoViewIfNeeded();
     await conversation("Speed up search, Claude Code", "Done");
-    await app
-      .getByText("Each keystroke now takes 12 ms, even in your largest notebook.", { exact: true })
-      .waitFor();
+    await app.getByText("Each keystroke now takes 12 ms, even in your largest notebook.", { exact: true }).waitFor();
     await conversation("Fix refund totals, Codex", "Approval");
     await app.getByRole("button", { name: "Decline" }).click();
     await app.locator(".live-ask").getByText("Declined. The command didn’t run.").waitFor();
@@ -109,10 +97,7 @@ for (const width of [320, 390, 1440]) {
     // The header lists pages; sections are linked from the footer.
     if (width < 1024) await button("Open menu").click();
     const pages = page.getByRole("navigation", { name: "Main" });
-    assert.equal(
-      await pages.getByRole("link", { name: "Desktop" }).getAttribute("aria-current"),
-      "page",
-    );
+    assert.equal(await pages.getByRole("link", { name: "Desktop" }).getAttribute("aria-current"), "page");
     assert.equal(await pages.getByRole("link", { name: "Cloud" }).getAttribute("href"), "/cloud");
     if (width < 1024) await button("Close menu").click();
     await tour("Bots").click();
@@ -136,10 +121,8 @@ for (const width of [320, 390, 1440]) {
     await page.waitForURL("**/#workflows");
     // The seven stones show the way through the task; without motion they are its buttons.
     const session = page.locator("#workflows");
-    const stone = (index, title) =>
-      session.getByRole("button", { name: `Step ${index}: ${title}`, exact: true });
-    const step = (index) =>
-      session.locator(".build-step[data-on='true']", { hasText: `Step ${index} of 7` }).waitFor();
+    const stone = (index, title) => session.getByRole("button", { name: `Step ${index}: ${title}`, exact: true });
+    const step = (index) => session.locator(".build-step[data-on='true']", { hasText: `Step ${index} of 7` }).waitFor();
     await step(1);
     await button("Next: Give it its own copy.").click();
     await step(2);
@@ -165,8 +148,7 @@ for (const width of [320, 390, 1440]) {
     await checkWidth();
     // The five lanterns show how far the conversation has travelled along the ridge.
     const ridge = page.locator("#agents");
-    const lantern = (index, name) =>
-      ridge.getByRole("button", { name: `Agent ${index}: ${name}`, exact: true });
+    const lantern = (index, name) => ridge.getByRole("button", { name: `Agent ${index}: ${name}`, exact: true });
     const agent = async (index, words) => {
       await ridge.getByText(`Agent ${index} of 5`, { exact: true }).waitFor();
       await ridge.locator(".ridge-words[data-on='true']", { hasText: words }).waitFor();
@@ -189,10 +171,7 @@ for (const width of [320, 390, 1440]) {
     await room("Room 1 of 5", "You write your message.");
     await castle.getByRole("button", { name: "Room 4: The library" }).click();
     await room("Room 4 of 5", "kept in a folder on your own disk");
-    assert.match(
-      await castle.locator(".keep-words[data-on='true'] a").getAttribute("href"),
-      /tree\/main\/crates\/core$/,
-    );
+    assert.match(await castle.locator(".keep-words[data-on='true'] a").getAttribute("href"), /tree\/main\/crates\/core$/);
     await castle.getByRole("button", { name: "The front gate" }).click();
     await room("The front gate", "Usage reports stay off until you turn them on");
     // The train's three tickets are its buttons.
@@ -238,10 +217,7 @@ for (const width of [320, 390, 1440]) {
     await installer.click();
     await download.getByRole("heading", { name: "It’s on its way." }).waitFor();
     await download.getByText("click More info, then Run anyway").waitFor();
-    assert.match(
-      await download.getByRole("link", { name: "Try again" }).getAttribute("href"),
-      /1\.2\.3-windows-x64-setup\.exe$/,
-    );
+    assert.match(await download.getByRole("link", { name: "Try again" }).getAttribute("href"), /1\.2\.3-windows-x64-setup\.exe$/);
     await checkWidth();
     await button("go back").click();
     await chooseDownload("Mac", "Download for Mac");
@@ -256,51 +232,31 @@ for (const width of [320, 390, 1440]) {
     await download.getByText("pnpm tauri:dev").waitFor();
     await checkWidth();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    const visitBuild = (index) =>
-      page.evaluate((index) => {
-        const track = document.querySelector(".build-track");
-        const range = track.offsetHeight - innerHeight;
-        window.scrollTo({
-          top: track.getBoundingClientRect().top + scrollY + (range * (index + 0.5)) / 7,
-          behavior: "instant",
-        });
-      }, index);
-    const visitAgent = (index) =>
-      page.evaluate((index) => {
-        const track = document.querySelector(".ridge-track");
-        const range = track.offsetHeight - innerHeight;
-        window.scrollTo({
-          top: track.getBoundingClientRect().top + scrollY + (range * (index + 0.5)) / 5,
-          behavior: "instant",
-        });
-      }, index);
-    const visitRoom = (index) =>
-      page.evaluate((index) => {
-        const track = document.querySelector(".keep-track");
-        const range = track.offsetHeight - innerHeight;
-        window.scrollTo({
-          top: track.getBoundingClientRect().top + scrollY + (range * (index + 1.5)) / 7,
-          behavior: "instant",
-        });
-      }, index);
-    const visitRide = (index) =>
-      page.evaluate((index) => {
-        const track = document.querySelector(".ride-track");
-        const range = track.offsetHeight - innerHeight;
-        window.scrollTo({
-          top: track.getBoundingClientRect().top + scrollY + (range * (index + 0.5)) / 3,
-          behavior: "instant",
-        });
-      }, index);
-    const visitMoment = (index) =>
-      page.evaluate((index) => {
-        const street = document.querySelector(".street");
-        const range = street.offsetHeight - innerHeight;
-        window.scrollTo({
-          top: street.getBoundingClientRect().top + scrollY + (range * (index + 0.5)) / 6,
-          behavior: "instant",
-        });
-      }, index);
+    const visitBuild = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".build-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 7, behavior: "instant" });
+    }, index);
+    const visitAgent = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".ridge-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 5, behavior: "instant" });
+    }, index);
+    const visitRoom = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".keep-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 1.5) / 7, behavior: "instant" });
+    }, index);
+    const visitRide = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".ride-track");
+      const range = track.offsetHeight - innerHeight;
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 3, behavior: "instant" });
+    }, index);
+    const visitMoment = (index) => page.evaluate((index) => {
+      const street = document.querySelector(".street");
+      const range = street.offsetHeight - innerHeight;
+      window.scrollTo({ top: street.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 6, behavior: "instant" });
+    }, index);
     if (width < 1024) {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.locator(".main-bot canvas").waitFor({ state: "attached" });
@@ -319,9 +275,7 @@ for (const width of [320, 390, 1440]) {
       await room("Room 3 of 5", "with your own logins");
       await page.locator(".keep-bot canvas").waitFor({ state: "attached" });
       await visitRide(1);
-      await train
-        .locator(".ride-words[data-on='true']", { hasText: "When an agent needs a yes" })
-        .waitFor();
+      await train.locator(".ride-words[data-on='true']", { hasText: "When an agent needs a yes" }).waitFor();
       await page.locator(".ride-bot canvas").waitFor({ state: "attached" });
       await checkWidth();
       assert.equal(await companion.count(), 0);
@@ -338,10 +292,7 @@ for (const width of [320, 390, 1440]) {
         await page.waitForTimeout(30);
       }
     };
-    const gone = () =>
-      page.waitForFunction(
-        () => document.querySelector(".site-header").getBoundingClientRect().bottom <= 0,
-      );
+    const gone = () => page.waitForFunction(() => document.querySelector(".site-header").getBoundingClientRect().bottom <= 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await visitAgent(2);
     await roll(20);
@@ -364,9 +315,7 @@ for (const width of [320, 390, 1440]) {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const pose = (state) =>
-      page
-        .locator(`.bot-companion[data-playing="true"][data-state="${state}"]`)
-        .waitFor({ state: "attached" });
+      page.locator(`.bot-companion[data-playing="true"][data-state="${state}"]`).waitFor({ state: "attached" });
     await pose("Greeting");
     if (liveBot) {
       // A slight scroll during renderer startup still leaves the bot in the hero.
@@ -404,12 +353,8 @@ for (const width of [320, 390, 1440]) {
     assert.equal(await page.evaluate(() => window.scrollY), 0);
 
     // The app window plays by itself once enough of it is on screen.
-    await app
-      .getByRole("button", { name: "Check the shipping change, OpenCode, Working" })
-      .waitFor();
-    await app
-      .locator(".window")
-      .evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await app.getByRole("button", { name: "Check the shipping change, OpenCode, Working" }).waitFor();
+    await app.locator(".window").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await app.getByRole("button", { name: "Check the shipping change, OpenCode, Done" }).waitFor();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await page.waitForTimeout(300);
@@ -420,17 +365,10 @@ for (const width of [320, 390, 1440]) {
       const rect = document.querySelector(".bot-companion").getBoundingClientRect();
       return Math.hypot(rect.x - x, rect.y - y) > 20;
     }, start);
-    await page
-      .locator(".main-bot")
-      .evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.locator(".main-bot").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await page.locator('.bot-companion[data-docked="true"]').waitFor({ state: "attached" });
     // It flies to whichever workshop is awake, and does that bot's job.
-    for (const [index, act] of [
-      [0, "Guarding"],
-      [2, "Searching"],
-      [4, "Sweeping"],
-      [5, "Sleeping"],
-    ]) {
+    for (const [index, act] of [[0, "Guarding"], [2, "Searching"], [4, "Sweeping"], [5, "Sleeping"]]) {
       await visitMoment(index);
       await moment(index);
       await pose(act);
@@ -438,30 +376,19 @@ for (const width of [320, 390, 1440]) {
     const visitSection = async (id) =>
       page.locator("#" + id).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     // Then on to the building site, where it stays through all seven steps.
-    for (const [index, act] of [
-      [0, "Reading"],
-      [2, "Conducting"],
-      [4, "Searching"],
-    ]) {
+    for (const [index, act] of [[0, "Reading"], [2, "Conducting"], [4, "Searching"]]) {
       await visitBuild(index);
       await step(index + 1);
       await pose(act);
     }
     // And along the ridge beside the lantern, until morning.
-    for (const [index, act] of [
-      [1, "Relaying"],
-      [4, "Celebrating"],
-    ]) {
+    for (const [index, act] of [[1, "Relaying"], [4, "Celebrating"]]) {
       await visitAgent(index);
       await agent(index + 1, "");
       await pose(act);
     }
     // Then down through the castle in its lift, and out to the gate.
-    for (const [index, act] of [
-      [1, "Reading"],
-      [2, "Conducting"],
-      [5, "Saluting"],
-    ]) {
+    for (const [index, act] of [[1, "Reading"], [2, "Conducting"], [5, "Saluting"]]) {
       await visitRoom(index);
       await room(index === 5 ? "The front gate" : `Room ${index + 1} of 5`, "");
       await pose(act);
@@ -476,19 +403,14 @@ for (const width of [320, 390, 1440]) {
     await train.locator(".ride-phone[data-approved]").waitFor();
     await visitSection("download");
     await pose("Shipping");
-    await page.evaluate(() =>
-      window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }),
-    );
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
     await pose("Goodbye");
     await visitSection("download");
     await pose("Shipping");
     if (liveBot) {
       await shortcut.focus();
       await page.locator('.bot-companion[data-hovered="true"]').waitFor();
-      assert.equal(
-        await companion.locator(".companion-avatar").evaluate((el) => getComputedStyle(el).rotate),
-        "none",
-      );
+      assert.equal(await companion.locator(".companion-avatar").evaluate((el) => getComputedStyle(el).rotate), "none");
       await page.keyboard.press("Enter");
       await page.waitForURL("**/#bots");
       await page.locator('.bot-companion[data-docked="true"]').waitFor();

@@ -103,6 +103,7 @@ import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
+import { CloudAiCreditsSection } from "./CloudAiCreditsSection";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ManagedProviderInstallRow } from "./ManagedProviderInstallRow";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -1409,7 +1410,9 @@ function ProviderInstanceRow({
       }
       canWriteSettings={canWriteSettings}
       setup={
-        mode === "editor" && driver === "antigravity" ? (
+        mode === "editor" && driver === "kingscodeCloud" ? (
+          <CloudAiCreditsSection key={environmentId} environmentId={environmentId} />
+        ) : mode === "editor" && driver === "antigravity" ? (
           <ProviderSetupSection
             environmentId={environmentId}
             environmentLabel={environmentLabel}

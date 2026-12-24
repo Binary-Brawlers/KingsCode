@@ -290,11 +290,8 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
-export function makeWindow(
-  days: number,
-  now = new Date(),
-  resolution: UsageResolution = "day",
-): UsageSummaryInput {
+/** The viewer's zone, with a formatter that writes its calendar days as YYYY-MM-DD. */
+function viewerDays(): { readonly timeZone: string; readonly format: Intl.DateTimeFormat } {
   let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let format: Intl.DateTimeFormat;
   try {
@@ -313,6 +310,22 @@ export function makeWindow(
       day: "2-digit",
     });
   }
+  return { timeZone, format };
+}
+
+function parseDay(day: string): readonly [year: number, month: number, dayOfMonth: number] {
+  const [year = 0, month = 1, dayOfMonth = 1] = day
+    .split("-")
+    .map((part) => Number.parseInt(part, 10));
+  return [year, month, dayOfMonth];
+}
+
+export function makeWindow(
+  days: number,
+  now = new Date(),
+  resolution: UsageResolution = "day",
+): UsageSummaryInput {
+  const { timeZone, format } = viewerDays();
   const untilDay = format.format(now);
   if (resolution === "hour") {
     const untilTimeMs = Math.floor(now.getTime() / 60_000) * 60_000;
@@ -329,9 +342,7 @@ export function makeWindow(
     };
   }
   // Use calendar arithmetic in UTC; fixed millisecond subtraction crosses DST days incorrectly.
-  const [year = 0, month = 1, dayOfMonth = 1] = untilDay
-    .split("-")
-    .map((part) => Number.parseInt(part, 10));
+  const [year, month, dayOfMonth] = parseDay(untilDay);
   const start = new Date(Date.UTC(year, month - 1, dayOfMonth - (days - 1)));
   return {
     sinceDay: UsageDay.make(start.toISOString().slice(0, 10)),
@@ -339,4 +350,19 @@ export function makeWindow(
     timeZone,
     resolution,
   };
+}
+
+/**
+ * The current calendar week or month up to today, in the viewer's zone.
+ * `weekStartsOn` is a `Date#getDay` index (0 is Sunday).
+ */
+export function makeCalendarWindow(
+  period: "week" | "month",
+  weekStartsOn = 0,
+  now = new Date(),
+): UsageSummaryInput {
+  const [year, month, dayOfMonth] = parseDay(viewerDays().format.format(now));
+  const weekday = new Date(Date.UTC(year, month - 1, dayOfMonth)).getUTCDay();
+  const days = period === "month" ? dayOfMonth : ((weekday - weekStartsOn + 7) % 7) + 1;
+  return makeWindow(days, now);
 }

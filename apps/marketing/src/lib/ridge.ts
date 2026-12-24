@@ -57,10 +57,7 @@ export function lanternAt(at: number) {
   const here = clamp(at, 0, LAST);
   const from = Math.min(LAST - 1, Math.floor(here));
   const t = here - from;
-  return {
-    x: mix(X[from], X[from + 1], t),
-    y: mix(TIES[from], TIES[from + 1], t) + SAG * t * (1 - t),
-  };
+  return { x: mix(X[from], X[from + 1], t), y: mix(TIES[from], TIES[from + 1], t) + SAG * t * (1 - t) };
 }
 
 export interface View {
@@ -96,8 +93,7 @@ export function companionAt(at: number, view: View, size: number) {
 export const litAt = (at: number, tower: number) => ease(clamp((at - tower + 0.14) / 0.16));
 
 /** How far an agent's turn has appeared in the conversation, as the lantern nears it. */
-export const turnAt = (at: number, tower: number) =>
-  tower ? ease(clamp((at - tower + 0.45) / 0.35)) : 1;
+export const turnAt = (at: number, tower: number) => (tower ? ease(clamp((at - tower + 0.45) / 0.35)) : 1);
 
 /** How much of the thread the conversation has travelled, and of the dawn. */
 export const travelledAt = (at: number) => clamp(at / LAST);
@@ -108,8 +104,7 @@ export const towers = X.map((x, i) => ({ x, banner: GROUND[i] - BANNERS[i] }));
 /** Reads a stage's measurements from its styles. */
 export function readView(stage: HTMLElement): View {
   const style = getComputedStyle(stage);
-  const read = (name: string, fallback: number) =>
-    parseFloat(style.getPropertyValue(name)) || fallback;
+  const read = (name: string, fallback: number) => parseFloat(style.getPropertyValue(name)) || fallback;
   return {
     width: stage.clientWidth,
     height: stage.clientHeight,

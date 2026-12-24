@@ -17,12 +17,7 @@ export interface HeaderState {
   y: number;
 }
 
-export const headerStart = (y: number): HeaderState => ({
-  shown: y <= START,
-  place: y <= START ? "start" : "text",
-  up: 0,
-  y,
-});
+export const headerStart = (y: number): HeaderState => ({ shown: y <= START, place: y <= START ? "start" : "text", up: 0, y });
 
 /** The header after the page moved to y. `inScene` is true while a scene fills the screen. */
 export function headerAfter(last: HeaderState, y: number, inScene: boolean): HeaderState {
@@ -31,8 +26,7 @@ export function headerAfter(last: HeaderState, y: number, inScene: boolean): Hea
   // A touch that wavers by a pixel is not a change of direction.
   if (Math.abs(delta) < 2 && place === last.place) return last;
   const up = delta < 0 ? last.up - delta : 0;
-  const shown =
-    place === "start" ||
+  const shown = place === "start" ||
     (delta > 0 ? false : last.shown || up > (place === "scene" ? IN_SCENE : IN_TEXT));
   return { shown, place, up, y };
 }

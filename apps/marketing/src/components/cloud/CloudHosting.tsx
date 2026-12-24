@@ -80,23 +80,11 @@ const ICONS = {
 function PixelIcon({ name }: { name: keyof typeof ICONS }) {
   const rows = ICONS[name];
   return (
-    <svg
-      className="pixel-icon"
-      viewBox={`0 0 16 ${rows.length}`}
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-    >
+    <svg className="pixel-icon" viewBox={`0 0 16 ${rows.length}`} shapeRendering="crispEdges" aria-hidden="true">
       {rows.flatMap((row, y) =>
         // Join equal neighbours into one bar.
         [...row.matchAll(/([a-d])\1*/g)].map((run) => (
-          <rect
-            key={`${y}-${run.index}`}
-            className={run[1]}
-            x={run.index}
-            y={y}
-            width={run[0].length}
-            height={1}
-          />
+          <rect key={`${y}-${run.index}`} className={run[1]} x={run.index} y={y} width={run[0].length} height={1} />
         )),
       )}
     </svg>
@@ -125,8 +113,7 @@ const TILES = [
   {
     icon: "logs",
     name: "Logs and restarts",
-    detail:
-      "Ask what went wrong. Your agent reads the logs and ships the fix from the same thread.",
+    detail: "Ask what went wrong. Your agent reads the logs and ships the fix from the same thread.",
     cost: "Included with every app",
   },
 ] as const;
@@ -134,9 +121,7 @@ const TILES = [
 export function CloudHosting() {
   return (
     <section className="cloud-hosting" id="hosting" aria-labelledby="cloud-hosting-title">
-      <h2 id="cloud-hosting-title" className="cloud-wide" data-in="">
-        Room for the whole project.
-      </h2>
+      <h2 id="cloud-hosting-title" className="cloud-wide" data-in="">Room for the whole project.</h2>
       <ul data-in="">
         {TILES.map(({ icon, name, detail, cost }) => (
           <li key={name} className={`tile tile-${icon}`}>

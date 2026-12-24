@@ -672,14 +672,21 @@ it("drops text on a list marker inside the list", async () => {
   await using screen = await mountEditor("- one\n- two");
   const { editor } = screen;
   const item = editor.view.dom.querySelectorAll("li")[1]!.getBoundingClientRect();
+  const clientY = item.top + item.height / 2;
+  // How far the marker sits from the text depends on the platform's fonts, so find a point on it.
+  const clientX = Array.from({ length: 20 }, (_, index) => item.left - 1 - index).find((left) => {
+    const at = editor.view.posAtCoords({ left, top: clientY });
+    return at && !editor.state.doc.resolve(at.pos).parent.inlineContent;
+  });
+  if (clientX === undefined) throw new Error("No point on the list marker");
   await act(async () => {
     const dataTransfer = new DataTransfer();
     dataTransfer.setData("text/plain", "added");
     editor.view.dom.dispatchEvent(
       new DragEvent("drop", {
         dataTransfer,
-        clientX: item.left - 8,
-        clientY: item.top + item.height / 2,
+        clientX,
+        clientY,
         bubbles: true,
         cancelable: true,
       }),
@@ -1111,7 +1118,12 @@ describe("Markdown markers around styled text", () => {
     await act(async () => {
       editor.commands.undo();
     });
-    // Undo puts the caret back inside the styled text.
+    // Undo puts the caret at the change it reverts, outside the styled text.
+    expect(value()).toBe("**bold** after");
+    expect(editor.state.doc.textContent).toBe("bold after");
+    await act(async () => {
+      editor.commands.setTextSelection(3);
+    });
     expect(editor.state.doc.textContent).toBe("**bold** after");
     await act(async () => {
       editor.commands.setTextSelection(end());

@@ -8,14 +8,7 @@ import { Check } from "../LineIcons";
  * each with a note such as what it would add to the price. Follows the
  * select-only combobox pattern: arrows move, Enter picks, Escape closes.
  */
-export function Picker<T extends string | number>({
-  label,
-  value,
-  options,
-  format,
-  note,
-  onChange,
-}: {
+export function Picker<T extends string | number>({ label, value, options, format, note, onChange }: {
   label: string;
   value: T;
   options: readonly T[];
@@ -85,37 +78,17 @@ export function Picker<T extends string | number>({
 
   return (
     <span className="picker" ref={root} data-open={open}>
-      <button
-        type="button"
-        role="combobox"
-        aria-label={`${label}: ${format(value)}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={`${id}-list`}
+      <button type="button" role="combobox" aria-label={`${label}: ${format(value)}`} aria-haspopup="listbox"
+        aria-expanded={open} aria-controls={`${id}-list`}
         aria-activedescendant={open ? `${id}-${at}` : undefined}
-        onClick={() => (open ? setOpen(false) : show())}
-        onKeyDown={onKeyDown}
-      >
+        onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKeyDown}>
         {format(value)}
       </button>
       {open && (
-        <span
-          className="picker-list"
-          ref={list}
-          role="listbox"
-          id={`${id}-list`}
-          aria-label={label}
-        >
+        <span className="picker-list" ref={list} role="listbox" id={`${id}-list`} aria-label={label}>
           {options.map((option, i) => (
-            <span
-              key={option}
-              role="option"
-              id={`${id}-${i}`}
-              aria-selected={i === current}
-              data-at={i === at}
-              onPointerMove={() => setAt(i)}
-              onClick={() => pick(i)}
-            >
+            <span key={option} role="option" id={`${id}-${i}`} aria-selected={i === current} data-at={i === at}
+              onPointerMove={() => setAt(i)} onClick={() => pick(i)}>
               <i aria-hidden="true">{i === current && <Check size={18} animated={false} />}</i>
               {format(option)}
               <small>{note(option)}</small>

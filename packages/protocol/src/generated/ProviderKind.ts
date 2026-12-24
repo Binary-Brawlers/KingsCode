@@ -4,4 +4,4 @@
  * Backing agent adapter implementation. Defaults to `Acp` so agent configs saved before
  * native Claude Code support deserialize unchanged.
  */
-export type ProviderKind = "acp" | "claude_code" | "subq";
+export type ProviderKind = "acp" | "claude_code" | "subq" | "kingscode_cloud";

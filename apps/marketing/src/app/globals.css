@@ -79,16 +79,8 @@
 }
 
 /* Registered, so the two ends of a button's gradient can change smoothly. */
-@property --top {
-  syntax: "<color>";
-  inherits: false;
-  initial-value: #246aff;
-}
-@property --low {
-  syntax: "<color>";
-  inherits: false;
-  initial-value: #104ee9;
-}
+@property --top { syntax: "<color>"; inherits: false; initial-value: #246aff; }
+@property --low { syntax: "<color>"; inherits: false; initial-value: #104ee9; }
 
 @layer components {
   .button,

@@ -20,7 +20,13 @@ const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "cursor",
   "pi",
   "acpRegistry",
+  "kingscodeCloud",
 ]);
+
+/** Only the selected account can supply model slugs for these drivers. */
+export function usesAccountModelCatalog(driver: ProviderDriverKind | null): boolean {
+  return driver === "antigravity" || driver === "kingscodeCloud";
+}
 
 // These drivers discover models at runtime, so a refresh can briefly omit a model the user chose.
 export function hasRuntimeModelCatalog(provider: ProviderDriverKind): boolean {
@@ -53,13 +59,14 @@ export function keepsUnavailableModelOptions(
   model: string | null | undefined,
 ): boolean {
   return (
-    provider !== "antigravity" &&
+    !usesAccountModelCatalog(provider) &&
     !isRuntimeModelDefaultAlias(provider, model) &&
     hasRuntimeModelCatalog(provider)
   );
 }
 
 export function formatProviderDriverKindLabel(provider: ProviderDriverKind): string {
+  if (provider === "kingscodeCloud") return "KingsCode Cloud";
   return provider
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
@@ -138,6 +145,6 @@ export function getDefaultServerModel(
     models.find((model) => !model.isCustom)?.slug ??
     models[0]?.slug ??
     DEFAULT_MODEL_BY_PROVIDER[provider] ??
-    DEFAULT_MODEL
+    (provider === "kingscodeCloud" ? "" : DEFAULT_MODEL)
   );
 }

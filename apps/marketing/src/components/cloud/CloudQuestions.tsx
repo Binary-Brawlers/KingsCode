@@ -67,31 +67,14 @@ export function CloudQuestions() {
         <i className="crossroads-rocks" />
       </div>
       <div className="cloud-wide">
-        <h2 id="crossroads-title" data-in="">
-          Before you deploy
-        </h2>
+        <h2 id="crossroads-title" data-in="">Before you deploy</h2>
         <div className="crossroads-stage" data-in="">
-          <div
-            className="signpost"
-            role="tablist"
-            aria-orientation="vertical"
-            aria-labelledby="crossroads-title"
-            onKeyDown={move}
-          >
+          <div className="signpost" role="tablist" aria-orientation="vertical" aria-labelledby="crossroads-title" onKeyDown={move}>
             {QUESTIONS.map(({ emblem, question }, i) => (
-              <button
-                key={emblem}
-                type="button"
-                role="tab"
-                id={`question-${emblem}`}
-                ref={(element) => {
-                  arms.current[i] = element;
-                }}
-                aria-selected={open === i}
-                aria-controls={`answer-${emblem}`}
-                tabIndex={open === i ? 0 : -1}
-                onClick={() => setOpen(i)}
-              >
+              <button key={emblem} type="button" role="tab" id={`question-${emblem}`}
+                ref={(element) => { arms.current[i] = element; }}
+                aria-selected={open === i} aria-controls={`answer-${emblem}`} tabIndex={open === i ? 0 : -1}
+                onClick={() => setOpen(i)}>
                 <span>{question}</span>
               </button>
             ))}
@@ -99,19 +82,9 @@ export function CloudQuestions() {
           <div className="notice">
             <div className="notice-paper">
               {QUESTIONS.map(({ emblem, question, answer }, i) => (
-                <div
-                  key={emblem}
-                  role="tabpanel"
-                  id={`answer-${emblem}`}
-                  aria-labelledby={`question-${emblem}`}
-                  hidden={open !== i}
-                  tabIndex={0}
-                >
-                  <i
-                    className="emblem"
-                    style={{ backgroundImage: `var(--emblem-${emblem})` }}
-                    aria-hidden="true"
-                  />
+                <div key={emblem} role="tabpanel" id={`answer-${emblem}`} aria-labelledby={`question-${emblem}`}
+                  hidden={open !== i} tabIndex={0}>
+                  <i className="emblem" style={{ backgroundImage: `var(--emblem-${emblem})` }} aria-hidden="true" />
                   <h3>{question}</h3>
                   <p>{answer}</p>
                 </div>
