@@ -2,12 +2,13 @@
 
 /**
  * Client GitHub star state seeded from build-time GitHub metadata and refreshed
- * live from `/api/stars` (Cloudflare Pages Function) with direct GitHub API
- * fallback, re-polling on an interval so the count keeps itself current.
+ * live from the KingsCode Cloud API, re-polling on an interval so the count
+ * keeps itself current. Local development falls back to GitHub directly.
  */
 
 import { Star } from "./LineIcons";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { CLOUD_URL } from "@/lib/cloud";
 import {
   formatStarCount,
   GITHUB_REPO_API_URL,
@@ -27,9 +28,9 @@ const StarsContext = createContext<StarsState>({ stars: null });
 
 async function fetchClientLiveStars(signal: AbortSignal): Promise<GitHubStarsSummary | null> {
   try {
-    const edgeResponse = await fetch("/api/stars", { signal });
-    if (edgeResponse.ok) {
-      const payload: unknown = await edgeResponse.json();
+    const liveResponse = await fetch(`${CLOUD_URL}/v1/site/stars`, { signal });
+    if (liveResponse.ok) {
+      const payload: unknown = await liveResponse.json();
       if (isValidStarsSummary(payload)) {
         return payload;
       }
@@ -38,9 +39,8 @@ async function fetchClientLiveStars(signal: AbortSignal): Promise<GitHubStarsSum
     if (signal.aborted) return null;
   }
 
-  // Fallback for local `next dev` where Cloudflare Pages Functions are not running. Never in
-  // production: when `/api/stars` fails (GitHub rate limit), every visitor polling GitHub
-  // directly would only make it worse.
+  // Fallback for local `next dev`, such as offline from KingsCode Cloud. Never in production:
+  // every visitor polling GitHub directly would only run into its rate limit.
   if (process.env.NODE_ENV !== "development") return null;
   try {
     const githubResponse = await fetch(GITHUB_REPO_API_URL, {
