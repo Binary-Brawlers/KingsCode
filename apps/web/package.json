@@ -10,7 +10,8 @@
     "build": "vp build",
     "i18n:generate": "gt generate",
     "preview": "vp preview",
-    "test": "vp test run --passWithNoTests --project unit --project browser",
+    "test": "vp test run --passWithNoTests --project unit",
+    "test:browser": "vp test run --passWithNoTests --project browser",
     "i18n:translate": "gt translate"
   },
   "dependencies": {

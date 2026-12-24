@@ -417,6 +417,8 @@ export default defineConfig(() => {
     },
     worker: { format: "es" },
     test: {
+      // Cap local worker fan-out so agent/dev test runs don't saturate all CPU cores and RAM.
+      ...(process.env.CI ? {} : { maxWorkers: 2 }),
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },
   };

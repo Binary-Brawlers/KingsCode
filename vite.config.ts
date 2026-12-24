@@ -7,6 +7,8 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   test: {
     environment: "node",
+    // Cap local worker fan-out so agent/dev test runs don't saturate all CPU cores and RAM.
+    ...(process.env.CI ? {} : { maxWorkers: 2 }),
     // Same limits as client-runtime and web unit: some tests process large outputs and the
     // default 5s is too tight when the suite runs in parallel.
     hookTimeout: 15_000,
