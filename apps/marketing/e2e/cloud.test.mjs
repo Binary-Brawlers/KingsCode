@@ -19,9 +19,13 @@ for (const width of [320, 390, 1024, 1440]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", (route) => {
       const { pathname, host } = new URL(route.request().url());
+      if (pathname === "/v1/site/stars") {
+        return route.fulfill({
+          json: { stars: 42 },
+          headers: { "access-control-allow-origin": "*" },
+        });
+      }
       if (host !== "localhost") return route.abort();
-      if (pathname === "/api/stars") return route.fulfill({ json: { stars: 42 } });
-      if (pathname.startsWith("/api/")) return route.abort();
       const file = { "/": "index.html", "/cloud": "cloud.html" }[pathname] ?? pathname;
       return route.fulfill({ path: join(import.meta.dirname, "../out", file) });
     });

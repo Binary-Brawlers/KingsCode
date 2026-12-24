@@ -2,10 +2,11 @@
 
 /**
  * Client release state seeded from build-time GitHub metadata and refreshed live
- * from `/api/releases` (Cloudflare Pages Function) with direct GitHub API fallback.
+ * from the KingsCode Cloud API with direct GitHub API fallback.
  */
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { CLOUD_URL } from "@/lib/cloud";
 import {
   FALLBACK_RELEASE_CATALOG,
   GITHUB_RELEASES_API_URL,
@@ -18,9 +19,9 @@ const ReleaseContext = createContext<ReleaseCatalog>(FALLBACK_RELEASE_CATALOG);
 
 async function fetchClientLiveReleases(signal: AbortSignal): Promise<ReleaseCatalog | null> {
   try {
-    const edgeResponse = await fetch("/api/releases", { signal });
-    if (edgeResponse.ok) {
-      const payload: unknown = await edgeResponse.json();
+    const liveResponse = await fetch(`${CLOUD_URL}/v1/site/releases`, { signal });
+    if (liveResponse.ok) {
+      const payload: unknown = await liveResponse.json();
       if (isValidReleaseCatalog(payload)) {
         return payload;
       }
@@ -29,7 +30,7 @@ async function fetchClientLiveReleases(signal: AbortSignal): Promise<ReleaseCata
     if (signal.aborted) return null;
   }
 
-  // Fallback for local `next dev` where Cloudflare Pages Functions are not running.
+  // Fallback for when KingsCode Cloud can't answer: one GitHub request per page load.
   try {
     const githubResponse = await fetch(GITHUB_RELEASES_API_URL, {
       headers: { Accept: "application/vnd.github+json" },
