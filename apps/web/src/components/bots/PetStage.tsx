@@ -12,6 +12,7 @@ import {
   type LucideIcon,
   MessagesSquareIcon,
   MicIcon,
+  MoveIcon,
   ShieldQuestionIcon,
   XIcon,
 } from "lucide-react";
@@ -34,10 +35,8 @@ import {
   petLiveEvent,
 } from "./botPet.logic";
 
-/** How far the pointer moves before a press becomes a drag instead of a click. */
+/** How far the pointer moves on the backdrop before it drags the window. */
 const DRAG_THRESHOLD_PX = 4;
-/** A wave greets the pointer, but not every time it brushes past. */
-const GREETING_PAUSE_MS = 10_000;
 /** How often the bot asks again while KingsCode waits for the user. */
 const REMINDER_MS = 20_000;
 // Only the Windows shell can tell when the pointer is back over a window that ignores it.
@@ -59,7 +58,6 @@ export function PetStage() {
   const [read, setRead] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
-  const [greeting, setGreeting] = useState(0);
   const [reminder, setReminder] = useState(0);
   const [draft, setDraft] = useState("");
   const [destination, setDestination] = useState<string | null>(null);
@@ -72,9 +70,8 @@ export function PetStage() {
   } | null>(null);
   const previousBot = useRef<string | null>(null);
   const voiceRecipient = useRef<string | null>(null);
-  const greetedAt = useRef(-GREETING_PAUSE_MS);
   const channel = useRef<BroadcastChannel | null>(null);
-  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
 
   const bot = snapshot?.bot;
   const watched = snapshot?.mode === "thread" ? snapshot.watchedThread : null;
@@ -250,41 +247,39 @@ export function PetStage() {
     return () => window.clearInterval(timer);
   }, [waiting]);
 
-  function enter() {
-    setHovered(true);
-    if (performance.now() - greetedAt.current < GREETING_PAUSE_MS) return;
-    greetedAt.current = performance.now();
-    setGreeting((count) => count + 1);
+  function startDragging() {
+    press.current = null;
+    void getCurrentWindow()
+      .startDragging()
+      .catch(() => undefined);
   }
 
   return (
     <main
       className="relative flex h-dvh cursor-grab select-none flex-col items-center overflow-hidden active:cursor-grabbing"
       aria-label={bot?.name}
-      onPointerEnter={enter}
+      onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => {
+        press.current = null;
         setHovered(false);
         if (panel === "menu") setPanel(null);
       }}
       onPointerDown={(event) => {
-        if (event.button === 0)
-          press.current = { x: event.clientX, y: event.clientY, dragged: false };
+        if (event.button === 0) press.current = { x: event.clientX, y: event.clientY };
       }}
       onPointerMove={(event) => {
-        if (!hovered) enter();
+        if (!hovered) setHovered(true);
         const start = press.current;
-        if (!start || start.dragged || event.buttons !== 1) return;
+        if (!start || event.buttons !== 1) return;
         if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD_PX)
           return;
-        start.dragged = true;
-        void getCurrentWindow()
-          .startDragging()
-          .catch(() => undefined);
+        startDragging();
       }}
-      onClick={() => {
-        const pressed = press.current;
+      onPointerUp={() => {
         press.current = null;
-        if (pressed && !pressed.dragged && bot) send({ type: "open" });
+      }}
+      onPointerCancel={() => {
+        press.current = null;
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -299,7 +294,14 @@ export function PetStage() {
       {bot && mood && (
         <>
           {/* `PET_BODY` in bot_pet.rs is where this box sits in the window. */}
-          <div className="relative size-36 shrink-0">
+          <div
+            className="relative size-36 shrink-0 cursor-default"
+            onPointerDown={(event) => {
+              // Rive owns presses on the character, including drags within the artboard.
+              press.current = null;
+              event.stopPropagation();
+            }}
+          >
             <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/30 blur-sm" />
             <BotAvatar
               avatar={bot.avatar}
@@ -311,18 +313,14 @@ export function PetStage() {
               badges={false}
               liveEvent={petLiveEvent(activeLive, {
                 voice: voice.phase,
-                idle: mood === "idle" || mood === "quiet",
-                greeting: hovered ? greeting : null,
                 reminder: waiting ? reminder : 0,
               })}
-              reaction={hovered ? "eager" : "none"}
               activity={!watched && thread ? undefined : bot.activity}
             />
           </div>
           {/* Grows upwards over the bot's feet, so a long message never leaves the window. */}
           <div
             className="pointer-events-none absolute inset-x-1 bottom-1.5 flex cursor-default flex-col items-center"
-            onClick={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
           >
             {talking ? (
@@ -526,6 +524,17 @@ export function PetStage() {
                   !hovered && "translate-y-1 opacity-0",
                 )}
               >
+                <span
+                  title={gt("Drag to move")}
+                  className="grid size-8 shrink-0 cursor-grab touch-none place-items-center rounded-full text-white/80 hover:bg-white/12 hover:text-white active:cursor-grabbing"
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return;
+                    event.preventDefault();
+                    startDragging();
+                  }}
+                >
+                  <MoveIcon aria-hidden className="size-4" />
+                </span>
                 {approval && (
                   <PetButton
                     label={gt("Review request")}

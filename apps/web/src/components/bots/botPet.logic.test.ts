@@ -119,24 +119,18 @@ describe("isPetSnapshot", () => {
 });
 
 describe("petLiveEvent", () => {
-  const calm = { voice: "idle", idle: false, greeting: null, reminder: 0 } as const;
+  const calm = { voice: "idle", reminder: 0 } as const;
   const working = { activity: "Coding", gesture: "DiffReview", cueId: "run-1:edit" };
   const ready = { activity: "Idle", gesture: null, cueId: "run-1:ready" };
 
   it("acts out what KingsCode is doing", () => {
     expect(petLiveEvent(working, calm)).toEqual(working);
+    expect(petLiveEvent(ready, calm)).toEqual(ready);
     expect(petLiveEvent(null, calm)).toBeUndefined();
   });
 
-  it("greets a hover only while there is nothing to report", () => {
-    expect(petLiveEvent(ready, { ...calm, greeting: 1 })).toMatchObject({ gesture: "Wave" });
-    expect(petLiveEvent(null, { ...calm, idle: true, greeting: 1 })?.gesture).toBe("Wave");
-    expect(petLiveEvent(working, { ...calm, idle: true, greeting: 1 })).toEqual(working);
-    expect(petLiveEvent(null, { ...calm, greeting: 1 })).toBeUndefined();
-  });
-
   it("listens to a voice note over anything else", () => {
-    expect(petLiveEvent(working, { ...calm, voice: "recording", greeting: 1 })).toMatchObject({
+    expect(petLiveEvent(working, { ...calm, voice: "recording" })).toMatchObject({
       activity: "Listening",
       gesture: null,
     });
@@ -148,10 +142,8 @@ describe("petLiveEvent", () => {
     const second = petLiveEvent(working, { ...calm, reminder: 2 })!;
     expect(first.gesture).toBe("DiffReview");
     expect(new Set([working.cueId, first.cueId, second.cueId]).size).toBe(3);
-    const greeted = petLiveEvent(ready, { ...calm, greeting: 1 })!;
     const voice = petLiveEvent(working, { ...calm, voice: "recording" })!;
-    for (const event of [first, second, greeted, voice])
-      expect(event.cueId.split(":")[0]).toBe("run-1");
+    for (const event of [first, second, voice]) expect(event.cueId.split(":")[0]).toBe("run-1");
   });
 });
 

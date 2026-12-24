@@ -61,6 +61,7 @@ it("releases simultaneous GPU sessions when leaving a multi-bot view", async () 
 }, 22000);
 
 it("applies the signed catalog, clears pointer inputs and falls back on context loss", async () => {
+  using listen = vi.spyOn(HTMLCanvasElement.prototype, "addEventListener");
   let current: import("@rive-app/webgl2").ViewModelInstance | null = null;
   const preview = {
     onModel: (model: typeof current) => {
@@ -93,6 +94,10 @@ it("applies the signed catalog, clears pointer inputs and falls back on context 
     expect(model.enum(key)?.values).toHaveLength(count);
   }
   const canvas = screen.container.querySelector("canvas")!;
+  const nativeEvents = listen.mock.calls.flatMap(([type], index) =>
+    listen.mock.contexts[index] === canvas ? [type] : [],
+  );
+  expect(nativeEvents).toEqual(expect.arrayContaining(["mousemove", "mousedown", "mouseup"]));
   canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 1000, clientY: -20 }));
   expect(model.number("pointerX")?.value).toBe(1);
   expect(model.number("pointerY")?.value).toBe(-1);
