@@ -431,8 +431,11 @@ async fn probe_environment_with_timeout(
             }
             continue;
         }
-        if agent.provider == ProviderKind::Subq {
-            // The daemon calls SubQ's API itself; there is no command to look for.
+        if matches!(
+            agent.provider,
+            ProviderKind::Subq | ProviderKind::KingscodeCloud
+        ) {
+            // The daemon calls these APIs itself; there is no command to look for.
             if let Some(slot) = probed_slots.get_mut(idx) {
                 *slot = Some(ToolProbeStatus {
                     name: agent.display_name.clone(),

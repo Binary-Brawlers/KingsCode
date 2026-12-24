@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./kingsCodeCrown": {
+      "types": "./src/kingsCodeCrown.ts",
+      "import": "./src/kingsCodeCrown.ts"
+    },
     "./hostResourceMeters": {
       "types": "./src/hostResourceMeters.ts",
       "import": "./src/hostResourceMeters.ts"

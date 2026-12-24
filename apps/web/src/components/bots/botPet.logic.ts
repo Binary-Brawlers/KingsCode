@@ -1,5 +1,6 @@
 // The desktop pet's protocol with the main window, kept free of React and Tauri for tests.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { KingsBotEvent } from "./kingsBotEvents";
 import type { BotMood } from "./botAvatar.logic";
@@ -23,6 +24,52 @@ export function decodePetTarget(value: unknown): PetTarget | null {
 }
 export const encodePetTarget = Schema.encodeSync(Schema.NullOr(Target));
 
+const approval = Schema.Struct({
+  requestId: RuntimeRequestId,
+  /** Everything the request asks for, or null when it has to be answered in KingsCode. */
+  details: Schema.NullOr(
+    Schema.Struct({
+      text: Schema.NonEmptyString,
+      rawInput: Schema.NullOr(Schema.String),
+      appName: Schema.NullOr(Schema.String),
+      reason: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type PetApproval = typeof approval.Type;
+
+/** The most text, in UTF-16 units, that can be read through in the pet's small card. */
+const PET_APPROVAL_LENGTH = 600;
+
+/**
+ * The oldest pending approval as the pet offers it. The pet only shows a request it can show in
+ * full and answer with a plain yes or no. Long ones, and ones that come with a warning, their
+ * own explanation or a list of hooks, are left to KingsCode.
+ */
+export function petApproval(approvals: ReadonlyArray<ThreadPendingApproval>): PetApproval | null {
+  const oldest = approvals.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  if (!oldest) return null;
+  const { requestId, detail, appName = null, reason = null, options } = oldest;
+  const rawInput = oldest.rawInput && oldest.rawInput !== detail ? oldest.rawInput : null;
+  const answerable = (decision: "accept" | "decline") =>
+    !options || options.some((option) => option.decision === decision && !option.warning);
+  const length = [detail, rawInput, appName, reason].reduce(
+    (total, text) => total + (text?.length ?? 0),
+    0,
+  );
+  const fits =
+    oldest.responseCapability === "live" &&
+    !oldest.pushHooks &&
+    !oldest.fullAccessOverride &&
+    answerable("accept") &&
+    answerable("decline") &&
+    length <= PET_APPROVAL_LENGTH;
+  return {
+    requestId,
+    details: fits && detail ? { text: detail, rawInput, appName, reason } : null,
+  };
+}
+
 export interface PetWatchedThread {
   readonly key: string;
   readonly environmentId: EnvironmentId;
@@ -33,6 +80,7 @@ export interface PetWatchedThread {
   readonly status: string;
   readonly detail: string | null;
   readonly canSend: boolean;
+  readonly approval?: PetApproval | null;
 }
 
 const mood = Schema.Literals([
@@ -56,6 +104,7 @@ const watched = Schema.Struct({
   status: Schema.String,
   detail: Schema.NullOr(Schema.String),
   canSend: Schema.Boolean,
+  approval: Schema.optional(Schema.NullOr(approval)),
 });
 const liveEvent = Schema.Struct({
   activity: Schema.String,
@@ -91,9 +140,22 @@ export interface PetSnapshot {
   readonly detail?: string | null;
 }
 
+const approvalAnswer = Schema.Struct({
+  type: Schema.Literal("approval"),
+  id: Schema.String,
+  requestId: Schema.String,
+  /** The request the user read, so the answer never reaches the one that came after it. */
+  approvalId: RuntimeRequestId,
+  decision: Schema.Literals(["accept", "decline"]),
+});
+/** The user's answer to a thread's approval request. */
+export type PetApprovalAnswer = typeof approvalAnswer.Type;
+const isPetApprovalAnswer = Schema.is(approvalAnswer);
+
 /** What the pet asks the main window to do. The pet itself calls no app commands. */
 export type PetRequest =
   | { type: "send"; id: string; text: string; requestId: string; threadKey: string | null }
+  | PetApprovalAnswer
   | { readonly type: "ready" }
   | { readonly type: "open" }
   | { readonly type: "hide" }
@@ -137,6 +199,7 @@ export function isPetRequest(data: unknown): data is PetRequest {
       (data.threadKey === null || typeof data.threadKey === "string")
     );
   }
+  if (data.type === "approval") return isPetApprovalAnswer(data);
   if (data.type === "voice") {
     return (
       "action" in data &&

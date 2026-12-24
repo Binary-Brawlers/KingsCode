@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { rankProvidersByMetric } from "./usageProviders";
+import { PROVIDER_PRESENTATION, providersWithUsage, rankProvidersByMetric } from "./usageProviders";
+
+it("shows KingsCode Cloud usage under its own driver", () => {
+  expect(
+    providersWithUsage([{ provider: "kingscodeCloud", totalTokens: 100, costUsd: 1 }]),
+  ).toEqual(["kingscodeCloud"]);
+  expect(PROVIDER_PRESENTATION.kingscodeCloud).toMatchObject({
+    label: "KingsCode Cloud",
+    driverKind: "kingscodeCloud",
+  });
+});
 
 describe("rankProvidersByMetric", () => {
   it("ranks by the selected metric, highest first", () => {

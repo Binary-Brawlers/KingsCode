@@ -12,11 +12,14 @@ import {
   type LucideIcon,
   MessagesSquareIcon,
   MicIcon,
+  ShieldQuestionIcon,
   XIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { observeResize } from "../../lib/observeResize";
 import { cn, randomUUID } from "../../lib/utils";
+import { ApprovalText } from "../chat/ApprovalText";
 import { VoiceWaveform } from "../chat/VoiceInputPill";
 import { BotAvatar } from "./BotAvatar";
 import {
@@ -25,6 +28,7 @@ import {
   isPetVoiceState,
   NO_VOICE,
   PET_CHANNEL,
+  type PetApprovalAnswer,
   type PetRequest,
   type PetSnapshot,
   petLiveEvent,
@@ -46,7 +50,14 @@ export function PetStage() {
   const gt = useGT();
   const [snapshot, setSnapshot] = useState<PetSnapshot | null>(null);
   const [voice, setVoice] = useState(NO_VOICE);
-  const [panel, setPanel] = useState<"compose" | "menu" | null>(null);
+  const [panel, setPanel] = useState<"compose" | "menu" | "approval" | null>(null);
+  // The request on show. A newer one must not take its place under the pointer.
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  // The request already answered here, which the main window may report for a moment longer.
+  const [answered, setAnswered] = useState<string | null>(null);
+  // The request whose text has been scrolled through. Approve stays off until then.
+  const [read, setRead] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [greeting, setGreeting] = useState(0);
   const [reminder, setReminder] = useState(0);
@@ -54,7 +65,11 @@ export function PetStage() {
   const [destination, setDestination] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pending = useRef<{ id: string; publisherId: string | undefined } | null>(null);
+  const pending = useRef<{
+    id: string;
+    publisherId: string | undefined;
+    approval?: true;
+  } | null>(null);
   const previousBot = useRef<string | null>(null);
   const voiceRecipient = useRef<string | null>(null);
   const greetedAt = useRef(-GREETING_PAUSE_MS);
@@ -69,6 +84,10 @@ export function PetStage() {
   const mood = activeThread?.mood ?? bot?.mood;
   const stale = destination !== null && !thread;
   const available = watched ? watched.canSend : destination === null ? snapshot?.canSend : !!thread;
+  const approval =
+    watched?.approval && watched.approval.requestId !== answered ? watched.approval : null;
+  const review =
+    panel === "approval" && approval?.requestId === reviewing ? approval?.details : null;
   const recipient = activeThread?.title ?? bot?.name ?? "";
   const recipientKey = `${bot?.id}:${watched?.key ?? destination ?? ""}`;
   const talking = voice.phase !== "idle";
@@ -94,6 +113,15 @@ export function PetStage() {
     send({ type: "send", id: bot.id, threadKey: watched?.key ?? destination, text, requestId });
   }
 
+  function answer(decision: PetApprovalAnswer["decision"]) {
+    if (!bot || !review || !approval || pending.current) return;
+    const requestId = randomUUID();
+    pending.current = { id: requestId, publisherId: snapshot?.publisherId, approval: true };
+    setBusy(true);
+    setRefusal(null);
+    send({ type: "approval", id: bot.id, approvalId: approval.requestId, decision, requestId });
+  }
+
   const receive = useEffectEvent((data: unknown) => {
     if (isPetSnapshot(data)) {
       const identity =
@@ -107,11 +135,16 @@ export function PetStage() {
         pending.current = null;
         setBusy(false);
       } else if (pending.current && pending.current.publisherId !== data.publisherId) {
-        // A replacement main window cannot report the previous send's outcome.
+        // A replacement main window cannot report the previous send's outcome. It does report
+        // whether an approval still waits, so an answer that got lost can be given again.
+        const { approval } = pending.current;
         pending.current = null;
         setBusy(false);
-        setProblem(interrupted);
-        setPanel("compose");
+        if (approval) setPanel(null);
+        else {
+          setProblem(interrupted);
+          setPanel("compose");
+        }
       }
       if (identity) previousBot.current = identity;
       setSnapshot(data);
@@ -135,9 +168,15 @@ export function PetStage() {
       data.requestId === pending.current.id &&
       "error" in data
     ) {
+      const { approval } = pending.current;
       pending.current = null;
       setBusy(false);
-      if (data.error === null) {
+      if (approval) {
+        if (data.error === null) {
+          setAnswered(reviewing);
+          setPanel(null);
+        } else setRefusal(String(data.error));
+      } else if (data.error === null) {
         // The bot takes it from here. Its reaction is the receipt.
         setDraft("");
         setPanel(null);
@@ -171,7 +210,8 @@ export function PetStage() {
 
   // With nothing but the bot in view, the empty part of the window must not catch clicks meant
   // for the app underneath.
-  const resting = !hovered && panel === null && !talking;
+  const open = panel === "approval" ? !!review : panel !== null;
+  const resting = !hovered && !open && !talking;
   useEffect(() => {
     if (!CLICKS_FALL_THROUGH) return;
     const apply = () =>
@@ -321,6 +361,71 @@ export function PetStage() {
                   />
                 )}
               </div>
+            ) : review ? (
+              <section
+                aria-label={gt("Approval needed")}
+                className={cn(
+                  CAPSULE,
+                  "w-full flex-col items-stretch gap-1 [--foreground:#fff] [--ring:#fff] [--warning-foreground:#ffd479] [--warning-surface:#4d3b10]",
+                )}
+              >
+                {refusal && (
+                  <p
+                    role="alert"
+                    className="max-h-8 overflow-auto px-2 pt-1 text-[11px] leading-4 text-[#ff9b9b] [overflow-wrap:anywhere]"
+                  >
+                    {refusal}
+                  </p>
+                )}
+                <ReadThrough key={approval?.requestId} onRead={() => setRead(reviewing)}>
+                  <ApprovalText
+                    text={review.text}
+                    label={gt("Permission request")}
+                    className="max-h-none shrink-0 text-[11px] leading-4"
+                  />
+                  {review.appName && <p className="text-white/70">{review.appName}</p>}
+                  {review.reason && <p className="text-white/70">{review.reason}</p>}
+                  {review.rawInput && (
+                    <>
+                      <p className="text-white/70">{gt("Raw input")}</p>
+                      <ApprovalText
+                        text={review.rawInput}
+                        label={gt("Raw tool input")}
+                        className="max-h-none shrink-0 text-[11px] leading-4"
+                      />
+                    </>
+                  )}
+                </ReadThrough>
+                {read !== reviewing && (
+                  <p className="px-2 text-[11px] leading-4 text-warning-foreground">
+                    {gt("Scroll to read all of it.")}
+                  </p>
+                )}
+                {/* Approve stays at the far end, so a double click on Review never lands on it. */}
+                <div className="flex items-center gap-0.5">
+                  <PetButton
+                    label={gt("Open KingsCode")}
+                    icon={AppWindowIcon}
+                    onClick={() => send({ type: "open" })}
+                  />
+                  <span className="flex-1" />
+                  <PetButton
+                    label={gt("Decline", { $context: "verb, response to an approval request" })}
+                    disabled={busy}
+                    onClick={() => answer("decline")}
+                  >
+                    {gt("Decline", { $context: "verb, response to an approval request" })}
+                  </PetButton>
+                  <PetButton
+                    label={gt("Approve", { $context: "verb, response to an approval request" })}
+                    primary
+                    disabled={busy || read !== reviewing}
+                    onClick={() => answer("accept")}
+                  >
+                    {gt("Approve", { $context: "verb, response to an approval request" })}
+                  </PetButton>
+                </div>
+              </section>
             ) : panel === "compose" ? (
               <form
                 className={cn(CAPSULE, "w-full cursor-default flex-col items-stretch")}
@@ -421,6 +526,23 @@ export function PetStage() {
                   !hovered && "translate-y-1 opacity-0",
                 )}
               >
+                {approval && (
+                  <PetButton
+                    label={gt("Review request")}
+                    icon={ShieldQuestionIcon}
+                    primary
+                    disabled={busy}
+                    onClick={() => {
+                      if (!approval.details) return send({ type: "open" });
+                      setReviewing(approval.requestId);
+                      setRead(null);
+                      setRefusal(null);
+                      setPanel("approval");
+                    }}
+                  >
+                    {gt("Review")}
+                  </PetButton>
+                )}
                 <PetButton
                   label={gt("Type a message")}
                   icon={KeyboardIcon}
@@ -449,6 +571,34 @@ export function PetStage() {
   );
 }
 
+/** A scrolling box that tells when its last line has been in view. */
+function ReadThrough({
+  onRead,
+  children,
+}: {
+  readonly onRead: () => void;
+  readonly children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const check = useEffectEvent(() => {
+    const element = box.current;
+    if (element && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) onRead();
+  });
+  useEffect(() => {
+    if (box.current) return observeResize(box.current, () => check());
+  }, []);
+  return (
+    <div
+      ref={box}
+      data-testid="pet-request"
+      className="flex max-h-24 select-text flex-col gap-1 overflow-auto px-2 pt-1 text-[11px] leading-4 [overflow-wrap:anywhere] [scrollbar-width:thin]"
+      onScroll={() => check()}
+    >
+      {children}
+    </div>
+  );
+}
+
 function PetButton({
   label,
   icon: Icon,
@@ -459,7 +609,7 @@ function PetButton({
   children,
 }: {
   readonly label: string;
-  readonly icon: LucideIcon;
+  readonly icon?: LucideIcon;
   readonly primary?: boolean;
   readonly type?: "button" | "submit";
   readonly disabled?: boolean;
@@ -482,7 +632,7 @@ function PetButton({
         children && "px-3",
       )}
     >
-      <Icon aria-hidden className="size-4" />
+      {Icon && <Icon aria-hidden className="size-4" />}
       {children}
     </button>
   );

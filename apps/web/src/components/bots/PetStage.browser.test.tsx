@@ -1,10 +1,10 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "../../index.css";
 import { KINGSBOT } from "./botAvatar.logic";
-import { PET_CHANNEL, type PetRequest, type PetSnapshot } from "./botPet.logic";
+import { PET_CHANNEL, type PetApproval, type PetRequest, type PetSnapshot } from "./botPet.logic";
 import type { CompanionBot } from "./companion";
 import { PetStage } from "./PetStage";
 
@@ -20,7 +20,6 @@ vi.mock("@tauri-apps/api/window", () => ({
     setIgnoreCursorEvents,
   }),
 }));
-
 beforeEach(() => {
   startDragging.mockClear();
   setIgnoreCursorEvents.mockClear();
@@ -244,6 +243,88 @@ it("preserves drafts across publisher reloads and clears them on a real bot swit
   await expect.element(screen.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   main.post({ ...reloaded, bot: { ...atlas, id: "two", name: "Nova" } });
   await expect.element(field).toHaveValue("");
+});
+
+const ask = {
+  requestId: RuntimeRequestId.make("ask-1"),
+  details: {
+    text: "Run pnpm test",
+    rawInput: '{\n  "command": "pnpm test"\n}',
+    appName: null,
+    reason: null,
+  },
+};
+const asking = (approval: PetApproval | null): PetSnapshot => ({
+  ...threadMode,
+  watchedThread: { ...watchedThread, mood: "needs-you", status: "Approval needed", approval },
+});
+
+it.each(["Approve", "Decline"] as const)("answers a request with %s", async (label) => {
+  let failures = 1;
+  using main = mainWindow(asking(ask), (request) =>
+    request.type === "approval"
+      ? { type: "result", requestId: request.requestId, error: failures-- > 0 ? "Try later" : null }
+      : null,
+  );
+  await using screen = await render(<PetStage />, { router: false });
+  const card = screen.getByRole("region", { name: "Approval needed" });
+  await expect.element(screen.getByTestId("pet-actions")).toBeInTheDocument();
+  await expect.element(card).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Review request" }));
+  await expect.element(card).toMatchTextContent("Run pnpm test");
+  await expect.element(card).toMatchTextContent('"command": "pnpm test"');
+
+  const button = screen.getByRole("button", { name: label });
+  await userEvent.click(button);
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Try later");
+  await userEvent.click(button);
+  await expect.element(card).not.toBeInTheDocument();
+  // The main window may still report the request it has just answered.
+  main.post(asking(ask));
+  await expect
+    .element(screen.getByRole("button", { name: "Review request" }))
+    .not.toBeInTheDocument();
+  expect(main.requests.filter((request) => request.type === "approval")).toEqual(
+    Array(2).fill(
+      expect.objectContaining({
+        approvalId: "ask-1",
+        decision: label === "Approve" ? "accept" : "decline",
+      }),
+    ),
+  );
+});
+
+it("approves only once the whole request has been in view", async () => {
+  using _main = mainWindow(
+    asking({ ...ask, details: { ...ask.details, text: "echo step\n".repeat(30) + "rm -rf ." } }),
+  );
+  await using screen = await render(<PetStage />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Review request" }));
+  const approve = screen.getByRole("button", { name: "Approve" });
+  await expect.element(screen.getByText("Scroll to read all of it.")).toBeVisible();
+  await expect.element(approve).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
+  const box = screen.getByTestId("pet-request").element();
+  box.scrollTop = box.scrollHeight;
+  await expect.element(approve).toBeEnabled();
+});
+
+it("puts a request away when another takes its place", async () => {
+  using main = mainWindow(asking(ask));
+  await using screen = await render(<PetStage />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Review request" }));
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  main.post(asking({ ...ask, requestId: RuntimeRequestId.make("ask-2") }));
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Review request" })).toBeInTheDocument();
+});
+
+it("opens KingsCode for a request it cannot show in full", async () => {
+  using main = mainWindow(asking({ ...ask, details: null }));
+  await using screen = await render(<PetStage />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Review request" }));
+  await vi.waitFor(() => expect(main.requests).toContainEqual({ type: "open" }));
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 });
 
 it("records a voice note and sends its words", async () => {
