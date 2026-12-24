@@ -1,5 +1,5 @@
-import type { VcsRef } from "@t3tools/contracts";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import type { VcsRef } from "@kingscode/contracts";
+import { sanitizeNewRefName } from "@kingscode/shared/git";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,

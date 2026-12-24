@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn names_follow_the_date_first_words_and_thread_id() {
         assert_eq!(
-            folder_words("I have both T3Code and KingsCode installed, which is faster?"),
-            "i-have-both-t3code-and"
+            folder_words("I have both KingsCode and KingsCode installed, which is faster?"),
+            "i-have-both-kingscode-and"
         );
         assert_eq!(folder_words("¿¿"), "");
         let names = candidate_folder_names(

@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
@@ -7,7 +7,7 @@ import {
   getPairingTokenFromUrl,
   readPairingAppLink,
   setPairingTokenOnUrl,
-} from "@t3tools/shared/remote";
+} from "@kingscode/shared/remote";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -32,7 +32,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
@@ -521,7 +521,7 @@ export function resolveAccessEnvironmentId(input: {
   );
 }
 
-/** A short name for a T3 Connect device: its label, or what it runs on. */
+/** A short name for a KingsCode Connect device: its label, or what it runs on. */
 export function connectDeviceName(
   {
     client,
@@ -533,7 +533,7 @@ export function connectDeviceName(
   return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
 }
 
-/** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */
+/** How a KingsCode Connect device describes itself. It can say anything, so the code is what to trust. */
 export function describeConnectDeviceClient(
   {
     client,

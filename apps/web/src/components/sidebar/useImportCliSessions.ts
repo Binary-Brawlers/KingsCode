@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
 import { useGT } from "gt-react";
 import { useRef } from "react";
 

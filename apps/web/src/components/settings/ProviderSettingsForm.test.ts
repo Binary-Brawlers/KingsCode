@@ -4,7 +4,7 @@ import {
   ProviderDriverKind,
   SettingsSecretValue,
   TrimmedString,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 
 import { providerClients } from "./providerDriverMeta";
@@ -52,7 +52,7 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
-  it("leaves out fields only T3 Code's server applies", () => {
+  it("leaves out fields only KingsCode's server applies", () => {
     const keysFor = (driver: string) =>
       deriveProviderSettingsFields(providerClients.get(ProviderDriverKind.make(driver))!).map(
         (field) => field.key,

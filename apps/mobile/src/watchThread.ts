@@ -5,7 +5,7 @@ import {
   applyThreadStreamItem,
   initialThreadStreamState,
   type ThreadStreamState,
-} from "@t3tools/client-runtime/state/thread-stream";
+} from "@kingscode/client-runtime/state/thread-stream";
 import type {
   AssetCreateUrlInput,
   DiscoveredLocalServer,
@@ -49,7 +49,7 @@ import type {
   VcsStatusResult,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import type { PullRequestSession } from "./pullRequests.ts";
 import type { PeerLinkSession } from "./watchPeerThread.ts";
 

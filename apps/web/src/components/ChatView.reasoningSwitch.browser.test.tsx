@@ -1,8 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { ProviderInstanceId } from "@kingscode/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@kingscode/contracts/settings";
+import { createModelCapabilities } from "@kingscode/shared/model";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

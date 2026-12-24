@@ -1,6 +1,6 @@
 //! URL normalization and security policy for the daemon-hosted preview browser.
 //!
-//! Mirrors `@t3tools/shared/preview`: bare hosts default to `http://` for loopback
+//! Mirrors `@kingscode/shared/preview`: bare hosts default to `http://` for loopback
 //! (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`) and `https://` otherwise, and only
 //! `http:`, `https:`, and `about:blank` are permitted.
 

@@ -1,4 +1,4 @@
-// Starts a thread from the phone, laid out like T3 Code's new-task screen: an empty page with
+// Starts a thread from the phone, laid out like KingsCode's new-task screen: an empty page with
 // the message field at the bottom and chips above it for the machine, project, model, effort and
 // workspace. Sending launches the thread and its first message, then opens it.
 import {
@@ -8,8 +8,8 @@ import {
   type ModelSelection,
   type ThreadEnvMode,
   type VcsListRefsResult,
-} from "@t3tools/contracts";
-import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+} from "@kingscode/contracts";
+import { resolveSendEnvMode } from "@kingscode/shared/projectSettings";
 import { randomUUID } from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
@@ -495,7 +495,7 @@ export default function NewThreadScreen() {
   );
 }
 
-/** A tappable capsule above the message field, like T3 Code's composer context controls. */
+/** A tappable capsule above the message field, like KingsCode's composer context controls. */
 function Chip({
   icon,
   label,

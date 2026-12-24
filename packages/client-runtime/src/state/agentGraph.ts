@@ -11,7 +11,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";

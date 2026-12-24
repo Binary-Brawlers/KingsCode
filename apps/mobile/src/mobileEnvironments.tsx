@@ -3,7 +3,7 @@ import { randomUUID } from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
 import * as QuickActions from "expo-quick-actions";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@kingscode/contracts";
 import {
   type Href,
   useGlobalSearchParams,

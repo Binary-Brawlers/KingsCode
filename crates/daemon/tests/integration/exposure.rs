@@ -265,7 +265,7 @@ async fn forwarded_loopback_host_on_another_port_is_allowed_but_foreign_hosts_ar
     ] {
         let req = build_req(
             Method::GET,
-            "/.well-known/t3/environment",
+            "/.well-known/kingscode/environment",
             host,
             Some("tauri://localhost"),
             None,
@@ -284,7 +284,7 @@ async fn forwarded_loopback_host_on_another_port_is_allowed_but_foreign_hosts_ar
     ] {
         let req = build_req(
             Method::GET,
-            "/.well-known/t3/environment",
+            "/.well-known/kingscode/environment",
             host,
             Some("tauri://localhost"),
             None,

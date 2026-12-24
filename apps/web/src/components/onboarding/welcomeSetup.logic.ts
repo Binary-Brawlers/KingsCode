@@ -1,4 +1,4 @@
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts";
+import { isProviderAvailable, type ServerProvider } from "@kingscode/contracts";
 
 import { resolveFirstRunDecision, type FirstRunDecision } from "../../onboarding/firstRun.logic";
 import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";

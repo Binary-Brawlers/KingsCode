@@ -406,18 +406,30 @@ it("preserves footnotes and original code positions across a callout", () => {
   expect(markdown.slice(block?.position?.start.offset, block?.position?.end.offset)).toBe(code);
 });
 
-// KingsCode sanitizes link hrefs to http(s) only ("strict HTTP/HTTPS sanitization" on
-// renderSafeMarkdownHast), so in-app, editor and other custom schemes lose their href. The link text
-// stays; the dropped href is what keeps untrusted chat content from steering the app.
-it("drops in-app thread link hrefs through the shared Markdown sanitizer", () => {
+// KingsCode allows validated in-app citation, context, and thread link schemes (plus read-only
+// legacy t3-* fallbacks) through the shared sanitizer while dropping malformed in-app links,
+// editor schemes, and unsafe protocols like javascript:.
+it("preserves validated in-app links and drops malformed or unsafe schemes through the shared Markdown sanitizer", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  const citationHref =
+    "kingscode-citation://v1/env/thread/msg?text=hello&start=0&end=5&prefix=&suffix=";
+  const contextHref = "kingscode-context://v1/thread/thread_1";
   const tree = processor.runSync(
     processor.parse(
-      '[Open thread](t3-thread://v1/thread)\n\n<t3-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
+      [
+        "[Open thread](kingscode-thread://v1/thread)",
+        "<kingscode-thread://v2/environment/thread:a%3A1>",
+        `[Assistant quote](${citationHref})`,
+        `[Thread chip](${contextHref})`,
+        "[Legacy thread](t3-thread://v1/legacy-thread)",
+        "[Malformed citation](kingscode-citation://v1/env/thread/msg?text=bad)",
+        "[Malformed context](kingscode-context://v1/bad)",
+        '<a href="javascript:alert(1)">Unsafe</a>',
+      ].join("\n\n"),
     ),
   );
   expect(tree.children[0]).toMatchObject({
@@ -425,7 +437,7 @@ it("drops in-app thread link hrefs through the shared Markdown sanitizer", () =>
     children: [
       {
         tagName: "a",
-        properties: {},
+        properties: { href: "kingscode-thread://v1/thread" },
         children: [{ type: "text", value: "Open thread" }],
       },
     ],
@@ -435,8 +447,58 @@ it("drops in-app thread link hrefs through the shared Markdown sanitizer", () =>
     children: [
       {
         tagName: "a",
+        properties: { href: "kingscode-thread://v2/environment/thread:a%3A1" },
+        children: [{ type: "text", value: "kingscode-thread://v2/environment/thread:a%3A1" }],
+      },
+    ],
+  });
+  expect(tree.children[4]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
+        properties: { href: citationHref },
+        children: [{ type: "text", value: "Assistant quote" }],
+      },
+    ],
+  });
+  expect(tree.children[6]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
+        properties: { href: contextHref },
+        children: [{ type: "text", value: "Thread chip" }],
+      },
+    ],
+  });
+  expect(tree.children[8]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
+        properties: { href: "t3-thread://v1/legacy-thread" },
+        children: [{ type: "text", value: "Legacy thread" }],
+      },
+    ],
+  });
+  expect(tree.children[10]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
         properties: {},
-        children: [{ type: "text", value: "t3-thread://v2/environment/thread:a%3A1" }],
+        children: [{ type: "text", value: "Malformed citation" }],
+      },
+    ],
+  });
+  expect(tree.children[12]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
+        properties: {},
+        children: [{ type: "text", value: "Malformed context" }],
       },
     ],
   });
@@ -533,14 +595,14 @@ it("keeps backslashes that CommonMark would read as escapes in prose Windows pat
   const render = (markdown: string) => text(processor.runSync(processor.parse(markdown)) as Node);
 
   expect(
-    render(String.raw`Saved to C:\Users\me\.t3\_build and (C:\.scratch) and C:/work\.config.`),
-  ).toBe(String.raw`Saved to C:\Users\me\.t3\_build and (C:\.scratch) and C:/work\.config.`);
+    render(String.raw`Saved to C:\Users\me\.kingscode\_build and (C:\.scratch) and C:/work\.config.`),
+  ).toBe(String.raw`Saved to C:\Users\me\.kingscode\_build and (C:\.scratch) and C:/work\.config.`);
   expect(render(String.raw`Escaped C:\\Users\\me`)).toBe(String.raw`Escaped C:\\Users\\me`);
   expect(render(String.raw`See C:\x and \*this\* and Note:\*that\*.`)).toBe(
     String.raw`See C:\x and *this* and Note:*that*.`,
   );
-  expect(render(String.raw`${"`"}C:\me\.t3${"`"} and C:\me\.t3`)).toBe(
-    String.raw`<code>C:\me\.t3</code> and C:\me\.t3`,
+  expect(render(String.raw`${"`"}C:\me\.kingscode${"`"} and C:\me\.kingscode`)).toBe(
+    String.raw`<code>C:\me\.kingscode</code> and C:\me\.kingscode`,
   );
 });
 
@@ -900,7 +962,7 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
 
 it("links complete absolute paths in prose and skips shortened ones", () => {
   const path =
-    "/tmp/claude-1000/-home-user--t3-worktrees-app-t3-abc123/session/scratchpad/notes.md";
+    "/tmp/claude-1000/-home-user--kingscode-worktrees-app-kingscode-abc123/session/scratchpad/notes.md";
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
   const links = (markdown: string) => {
     const urls: string[] = [];
@@ -927,7 +989,7 @@ it("links complete absolute paths in prose and skips shortened ones", () => {
     ),
   ).toEqual([]);
   expect(
-    links("Config lives in /Users/me/Library/Application Support/T3 Code/settings.json now."),
+    links("Config lives in /Users/me/Library/Application Support/KingsCode/settings.json now."),
   ).toEqual([]);
   expect(links(`/chat/settings and https://example.com${path}`)).toEqual([
     `https://example.com${path}`,

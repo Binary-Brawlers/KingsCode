@@ -1,6 +1,6 @@
 // Runs one foreground connection per saved machine and owns its route retries.
 import type { NotificationListResult } from "@kingscode/protocol";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
+import type { OrchestrationV2ShellSnapshot } from "@kingscode/contracts";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 

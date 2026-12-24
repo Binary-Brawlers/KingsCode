@@ -1,5 +1,5 @@
 import { buildHostedPairingUrl } from "../../hostedPairing";
-import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { setPairingTokenOnUrl } from "@kingscode/shared/remote";
 
 /** Builds a pairing link that opens on the selected daemon endpoint. */
 export function resolveDesktopPairingUrl(

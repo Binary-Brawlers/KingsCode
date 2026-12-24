@@ -1,7 +1,7 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentServerConfig } from "@kingscode/client-runtime/connection";
+import { runAtomCommand } from "@kingscode/client-runtime/state/runtime";
+import { AuthPreviewOperateScope, type EnvironmentId } from "@kingscode/contracts";
+import type { ClientSettings } from "@kingscode/contracts/settings";
 import { Atom } from "effect/reactivity";
 
 import {

@@ -1,4 +1,4 @@
-import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
+import { ManagedRelay, relayRequestFailureDetail } from "@kingscode/client-runtime/relay";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
@@ -7,7 +7,7 @@ import { m } from "../i18n/messages";
 const isRequestFailed = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isRequestTimeout = Schema.is(ManagedRelay.ManagedRelayRequestTimeoutError);
 
-/** One short line for an error toast saying why a T3 Connect request failed. */
+/** One short line for an error toast saying why a KingsCode Connect request failed. */
 export function relayFailureReason(cause: unknown): string | null {
   for (let current = cause, depth = 0; current instanceof Error && depth < 4; depth += 1) {
     if (isRequestTimeout(current)) return m(msg("KingsCode Connect timed out. Try again."));

@@ -1,4 +1,4 @@
-import { EnvironmentId, type ThreadGroup } from "@t3tools/contracts";
+import { EnvironmentId, type ThreadGroup } from "@kingscode/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const entities = vi.hoisted(() => ({

@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import { SourceControlProviderKind } from "@kingscode/contracts";
+import { canonicalRepositoryPath } from "@kingscode/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -14,7 +14,7 @@ import {
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
   remoteWebOrigin,
-} from "@t3tools/source-control-core/shared/definition";
+} from "@kingscode/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 const CHECKOUT_COMMAND = /^(?:gt\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;

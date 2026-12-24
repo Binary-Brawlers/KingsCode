@@ -1,6 +1,6 @@
-import { attachmentContextRecord } from "@t3tools/client-runtime/state/attachments";
-import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { attachmentContextRecord } from "@kingscode/client-runtime/state/attachments";
+import { resolveComposerDispatchMode } from "@kingscode/client-runtime/state/composer-dispatch";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -11,7 +11,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 export type ComposerMessageAttachment = ChatImageAttachment | ChatFileAttachment;
 

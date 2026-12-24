@@ -2,8 +2,8 @@ import {
   resolveDeviceModelId,
   type DeviceAccessorySource,
   type DeviceModelSource,
-} from "@t3tools/client-runtime/device/model";
-import type { DevicePlatform } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/device/model";
+import type { DevicePlatform } from "@kingscode/contracts";
 
 // The device meshes come from Apple's AR assets, which carry no redistribution license, so they
 // are not in the repository. A checkout without `./models/*.glb` builds and shows no device frame.

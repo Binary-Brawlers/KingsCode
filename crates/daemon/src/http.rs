@@ -339,7 +339,7 @@ pub(crate) struct EnvironmentDescriptorQuery {
     peer_challenge: Option<String>,
 }
 
-/// Returns the public T3 descriptor, signing an optional peer challenge for the incoming Host.
+/// Returns the public KingsCode descriptor, signing an optional peer challenge for the incoming Host.
 pub(crate) async fn environment_descriptor_handler(
     State(state): State<Arc<DaemonState>>,
     Query(query): Query<EnvironmentDescriptorQuery>,

@@ -2,8 +2,8 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   KnownComposerContextRecord,
-} from "@t3tools/contracts";
-import type { ComposerContextInlineContent } from "@t3tools/shared/composerContextReferences";
+} from "@kingscode/contracts";
+import type { ComposerContextInlineContent } from "@kingscode/shared/composerContextReferences";
 
 /** Newest messages kept from an @-mentioned thread. */
 export const THREAD_TRANSCRIPT_MAX_MESSAGES = 20;

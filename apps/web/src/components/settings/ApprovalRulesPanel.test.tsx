@@ -1,5 +1,5 @@
-import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { ChildThreadApproval } from "@kingscode/client-runtime/state/thread-requests";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

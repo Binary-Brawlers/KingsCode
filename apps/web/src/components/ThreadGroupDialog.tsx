@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@kingscode/client-runtime/state/models";
+import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import {
   threadGroupEditTargets,
   threadGroupName,
-} from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadGroup } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/state/thread-groups";
+import type { ThreadGroup } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";

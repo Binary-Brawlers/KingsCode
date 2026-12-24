@@ -1,6 +1,6 @@
 // Native model and reasoning-effort sheets shared by the mobile composers.
-import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
-import { pickModelSelection } from "@t3tools/shared/model";
+import type { ModelSelection, ServerProvider } from "@kingscode/contracts";
+import { pickModelSelection } from "@kingscode/shared/model";
 
 import { findReasoningOption, selectedOptionValue, withSelectedOption } from "./newThread.ts";
 import { PickerSheet } from "./PickerSheet.tsx";

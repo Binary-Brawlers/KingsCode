@@ -1,5 +1,5 @@
 /**
- * How the KingsCode adapter answers every T3 RPC method the Rust daemon does not implement. The
+ * How the KingsCode adapter answers every KingsCode RPC method the Rust daemon does not implement. The
  * rule is that nothing reports success for work that was not done: a query gets an empty value only
  * when "there is nothing" is true, and everything else fails with a message the UI can show.
  * `docs/ui-parity.md` lists each method; `kingsCodeUnsupported.test.ts` keeps both complete.
@@ -14,7 +14,7 @@ import {
   type ProviderRuntimeModeLimitsResult,
   type WorkspaceLayoutCommandsResult,
   type WorkspaceTaskFolderResult,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Stream from "effect/Stream";

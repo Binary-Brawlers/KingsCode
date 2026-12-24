@@ -5,7 +5,7 @@ import {
   canForkProjectedAssistantItem,
   threadCanSteer,
   threadSupportsProviderHandoff,
-} from "@t3tools/client-runtime/state/thread-workflows";
+} from "@kingscode/client-runtime/state/thread-workflows";
 import { buildThreadProjection, KINGSCODE_SESSION_CAPABILITIES } from "./kingsCodeAdapter.ts";
 
 const baseThread: Thread = {

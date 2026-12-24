@@ -1,7 +1,7 @@
 //! Race-safe automatic thread grouping when a parent thread launches child threads locally
 //! or on a linked peer environment.
 //!
-//! Mirrors T3Code's `spawnGroup.ts`:
+//! Mirrors KingsCode's `spawnGroup.ts`:
 //! - An ungrouped parent claims a freshly minted group (`expected_group = Some(None)`) before
 //!   attaching the child, so concurrent launches from the same parent share one group.
 //! - If every in-flight launch in a parent's batch fails to attach a child to a newly minted

@@ -1,7 +1,7 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import { DEFAULT_HOSTED_APP_URL } from "@kingscode/shared/connectAuth";
 
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { parseUrl } from "@t3tools/shared/url";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@kingscode/shared/remote";
+import { parseUrl } from "@kingscode/shared/url";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -100,7 +100,7 @@ export function buildHostedPairingUrl(input: {
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
 }): string {
-  const url = new URL("/__t3code/channel", configuredHostedAppUrl());
+  const url = new URL("/__kingscode/channel", configuredHostedAppUrl());
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

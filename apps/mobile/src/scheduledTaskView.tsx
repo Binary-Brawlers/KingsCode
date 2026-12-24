@@ -1,8 +1,8 @@
 import {
   scheduledTaskRunStatusLabel,
   scheduleLabel,
-} from "@t3tools/client-runtime/scheduled-task-presentation";
-import type { ScheduledTask } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/scheduled-task-presentation";
+import type { ScheduledTask } from "@kingscode/contracts";
 import { StyleSheet, View } from "react-native";
 
 import { describeNextScheduledRun } from "./automations.ts";

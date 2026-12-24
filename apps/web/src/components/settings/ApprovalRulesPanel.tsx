@@ -10,7 +10,7 @@ import type {
   ApprovalRulesListResult,
   ProjectListResult,
 } from "@kingscode/protocol";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useGT } from "gt-react";

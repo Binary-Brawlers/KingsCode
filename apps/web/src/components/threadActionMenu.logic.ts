@@ -1,5 +1,5 @@
-import type { ContextMenuItem, ThreadGroup } from "@t3tools/contracts";
-import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { ContextMenuItem, ThreadGroup } from "@kingscode/contracts";
+import type { SnoozePreset } from "@kingscode/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";

@@ -1,14 +1,14 @@
 // Renders the chronological timeline and keeps scroll position during live updates and paging.
-// Layout follows T3 Code's mobile feed: user messages in right-aligned bubbles, assistant replies
+// Layout follows KingsCode's mobile feed: user messages in right-aligned bubbles, assistant replies
 // as full-width markdown, and tool calls as quiet one-line rows that expand to their output.
 import {
   deriveUsageLimitNoticeRows,
   withoutUsageLimitNoticeRows,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@kingscode/client-runtime/state/thread-execution";
 import {
   turnItemOutputImages,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+} from "@kingscode/client-runtime/work-log/item-detail";
 import type {
   OrchestrationV2GetTurnItemInput,
   OrchestrationV2GetTurnItemResult,
@@ -17,8 +17,8 @@ import type {
   ThreadId,
   EnvironmentId,
   PeerLinkName,
-} from "@t3tools/contracts";
-import { threadLinkRefs } from "@t3tools/shared/threadLinks";
+} from "@kingscode/contracts";
+import { threadLinkRefs } from "@kingscode/shared/threadLinks";
 import { useRouter } from "expo-router";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";

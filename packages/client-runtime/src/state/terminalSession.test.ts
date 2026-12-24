@@ -7,7 +7,7 @@ import {
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 import {
   applyTerminalAttachStreamEvent,

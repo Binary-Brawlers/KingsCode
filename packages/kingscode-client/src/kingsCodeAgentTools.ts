@@ -5,12 +5,12 @@
  *   `x-kingscode-secret` card; the adapter shows it as the `secret_request` item the UI already
  *   renders, and answers it with the `secret_request.respond` RPC (the value never goes into the
  *   event log).
- * - Calls to the server's tools become `dynamic_tool` items, which the UI presents with T3's
+ * - Calls to the server's tools become `dynamic_tool` items, which the UI presents with KingsCode's
  *   names, summaries and the agent's own words for `send_to_user`.
  */
-import { SecretRequestError } from "@t3tools/contracts";
-import type { OrchestrationV2TurnItem, SecretRequestAnswerInput } from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { SecretRequestError } from "@kingscode/contracts";
+import type { OrchestrationV2TurnItem, SecretRequestAnswerInput } from "@kingscode/contracts";
+import { resolveKingsCodeMcpToolId } from "@kingscode/shared/kingsCodeMcpToolPresentation";
 import * as Schema from "effect/Schema";
 
 import { DaemonRpcError } from "./daemonClient.ts";
@@ -208,13 +208,13 @@ export function kingsCodeToolNameFromTitle(title: string): string | null {
     ),
   ];
   for (const candidate of candidates) {
-    if (candidate !== "" && resolveT3McpToolId(candidate) !== null) return candidate;
+    if (candidate !== "" && resolveKingsCodeMcpToolId(candidate) !== null) return candidate;
   }
   return null;
 }
 
 /**
- * Presents a call to one of KingsCode's tools as the `dynamic_tool` item the UI resolves T3's
+ * Presents a call to one of KingsCode's tools as the `dynamic_tool` item the UI resolves KingsCode's
  * presentation from. Any other item is returned unchanged.
  */
 export function presentKingsCodeToolItem(

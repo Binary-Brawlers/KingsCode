@@ -55,8 +55,8 @@ describe("reloadOnceForChunkLoadError", () => {
 
 describe("isChunkLoadError", () => {
   it.each([
-    ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
-    ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
+    ["Failed to fetch dynamically imported module: kingscode://app/assets/a.js", true],
+    ["error loading dynamically imported module: https://app.kingscode.dev/assets/a.js", true],
     ["Importing a module script failed.", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {

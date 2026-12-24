@@ -21,7 +21,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 
 import { selectCheckpointDiffRange } from "./threadChanges.ts";
@@ -316,7 +316,7 @@ test("shows sent messages, plans, task lists and errors that the desktop shows",
   const sent = {
     ...makeItem("sent", 1),
     type: "dynamic_tool",
-    toolName: "t3-code.send_to_user",
+    toolName: "kingscode.send_to_user",
     input: {},
     output: JSON.stringify({ sentMessage: "Deployed **v2**", message: "Shown to the user." }),
   } as const;

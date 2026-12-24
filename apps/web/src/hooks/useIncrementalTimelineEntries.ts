@@ -57,7 +57,7 @@ export function useIncrementalTimelineEntries(
   const input = { ...timelineInput, resolve: timelineInput.resolve ?? resolve };
   const [cache] = useState(createTimelineProjectionCache);
   const projection = cache.derive(threadKey, locale, input);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the committed projection for the next incremental render without setState during render
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- records the committed projection for the next incremental render without setState during render
   useInsertionEffect(() => {
     cache.commit(threadKey, locale, projection);
   }, [cache, locale, projection, threadKey]);

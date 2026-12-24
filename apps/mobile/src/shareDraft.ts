@@ -1,4 +1,4 @@
-import { classifyComposerAttachmentFile } from "@t3tools/client-runtime/state/attachments";
+import { classifyComposerAttachmentFile } from "@kingscode/client-runtime/state/attachments";
 import type { ShareIntent } from "expo-share-intent";
 
 /** Converts shared content to draft inputs. The composer still reads and validates each image. */

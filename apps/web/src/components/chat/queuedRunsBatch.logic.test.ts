@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@t3tools/contracts";
+import type { ChatAttachment, ComposerContextRecord, MessageId, RunId } from "@kingscode/contracts";
 
 import { planSendAllQueuedRuns, type BatchableQueuedRun } from "./queuedRunsBatch.logic";
 

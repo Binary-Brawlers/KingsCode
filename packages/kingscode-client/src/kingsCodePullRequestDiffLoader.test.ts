@@ -1,6 +1,6 @@
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type PullRequestDiffInput } from "@t3tools/contracts";
+import { PullRequestDiffLoader } from "@kingscode/client-runtime/state/pull-requests";
+import type { PreparedConnection } from "@kingscode/client-runtime/connection";
+import { EnvironmentId, type PullRequestDiffInput } from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 

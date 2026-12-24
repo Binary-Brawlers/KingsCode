@@ -266,7 +266,7 @@ export function BotTriggersTab({
     readonly trigger: BotEventTrigger | null;
   } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's triggers from the daemon when the bot changes or the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's triggers from the daemon when the bot changes or the bots topic pushes
   useEffect(() => {
     let active = true;
     setError(null);
@@ -284,7 +284,7 @@ export function BotTriggersTab({
     };
   }, [bot.id, bots]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the project list once for the project filter
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the project list once for the project filter
   useEffect(() => {
     let active = true;
     getKingsCodeDaemonClient()

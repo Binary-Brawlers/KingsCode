@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@kingscode/client-runtime/errors";
+import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   type OutboundNotificationSettings as NotificationSettings,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Equal from "effect/Equal";
 import { msg, T, useMessages } from "gt-react";
 import { useId, useState } from "react";

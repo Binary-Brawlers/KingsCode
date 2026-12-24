@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@kingscode/contracts";
 import { useEffect, useState } from "react";
 
 import type { ThreadSession } from "./watchThread.ts";

@@ -1,16 +1,16 @@
 import {
   managedBetaDeniedMessage,
   managedUpdatesDenial,
-} from "@t3tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+} from "@kingscode/client-runtime/contract-labels";
+import type { ServerUpdateState } from "@kingscode/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ServerConfig,
   type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+} from "@kingscode/contracts";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@kingscode/shared/cliRelease";
+import { compareSemverVersions } from "@kingscode/shared/semver";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -404,7 +404,7 @@ export function collectChannelSwitchTargets(
       skip(
         resolve(
           msg("run `{command}` there", {
-            command: `t3 update --channel ${release.channel} --allow-downgrade`,
+            command: `kingscode update --channel ${release.channel} --allow-downgrade`,
           }),
         ),
       );

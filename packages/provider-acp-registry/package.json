@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-acp-registry",
+  "name": "@kingscode/provider-acp-registry",
   "private": true,
   "type": "module",
   "exports": {
@@ -18,9 +18,9 @@
   },
   "dependencies": {
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/provider-core": "workspace:*",
+    "@kingscode/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

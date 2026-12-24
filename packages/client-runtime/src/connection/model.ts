@@ -1,5 +1,5 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
-import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@kingscode/contracts";
+import { RelayEnvironmentEndpointFailure } from "@kingscode/contracts/relay";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -78,7 +78,7 @@ export const ConnectionBlockedReason = Schema.Literals([
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
-/** A part of the path to an environment: this device, T3 Connect, the host's tunnel, or KingsCode on the host. */
+/** A part of the path to an environment: this device, KingsCode Connect, the host's tunnel, or KingsCode on the host. */
 export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
 export type ConnectionHop = typeof ConnectionHop.Type;
 
@@ -153,7 +153,7 @@ export type PreparedHttpAuthorization =
       readonly _tag: "Dpop";
       readonly accessToken: string;
       readonly expiresAtEpochMs: number;
-      /** Set when the token renews directly with the host instead of through T3 Connect. */
+      /** Set when the token renews directly with the host instead of through KingsCode Connect. */
       readonly directConnection?: DirectDpopConnection;
     };
 

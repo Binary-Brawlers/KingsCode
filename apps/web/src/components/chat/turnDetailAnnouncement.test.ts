@@ -1,4 +1,4 @@
-import { MessageId, RunAttemptId, RunId, type ScreenReaderAnnouncements } from "@t3tools/contracts";
+import { MessageId, RunAttemptId, RunId, type ScreenReaderAnnouncements } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -8,7 +8,7 @@ import {
   MessageId,
   ThreadId,
   type AssistantCitation,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -33,6 +33,8 @@ const citation: AssistantCitation = {
   suffix: " After the quote.",
 };
 
+const canonicalHref =
+  "kingscode-citation://v1/a/b/c?text=A+quote+%26+a+newline.%0A&start=0&end=21&prefix=&suffix=+Next.";
 const legacyHref =
   "t3-citation://v1/a/b/c?text=A+quote+%26+a+newline.%0A&start=0&end=21&prefix=&suffix=+Next.";
 const legacyCitation: AssistantCitation = {
@@ -54,18 +56,21 @@ function readProviderContext(expanded: string): unknown {
 }
 
 describe("assistant citation references", () => {
-  it("preserves legacy v1 link bytes without adding a comment", () => {
+  it("preserves v1 link bytes without adding a comment and accepts legacy t3-citation links", () => {
+    expect(parseAssistantCitationHref(canonicalHref)).toStrictEqual(legacyCitation);
     expect(parseAssistantCitationHref(legacyHref)).toStrictEqual(legacyCitation);
-    expect(formatAssistantCitationHref(legacyCitation)).toBe(legacyHref);
-    expect(formatAssistantCitationHref({ ...legacyCitation, comment: undefined })).toBe(legacyHref);
-    expect(serializeAssistantCitation(legacyCitation)).toBe(`[Assistant quote](${legacyHref})`);
+    expect(formatAssistantCitationHref(legacyCitation)).toBe(canonicalHref);
+    expect(formatAssistantCitationHref({ ...legacyCitation, comment: undefined })).toBe(
+      canonicalHref,
+    );
+    expect(serializeAssistantCitation(legacyCitation)).toBe(`[Assistant quote](${canonicalHref})`);
   });
 
   it("round-trips complete quote data without a server origin", () => {
     const href = formatAssistantCitationHref(citation);
     expect(parseAssistantCitationHref(href)).toEqual(citation);
     expect(href).toMatch(
-      /^t3-citation:\/\/v1\/environment%2Fremote\/thread%3Aone\/assistant%3Fone\?/,
+      /^kingscode-citation:\/\/v1\/environment%2Fremote\/thread%3Aone\/assistant%3Fone\?/,
     );
     expect(href).not.toContain("localhost");
     const marker = serializeAssistantCitation(citation);
@@ -91,11 +96,11 @@ describe("assistant citation references", () => {
   });
 
   it.each([
-    "t3-citation://v2/a/b/c?text=quote&start=0&end=5&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=5&end=0&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&text=other",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&unknown=value",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&comment=one&comment=two",
+    "kingscode-citation://v2/a/b/c?text=quote&start=0&end=5&prefix=&suffix=",
+    "kingscode-citation://v1/a/b/c?text=quote&start=5&end=0&prefix=&suffix=",
+    "kingscode-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&text=other",
+    "kingscode-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&unknown=value",
+    "kingscode-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&comment=one&comment=two",
   ])("leaves invalid or unsupported references unchanged: %s", (href) => {
     expect(parseAssistantCitationHref(href)).toBeNull();
     const prompt = `[Assistant quote](${href})`;
@@ -180,7 +185,7 @@ describe("assistant citation references", () => {
 
       expect(cleared).toStrictEqual(legacyCitation);
       expect(cleared).not.toHaveProperty("comment");
-      expect(formatAssistantCitationHref(cleared)).toBe(legacyHref);
+      expect(formatAssistantCitationHref(cleared)).toBe(canonicalHref);
       expect(withAssistantCitationComment(legacyCitation, comment)).toStrictEqual(legacyCitation);
       expect(original.comment).toBe("Please change this");
     },
@@ -218,6 +223,7 @@ describe("assistant citation references", () => {
     expect(expanded).toContain("citation.comment is a user-authored request or comment");
     expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
     expect(expanded).not.toContain("<other>");
+    expect(expanded).not.toContain("kingscode-citation://");
     expect(expanded).not.toContain("t3-citation://");
   });
 

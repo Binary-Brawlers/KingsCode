@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GitActionProgressEvent, VcsRef, VcsStatusResult } from "@t3tools/contracts";
+import type { GitActionProgressEvent, VcsRef, VcsStatusResult } from "@kingscode/contracts";
 
 import {
   actionIncludesCommit,

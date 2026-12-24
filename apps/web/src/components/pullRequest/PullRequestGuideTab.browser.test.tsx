@@ -3,7 +3,7 @@ import {
   ProjectId,
   type PullRequestRef,
   type PullRequestReviewGuide,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -5,16 +5,16 @@ import {
   ThreadId,
   TurnItemId,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
 import {
   BearerConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import type { LinkableMachine, LinkRequestItem } from "@t3tools/client-runtime/link-request";
-import { ANOTHER_ADDRESS } from "@t3tools/client-runtime/link-request";
+} from "@kingscode/client-runtime/connection";
+import type { LinkableMachine, LinkRequestItem } from "@kingscode/client-runtime/link-request";
+import { ANOTHER_ADDRESS } from "@kingscode/client-runtime/link-request";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

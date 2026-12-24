@@ -9,22 +9,22 @@ import {
   deriveAgentGraph,
   resolveAgentGraphRootThreadId,
   type AgentGraphNode,
-} from "@t3tools/client-runtime/state/agent-graph";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+} from "@kingscode/client-runtime/state/agent-graph";
+import { threadKey } from "@kingscode/client-runtime/state/entities";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import type { SideThreadOpenIntent } from "@kingscode/client-runtime/side-thread";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@kingscode/client-runtime/state/subagent-display";
 import type {
   EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+} from "@kingscode/contracts";
+import { deriveSubagentElapsedMs } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { BotIcon, ListTreeIcon, NetworkIcon, TerminalIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";

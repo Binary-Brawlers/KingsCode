@@ -11,7 +11,7 @@ import {
   ThreadId,
   TurnItemId,
   type ProviderApprovalOption,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 
 import {

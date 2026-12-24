@@ -1,15 +1,15 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@kingscode/client-runtime/environment";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
-} from "@t3tools/client-runtime/state/projects";
-import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@kingscode/client-runtime/state/projects";
+import { resolveProviderInstanceDisplayName as agentName } from "@kingscode/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -18,7 +18,7 @@ import {
   type EnvironmentId,
   type ScopedProjectRef,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -56,7 +56,7 @@ import { projectEnvironment } from "../../state/projects";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { T3AppIcon } from "../T3AppIcon";
+import { KingsCodeAppIcon } from "../KingsCodeAppIcon";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedProviderInstallRow } from "../settings/ManagedProviderInstallRow";
 import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
@@ -161,13 +161,13 @@ export function OnboardingModal({
   const telemetryClassification = classifyTelemetryOverride(telemetryStatus);
   const telemetryLockedByEnv = isTelemetryLockedByEnvironment(telemetryStatus);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider status once when the onboarding modal opens
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes provider status once when the onboarding modal opens
   useEffect(() => {
     if (!open) return;
     void refreshServerProviders({ environmentId, input: {} });
   }, [environmentId, open, refreshServerProviders]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- emits allowlisted onboarding start and step-view telemetry markers (dropped by daemon unless opted in)
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- emits allowlisted onboarding start and step-view telemetry markers (dropped by daemon unless opted in)
   useEffect(() => {
     if (!open) return;
     if (!trackedStartRef.current) {
@@ -540,7 +540,7 @@ export function OnboardingModal({
                           aria-hidden
                           className="kc-onboarding-glow absolute inset-0 rounded-2xl bg-primary/20 blur-md"
                         />
-                        <T3AppIcon className="relative size-12 rounded-2xl border border-border/70 shadow-sm" />
+                        <KingsCodeAppIcon className="relative size-12 rounded-2xl border border-border/70 shadow-sm" />
                       </div>
                       <DialogTitle id={titleId} className="text-xl font-semibold tracking-tight">
                         <T>

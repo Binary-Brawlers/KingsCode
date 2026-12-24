@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EnvironmentId, NodeId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, RunId, RuntimeRequestId, ThreadId } from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 
 import {

@@ -5,19 +5,19 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   resolveViewedImageAsset,
   type WorkLogPresentationEntry,
-} from "@t3tools/client-runtime/work-log/presentation";
-import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
-import { turnItemOutputImages } from "@t3tools/client-runtime/work-log/item-detail";
+} from "@kingscode/client-runtime/work-log/presentation";
+import { toolGroupAction } from "@kingscode/client-runtime/work-log/presentation";
+import { turnItemOutputImages } from "@kingscode/client-runtime/work-log/item-detail";
 import {
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
+import { toolOutputImages } from "@kingscode/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -204,7 +204,7 @@ describe("tool output images in the thread projection", () => {
       }),
     ];
     expect(itemById(events, "item-tool-ls")?.type).toBe("command_execution");
-    // A search is not a command: it shows as T3 Code's search row, not as a shell command.
+    // A search is not a command: it shows as KingsCode's search row, not as a shell command.
     const grep = itemById(events, "item-tool-grep");
     expect(grep?.type).toBe("dynamic_tool");
     expect(grep?.title).toBe("Searched foo");

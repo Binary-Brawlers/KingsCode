@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Vite's build plugin runs before an Effect runtime exists.
 
 // Builds the third-party-licenses.json manifest that Settings > Open source licenses shows.
-// Restored from T3 Code v0.1.13 (scripts/lib/third-party-licenses.ts, MIT, Copyright (c) 2026
-// T3 Tools Inc.). KingsCode changes: `@kingscode/` packages also count as first-party, and custom
-// notices take their version from the config instead of T3 Code's device-tool installer pins.
+// Restored from KingsCode v0.1.13 (scripts/lib/third-party-licenses.ts, MIT, Copyright (c) 2026
+// KingsCode Inc.). KingsCode changes: `@kingscode/` packages also count as first-party, and custom
+// notices take their version from the config instead of KingsCode's device-tool installer pins.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -135,8 +135,8 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
   ".txt",
   ".unlicense",
 ]);
-// Workspace packages are covered by the "T3 Code" and KingsCode notices in the config, not per package.
-const FIRST_PARTY_PACKAGE_PREFIXES = ["@t3tools/", "@kingscode/"];
+// Workspace packages are covered by the "KingsCode" and KingsCode notices in the config, not per package.
+const FIRST_PARTY_PACKAGE_PREFIXES = ["@kingscode/", "@kingscode/"];
 
 function isFirstPartyPackage(name: string): boolean {
   return FIRST_PARTY_PACKAGE_PREFIXES.some((prefix) => name.startsWith(prefix));
@@ -1026,7 +1026,7 @@ function serializeManifest(manifest: ThirdPartyLicenseManifest): string {
 
 export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOptions): Plugin {
   return {
-    name: "t3code:third-party-licenses",
+    name: "kingscode:third-party-licenses",
     configureServer(server) {
       let manifestPromise: Promise<ThirdPartyLicenseManifest> | null = null;
       server.middlewares.use((request, response, next) => {

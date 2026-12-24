@@ -11,8 +11,8 @@ describe("provider auth return destinations", () => {
     ).toBe("http://localhost:5733/settings/providers?instanceId=work");
   });
   it.each([
-    "t3code://app/welcome",
-    "https://app.t3.codes/welcome",
+    "kingscode://app/welcome",
+    "https://app.kingscode.dev/welcome",
     "http://127.0.0.1:5733/welcome/../evil",
     "https://attacker.example/welcome",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());

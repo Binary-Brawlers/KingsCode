@@ -555,7 +555,7 @@ impl SshManager {
             return false;
         };
         let url = format!(
-            "http://127.0.0.1:{}/.well-known/t3/environment",
+            "http://127.0.0.1:{}/.well-known/kingscode/environment",
             forward.local_port
         );
         let Ok(response) = client.get(url).send().await else {

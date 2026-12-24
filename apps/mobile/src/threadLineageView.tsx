@@ -3,8 +3,8 @@ import {
   deriveProviderSubagentStatus,
   deriveReportedModelSelection,
   formatModelSelectionEffort,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
+} from "@kingscode/client-runtime/state/thread-execution";
+import { resolveSubagentMetadata } from "@kingscode/client-runtime/state/subagent-display";
 import {
   CommandId,
   type EnvironmentId,
@@ -12,7 +12,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type PeerLinkName,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { randomUUID } from "expo-crypto";
 import { Link, type Href } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

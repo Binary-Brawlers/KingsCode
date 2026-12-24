@@ -3,7 +3,7 @@ import type {
   ModelSelection,
   OrchestrationV2Command,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 /** Saves a pick on the thread's persisted provider. Another provider waits for the next send. */
 export function buildThreadModelSelectionCommand(input: {

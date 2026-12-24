@@ -18,7 +18,7 @@ KingsCode remote control lets a user connect **multiple machines** (laptops, des
 
 ## 1. What Already Exists in KingsCode
 
-KingsCode's frontend and shared TypeScript packages were forked from T3 Code, so ~60% of the multi-environment UI, state management, and wire contracts are already in the tree—currently gated behind `KINGSCODE_SUPPORTS.remoteAccess = false`.
+KingsCode's frontend and shared TypeScript packages were forked from KingsCode, so ~60% of the multi-environment UI, state management, and wire contracts are already in the tree—currently gated behind `KINGSCODE_SUPPORTS.remoteAccess = false`.
 
 ### 1.1 Existing Frontend & Contracts (Ready to Wire)
 
@@ -41,7 +41,7 @@ KingsCode's frontend and shared TypeScript packages were forked from T3 Code, so
 | Piece | Location | Why It Helps Remote Control |
 | --- | --- | --- |
 | Axum HTTP + WS server | `crates/daemon/src/lib.rs`, `ws.rs`, `http.rs` | Already decoupled from Tauri; proven headless by `crates/daemon/src/bin/kingscode_daemon_test.rs` |
-| Environment descriptor | `crates/daemon/src/http.rs:238-263` | Already serves `GET /.well-known/t3/environment` |
+| Environment descriptor | `crates/daemon/src/http.rs:238-263` | Already serves `GET /.well-known/kingscode/environment` |
 | Sequenced durable events + resync | `crates/core/src/store.rs`, `bus.rs`, `ws.rs` | `thread.subscribe(afterSeq)` + `InFlightSnapshot` handles WAN drops/reconnects cleanly |
 | Binary PTY streaming with backpressure | `crates/daemon/src/ws.rs:155-187`, `crates/pty/src/manager.rs` | Credit-paced (`pty.credit`) binary frames won't choke high-latency mobile/WAN sockets |
 | Range blobs & capability asset URLs | `crates/daemon/src/http.rs:284-584` | `<img src>` and large uploads already work with short-lived capability tokens |
@@ -56,20 +56,20 @@ KingsCode's frontend and shared TypeScript packages were forked from T3 Code, so
 5. **Tauri IPC leaks for remote operations:** `WS_METHODS.filesystemBrowse` (`apps/web/src/client/kingsCodeAdapter.ts:10752-10765`) calls `invoke("filesystem_browse")` on the local desktop instead of the target daemon; `shellOpenInEditor` (`:10250-10262`) calls local `invoke("open_in_editor")`.
 6. **Strict Tauri CSP:** `apps/desktop/src-tauri/tauri.conf.json:15` restricts `connect-src`, `img-src`, and `media-src` strictly to `127.0.0.1:*`.
 7. **macOS-only dev-server discovery:** `crates/daemon/src/local_servers.rs:35` only discovers listening dev servers on macOS (`ps`/`lsof`); Linux servers currently report an empty list.
-8. **Deep link scheme mismatch:** Shared pairing helpers still format `t3code://` links whereas desktop registers `kingscode://` (`docs/feature-restoration.md:114`).
+8. **Deep link scheme mismatch:** Shared pairing helpers still format `kingscode://` links whereas desktop registers `kingscode://` (`docs/feature-restoration.md:114`).
 
 ---
 
-## 2. How T3 Code, Orca, and Synara Compare (What KingsCode Adopts)
+## 2. How KingsCode, Orca, and Synara Compare (What KingsCode Adopts)
 
-| Capability | T3 Code | Orca | Synara | KingsCode (Serverless Design) |
+| Capability | KingsCode | Orca | Synara | KingsCode (Serverless Design) |
 | --- | --- | --- | --- | --- |
-| Multi-machine client | `EnvironmentRegistry` + multi-route failover | Desktop + mobile per-host | Single remote host URL | **Adopt T3's** `EnvironmentRegistry` (already in tree) |
-| Remote server setup | SSH auto-bootstrap + CLI `t3 up` | `orca serve` + `orca pair` | `--host` + `--port` + `--auth-token` | **Combine T3's** zero-touch SSH bootstrap + **Orca's** `kingscode serve` / `pair` / `service install` CLI |
+| Multi-machine client | `EnvironmentRegistry` + multi-route failover | Desktop + mobile per-host | Single remote host URL | **Adopt KingsCode's** `EnvironmentRegistry` (already in tree) |
+| Remote server setup | SSH auto-bootstrap + CLI `kingscode up` | `orca serve` + `orca pair` | `--host` + `--port` + `--auth-token` | **Combine KingsCode's** zero-touch SSH bootstrap + **Orca's** `kingscode serve` / `pair` / `service install` CLI |
 | Off-LAN without cloud relay | Tailscale Serve + SSH | Tailscale / SSH | Tailscale IP + bearer token | **Tailscale Serve (auto HTTPS/WSS)** + **SSH** + **LAN / BYO reverse proxy** |
 | Phone / browser UI | Hosted web app + Expo mobile | Native iOS/Android app | Built web bundle served by server | **Adopt Synara's** daemon-served `apps/web/dist` PWA over HTTPS (zero web hosting needed) |
-| Cloud relay | `relay.t3.codes` + Clerk + `cloudflared` | `orca/cloud` E2EE WS cells | None | **Omitted** (0 servers to operate) |
-| Cross-machine agent work | Peer Links (`/mcp` + `/api/links/thread/*`) | None | None | **Adopt T3's** Peer Links directly over LAN/Tailscale/SSH |
+| Cloud relay | `relay.kingscode.dev` + Clerk + `cloudflared` | `orca/cloud` E2EE WS cells | None | **Omitted** (0 servers to operate) |
+| Cross-machine agent work | Peer Links (`/mcp` + `/api/links/thread/*`) | None | None | **Adopt KingsCode's** Peer Links directly over LAN/Tailscale/SSH |
 | Remote previews | Preview tunnel / port forward | None | Browser preview | **SSH ControlMaster `-L` forward** (SSH hosts) + **authenticated daemon HTTP/WS preview proxy** (Tailscale/LAN/PWA) |
 
 ---
@@ -161,7 +161,7 @@ CREATE TABLE auth_clients (
 
 Ephemeral **WebSocket tickets** (`POST /api/auth/websocket-ticket`, 30s TTL, single-use, bound to `auth_client.id` + `use`) live in an in-memory `Mutex<HashMap<String, WsTicket>>` on `DaemonState` (same pattern as `upload_tokens` and `asset_tokens` in `crates/daemon/src/http.rs:24-46`), swept periodically so they never persist to disk.
 
-### 4.2 Environment Descriptor (`GET /.well-known/t3/environment`)
+### 4.2 Environment Descriptor (`GET /.well-known/kingscode/environment`)
 
 Update `environment_descriptor_handler` (`crates/daemon/src/http.rs:238-263`) to return persisted identity rather than hardcoded values:
 - `environmentId`: persisted UUID from `environment_meta`
@@ -176,7 +176,7 @@ Implement the subset of `packages/contracts/src/environmentHttp.ts:590-674` need
 
 | Endpoint | Auth Required | Purpose |
 | --- | --- | --- |
-| `GET /.well-known/t3/environment` | None | Machine ID, label, platform, protocol version |
+| `GET /.well-known/kingscode/environment` | None | Machine ID, label, platform, protocol version |
 | `GET /api/auth/session` | Optional (Bearer or Cookie) | Returns `{ authenticated, sessionId, scopes, permissions, authPolicy }` |
 | `POST /oauth/token` | Pairing code in body | Exchanges one-time pairing code (or SSH bootstrap token) for a persistent `access_token` (`Bearer`) + `auth_clients` record |
 | `POST /api/auth/browser-session` | Pairing code or Bearer | Exchanges pairing code for `HttpOnly; SameSite=Lax; Secure` (when HTTPS) browser session cookie for daemon-served PWA |
@@ -241,7 +241,7 @@ Refactor plan:
    ```
 2. Keep a `Map<EnvironmentId, KingsCodeDaemonClient>` registry (or instantiate one client per `RpcSessionFactory.connect(connection)` lifetime, tearing it down in the Effect finalizer—which already exists at `kingsCodeAdapter.ts:6371-6379`!).
 3. Remove all hardcoded `KINGSCODE_ENVIRONMENT_ID` references:
-   - In `apps/web/src/connection/platform.ts:490-500`, fetch `/.well-known/t3/environment` from the local daemon on startup so even the primary local environment uses its real persisted UUID (`descriptor.environmentId`) and label.
+   - In `apps/web/src/connection/platform.ts:490-500`, fetch `/.well-known/kingscode/environment` from the local daemon on startup so even the primary local environment uses its real persisted UUID (`descriptor.environmentId`) and label.
    - Pass `connection.environmentId` through `kingsCodeAdapter.ts` so every emitted project, thread, terminal, notification, and `ScopedThreadRef` tags the right host.
 4. Scope HTTP helpers (`kingsCodeHistoryHttp.ts`, attachment upload, blob/asset URL construction) by `environmentId` → target `httpBaseUrl` + target auth header instead of reading the global `getKingsCodeDaemonBootstrap()`.
 
@@ -258,10 +258,10 @@ Audit every `window.__TAURI__` / `invoke(...)` call inside `apps/web/src/client/
 ### 5.3 Tauri CSP, Deep Links & Feature Flags
 
 - **CSP (`apps/desktop/src-tauri/tauri.conf.json:15`):** Broaden `connect-src`, `img-src`, and `media-src` to allow `https: wss:` (and `http: ws:` for LAN/Tailscale IPv4/private hosts if LAN mode is enabled, or proxy LAN media through loopback) while keeping `script-src`, `object-src 'none'`, `frame-src 'none'`, and `base-uri 'none'` strict.
-- **Deep links:** Update `packages/shared/src/remote.ts` to emit and parse `kingscode://` alongside `t3code://` compatibility if needed, and wire `kingscode://pair?...` in `apps/desktop/src-tauri/src/navigation.rs` so clicking a pairing link opens `AddEnvironmentDialog` prefilled.
+- **Deep links:** Update `packages/shared/src/remote.ts` to emit and parse `kingscode://` alongside `kingscode://` compatibility if needed, and wire `kingscode://pair?...` in `apps/desktop/src-tauri/src/navigation.rs` so clicking a pairing link opens `AddEnvironmentDialog` prefilled.
 - **Feature flags (`apps/web/src/kingsCodeFeatures.ts`):** Split `remoteAccess` into granular flags so we never expose dead cloud UI:
   - `remoteAccess: true` → multi-environment sidebar/switcher, `Settings → Environments`, `Settings → Sharing & access`, `AddEnvironmentDialog` (SSH + Pairing URL/Code + LAN/Tailscale), `AuthorizedClientsSettings`, `EnvironmentsMap`.
-  - `cloudRelay: false` → keeps Clerk sign-in, T3 Connect, and relay install UI hidden.
+  - `cloudRelay: false` → keeps Clerk sign-in, KingsCode Connect, and relay install UI hidden.
   - `peerLinks: true` (in Phase 6) → `LinkedEnvironmentsSettings` and linked thread routes.
   - `guestLinks: false` → keeps guest share links hidden.
 
@@ -440,7 +440,7 @@ CREATE TABLE peer_links (
 ### 9.2 Peer-Side Endpoints (`crates/daemon/src/peer_links.rs` + `crates/daemon/src/mcp/`)
 
 1. **Pairing:** Machine B generates a peer pairing code (`kingscode pair --peer` or Settings → Connections → Pair peer). Machine A calls `peerLinks.link({ url, alternateUrls, pairingCode, access, expectedEnvironmentId })`:
-   - Probes `GET /.well-known/t3/environment` across candidate URLs to verify `environmentId` (rejecting self-links and mismatched IDs, matching `PeerLinkError` reasons in `packages/contracts/src/peerLink.ts:74-90`).
+   - Probes `GET /.well-known/kingscode/environment` across candidate URLs to verify `environmentId` (rejecting self-links and mismatched IDs, matching `PeerLinkError` reasons in `packages/contracts/src/peerLink.ts:74-90`).
    - Exchanges `pairingCode` at `POST /oauth/token` on Machine B for a scoped `auth_clients` token (`client_surface = "peer"`, `mcp_access_json = access`).
    - Stores the link in Machine A's `peer_links` table.
 2. **Peer Thread Serving on Machine B:**
@@ -470,7 +470,7 @@ Each phase is shippable, independently testable, and keeps single-machine deskto
 - [ ] Add migration `0029_remote_control.sql` (`environment_meta`, `auth_pairing_tokens`, `auth_clients`).
 - [ ] Replace hardcoded `"kingscode-local"` in `crates/daemon/src/lib.rs:191` and `http.rs:248` with persisted UUID + hostname label.
 - [ ] Refactor `KingsCodeDaemonClient` (`apps/web/src/client/daemonClient.ts`) and `createKingsCodeRpcSessionLayer` (`apps/web/src/client/kingsCodeAdapter.ts:6320`) from global singleton to per-`PreparedConnection` instances.
-- [ ] Update `apps/web/src/connection/platform.ts` to read primary `environmentId`/`label` from `/.well-known/t3/environment`.
+- [ ] Update `apps/web/src/connection/platform.ts` to read primary `environmentId`/`label` from `/.well-known/kingscode/environment`.
 - [ ] Scope attachment uploads, asset URLs, and history HTTP calls (`kingsCodeHistoryHttp.ts`) per `environmentId`.
 - [ ] Add daemon RPC `filesystem.browse` and switch `WS_METHODS.filesystemBrowse` off Tauri IPC; gate local-only actions (`open_in_editor`, native folder picker) to the local environment.
 - [ ] **Verification:** Playwright E2E test connecting `apps/web` to two separate `kingscode-daemon-test` instances, creating threads on both, streaming PTYs/deltas concurrently, and verifying zero cross-talk.

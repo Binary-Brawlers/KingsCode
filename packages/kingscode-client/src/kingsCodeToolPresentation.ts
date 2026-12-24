@@ -7,8 +7,8 @@
  * their inputs differently (Claude Code `file_path`, Antigravity `Path` and `CommandLine`), so
  * PascalCase keys are read as their camelCase forms.
  */
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { formatSearchToolLabel } from "@t3tools/shared/toolActivity";
+import type { OrchestrationV2TurnItem } from "@kingscode/contracts";
+import { formatSearchToolLabel } from "@kingscode/shared/toolActivity";
 
 type CommandExecutionItem = Extract<
   OrchestrationV2TurnItem,

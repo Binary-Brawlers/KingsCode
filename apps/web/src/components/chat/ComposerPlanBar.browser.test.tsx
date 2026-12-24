@@ -4,7 +4,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2PlanArtifact,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

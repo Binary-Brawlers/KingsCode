@@ -1,8 +1,8 @@
 /** Translate the current bot run and its shared thread projection into presentation only. */
 import type { BotRun } from "@kingscode/protocol";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import type { ThreadStructure } from "@kingscode/client-runtime/state/shell";
+import { ThreadId } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { useEffect, useMemo, useState } from "react";
 import { useAssistantMessageText, useQuietThreadProjection } from "../../state/entities";

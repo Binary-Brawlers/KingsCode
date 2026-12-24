@@ -21,7 +21,7 @@ import type {
   Turn,
 } from "@kingscode/protocol";
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 
 import { getKingsCodeBrowserDaemonMode, getKingsCodeDaemonBootstrap } from "./daemonBootstrap.ts";
 import { DeltaBatcher } from "./deltaBatcher.ts";

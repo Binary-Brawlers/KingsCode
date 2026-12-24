@@ -425,7 +425,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .route(preview::PROXY_PATH_PATTERN, any(preview::proxy_handler))
         .route("/oauth/token", post(auth_http::oauth_token_handler))
         .route(
-            "/.well-known/t3/environment",
+            "/.well-known/kingscode/environment",
             get(http::environment_descriptor_handler),
         )
         .route(

@@ -3,9 +3,9 @@ import {
   canEditPullRequestMaintainerEdits,
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
-} from "@t3tools/client-runtime/pull-request-editing";
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/pull-request-editing";
+import type { ChangeRequestTerminology } from "@kingscode/client-runtime/source-control-clients";
+import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   PullRequestAction,
@@ -13,7 +13,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestRef,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   ArrowUpRightIcon,
   BookOpenIcon,

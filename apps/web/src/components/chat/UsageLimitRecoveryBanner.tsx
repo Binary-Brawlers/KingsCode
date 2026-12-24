@@ -1,22 +1,22 @@
 import { T, msg, useGT } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
-} from "@t3tools/contracts";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { deadlineStore } from "@t3tools/client-runtime/clock";
+} from "@kingscode/contracts";
+import { type TimestampFormat } from "@kingscode/contracts/settings";
+import { deadlineStore } from "@kingscode/client-runtime/clock";
 import {
   limitRecoveryOwnsSnooze,
   limitRecoveryScheduleState,
   toggleLimitRecovery,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@kingscode/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+} from "@kingscode/shared/usageLimits";
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";

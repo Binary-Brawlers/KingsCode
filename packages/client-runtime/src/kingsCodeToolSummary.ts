@@ -1,8 +1,8 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import type { KingsCodeMcpToolSummaryAction } from "@kingscode/shared/kingsCodeMcpToolPresentation";
 
-export interface T3ToolSummaryCall {
+export interface KingsCodeToolSummaryCall {
   readonly input: unknown;
   readonly output: unknown;
   readonly outcome: "completed" | "failed" | "unfinished";
@@ -66,14 +66,14 @@ function readInput(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** MCP errors can be returned as data even when the provider completed the tool call. */
-export function t3ToolResultIndicatesFailure(output: unknown): boolean {
+export function kingsCodeToolResultIndicatesFailure(output: unknown): boolean {
   return readResult(output).failed;
 }
 
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
-export function t3ToolOutcomeLabel(
-  action: T3McpToolSummaryAction,
-  call: T3ToolSummaryCall,
+export function kingsCodeToolOutcomeLabel(
+  action: KingsCodeMcpToolSummaryAction,
+  call: KingsCodeToolSummaryCall,
   resolve: MFunctionType = mFallback,
 ): string | undefined {
   if (
@@ -98,7 +98,7 @@ export function t3ToolOutcomeLabel(
           : Array.isArray(output?.checks) &&
             (output.checks.length === 0 ||
               output.checks.some((check) => asRecord(check)?.rerun !== true));
-  return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
+  return contradicted ? summarizeKingsCodeToolCalls(action, [call], resolve).label : undefined;
 }
 
 function countEntities(ids: ReadonlyArray<string | undefined>): number {
@@ -127,9 +127,9 @@ function pullRequestCount(
   return count;
 }
 
-export function summarizeT3ToolCalls(
-  action: T3McpToolSummaryAction,
-  calls: ReadonlyArray<T3ToolSummaryCall>,
+export function summarizeKingsCodeToolCalls(
+  action: KingsCodeMcpToolSummaryAction,
+  calls: ReadonlyArray<KingsCodeToolSummaryCall>,
   resolve: MFunctionType = mFallback,
 ): { label: string; failedCount: number } {
   const results = calls.map((call) => {

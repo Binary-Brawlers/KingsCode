@@ -1,5 +1,5 @@
 // Detects alert-worthy changes between consecutive live shells from one machine.
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@kingscode/contracts";
 
 import { getThreadRunStatus, getThreadStatus, isLiveThread, type ThreadRowData } from "./inbox.ts";
 import type { ConnectionStatus } from "./reconnect.ts";

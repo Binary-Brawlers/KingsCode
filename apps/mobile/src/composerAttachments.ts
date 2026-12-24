@@ -7,14 +7,14 @@ import {
   type AttachmentCreateUploadUrlInput,
   type ChatFileAttachment,
   type ChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   clampFileAttachmentUploadBytes,
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
   fileAttachmentTooLargeMessage,
   inferImageMimeTypeForUnknownFile,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@kingscode/client-runtime/state/attachments";
 
 /** A readable picker URI and the metadata required to mint its upload. */
 export type ComposerAttachmentDraft = Required<AttachmentCreateUploadUrlInput> & {

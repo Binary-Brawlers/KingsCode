@@ -136,7 +136,7 @@ export function trackTelemetryEvent(params: TelemetryTrackParams): void {
 export function useTelemetryStatus() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial daemon telemetry status once when mounted
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- loads initial daemon telemetry status once when mounted
   useEffect(() => {
     if (state.status === null && !state.loading && state.error === null && transport.isActive()) {
       void fetchTelemetryStatus();

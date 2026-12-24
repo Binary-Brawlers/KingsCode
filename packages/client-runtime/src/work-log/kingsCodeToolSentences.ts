@@ -1,20 +1,20 @@
 import { msg } from "gt-i18n";
 
 /**
- * Whole sentences for each T3 MCP tool row, keyed by the tool's labels from
- * `@t3tools/shared/t3McpToolPresentation`. Resolve with `{ status }`, and for
+ * Whole sentences for each KingsCode MCP tool row, keyed by the tool's labels from
+ * `@kingscode/shared/kingsCodeMcpToolPresentation`. Resolve with `{ status }`, and for
  * `changeRequest` also `{ changeRequest, number }`.
  */
-export interface T3ToolSentence {
+export interface KingsCodeToolSentence {
   readonly detail: string;
   readonly changeRequest?: string;
 }
 
-export function t3ToolSentence(labels: ReadonlyArray<string>): T3ToolSentence | undefined {
-  return T3_TOOL_SENTENCES.get(labels.join("\n"));
+export function kingsCodeToolSentence(labels: ReadonlyArray<string>): KingsCodeToolSentence | undefined {
+  return KINGSCODE_TOOL_SENTENCES.get(labels.join("\n"));
 }
 
-const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T3ToolSentence>([
+const KINGSCODE_TOOL_SENTENCES: ReadonlyMap<string, KingsCodeToolSentence> = new Map<string, KingsCodeToolSentence>([
   [
     "Link\nLinking\nLinked\na pull request",
     {
@@ -242,7 +242,7 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Create\nCreating\nCreated\nT3 threads",
+    "Create\nCreating\nCreated\nKingsCode threads",
     {
       detail: msg(
         "{status, select, inProgress {Creating KingsCode threads} completed {Created KingsCode threads} failed {Failed to create KingsCode threads} declined {Declined to create KingsCode threads} stopped {Stopped creating KingsCode threads} other {Creating KingsCode threads}}",
@@ -258,7 +258,7 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "List\nListing\nListed\nT3 threads",
+    "List\nListing\nListed\nKingsCode threads",
     {
       detail: msg(
         "{status, select, inProgress {Listing KingsCode threads} completed {Listed KingsCode threads} failed {Failed to list KingsCode threads} declined {Declined to list KingsCode threads} stopped {Stopped listing KingsCode threads} other {Listing KingsCode threads}}",
@@ -682,7 +682,7 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nT3 thread metadata",
+    "Update\nUpdating\nUpdated\nKingsCode thread metadata",
     {
       detail: msg(
         "{status, select, inProgress {Updating KingsCode thread metadata} completed {Updated KingsCode thread metadata} failed {Failed to update KingsCode thread metadata} declined {Declined to update KingsCode thread metadata} stopped {Stopped updating KingsCode thread metadata} other {Updating KingsCode thread metadata}}",

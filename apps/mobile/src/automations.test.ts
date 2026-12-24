@@ -3,8 +3,8 @@ import { test } from "node:test";
 import {
   scheduleLabel,
   scheduledTaskRunStatusLabel,
-} from "@t3tools/client-runtime/scheduled-task-presentation";
-import { ThreadId } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/scheduled-task-presentation";
+import { ThreadId } from "@kingscode/contracts";
 
 import {
   canRunScheduledTaskNow,

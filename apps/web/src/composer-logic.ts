@@ -1,20 +1,20 @@
-import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { ClientSettings } from "@kingscode/contracts/settings";
 import { KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
 import type {
   AssistantCitation,
   EnvironmentId,
   ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
+} from "@kingscode/contracts";
+import type { ComposerPathSearchTarget } from "@kingscode/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+} from "@kingscode/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
   isCurrencyAmountQuery,
   isPathWord,
-} from "@t3tools/shared/composerTrigger";
+} from "@kingscode/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -27,7 +27,7 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type { ComposerSlashCommand } from "@t3tools/client-runtime/composer-slash-commands";
+export type { ComposerSlashCommand } from "@kingscode/client-runtime/composer-slash-commands";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {
@@ -326,6 +326,6 @@ export function composerStateAtPromptEnd(
   };
 }
 
-export { extendReplacementRangeForTrailingSpace } from "@t3tools/client-runtime/composer-slash-commands";
+export { extendReplacementRangeForTrailingSpace } from "@kingscode/client-runtime/composer-slash-commands";
 
-export { replaceTextRange } from "@t3tools/shared/composerTrigger";
+export { replaceTextRange } from "@kingscode/shared/composerTrigger";

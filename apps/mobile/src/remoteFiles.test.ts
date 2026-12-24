@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProjectEntry, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectEntry, ProjectReadFileResult } from "@kingscode/contracts";
 
 import {
   getRemoteFilePreview,

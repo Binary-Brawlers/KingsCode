@@ -1,8 +1,8 @@
 import {
   mapAtomCommandResult,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/state/runtime";
+import type { PreviewSessionSnapshot, ScopedThreadRef } from "@kingscode/contracts";
 
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { originalPreviewUrl } from "~/client/kingsCodePreview";

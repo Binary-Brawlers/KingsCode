@@ -6,7 +6,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -148,7 +148,7 @@ describe("createTauriSshBridge", () => {
       createTauriSshBridge().fetchSshEnvironmentDescriptor(httpBaseUrl),
     ).resolves.toEqual(descriptor);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-      "http://127.0.0.1:3201/.well-known/t3/environment",
+      "http://127.0.0.1:3201/.well-known/kingscode/environment",
       { ...httpOptions, method: "GET" },
     );
   });
@@ -175,7 +175,7 @@ describe("createTauriSshBridge", () => {
       body: new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: "pairing+code",
-        subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+        subject_token_type: "urn:kingscode:params:oauth:token-type:environment-bootstrap",
         requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
         scope,
         client_device_type: "desktop",

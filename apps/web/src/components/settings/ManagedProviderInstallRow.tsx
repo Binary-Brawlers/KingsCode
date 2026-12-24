@@ -1,12 +1,12 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/state/runtime";
+import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";

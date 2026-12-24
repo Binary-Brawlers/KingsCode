@@ -6,11 +6,11 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@kingscode/shared/composerContextReferences";
 
 import { buildMessageCommand, isActiveRun } from "./threadComposer.ts";
 

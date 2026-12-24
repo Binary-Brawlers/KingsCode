@@ -145,7 +145,7 @@ function BotItemDetail({
   const [sent, setSent] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the item and its history from the daemon when it changes or the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the item and its history from the daemon when it changes or the bots topic pushes
   useEffect(() => {
     let active = true;
     setError(null);
@@ -452,7 +452,7 @@ export function BotItemsTab({
   const [includeClosed, setIncludeClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's items from the daemon when the bot changes, the toggle moves, or the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's items from the daemon when the bot changes, the toggle moves, or the bots topic pushes
   useEffect(() => {
     let active = true;
     setError(null);

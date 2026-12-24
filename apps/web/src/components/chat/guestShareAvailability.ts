@@ -1,5 +1,5 @@
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { managedCapabilityDenial } from "@kingscode/client-runtime/contract-labels";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentPresentations } from "~/state/presentation";
@@ -9,7 +9,7 @@ import { KINGSCODE_SUPPORTS } from "~/kingsCodeFeatures";
 /**
  * Whether this environment offers "Share with guest": the user may create links there, and its
  * Guest links beta is on (Settings > Labs). The server refuses links while the beta is off.
- * Guests arrive through T3 Connect, so a policy that turns Connect off hides sharing too.
+ * Guests arrive through KingsCode Connect, so a policy that turns Connect off hides sharing too.
  */
 export const canShareWithGuestAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {

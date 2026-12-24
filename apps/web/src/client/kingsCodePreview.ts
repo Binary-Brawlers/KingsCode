@@ -17,8 +17,8 @@ import {
   type PreviewListResult,
   type PreviewReportProfilesInput,
   type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
-import { isPreviewUrlNormalizationError, normalizePreviewUrl } from "@t3tools/shared/preview";
+} from "@kingscode/contracts";
+import { isPreviewUrlNormalizationError, normalizePreviewUrl } from "@kingscode/shared/preview";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";

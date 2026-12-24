@@ -1,8 +1,8 @@
-import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
+import { shouldPreserveAssistantLineBreaks } from "@kingscode/shared/assistantInsights";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { MessageId, type TurnItemId } from "@kingscode/contracts";
+import { canForkProjectedAssistantItem } from "@kingscode/client-runtime/state/thread-workflows";
+import { agentWorkingDirectories } from "@kingscode/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";

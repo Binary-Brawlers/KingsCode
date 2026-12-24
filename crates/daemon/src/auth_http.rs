@@ -34,7 +34,7 @@ const MAX_PAIRING_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 const AUTH_TOKEN_EXCHANGE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 const AUTH_ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 const AUTH_ENVIRONMENT_BOOTSTRAP_TOKEN_TYPE: &str =
-    "urn:t3:params:oauth:token-type:environment-bootstrap";
+    "urn:kingscode:params:oauth:token-type:environment-bootstrap";
 
 fn request_invalid_response(reason: &'static str) -> Response {
     (

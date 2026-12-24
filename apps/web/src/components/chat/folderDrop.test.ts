@@ -2,8 +2,8 @@ import {
   BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/connection";
+import { EnvironmentId } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { folderDisplayName, folderDropTarget } from "./folderDrop";
@@ -82,7 +82,7 @@ describe("folderDropTarget", () => {
         ...thinClient,
         connection: {
           target: new RelayConnectionTarget(base),
-          httpBaseUrl: "https://relay.t3.codes",
+          httpBaseUrl: "https://relay.kingscode.dev",
         },
       },
       "remote",

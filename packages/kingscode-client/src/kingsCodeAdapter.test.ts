@@ -28,23 +28,23 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
-} from "@t3tools/client-runtime/state/context-window";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+} from "@kingscode/client-runtime/state/context-window";
+import { tokenizeCliArgs } from "@kingscode/shared/cliArgs";
+import { derivePendingBackgroundWork } from "@kingscode/shared/orchestrationV2PendingBackgroundWork";
+import { projectComposerContextForProvider } from "@kingscode/shared/composerContextReferences";
 import {
   ConnectionTransientError,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory, type WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory, type WsRpcProtocolClient } from "@kingscode/client-runtime/rpc";
 import {
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@kingscode/client-runtime/state/thread-execution";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -53,7 +53,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import { followLinkedThread } from "@t3tools/client-runtime/linked-thread";
+import { followLinkedThread } from "@kingscode/client-runtime/linked-thread";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type {
@@ -468,7 +468,7 @@ describe("KingsCode peer link RPCs", () => {
           const { client } = yield* (yield* RpcSessionFactory).connect(connection(true));
           const views =
             yield* Queue.unbounded<
-              import("@t3tools/client-runtime/linked-thread").LinkedThreadView
+              import("@kingscode/client-runtime/linked-thread").LinkedThreadView
             >();
           const following = yield* followLinkedThread({
             items: client[WS_METHODS.peerLinksSubscribeThread](target),
@@ -1803,7 +1803,7 @@ describe("kingsCodeAdapter", () => {
     expect(opencode?.installed).toBe(true);
     expect(opencode?.driver).toBe("opencode");
 
-    // Native Claude Code fills the Claude driver's default slot, as in T3 Code; a saved
+    // Native Claude Code fills the Claude driver's default slot, as in KingsCode; a saved
     // claude-agent-acp agent stays a separate Claude instance under its own id.
     const claude = config.providers.find((p) => p.instanceId === "claudeAgent");
     expect(claude?.driver).toBe("claudeAgent");
@@ -1834,7 +1834,7 @@ describe("kingsCodeAdapter", () => {
       "codex",
       "opencode",
     ]);
-    // The daemon's bundled names ("Codex (ACP)") give way to the driver labels T3 Code shows.
+    // The daemon's bundled names ("Codex (ACP)") give way to the driver labels KingsCode shows.
     expect(codex?.displayName).toBe("Codex");
     expect(
       config.settings.providerInstances[ProviderInstanceId.make("codex")]?.displayName,
@@ -5166,7 +5166,7 @@ describe("kingsCodeAdapter", () => {
       worktreesDir: null,
       acpAgents: nativeHealth.configuredAgents,
     });
-    // Native Claude Code is the default Claude slot, shown as "Claude" like T3 Code.
+    // Native Claude Code is the default Claude slot, shown as "Claude" like KingsCode.
     const nativeProvider = config.providers.find((p) => p.instanceId === "claudeAgent");
     const acpProvider = config.providers.find((p) => p.instanceId === "claude-agent-acp");
     expect(nativeProvider).toMatchObject({

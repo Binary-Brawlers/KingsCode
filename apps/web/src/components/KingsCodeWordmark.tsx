@@ -10,7 +10,7 @@ import {
  * The KingsCode crown mark (export name preserved to avoid breaking upstream imports).
  * `currentColor` by default; `tone="brand"` paints it in the brand gradient.
  */
-export function T3Wordmark({
+export function KingsCodeWordmark({
   tone = "mono",
   ...props
 }: SVGProps<SVGSVGElement> & { readonly tone?: "mono" | "brand" }) {

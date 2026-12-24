@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/issue-tracker-linear",
+  "name": "@kingscode/issue-tracker-linear",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,8 +13,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
+    "@kingscode/contracts": "workspace:*",
+    "@kingscode/source-control-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

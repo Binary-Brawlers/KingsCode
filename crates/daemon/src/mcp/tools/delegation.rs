@@ -371,7 +371,7 @@ fn resolve_agent_id(
     {
         return Ok(exact.id.clone());
     }
-    // Accept common T3 driver aliases (claudeAgent, codex, antigravity, opencode).
+    // Accept common KingsCode driver aliases (claudeAgent, codex, antigravity, opencode).
     let normalized = raw.to_ascii_lowercase();
     let alias_id = match normalized.as_str() {
         "claudeagent" | "claude" | "claude-code" => "claude-code",

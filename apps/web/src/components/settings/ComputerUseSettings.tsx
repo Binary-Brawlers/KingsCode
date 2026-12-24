@@ -9,12 +9,12 @@ import {
   type ComputerUsePermission,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+} from "@kingscode/client-runtime/state/runtime";
+import { isMacPlatform } from "@kingscode/shared/keybindings";
 import { useGT } from "gt-react";
 import { useState } from "react";
 import { Input } from "../ui/input";

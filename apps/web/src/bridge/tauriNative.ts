@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { EditorId, type PickedThemeFile } from "@t3tools/contracts";
+import { EditorId, type PickedThemeFile } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 
 const isKnownEditorId = Schema.is(EditorId);

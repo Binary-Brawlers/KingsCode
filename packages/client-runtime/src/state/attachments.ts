@@ -11,14 +11,14 @@ import {
   type EnvironmentId,
   type FileContextRecord,
   type ImageContextRecord,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
-import { isSvgAttachment } from "@t3tools/shared/image";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@kingscode/shared/composerContextReferences";
+import { isSvgAttachment } from "@kingscode/shared/image";
+import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
+import { videoMimeType } from "@kingscode/shared/video";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

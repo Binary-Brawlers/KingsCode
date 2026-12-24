@@ -90,7 +90,7 @@ export function BotActivityTab({
   const [runs, setRuns] = useState<ReadonlyArray<BotRun> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's runs from the daemon when the bot changes or the bots topic pushes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's runs from the daemon when the bot changes or the bots topic pushes
   useEffect(() => {
     let active = true;
     setError(null);

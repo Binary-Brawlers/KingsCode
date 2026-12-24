@@ -1,4 +1,4 @@
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf } from "@kingscode/shared/cliRelease";
 
 export function formatAppDisplayName(input: {
   readonly baseName: string;
@@ -13,7 +13,7 @@ export function formatAppDisplayName(input: {
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {
   const normalized = channel?.trim().toLowerCase();
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
+  // oxlint-disable-next-line kingscode/no-untranslated-copy -- release channel name, part of the product name
   return normalized === "beta" ? "Beta" : normalized === "stable" ? "Latest" : null;
 }
 
@@ -28,7 +28,7 @@ export function resolveWebAppStageLabel(input: {
   return (
     resolveHostedAppChannelLabel(input.hostedAppChannel) ??
     (input.development
-      ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
+      ? // oxlint-disable-next-line kingscode/no-untranslated-copy -- release channel name, part of the product name
         "Dev"
       : (resolveHostedAppChannelLabel(desktopUpdateChannelOf(input.appVersion)) ?? "Latest"))
   );
@@ -39,7 +39,7 @@ export function resolveServerBackedAppStageLabel(input: {
   readonly fallbackStageLabel: string;
 }): string {
   return input.primaryServerVersion && desktopUpdateChannelOf(input.primaryServerVersion) === "beta"
-    ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
+    ? // oxlint-disable-next-line kingscode/no-untranslated-copy -- release channel name, part of the product name
       "Beta"
     : input.fallbackStageLabel;
 }

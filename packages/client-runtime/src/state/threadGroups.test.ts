@@ -4,7 +4,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ThreadGroup,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
@@ -99,21 +99,21 @@ describe("threadGroups", () => {
   it("groups adjacent members while preserving first-seen block order and optional groupsFirst", () => {
     const t1 = makeShell("t1");
     const t2 = makeShell("t2", { group: groupA });
-    const t3 = makeShell("t3", { group: groupB });
+    const kingscode = makeShell("kingscode", { group: groupB });
     const t4 = makeShell("t4", { group: groupA });
     const t5 = makeShell("t5");
 
-    expect(adjacentGroupMembers([t1, t2, t3, t4, t5]).map((t) => t.id)).toEqual([
+    expect(adjacentGroupMembers([t1, t2, kingscode, t4, t5]).map((t) => t.id)).toEqual([
       "t1",
       "t2",
       "t4",
-      "t3",
+      "kingscode",
       "t5",
     ]);
-    expect(adjacentGroupMembers([t1, t2, t3, t4, t5], true).map((t) => t.id)).toEqual([
+    expect(adjacentGroupMembers([t1, t2, kingscode, t4, t5], true).map((t) => t.id)).toEqual([
       "t2",
       "t4",
-      "t3",
+      "kingscode",
       "t1",
       "t5",
     ]);

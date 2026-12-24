@@ -6,7 +6,7 @@ import type {
   BotNotificationPolicy,
   BotNotificationTone,
 } from "@kingscode/protocol";
-import type { ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@kingscode/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -271,7 +271,7 @@ function useBotHomeFile(botId: string, file: BotHomeFile) {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bot's home file when the editor opens
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the bot's home file when the editor opens
   useEffect(() => {
     let active = true;
     readBotHome(botId, file)

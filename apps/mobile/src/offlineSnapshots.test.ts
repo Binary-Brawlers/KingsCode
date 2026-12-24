@@ -9,7 +9,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { makeUnsafe } from "effect/DateTime";
 
 import { getRowStatus, listEnvironmentThreads } from "./inbox.ts";

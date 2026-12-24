@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@kingscode/contracts";
 import { getThreadRunStatus } from "./inbox.ts";
 
 type AgentRunEvent =

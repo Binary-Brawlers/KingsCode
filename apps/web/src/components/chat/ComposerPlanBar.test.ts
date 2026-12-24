@@ -4,7 +4,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2PlanArtifact,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { selectComposerTodoPlan } from "./ComposerPlanBar";

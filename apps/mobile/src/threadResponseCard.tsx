@@ -2,13 +2,13 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   type SecretRequestItem,
-} from "@t3tools/client-runtime/secret-request";
+} from "@kingscode/client-runtime/secret-request";
 import {
   isPendingUserInputOptionSelected,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+} from "@kingscode/client-runtime/state/pending-user-input";
 import {
   CommandId,
   SecretRequestError,
@@ -16,7 +16,7 @@ import {
   type ProviderUserInputAnswers,
   type SecretRequestAnswerInput,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { randomUUID } from "expo-crypto";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from "react-native";

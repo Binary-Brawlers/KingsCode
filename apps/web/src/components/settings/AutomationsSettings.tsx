@@ -71,7 +71,7 @@ export function AutomationsSettings() {
     setRuns(snapshot.runs);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
   useEffect(() => {
     if (!daemonActive) return;
     const client = getKingsCodeDaemonClient();

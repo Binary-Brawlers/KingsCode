@@ -2,7 +2,7 @@
  * Collapsible checklist accordion attached above the chat composer, showing live task
  * progress from agent step updates (`update_steps`, `TodoWrite`, and ACP/Codex plans).
  */
-import type { OrchestrationV2PlanArtifact, RunId } from "@t3tools/contracts";
+import type { OrchestrationV2PlanArtifact, RunId } from "@kingscode/contracts";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleIcon, ListTodoIcon, LoaderCircleIcon } from "lucide-react";
 import { useId, useState } from "react";

@@ -90,7 +90,7 @@ export function useBots(): BotsState {
     setError(null);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: the snapshot, then live changes
   useEffect(() => {
     if (!KINGSCODE_SUPPORTS.bots || !daemonActive) {
       setBots([]);

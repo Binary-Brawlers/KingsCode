@@ -1,7 +1,7 @@
-import { SecretRequestError } from "@t3tools/contracts";
-import type { OrchestrationV2TurnItem, SecretRequestAnswerInput } from "@t3tools/contracts";
-import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentation";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { SecretRequestError } from "@kingscode/contracts";
+import type { OrchestrationV2TurnItem, SecretRequestAnswerInput } from "@kingscode/contracts";
+import { resolveKingsCodeMcpToolPresentation } from "@kingscode/shared/kingsCodeMcpToolPresentation";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@kingscode/shared/toolOutput";
 import { describe, expect, it } from "vite-plus/test";
 
 import { DaemonRpcError } from "./daemonClient.ts";
@@ -187,7 +187,7 @@ describe("KingsCode tool calls", () => {
     expect(kingsCodeToolNameFromTitle("Tool: kingscode/send_to_user")).toBe(
       "kingscode/send_to_user",
     );
-    expect(kingsCodeToolNameFromTitle("kingscode_request_secret")).toBe("request_secret");
+    expect(kingsCodeToolNameFromTitle("kingscode_request_secret")).toBe("kingscode_request_secret");
     expect(kingsCodeToolNameFromTitle("html_render")).toBe("html_render");
     expect(kingsCodeToolNameFromTitle("mcp__kingscode__html_render")).toBe(
       "mcp__kingscode__html_render",
@@ -197,7 +197,9 @@ describe("KingsCode tool calls", () => {
     );
     expect(kingsCodeToolNameFromTitle("kingscode.html_render")).toBe("kingscode.html_render");
     expect(kingsCodeToolNameFromTitle("Tool: kingscode/html_render")).toBe("kingscode/html_render");
-    expect(kingsCodeToolNameFromTitle("kingscode_html_render: Chart")).toBe("html_render");
+    expect(kingsCodeToolNameFromTitle("kingscode_html_render: Chart")).toBe(
+      "kingscode_html_render",
+    );
     expect(kingsCodeToolNameFromTitle("Bash: ls")).toBeNull();
     expect(kingsCodeToolNameFromTitle("mcp__other__request_secret")).toBeNull();
     expect(kingsCodeToolNameFromTitle("mcp__other__html_render")).toBeNull();
@@ -218,7 +220,7 @@ describe("KingsCode tool calls", () => {
       input: { title: "Architecture", html: "<div>Diagram</div>", height: 420 },
       output,
     });
-    expect(resolveT3McpToolPresentation("mcp__kingscode__html_render")?.displayName).toBe(
+    expect(resolveKingsCodeMcpToolPresentation("mcp__kingscode__html_render")?.displayName).toBe(
       "Render an HTML page",
     );
     if (item.type !== "dynamic_tool") throw new Error("expected a dynamic tool");
@@ -229,7 +231,7 @@ describe("KingsCode tool calls", () => {
     });
   });
 
-  it("presents a call as a dynamic tool with T3's name, input and the agent's own words", () => {
+  it("presents a call as a dynamic tool with KingsCode's name, input and the agent's own words", () => {
     const output = JSON.stringify({ sentMessage: "Build **done**", delivered: true });
     const item = presentKingsCodeToolItem(command("mcp__kingscode__send_to_user", output), {
       message: "Build **done**",
@@ -240,7 +242,7 @@ describe("KingsCode tool calls", () => {
       input: { message: "Build **done**" },
       output,
     });
-    expect(resolveT3McpToolPresentation("mcp__kingscode__send_to_user")?.displayName).toBe(
+    expect(resolveKingsCodeMcpToolPresentation("mcp__kingscode__send_to_user")?.displayName).toBe(
       "Send a message",
     );
     if (item.type !== "dynamic_tool") throw new Error("expected a dynamic tool");

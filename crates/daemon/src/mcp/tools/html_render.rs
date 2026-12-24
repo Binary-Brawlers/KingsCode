@@ -9,16 +9,16 @@ use super::html_render_bootstrap::inject_html_render_bootstrap;
 use super::{ToolContext, ToolResult, ToolSpec, required_text};
 
 /// Maximum length of the rendered view title in Unicode scalar values.
-/// Matches `HTML_RENDER_MAX_TITLE_LENGTH` in `@t3tools/shared/htmlRender`.
+/// Matches `HTML_RENDER_MAX_TITLE_LENGTH` in `@kingscode/shared/htmlRender`.
 const MAX_TITLE_CHARS: usize = 200;
 /// Maximum HTML payload size in bytes (192 KiB), so an escaped page still fits in one MCP request
 /// (`MAX_REQUEST_BYTES`, 256 KiB).
 const MAX_HTML_BYTES: usize = 192 * 1024;
 /// Minimum clamped frame height in pixels.
-/// Matches `HTML_RENDER_MIN_HEIGHT` in `@t3tools/shared/htmlRender`.
+/// Matches `HTML_RENDER_MIN_HEIGHT` in `@kingscode/shared/htmlRender`.
 const MIN_HEIGHT_PX: u32 = 80;
 /// Maximum clamped frame height in pixels.
-/// Matches `HTML_RENDER_MAX_HEIGHT` in `@t3tools/shared/htmlRender`.
+/// Matches `HTML_RENDER_MAX_HEIGHT` in `@kingscode/shared/htmlRender`.
 const MAX_HEIGHT_PX: u32 = 2_000;
 /// Default frame height in pixels when `height` is omitted.
 const DEFAULT_HEIGHT_PX: u32 = 420;
@@ -381,7 +381,7 @@ mod tests {
             panic!("stored page is not UTF-8");
         };
         assert!(stored.starts_with("<!doctype html><html><head><meta charset=\"utf-8\">"));
-        assert!(stored.contains("<style id=\"t3-theme\">"));
+        assert!(stored.contains("<style id=\"kingscode-theme\">"));
         assert!(stored.ends_with("<body><h1>Architecture → v2</h1></body></html>"));
 
         // Deleting the thread cleans up the thread-scoped blob.

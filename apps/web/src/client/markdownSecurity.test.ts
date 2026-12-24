@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Element, Root, RootContent } from "hast";
 import { toHtml } from "hast-util-to-html";
-import { renderSafeMarkdownHast } from "@t3tools/shared/markdownPipeline";
+import { renderSafeMarkdownHast } from "@kingscode/shared/markdownPipeline";
 
 import { wordsHast, type WordsHastOptions } from "../markdown/wordsHast";
 
@@ -97,6 +97,40 @@ describe("Markdown security hardening", () => {
       expect(html).not.toContain('href="file://');
       expect(elements.every((el) => el.properties?.dataLocalHref === undefined)).toBe(true);
       expect(elements.every((el) => el.properties?.href === undefined)).toBe(true);
+    }
+  });
+
+  it("preserves valid in-app citation, context, and thread links while dropping malformed ones", () => {
+    const citationHref =
+      "kingscode-citation://v1/env/thread/msg?text=Quoted&start=0&end=6&prefix=&suffix=";
+    const legacyCitationHref =
+      "t3-citation://v1/env/thread/msg?text=Legacy&start=0&end=6&prefix=&suffix=";
+    const contextHref = "kingscode-context://v1/thread/thread_123";
+    const threadHref = "kingscode-thread://v2/env/thread_123";
+    const markdown = [
+      `[Assistant quote](${citationHref})`,
+      `[Assistant quote](${legacyCitationHref})`,
+      `[Linked thread](${contextHref})`,
+      `[Thread link](${threadHref})`,
+      "[Bad citation](kingscode-citation://v1/env/thread/msg?text=missing)",
+      "[Bad context](kingscode-context://v1/not-valid)",
+      "[Bad thread](kingscode-thread://v9/invalid)",
+    ].join("\n\n");
+
+    for (const tree of [
+      renderSafeMarkdownHast(markdown) as Root,
+      wordsHast(markdown, SAFE_WORDS_OPTIONS),
+    ]) {
+      const anchors = collectElements(tree).filter((el) => el.tagName === "a");
+      expect(anchors.map((el) => el.properties?.href)).toEqual([
+        citationHref,
+        legacyCitationHref,
+        contextHref,
+        threadHref,
+        undefined,
+        undefined,
+        undefined,
+      ]);
     }
   });
 });

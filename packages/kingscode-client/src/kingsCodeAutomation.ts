@@ -1,12 +1,12 @@
 /**
  * Scheduled tasks, automations, and workflows: the KingsCode adapter's half.
  *
- * The UI's contracts (`@t3tools/contracts`) describe these in camelCase with `IsoDateTime`
+ * The UI's contracts (`@kingscode/contracts`) describe these in camelCase with `IsoDateTime`
  * strings; the daemon answers in the shapes generated from `crates/protocol`. This module maps
  * one to the other and opens the daemon's change streams as Effect streams, so
  * `kingsCodeAdapter.ts` only calls into it.
  */
-import type { ScheduledTaskListResult, ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTaskListResult, ScheduledTask } from "@kingscode/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

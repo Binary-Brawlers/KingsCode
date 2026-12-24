@@ -45,7 +45,7 @@ async function pairDesktopClient(base, pairingCode) {
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
       requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
-      subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+      subject_token_type: "urn:kingscode:params:oauth:token-type:environment-bootstrap",
       subject_token: pairingCode,
       scope: "preview:operate",
       client_label: "Preview tunnel E2E",

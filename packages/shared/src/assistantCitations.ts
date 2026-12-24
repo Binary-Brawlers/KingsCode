@@ -4,12 +4,14 @@ import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const CITATION_PROTOCOL = "t3-citation:";
+const CITATION_PROTOCOL = "kingscode-citation:";
+const LEGACY_CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
+const LEGACY_CITATION_HREF_PREFIX = `${LEGACY_CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
 const MAX_CITATION_HREF_LENGTH =
   9 *
@@ -19,7 +21,7 @@ const MAX_CITATION_HREF_LENGTH =
       2 * ASSISTANT_CITATION_CONTEXT_LENGTH) +
   1_000;
 const CITATION_LINK = new RegExp(
-  String.raw`\[Assistant quote\]\((${CITATION_HREF_PREFIX}[^\s)]{1,${MAX_CITATION_HREF_LENGTH - CITATION_HREF_PREFIX.length}})\)`,
+  String.raw`\[Assistant quote\]\(((?:${CITATION_HREF_PREFIX}|${LEGACY_CITATION_HREF_PREFIX})[^\s)]{1,${MAX_CITATION_HREF_LENGTH - LEGACY_CITATION_HREF_PREFIX.length}})\)`,
   "g",
 );
 const decodeCitation = Schema.decodeUnknownOption(AssistantCitation);
@@ -56,14 +58,16 @@ export function formatAssistantCitationHref(citation: AssistantCitation): string
 }
 
 export function parseAssistantCitationHref(href: string): AssistantCitation | null {
-  if (!href.startsWith(CITATION_HREF_PREFIX) || href.length > MAX_CITATION_HREF_LENGTH) {
+  const isCurrent = href.startsWith(CITATION_HREF_PREFIX);
+  const isLegacy = !isCurrent && href.startsWith(LEGACY_CITATION_HREF_PREFIX);
+  if ((!isCurrent && !isLegacy) || href.length > MAX_CITATION_HREF_LENGTH) {
     return null;
   }
   try {
     const url = new URL(href);
     const parts = url.pathname.slice(1).split("/");
     if (
-      url.protocol !== CITATION_PROTOCOL ||
+      (url.protocol !== CITATION_PROTOCOL && url.protocol !== LEGACY_CITATION_PROTOCOL) ||
       url.hostname !== "v1" ||
       parts.length !== 3 ||
       url.username ||

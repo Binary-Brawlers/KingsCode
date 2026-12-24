@@ -1,13 +1,13 @@
 /**
  * Pure ACP form elicitation parser and answer serializer for KingsCode's web adapter.
- * Ports T3's `parseElicitationForm` without `effect-acp` dependencies so both ACP
+ * Ports KingsCode's `parseElicitationForm` without `effect-acp` dependencies so both ACP
  * `elicitation/create` forms and native Claude `AskUserQuestion` schemas render and submit
  * through the UI's question cards.
  */
 import type {
   OrchestrationV2UserInputQuestion,
   ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 /** Primitive or string-array value accepted inside an ACP elicitation response `content` map. */
 export type ElicitationContentValue = string | number | boolean | ReadonlyArray<string>;

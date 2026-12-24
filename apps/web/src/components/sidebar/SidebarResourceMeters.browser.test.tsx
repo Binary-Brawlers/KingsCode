@@ -1,5 +1,5 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
-import { RESOURCE_METER_POLL_MS } from "@t3tools/shared/hostResourceMeters";
+import type { HostResourcesSnapshot } from "@kingscode/contracts";
+import { RESOURCE_METER_POLL_MS } from "@kingscode/shared/hostResourceMeters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ContextMenuSource, EnvironmentId } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource, EnvironmentId } from "@kingscode/contracts";
 import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -12,7 +12,7 @@ import {
 import { useGT } from "gt-react";
 import { memo, useEffect, useEffectEvent, useRef, type MouseEvent, type ReactNode } from "react";
 
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { getDocumentActivity, subscribeDocumentReturn } from "../../lib/documentActivity";
@@ -31,7 +31,7 @@ import {
   type ResourceMeter,
   type ResourceMeterKind,
   type ResourceMeterLevel,
-} from "@t3tools/shared/hostResourceMeters";
+} from "@kingscode/shared/hostResourceMeters";
 import {
   RESOURCE_METER_MODE_KEY,
   ResourceMeterMode,

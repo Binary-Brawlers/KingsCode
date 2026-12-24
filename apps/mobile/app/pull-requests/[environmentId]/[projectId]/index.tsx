@@ -1,5 +1,5 @@
 // Browses the GitHub pull requests for one project on a paired machine.
-import type { ProjectId, PullRequestListState } from "@t3tools/contracts";
+import type { ProjectId, PullRequestListState } from "@kingscode/contracts";
 import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";

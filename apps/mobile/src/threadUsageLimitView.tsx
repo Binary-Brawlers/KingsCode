@@ -1,10 +1,10 @@
-import { CommandId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { CommandId, type OrchestrationV2ThreadShell } from "@kingscode/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+} from "@kingscode/shared/usageLimits";
 import { randomUUID } from "expo-crypto";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";

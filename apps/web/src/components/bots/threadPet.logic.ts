@@ -1,7 +1,7 @@
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import type { EnvironmentThreadShell, ThreadStructure } from "@kingscode/client-runtime/state/shell";
+import type { OrchestrationV2ThreadShell } from "@kingscode/contracts";
+import { resolveKingsCodeMcpToolId } from "@kingscode/shared/kingsCodeMcpToolPresentation";
+import { SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem } from "@kingscode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import type { BotMood } from "./botAvatar.logic";
 import type { KingsBotEvent } from "./kingsBotEvents";
@@ -226,7 +226,7 @@ export function deriveThreadKingsBotState({
     if (item.type !== "dynamic_tool") return undefined;
     const sent = sentMessageFromToolItem(item);
     if (sent !== undefined || !isActiveItem(item)) return sent;
-    if (resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME) return undefined;
+    if (resolveKingsCodeMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME) return undefined;
     const input = item.input;
     return typeof input === "object" &&
       input !== null &&

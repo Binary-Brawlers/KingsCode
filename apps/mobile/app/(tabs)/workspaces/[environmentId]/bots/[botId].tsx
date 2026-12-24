@@ -4,7 +4,7 @@ import type { BotChatsListResult, BotItem, BotRunStatus } from "@kingscode/proto
 import {
   scheduleLabel,
   scheduledTaskRunStatusLabel,
-} from "@t3tools/client-runtime/scheduled-task-presentation";
+} from "@kingscode/client-runtime/scheduled-task-presentation";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Linking, StyleSheet, TextInput } from "react-native";

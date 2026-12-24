@@ -1,10 +1,10 @@
 // Normalizes pairing links and applies the cleartext policy before a route can be used.
-import { isPlainHttpPairingHost } from "@t3tools/shared/hostClassification";
+import { isPlainHttpPairingHost } from "@kingscode/shared/hostClassification";
 import {
   readHashParams,
   readPairingAppLink,
   resolveRemotePairingTarget,
-} from "@t3tools/shared/remote";
+} from "@kingscode/shared/remote";
 
 export type PairingInput = Parameters<typeof resolveRemotePairingTarget>[0];
 export type RouteResult =

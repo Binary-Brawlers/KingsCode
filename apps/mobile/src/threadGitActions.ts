@@ -3,9 +3,9 @@ import type {
   GitStackedAction,
   VcsRef,
   VcsStatusResult,
-} from "@t3tools/contracts";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+} from "@kingscode/contracts";
+import { sanitizeNewRefName } from "@kingscode/shared/git";
+import { workspaceRelativeFilePath } from "@kingscode/shared/path";
 
 /** Mirrors the web quick action and menu guards for the requested Git actions. */
 export function availableGitActions(status: VcsStatusResult | null | undefined) {

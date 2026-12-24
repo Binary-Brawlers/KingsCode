@@ -4,9 +4,9 @@
  * one tab away.
  */
 import type { Bot } from "@kingscode/protocol";
-import { ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
+import { ThreadId } from "@kingscode/contracts";
+import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import { deriveThreadStructureRuntime } from "@kingscode/client-runtime/state/thread-execution";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useNavigate, useSearch } from "@tanstack/react-router";

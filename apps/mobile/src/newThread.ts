@@ -1,6 +1,6 @@
 // Pure helpers for starting a thread from the phone: the project's default model, the providers
 // a project may use, a model's reasoning effort choices, and the `launchThread` request itself.
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations/threadTitle";
+import { deriveThreadTitleSeed } from "@kingscode/client-runtime/operations/threadTitle";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -17,10 +17,10 @@ import {
   type ThreadEnvMode,
   type ThreadId,
   type VcsRef,
-} from "@t3tools/contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+} from "@kingscode/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
+import { resolveProjectSettings } from "@kingscode/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@kingscode/shared/usageLimits";
 
 import { composerAttachmentContext, type ComposerMessageAttachment } from "./threadComposer.ts";
 

@@ -1,5 +1,5 @@
 import type { BotRun } from "@kingscode/protocol";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@kingscode/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

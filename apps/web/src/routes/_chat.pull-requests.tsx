@@ -1,5 +1,5 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
+import { splitsSurrogatePair } from "@kingscode/shared/assistantCitations";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { KINGSCODE_SUPPORTS } from "../kingsCodeFeatures";

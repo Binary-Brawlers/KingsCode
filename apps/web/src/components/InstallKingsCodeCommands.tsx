@@ -6,7 +6,7 @@ import { CommandBlock } from "./CommandBlock";
 /**
  * Local daemon setup command display (external remote-install URLs omitted in KingsCode).
  */
-export function InstallT3Commands({
+export function InstallKingsCodeCommands({
   command,
   className,
 }: {

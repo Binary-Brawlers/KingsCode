@@ -23,7 +23,7 @@ use tower::ServiceExt;
 
 const TEST_ORIGIN: &str = "tauri://localhost";
 const GRANT_TYPE_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-const TOKEN_TYPE_BOOTSTRAP: &str = "urn:t3:params:oauth:token-type:environment-bootstrap";
+const TOKEN_TYPE_BOOTSTRAP: &str = "urn:kingscode:params:oauth:token-type:environment-bootstrap";
 const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {

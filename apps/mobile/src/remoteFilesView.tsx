@@ -1,5 +1,5 @@
 // Browses one workspace root over the paired machine's session.
-import type { ProjectEntry, ProjectEntryKind } from "@t3tools/contracts";
+import type { ProjectEntry, ProjectEntryKind } from "@kingscode/contracts";
 import { useIsFocused } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {

@@ -836,7 +836,7 @@ pub fn branch_name_schema() -> Value {
     })
 }
 
-/// A branch name fragment in one lowercase, hyphenated spelling (T3's `sanitizeBranchFragment`).
+/// A branch name fragment in one lowercase, hyphenated spelling (KingsCode's `sanitizeBranchFragment`).
 pub fn sanitize_branch_fragment(raw: &str) -> String {
     let lowered: String = raw
         .trim()

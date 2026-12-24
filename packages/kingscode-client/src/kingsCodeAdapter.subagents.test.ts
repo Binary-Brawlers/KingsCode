@@ -11,12 +11,12 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 
 import {

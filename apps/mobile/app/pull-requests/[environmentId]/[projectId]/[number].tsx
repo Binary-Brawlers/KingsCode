@@ -2,8 +2,8 @@
 import {
   pullRequestChecksRefreshIntervalMs,
   resolvePullRequestDetailChecks,
-} from "@t3tools/client-runtime/pull-request-checks";
-import type { PullRequestCheckStatus, PullRequestRef } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/pull-request-checks";
+import type { PullRequestCheckStatus, PullRequestRef } from "@kingscode/contracts";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Linking, StyleSheet, Text, View } from "react-native";

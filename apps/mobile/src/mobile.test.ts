@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingAppLink } from "@kingscode/shared/remote";
 
 import {
   BACKGROUND_GRACE_MS,
@@ -43,7 +43,7 @@ test("resolves HTTPS, wrapped and native fragment links in route order", () => {
   assert.equal(isPairingLink(link), true);
   assert.equal(isPairingLink(buildPairingAppLink(link)), true);
   assert.equal(
-    isPairingLink(buildPairingAppLink(link).replace("kingscode:", "t3code-beta:")),
+    isPairingLink(buildPairingAppLink(link).replace("kingscode:", "kingscode-beta:")),
     true,
   );
   assert.equal(isPairingLink(`${primary}/other#${fragment}`), false);

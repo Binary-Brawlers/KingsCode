@@ -4,7 +4,7 @@ import {
   applyThreadStreamItem,
   prependThreadHistory,
   type ThreadStreamState,
-} from "@t3tools/client-runtime/state/thread-stream";
+} from "@kingscode/client-runtime/state/thread-stream";
 import {
   EnvironmentAuthorizationError,
   PeerLinkError,
@@ -16,7 +16,7 @@ import {
   type PeerLinkThreadHistoryInput,
   type PeerLinkThreadInput,
   type PeerLinkThreadItemInput,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 import { initialThreadView, type ThreadView } from "./watchThread.ts";
 

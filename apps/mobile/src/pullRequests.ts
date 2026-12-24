@@ -20,7 +20,7 @@ import {
   type RepositoryIdentity,
   type ServerConfig,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 export interface PullRequestSession {
   readonly list: (

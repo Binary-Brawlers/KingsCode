@@ -7,7 +7,7 @@ import {
   type OrchestrationProjectShell,
   type PullRequestDetail,
   type PullRequestRef,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";

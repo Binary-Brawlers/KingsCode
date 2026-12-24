@@ -63,10 +63,10 @@ jobs:
         run: node --test scripts/branding.test.mjs
 
       - name: Run contracts unit tests
-        run: pnpm --filter @t3tools/contracts exec vp test run
+        run: pnpm --filter @kingscode/contracts exec vp test run
 
       - name: Run shared unit tests
-        run: pnpm --filter @t3tools/shared exec vp test run
+        run: pnpm --filter @kingscode/shared exec vp test run
 
       - name: Run kingscode-client unit tests
         run: pnpm --filter @kingscode/client exec vp test run
@@ -75,7 +75,7 @@ jobs:
         run: pnpm --filter @kingscode/client typecheck
 
       - name: Run client-runtime unit tests
-        run: pnpm --filter @t3tools/client-runtime exec vp test run
+        run: pnpm --filter @kingscode/client-runtime exec vp test run
 
   web-unit:
     name: Web Unit Tests (${{ matrix.shard }}/2, Linux)

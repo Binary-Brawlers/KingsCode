@@ -1,15 +1,15 @@
-import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kingscode/client-runtime/state/runtime";
 import { msg } from "gt-react";
 import { useState } from "react";
 
 import {
-  createManagedRelayT3ChatLinkRequestCommand,
-  unlinkManagedRelayT3ChatCommand,
-  useManagedRelayT3ChatLink,
+  createManagedRelayKingsCodeChatLinkRequestCommand,
+  unlinkManagedRelayKingsCodeChatCommand,
+  useManagedRelayKingsCodeChatLink,
 } from "../../cloud/managedRelayState";
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
@@ -33,13 +33,13 @@ function reportFailure(title: string, cause: unknown) {
   });
 }
 
-/** Starts and removes the T3 Chat link that raises the T3 Connect tunnel cap. */
-export function useT3ChatLink() {
-  const linkState = useManagedRelayT3ChatLink();
-  const createLinkRequest = useAtomCommand(createManagedRelayT3ChatLinkRequestCommand, {
+/** Starts and removes the KingsCode Chat link that raises the KingsCode Connect tunnel cap. */
+export function useKingsCodeChatLink() {
+  const linkState = useManagedRelayKingsCodeChatLink();
+  const createLinkRequest = useAtomCommand(createManagedRelayKingsCodeChatLinkRequestCommand, {
     reportFailure: false,
   });
-  const unlinkCommand = useAtomCommand(unlinkManagedRelayT3ChatCommand, { reportFailure: false });
+  const unlinkCommand = useAtomCommand(unlinkManagedRelayKingsCodeChatCommand, { reportFailure: false });
   const [pending, setPending] = useState<"link" | "unlink" | null>(null);
   // Kept so a blocked popup still leaves the user a link to open.
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -69,7 +69,7 @@ export function useT3ChatLink() {
       setLinkUrl(null);
       linkState.refresh();
     } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(m(msg("Could not unlink T3 Chat")), squashAtomCommandFailure(result));
+      reportFailure(m(msg("Could not unlink KingsCode Chat")), squashAtomCommandFailure(result));
     }
     setPending(null);
   };

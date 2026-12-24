@@ -25,7 +25,7 @@ import {
   type OrchestrationV2TurnItemStatus,
   type ProviderDriverKind,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { isWebFetchAgentCall, stripClaudeAgentReportMarkup } from "./kingsCodeToolPresentation.ts";

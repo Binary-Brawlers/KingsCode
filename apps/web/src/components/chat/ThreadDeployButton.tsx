@@ -3,7 +3,7 @@
  * deploys and fixes failures in the thread; signed out of KingsCode Cloud, it opens the settings
  * page that signs in.
  */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { RocketIcon } from "lucide-react";

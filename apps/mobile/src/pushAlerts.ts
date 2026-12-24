@@ -1,4 +1,4 @@
-import type { AuthPushTokenRegistrationRequest } from "@t3tools/contracts";
+import type { AuthPushTokenRegistrationRequest } from "@kingscode/contracts";
 
 /** The saved alert choice, with null before the user has made a choice. */
 export type PushAlertPreference = "enabled" | "disabled" | "skipped" | null;

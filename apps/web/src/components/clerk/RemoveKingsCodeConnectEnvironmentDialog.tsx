@@ -1,5 +1,5 @@
-import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { Discovery } from "@kingscode/client-runtime/relay";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
@@ -14,9 +14,9 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { useKingsCodeConnectAccountPage } from "./KingsCodeConnectAccountPages";
 
-export function RemoveT3ConnectEnvironmentDialog({
+export function RemoveKingsCodeConnectEnvironmentDialog({
   environmentLabel,
   environmentId,
   onCancel,
@@ -27,7 +27,7 @@ export function RemoveT3ConnectEnvironmentDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const accountPage = useT3ConnectAccountPage();
+  const accountPage = useKingsCodeConnectAccountPage();
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId

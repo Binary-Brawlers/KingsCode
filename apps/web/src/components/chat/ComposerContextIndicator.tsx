@@ -1,4 +1,4 @@
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@kingscode/client-runtime/state/context-window";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

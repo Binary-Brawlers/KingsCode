@@ -1,5 +1,5 @@
 // Mobile's automation session and the display rules that depend on daemon data.
-import { formatFutureScheduledRun } from "@t3tools/client-runtime/scheduled-task-presentation";
+import { formatFutureScheduledRun } from "@kingscode/client-runtime/scheduled-task-presentation";
 import {
   scheduledTaskThreadMode,
   type ScheduledTask,
@@ -10,7 +10,7 @@ import {
   type ScheduledTaskSetEnabledInput,
   type WorkflowRunDetail,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 /** Automation RPCs scoped to the existing connection to one paired machine. */
 export interface AutomationSession {

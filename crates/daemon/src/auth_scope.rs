@@ -109,7 +109,7 @@ impl AuthScope {
             .find(|scope| scope.as_str() == value)
     }
 
-    /// Reports whether the legacy T3 `scopes` response field includes this scope.
+    /// Reports whether the legacy KingsCode `scopes` response field includes this scope.
     pub fn is_legacy(self) -> bool {
         matches!(
             self,

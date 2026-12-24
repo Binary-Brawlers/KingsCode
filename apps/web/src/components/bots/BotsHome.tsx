@@ -4,7 +4,7 @@
  * a short explanation of what a bot is with a few starters to begin from.
  */
 import type { Bot, BotItem, BotRun, BotTemplate } from "@kingscode/protocol";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -414,7 +414,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => v
   const gt = useGT();
   const [templates, setTemplates] = useState<ReadonlyArray<BotTemplate>>([]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the starter gallery once for the empty home
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the starter gallery once for the empty home
   useEffect(() => {
     let active = true;
     listBotTemplates()

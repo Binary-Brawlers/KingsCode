@@ -12,12 +12,12 @@ import {
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { RpcSessionFactory } from "@t3tools/client-runtime/rpc";
+} from "@kingscode/client-runtime/connection";
+import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";

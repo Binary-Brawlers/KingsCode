@@ -5,9 +5,9 @@ import {
   scopeThreadRef,
   scopedThreadKey,
   scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/environment";
+import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@kingscode/contracts";
 import {
   useQuietThreadShell,
   useQuietThreadProjection,
@@ -37,7 +37,7 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react";
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kingscode/contracts";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePrimaryEnvironmentId } from "../../state/environments";

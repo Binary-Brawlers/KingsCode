@@ -5,7 +5,7 @@ import {
   AuthClientSession,
   AuthSessionId,
   type AuthClientMetadata,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {

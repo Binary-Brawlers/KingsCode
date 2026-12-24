@@ -1,5 +1,5 @@
 //! Adds the client bootstrap to a page `html_render` publishes, as `injectHtmlRenderBootstrap` in
-//! `@t3tools/shared/htmlRender` does: the theme variables the page can style with, frame
+//! `@kingscode/shared/htmlRender` does: the theme variables the page can style with, frame
 //! auto-sizing, link and image handling, and shortcut forwarding.
 //!
 //! `html_render_bootstrap.html` is `htmlRenderBootstrapHead()` from that package; a shared test
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn bootstrap_asset_is_the_theme_style_and_script() {
-        assert!(BOOTSTRAP_HEAD.starts_with("<style id=\"t3-theme\">"));
+        assert!(BOOTSTRAP_HEAD.starts_with("<style id=\"kingscode-theme\">"));
         assert!(BOOTSTRAP_HEAD.ends_with("</script>"));
     }
 

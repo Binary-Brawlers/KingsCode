@@ -1,20 +1,20 @@
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
-} from "@t3tools/client-runtime/connection";
+} from "@kingscode/client-runtime/connection";
 import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadDetailSnapshot,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   ConnectionCatalogDocument,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   Persistence,
   StoredOrchestrationThreadSnapshot,
-} from "@t3tools/client-runtime/platform";
+} from "@kingscode/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

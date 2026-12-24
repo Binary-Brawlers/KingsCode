@@ -1,5 +1,5 @@
 // The desktop pet's protocol with the main window, kept free of React and Tauri for tests.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 import type { KingsBotEvent } from "./kingsBotEvents";
 import type { BotMood } from "./botAvatar.logic";

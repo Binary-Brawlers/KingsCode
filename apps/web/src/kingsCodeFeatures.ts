@@ -80,7 +80,7 @@ export const KINGSCODE_SUPPORTS: Readonly<
   sourceControlClone: true,
   /** Serverless remote control: Settings → Environments & Sharing & access, Authorized clients, pairing links/codes, multi-machine sidebar, and `/pair`. */
   remoteAccess: true,
-  /** Clerk sign-in, KingsCode/T3 Connect managed relay, relay client install, device approval, and MCP-over-Connect apps. */
+  /** Clerk sign-in, KingsCode/KingsCode Connect managed relay, relay client install, device approval, and MCP-over-Connect apps. */
   cloudRelay: false,
   /** Guest share links for watching a thread live in a browser. */
   guestLinks: false,
@@ -130,7 +130,7 @@ export const KINGSCODE_SUPPORTS: Readonly<
   customTextGenerators: false,
   /** Turn vs paragraph response streaming mode (not implemented in daemon). */
   responseStreaming: false,
-  /** T3 Server trace diagnostics, host resource telemetry, and OTLP export; EnvironmentHealthPanel remains visible. */
+  /** KingsCode Server trace diagnostics, host resource telemetry, and OTLP export; EnvironmentHealthPanel remains visible. */
   advancedDiagnostics: false,
   /** ACP Registry search, manual registry entries, and the registry "ACP source" in Add provider (the daemon only runs local ACP commands). */
   acpRegistry: true,

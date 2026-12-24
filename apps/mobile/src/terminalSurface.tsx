@@ -6,7 +6,7 @@ import {
   type TerminalSessionStatus,
   type TerminalSummary,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import { Base64 } from "effect/encoding";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";

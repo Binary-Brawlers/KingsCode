@@ -12,7 +12,7 @@ function lastActivityMs(thread: DaemonThread): number {
 }
 
 /**
- * Threads the "Auto-settle inactive threads" setting should settle now. T3's server runs this
+ * Threads the "Auto-settle inactive threads" setting should settle now. KingsCode's server runs this
  * sweep itself; the KingsCode daemon only applies `auto_settle` (and re-checks that no turn
  * started after the snapshot), so the client decides which threads are due.
  *

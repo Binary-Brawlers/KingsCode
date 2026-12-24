@@ -1,12 +1,12 @@
 // Builds stable, printable timeline rows from the daemon's projected items.
 import { acpToolCallInputSummary } from "@kingscode/client/kingsCodeToolPresentation";
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import { deriveThreadCheckpointSummaries } from "@kingscode/client-runtime/state/thread-checkpoints";
+import { turnChanges } from "@kingscode/client-runtime/state/thread-repositories";
 import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+} from "@kingscode/client-runtime/work-log/item-detail";
 import type {
   OrchestrationV2GetTurnItemInput,
   OrchestrationV2ThreadProjection,
@@ -15,11 +15,11 @@ import type {
   ProviderApprovalOption,
   RunId,
   RuntimeRequestId,
-} from "@t3tools/contracts";
-import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
-import { deriveToolActivityPresentation, dynamicToolTitle } from "@t3tools/shared/toolActivity";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+} from "@kingscode/contracts";
+import type { HtmlRenderReference } from "@kingscode/shared/htmlRender";
+import { resolveKingsCodeMcpToolDefinition } from "@kingscode/shared/kingsCodeMcpToolPresentation";
+import { deriveToolActivityPresentation, dynamicToolTitle } from "@kingscode/shared/toolActivity";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@kingscode/shared/toolOutput";
 
 type ToolItem = Extract<
   OrchestrationV2TurnItem,
@@ -115,7 +115,7 @@ function presentTool(item: ToolItem, key: string): ToolRow {
       output = item.output;
       break;
     case "dynamic_tool": {
-      const computerTool = resolveT3McpToolDefinition(item.toolName, item.input);
+      const computerTool = resolveKingsCodeMcpToolDefinition(item.toolName, item.input);
       const computerToolVerb =
         computerTool?.summaryAction === "computer"
           ? item.status === "completed"

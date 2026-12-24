@@ -14,7 +14,7 @@ use crate::DaemonState;
 use crate::auth::{constant_time_eq, extract_bearer_token, parse_stored_scopes, sha256_hex};
 use crate::auth_scope::AuthScope;
 
-/// Supported peer orchestration access levels, using the inherited T3 literals.
+/// Supported peer orchestration access levels, using the inherited KingsCode literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PeerAccess {
@@ -38,7 +38,7 @@ impl PeerAccess {
         }
     }
 
-    /// Returns the canonical T3 access literal.
+    /// Returns the canonical KingsCode access literal.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ReadOnly => "read-only",

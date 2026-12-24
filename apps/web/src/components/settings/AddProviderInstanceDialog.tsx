@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
@@ -10,9 +10,9 @@ import type { MessageResolver } from "../../i18n/messages";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
-} from "@t3tools/client-runtime/provider-instance-ids";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@kingscode/client-runtime/provider-instance-ids";
+import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import type { ProviderClientDefinition } from "@kingscode/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
@@ -23,7 +23,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   isManagedDriverAllowed,
   resolveProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 
 import {
   useEnvironmentSettings,

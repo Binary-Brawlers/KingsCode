@@ -1,10 +1,10 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { scopedThreadKey, scopeThreadRef } from "@kingscode/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@kingscode/client-runtime/state/models";
 import {
   threadGroupCollapsed,
   toggleThreadGroupCollapse,
-} from "@t3tools/client-runtime/state/thread-groups";
-import { EnvironmentId, ThreadId, type ThreadGroup } from "@t3tools/contracts";
+} from "@kingscode/client-runtime/state/thread-groups";
+import { EnvironmentId, ThreadId, type ThreadGroup } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,7 +20,7 @@ import {
 } from "./SidebarThreadGroup";
 
 // The key SidebarThreadGroup.tsx persists collapsed groups under. It is not exported.
-const COLLAPSED_GROUPS_KEY = "t3code:sidebar:collapsed-groups";
+const COLLAPSED_GROUPS_KEY = "kingscode:sidebar:collapsed-groups";
 const ENVIRONMENT_ID = EnvironmentId.make("env-a");
 
 // Only the fields the outline hook reads are set, so the cast stands in for a full shell.

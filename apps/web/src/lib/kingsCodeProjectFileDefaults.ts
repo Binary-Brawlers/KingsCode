@@ -1,11 +1,11 @@
 import {
-  T3_PROJECT_FILE_NAME,
+  KINGSCODE_PROJECT_FILE_NAME,
   type EnvironmentId,
   type ProjectReadFileResult,
-  type T3ProjectFile,
-} from "@t3tools/contracts";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+  type KingsCodeProjectFile,
+} from "@kingscode/contracts";
+import { parseKingsCodeProjectFile } from "@kingscode/shared/kingsCodeProjectFile";
+import { executeAtomQuery } from "@kingscode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 
 import {
@@ -14,47 +14,47 @@ import {
 } from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
-function toT3ProjectFile(
+function toKingsCodeProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
   result: ProjectReadFileResult | null,
-): T3ProjectFile | null {
+): KingsCodeProjectFile | null {
   const data = resolveProjectFileQueryData(
     environmentId,
     workspaceRoot,
-    T3_PROJECT_FILE_NAME,
+    KINGSCODE_PROJECT_FILE_NAME,
     result,
   );
   if (data === null || data.exists === false || data.truncated) return null;
-  return parseT3ProjectFile(data.contents);
+  return parseKingsCodeProjectFile(data.contents);
 }
 
-export async function readT3ProjectFile(
+export async function readKingsCodeProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
   signal?: AbortSignal,
-): Promise<T3ProjectFile | null> {
+): Promise<KingsCodeProjectFile | null> {
   const result = await executeAtomQuery(
     appAtomRegistry,
-    getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
+    getProjectFileQueryAtom(environmentId, workspaceRoot, KINGSCODE_PROJECT_FILE_NAME),
     { reportDefect: false, reportFailure: false, signal },
   );
-  return toT3ProjectFile(
+  return toKingsCodeProjectFile(
     environmentId,
     workspaceRoot,
     result._tag === "Success" ? result.value : null,
   );
 }
 
-/** The project's t3.json from an earlier read, or `undefined` when none has loaded yet. */
-export function peekT3ProjectFile(
+/** The project's kingscode.json from an earlier read, or `undefined` when none has loaded yet. */
+export function peekKingsCodeProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
-): T3ProjectFile | null | undefined {
+): KingsCodeProjectFile | null | undefined {
   const result = appAtomRegistry.get(
-    getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
+    getProjectFileQueryAtom(environmentId, workspaceRoot, KINGSCODE_PROJECT_FILE_NAME),
   );
   return AsyncResult.isSuccess(result)
-    ? toT3ProjectFile(environmentId, workspaceRoot, result.value)
+    ? toKingsCodeProjectFile(environmentId, workspaceRoot, result.value)
     : undefined;
 }

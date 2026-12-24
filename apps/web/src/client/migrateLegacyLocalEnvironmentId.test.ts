@@ -141,7 +141,7 @@ class FakeIDBFactory {
 describe("migrateLegacyLocalEnvironmentId", () => {
   it("rewrites localStorage drafts, layout state, catalog, and environment-keyed entries while preserving prose", async () => {
     const storage = createMemoryStorage({
-      "t3code:composer-drafts:v1": JSON.stringify({
+      "kingscode:composer-drafts:v1": JSON.stringify({
         state: {
           draftsByThreadKey: {
             "kingscode-local:thread-1": {
@@ -154,13 +154,13 @@ describe("migrateLegacyLocalEnvironmentId", () => {
           },
         },
       }),
-      "t3code:ui-state:v1": JSON.stringify({
+      "kingscode:ui-state:v1": JSON.stringify({
         projectExpandedById: { "kingscode-local:proj-1": true },
         projectOrder: ["kingscode-local:proj-1"],
         sidebarProjectScopeKeys: ["kingscode-local:proj-1"],
         threadLastVisitedAtById: { "kingscode-local:thread-1": "2026-01-01T00:00:00Z" },
       }),
-      "t3code:right-panel-state:v2": JSON.stringify({
+      "kingscode:right-panel-state:v2": JSON.stringify({
         state: {
           byThreadKey: {
             "kingscode-local:thread-1": { open: true },
@@ -172,11 +172,11 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         selectedEnvironmentId: "kingscode-local",
         entries: [{ environmentId: "kingscode-local", label: "KingsCode Local" }],
       }),
-      "t3code:github-routing:kingscode-local": JSON.stringify({
+      "kingscode:github-routing:kingscode-local": JSON.stringify({
         environmentId: "kingscode-local",
         allowed: true,
       }),
-      "t3code:default-theme-applied:v2:kingscode-local": "dark@2026-01-01",
+      "kingscode:default-theme-applied:v2:kingscode-local": "dark@2026-01-01",
     });
 
     const location = {
@@ -192,7 +192,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     });
 
     const fakeIdb = new FakeIDBFactory();
-    fakeIdb.seed("t3code:connection-runtime", "catalog", [
+    fakeIdb.seed("kingscode:connection-runtime", "catalog", [
       [
         "document",
         JSON.stringify({
@@ -200,7 +200,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("t3code:connection-runtime", "shell", [
+    fakeIdb.seed("kingscode:connection-runtime", "shell", [
       [
         "kingscode-local",
         JSON.stringify({
@@ -210,7 +210,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("t3code:connection-runtime", "thread", [
+    fakeIdb.seed("kingscode:connection-runtime", "thread", [
       [
         "kingscode-local:thread-1",
         JSON.stringify({
@@ -220,7 +220,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         }),
       ],
     ]);
-    fakeIdb.seed("t3code:connection-runtime", "query", [
+    fakeIdb.seed("kingscode:connection-runtime", "query", [
       [
         "kingscode-local:v1:prs",
         {
@@ -231,9 +231,9 @@ describe("migrateLegacyLocalEnvironmentId", () => {
         },
       ],
     ]);
-    fakeIdb.seed("t3code:browser-history:v1", "history", [
+    fakeIdb.seed("kingscode:browser-history:v1", "history", [
       [
-        "t3code:browser-history:v1",
+        "kingscode:browser-history:v1",
         {
           byProjectKey: { "kingscode-local:proj-1": [{ url: "http://localhost:3000" }] },
           projectKeyByThreadKey: { "kingscode-local:thread-1": "kingscode-local:proj-1" },
@@ -256,7 +256,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     });
 
     // Draft keys & environmentId rewritten, free-form prompt text preserved intact.
-    const drafts = JSON.parse(storage.getItem("t3code:composer-drafts:v1")!);
+    const drafts = JSON.parse(storage.getItem("kingscode:composer-drafts:v1")!);
     expect(drafts.state.draftsByThreadKey[`${REAL_ENV_ID}:thread-1`]).toEqual({
       prompt: "Please investigate kingscode-local behavior in the prompt",
       environmentId: REAL_ENV_ID,
@@ -265,27 +265,27 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     expect(drafts.state.projectDraftThreadIdByProjectKey[`${REAL_ENV_ID}:proj-1`]).toBe("draft-1");
 
     // Layout & UI state rewritten.
-    const uiState = JSON.parse(storage.getItem("t3code:ui-state:v1")!);
+    const uiState = JSON.parse(storage.getItem("kingscode:ui-state:v1")!);
     expect(uiState.projectExpandedById[`${REAL_ENV_ID}:proj-1`]).toBe(true);
     expect(uiState.projectOrder).toEqual([`${REAL_ENV_ID}:proj-1`]);
     expect(uiState.sidebarProjectScopeKeys).toEqual([`${REAL_ENV_ID}:proj-1`]);
     expect(uiState.threadLastVisitedAtById[`${REAL_ENV_ID}:thread-1`]).toBe("2026-01-01T00:00:00Z");
 
     // Right panel & connection catalog rewritten.
-    const rightPanel = JSON.parse(storage.getItem("t3code:right-panel-state:v2")!);
+    const rightPanel = JSON.parse(storage.getItem("kingscode:right-panel-state:v2")!);
     expect(rightPanel.state.byThreadKey[`${REAL_ENV_ID}:thread-1`]).toEqual({ open: true });
     const catalog = JSON.parse(storage.getItem("kingscode:connection-catalog:v1")!);
     expect(catalog.selectedEnvironmentId).toBe(REAL_ENV_ID);
     expect(catalog.entries[0].environmentId).toBe(REAL_ENV_ID);
 
     // Key-renamed entries moved cleanly and old keys deleted.
-    expect(storage.getItem("t3code:github-routing:kingscode-local")).toBeNull();
-    expect(JSON.parse(storage.getItem(`t3code:github-routing:${REAL_ENV_ID}`)!)).toEqual({
+    expect(storage.getItem("kingscode:github-routing:kingscode-local")).toBeNull();
+    expect(JSON.parse(storage.getItem(`kingscode:github-routing:${REAL_ENV_ID}`)!)).toEqual({
       environmentId: REAL_ENV_ID,
       allowed: true,
     });
-    expect(storage.getItem("t3code:default-theme-applied:v2:kingscode-local")).toBeNull();
-    expect(storage.getItem(`t3code:default-theme-applied:v2:${REAL_ENV_ID}`)).toBe(
+    expect(storage.getItem("kingscode:default-theme-applied:v2:kingscode-local")).toBeNull();
+    expect(storage.getItem(`kingscode:default-theme-applied:v2:${REAL_ENV_ID}`)).toBe(
       "dark@2026-01-01",
     );
 
@@ -293,7 +293,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     expect(location.hash).toBe(`#/${REAL_ENV_ID}/thread-1`);
 
     // IndexedDB stores rewritten and nonexistent DBs not created.
-    const runtimeDb = fakeIdb.databases.get("t3code:connection-runtime")!;
+    const runtimeDb = fakeIdb.databases.get("kingscode:connection-runtime")!;
     expect(JSON.parse(runtimeDb.get("catalog")!.get("document") as string)).toEqual({
       entries: [{ environmentId: REAL_ENV_ID }],
     });
@@ -312,9 +312,9 @@ describe("migrateLegacyLocalEnvironmentId", () => {
       bytes: 2,
     });
     const historyRecord = fakeIdb.databases
-      .get("t3code:browser-history:v1")!
+      .get("kingscode:browser-history:v1")!
       .get("history")!
-      .get("t3code:browser-history:v1") as {
+      .get("kingscode:browser-history:v1") as {
       byProjectKey: Record<string, unknown>;
       projectKeyByThreadKey: Record<string, string>;
     };
@@ -324,7 +324,7 @@ describe("migrateLegacyLocalEnvironmentId", () => {
     expect(historyRecord.projectKeyByThreadKey[`${REAL_ENV_ID}:thread-1`]).toBe(
       `${REAL_ENV_ID}:proj-1`,
     );
-    expect(fakeIdb.databases.has("t3code:project-favicons")).toBe(false);
+    expect(fakeIdb.databases.has("kingscode:project-favicons")).toBe(false);
 
     // Marker recorded; second run is an idempotent no-op for storage & IndexedDB.
     expect(storage.getItem(LEGACY_LOCAL_ENVIRONMENT_MIGRATION_KEY)).toBe(REAL_ENV_ID);

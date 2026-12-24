@@ -2,7 +2,7 @@ import {
   EnvironmentId,
   type ServerConfig,
   type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@kingscode/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -11,13 +11,13 @@ import {
   type LimitPresentations,
   type LimitPoolWindow,
   nextLimitPoolRefill,
-} from "@t3tools/shared/usageLimits";
+} from "@kingscode/shared/usageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   formatDuration,
   formatResetsIn,
-} from "@t3tools/shared/usageLimitsCopy";
+} from "@kingscode/shared/usageLimitsCopy";
 
 type UsageMachine = {
   readonly id: string;

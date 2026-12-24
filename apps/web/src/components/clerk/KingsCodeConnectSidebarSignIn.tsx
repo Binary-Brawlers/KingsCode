@@ -6,22 +6,22 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
-import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
-import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
+import { KINGSCODE_CONNECT_ACCOUNT_PAGES } from "./KingsCodeConnectAccountPages";
+import { useKingsCodeConnectAuthPrompt } from "./useKingsCodeConnectAuthPrompt";
 
-export function T3ConnectSidebarSignIn() {
+export function KingsCodeConnectSidebarSignIn() {
   if (!KINGSCODE_SUPPORTS.cloudRelay || !hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarSignIn />;
+  return <ConfiguredKingsCodeConnectSidebarSignIn />;
 }
 
-export function T3ConnectSidebarAvatar() {
+export function KingsCodeConnectSidebarAvatar() {
   if (!KINGSCODE_SUPPORTS.cloudRelay || !hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarAvatar />;
+  return <ConfiguredKingsCodeConnectSidebarAvatar />;
 }
 
-function ConfiguredT3ConnectSidebarAvatar() {
+function ConfiguredKingsCodeConnectSidebarAvatar() {
   const { isLoaded, isSignedIn } = useAuth();
   const m = useMessages();
 
@@ -37,7 +37,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
         },
       }}
     >
-      {T3_CONNECT_ACCOUNT_PAGES.map((page) => (
+      {KINGSCODE_CONNECT_ACCOUNT_PAGES.map((page) => (
         <UserButton.UserProfilePage
           key={page.url}
           label={m(page.label)}
@@ -51,10 +51,10 @@ function ConfiguredT3ConnectSidebarAvatar() {
   );
 }
 
-function ConfiguredT3ConnectSidebarSignIn() {
+function ConfiguredKingsCodeConnectSidebarSignIn() {
   const { isLoaded, isSignedIn } = useAuth();
   const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { openAuthPrompt } = useKingsCodeConnectAuthPrompt();
 
   if (loadFailed) {
     return (
