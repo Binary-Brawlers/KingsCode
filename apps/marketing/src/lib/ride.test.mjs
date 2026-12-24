@@ -1,18 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  approvedAt,
-  castlesAt,
-  MOMENTS,
-  momentAt,
-  passedAt,
-  progressOf,
-  rideAt,
-  riderAt,
-  scanAt,
-  screenAt,
-  wordsAt,
-} from "./ride.ts";
+import { approvedAt, castlesAt, MOMENTS, momentAt, passedAt, progressOf, rideAt, riderAt, scanAt, screenAt, wordsAt } from "./ride.ts";
 
 const views = [
   { width: 1912, height: 994, cell: 3, left: 124, right: 1788, phone: 1440 },
@@ -20,9 +8,7 @@ const views = [
   { width: 1366, height: 680, cell: 1.5, left: 89, right: 1277, phone: 1046 },
   { width: 1024, height: 768, cell: 1.5, left: 66, right: 958, phone: 700 },
 ];
-const steps = (count, use) => {
-  for (let i = 1; i <= count; i++) use((i - 1) / count, i / count);
-};
+const steps = (count, use) => { for (let i = 1; i <= count; i++) use((i - 1) / count, i / count); };
 
 test("the train pulls away gently and then keeps one steady speed", () => {
   assert.equal(rideAt(0), 0);
@@ -79,15 +65,9 @@ test("the bot glides, and keeps clear of the phone and the castle", () => {
     let last = riderAt(0, view);
     steps(100, (_, to) => {
       const bot = riderAt(to, view);
-      assert.ok(
-        bot.x > view.left && bot.x + 25 * view.cell < view.phone,
-        `bot at ${to} on ${view.width}`,
-      );
+      assert.ok(bot.x > view.left && bot.x + 25 * view.cell < view.phone, `bot at ${to} on ${view.width}`);
       assert.ok(bot.y > 25 * view.cell && bot.y < view.height - 60 * view.cell);
-      assert.ok(
-        Math.hypot(bot.x - last.x, bot.y - last.y) < view.height * 0.035,
-        `bot darts at ${to}`,
-      );
+      assert.ok(Math.hypot(bot.x - last.x, bot.y - last.y) < view.height * 0.035, `bot darts at ${to}`);
       last = bot;
     });
     const { own } = castlesAt(rideAt(progressOf(1)), view);

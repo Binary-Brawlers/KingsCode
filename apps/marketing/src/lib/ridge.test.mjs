@@ -1,17 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  companionAt,
-  journeyAt,
-  lanternAt,
-  litAt,
-  nameAt,
-  ridgeAt,
-  TOWERS,
-  towers,
-  turnAt,
-  wordsAt,
-} from "./ridge.ts";
+import { companionAt, journeyAt, lanternAt, litAt, nameAt, ridgeAt, TOWERS, towers, turnAt, wordsAt } from "./ridge.ts";
 
 const view = { width: 1912, height: 994, cell: 3, focus: 0.434, floor: 36 };
 
@@ -40,11 +29,7 @@ test("the view keeps the lantern and its tower in place while the ridge moves", 
 });
 
 test("the bot stays beside the lantern, on the screen, the whole way", () => {
-  for (const screen of [
-    view,
-    { ...view, width: 1024, height: 768, cell: 2 },
-    { ...view, width: 1440, height: 900, cell: 2 },
-  ]) {
+  for (const screen of [view, { ...view, width: 1024, height: 768, cell: 2 }, { ...view, width: 1440, height: 900, cell: 2 }]) {
     for (let at = 0; at <= 4; at += 0.05) {
       const bot = companionAt(at, screen, 112);
       assert.ok(bot.x > 56 && bot.x < screen.width - 56, `x ${bot.x} at ${at}`);

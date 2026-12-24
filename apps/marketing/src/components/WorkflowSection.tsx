@@ -11,16 +11,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "./LineIcons";
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { botAt, sceneAt, screenAt, stepAt, steps, STILLS, wordsAt } from "@/lib/build";
 import { glide } from "@/lib/glide";
@@ -43,17 +34,8 @@ type Decision = "pending" | "approved" | "always" | "declined";
 /* Small glyphs the shared icon set does not have, drawn in the same line style. */
 export function Glyph({ d, size = 14 }: { d: string; size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   );
@@ -61,8 +43,7 @@ export function Glyph({ d, size = 14 }: { d: string; size?: number }) {
 const SEARCH = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9 3-4-4";
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
 const COMPOSE = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z";
-export const CLIP =
-  "m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7";
+export const CLIP = "m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7";
 const WRENCH = "M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L4 12l8-8Z";
 export const CHEVRON = "m9 6 6 6-6 6";
 const DOC = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v5h5";
@@ -73,8 +54,7 @@ function ClaudeMark({ size = 14 }: { size?: number }) {
 }
 
 /* A tiny TypeScript highlighter, enough for the diff. */
-const TOKEN =
-  /("[^"]*"|\b(?:import|from|export|function|const|return)\b|\b[A-Z]\w*\b|\b\w+(?=\())/g;
+const TOKEN = /("[^"]*"|\b(?:import|from|export|function|const|return)\b|\b[A-Z]\w*\b|\b\w+(?=\())/g;
 function highlight(source: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -82,18 +62,10 @@ function highlight(source: string): ReactNode[] {
     const [text] = match;
     const at = match.index ?? 0;
     if (at > last) out.push(source.slice(last, at));
-    const kind = text.startsWith('"')
-      ? "s"
-      : /^(import|from|export|function|const|return)$/.test(text)
-        ? "k"
-        : /^[A-Z]/.test(text)
-          ? "t"
-          : "f";
-    out.push(
-      <i key={at} className={`tk-${kind}`}>
-        {text}
-      </i>,
-    );
+    const kind = text.startsWith('"') ? "s"
+      : /^(import|from|export|function|const|return)$/.test(text) ? "k"
+      : /^[A-Z]/.test(text) ? "t" : "f";
+    out.push(<i key={at} className={`tk-${kind}`}>{text}</i>);
     last = at + text.length;
   }
   if (last < source.length) out.push(source.slice(last));
@@ -115,12 +87,7 @@ function Worked({ time }: { time: string }) {
 /* ── Chat column, one scene per step ────────────────────────────────────── */
 
 function Tool({ icon, children }: { icon: ReactNode; children: ReactNode }) {
-  return (
-    <div className="kc-tool">
-      {icon}
-      <span>{children}</span>
-    </div>
-  );
+  return <div className="kc-tool">{icon}<span>{children}</span></div>;
 }
 
 const PlanScene = memo(function PlanScene() {
@@ -129,13 +96,9 @@ const PlanScene = memo(function PlanScene() {
       <UserTurn>Add a CSV export to the invoices page. Show me the plan first.</UserTurn>
       <Worked time="21s" />
       <div className="kc-plan">
-        <div className="kc-plan-head">
-          <span>Plan</span> <b>{TASK}</b>
-        </div>
+        <div className="kc-plan-head"><span>Plan</span> <b>{TASK}</b></div>
         <ol>
-          <li>
-            Add a small <code>downloadCsv.ts</code> helper
-          </li>
+          <li>Add a small <code>downloadCsv.ts</code> helper</li>
           <li>Put an Export CSV button in the page header</li>
           <li>Include the number, customer and formatted total</li>
           <li>Test empty lists and names with commas</li>
@@ -150,15 +113,10 @@ const CopyScene = memo(function CopyScene() {
   return (
     <div className="kc-scene">
       <UserTurn>Looks right. Go ahead.</UserTurn>
-      <Tool icon={<GitBranch size={14} />}>
-        Created worktree <code>feat/invoice-export</code>
-      </Tool>
-      <Tool icon={<Terminal size={14} />}>
-        Brought over <code>.env</code> and <code>node_modules</code>
-      </Tool>
+      <Tool icon={<GitBranch size={14} />}>Created worktree <code>feat/invoice-export</code></Tool>
+      <Tool icon={<Terminal size={14} />}>Brought over <code>.env</code> and <code>node_modules</code></Tool>
       <p className="kc-assistant">
-        I’m working in my own copy of <code>storefront</code>. Your files, and your other threads,
-        stay as they are.
+        I’m working in my own copy of <code>storefront</code>. Your files, and your other threads, stay as they are.
       </p>
     </div>
   );
@@ -175,9 +133,7 @@ const HelpersScene = memo(function HelpersScene() {
     <div className="kc-scene">
       <UserTurn>Split it up so it goes faster.</UserTurn>
       <div className="kc-worked">Working for 48s</div>
-      <p className="kc-assistant">
-        I’ve handed out three parts. Each one works in its own thread and reports back here.
-      </p>
+      <p className="kc-assistant">I’ve handed out three parts. Each one works in its own thread and reports back here.</p>
       <ul className="kc-helpers">
         {HELPERS.map(([name, mark, state]) => (
           <li key={name}>
@@ -192,13 +148,7 @@ const HelpersScene = memo(function HelpersScene() {
   );
 });
 
-function ApprovalScene({
-  decision,
-  decide,
-}: {
-  decision: Decision;
-  decide: (decision: Decision) => void;
-}) {
+function ApprovalScene({ decision, decide }: { decision: Decision; decide: (decision: Decision) => void }) {
   const [more, setMore] = useState(false);
   return (
     <div className="kc-scene">
@@ -218,24 +168,14 @@ function ApprovalScene({
         </p>
         {decision === "pending" ? (
           <div className="kc-approval">
-            <span className="waiting">
-              <ShieldCheck size={13} /> Waiting for approval
-            </span>
+            <span className="waiting"><ShieldCheck size={13} /> Waiting for approval</span>
             <span className="dot">·</span>
-            <button type="button" onClick={() => decide("declined")}>
-              Decline
-            </button>
-            <button type="button" className="strong" onClick={() => decide("approved")}>
-              Approve
-            </button>
+            <button type="button" onClick={() => decide("declined")}>Decline</button>
+            <button type="button" className="strong" onClick={() => decide("approved")}>Approve</button>
             {more ? (
-              <button type="button" onClick={() => decide("always")}>
-                Always allow for this project
-              </button>
+              <button type="button" onClick={() => decide("always")}>Always allow for this project</button>
             ) : (
-              <button type="button" onClick={() => setMore(true)}>
-                More
-              </button>
+              <button type="button" onClick={() => setMore(true)}>More</button>
             )}
           </div>
         ) : (
@@ -244,17 +184,10 @@ function ApprovalScene({
               <span className="declined">Declined. Send a message to redirect the agent.</span>
             ) : (
               <span className="approved">
-                <Check size={13} /> {decision === "always" ? "Rule saved · " : ""}24 passed, 0
-                failed
+                <Check size={13} /> {decision === "always" ? "Rule saved · " : ""}24 passed, 0 failed
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                decide("pending");
-                setMore(false);
-              }}
-            >
+            <button type="button" onClick={() => { decide("pending"); setMore(false); }}>
               <RotateCcw size={12} /> Reset
             </button>
           </div>
@@ -269,15 +202,9 @@ const BrowserScene = memo(function BrowserScene() {
     <div className="kc-scene">
       <UserTurn>Check that the button really works.</UserTurn>
       <Worked time="34s" />
-      <Tool icon={<Globe size={14} />}>
-        Opened <code>localhost:5173/invoices</code>
-      </Tool>
-      <Tool icon={<Globe size={14} />}>
-        Clicked <code>Export CSV</code>
-      </Tool>
-      <Tool icon={<Check size={14} />}>
-        Downloaded <code>invoices.csv</code>, 4 rows
-      </Tool>
+      <Tool icon={<Globe size={14} />}>Opened <code>localhost:5173/invoices</code></Tool>
+      <Tool icon={<Globe size={14} />}>Clicked <code>Export CSV</code></Tool>
+      <Tool icon={<Check size={14} />}>Downloaded <code>invoices.csv</code>, 4 rows</Tool>
       <p className="kc-assistant">It works. The totals in the file match the ones on the page.</p>
     </div>
   );
@@ -291,39 +218,27 @@ function UndoScene({ phase, revert }: { phase: number; revert: () => void }) {
         <>
           <UserTurn>Show whole dollars in the export.</UserTurn>
           <Worked time="19s" />
-          <p className="kc-assistant">
-            Done. The file now rounds every total to the nearest dollar.
-          </p>
+          <p className="kc-assistant">Done. The file now rounds every total to the nearest dollar.</p>
           <div className="kc-rewind">
             <p>Rewind chat to before this message. Your prompt returns to the composer.</p>
             <div>
-              <button type="button" onClick={revert}>
-                Revert and keep changes
-              </button>
-              <button type="button" className="primary" onClick={revert}>
-                Revert files too
-              </button>
+              <button type="button" onClick={revert}>Revert and keep changes</button>
+              <button type="button" className="primary" onClick={revert}>Revert files too</button>
             </div>
           </div>
         </>
       )}
       {phase === 1 && (
         <>
-          <Tool icon={<RotateCcw size={14} />}>
-            Back to before “Show whole dollars in the export.”
-          </Tool>
-          <p className="kc-assistant">
-            The files are back too. Your message is in the composer, ready to change.
-          </p>
+          <Tool icon={<RotateCcw size={14} />}>Back to before “Show whole dollars in the export.”</Tool>
+          <p className="kc-assistant">The files are back too. Your message is in the composer, ready to change.</p>
         </>
       )}
       {phase === 2 && (
         <>
           <UserTurn>Keep the cents, and add a currency column.</UserTurn>
           <Worked time="23s" />
-          <p className="kc-assistant">
-            Done. Totals keep their cents, and each row now has its currency.
-          </p>
+          <p className="kc-assistant">Done. Totals keep their cents, and each row now has its currency.</p>
         </>
       )}
     </div>
@@ -334,37 +249,17 @@ function MergeScene({ merged, merge }: { merged: boolean; merge: () => void }) {
   return (
     <div className="kc-scene">
       <div className="kc-pull">
-        <h4>
-          {TASK} <span>#318</span>
-        </h4>
-        <p>
-          <code>feat/invoice-export</code> into <code>main</code>
-        </p>
+        <h4>{TASK} <span>#318</span></h4>
+        <p><code>feat/invoice-export</code> into <code>main</code></p>
         <ul className="kc-helpers">
-          <li>
-            <Check size={14} />
-            <b>Tests</b>
-            <span data-state="Done">24 passed</span>
-          </li>
-          <li>
-            <Check size={14} />
-            <b>Type check</b>
-            <span data-state="Done">Passed</span>
-          </li>
-          <li>
-            <Check size={14} />
-            <b>Review</b>
-            <span data-state="Done">Approved</span>
-          </li>
+          <li><Check size={14} /><b>Tests</b><span data-state="Done">24 passed</span></li>
+          <li><Check size={14} /><b>Type check</b><span data-state="Done">Passed</span></li>
+          <li><Check size={14} /><b>Review</b><span data-state="Done">Approved</span></li>
         </ul>
         {merged ? (
-          <span className="kc-merged" role="status">
-            <GitBranch size={14} /> Merged into main
-          </span>
+          <span className="kc-merged" role="status"><GitBranch size={14} /> Merged into main</span>
         ) : (
-          <button type="button" className="primary" onClick={merge}>
-            Merge now
-          </button>
+          <button type="button" className="primary" onClick={merge}>Merge now</button>
         )}
       </div>
     </div>
@@ -409,33 +304,25 @@ const ADDED = only("add");
 const REMOVED = only("del");
 // Removed lines are numbered in the old file, the rest in the new one.
 const DIFF = CHANGES.map(([kind, text], i) => ({
-  kind,
-  text,
-  n: count(kind === "del" ? "add" : "del", i + 1),
+  kind, text, n: count(kind === "del" ? "add" : "del", i + 1),
 }));
 
 const DiffPanel = memo(function DiffPanel() {
   return (
     <>
       <div className="kc-panel-bar">
-        <span className="tab">
-          <Glyph d={DOC} size={12} /> Diff
-        </span>
+        <span className="tab"><Glyph d={DOC} size={12} /> Diff</span>
         <span className="add">+</span>
       </div>
       <div className="kc-panel-tools">
         <span>Changes ⌄</span>
         <span className="muted">vs</span>
         <span>Automatic ⌄</span>
-        <span className="stat">
-          <i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i>
-        </span>
+        <span className="stat"><i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i></span>
       </div>
       <div className="kc-file-row">
         <span className="file-dot" aria-hidden="true" /> apps/web/src/InvoicesPage.tsx
-        <span className="stat">
-          <i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i>
-        </span>
+        <span className="stat"><i className="plus">+{ADDED}</i> <i className="minus">−{REMOVED}</i></span>
       </div>
       <div className="kc-diff-body">
         {DIFF.map(({ n, kind, text }, i) => (
@@ -455,14 +342,7 @@ const OTHER_THREADS = [
   { badge: "AG", project: "api-gateway", title: "Verify Stripe webhook signatures", time: "3h" },
 ] as const;
 
-function ThreadCard({
-  badge,
-  project,
-  title,
-  status,
-  current,
-  time = "now",
-}: {
+function ThreadCard({ badge, project, title, status, current, time = "now" }: {
   badge: string;
   project: string;
   title: string;
@@ -485,9 +365,7 @@ function ThreadCard({
       <div className="row meta">
         <Monitor size={12} />
         <span>KingsCode Local</span>
-        <span className="agent">
-          <ClaudeMark size={11} />
-        </span>
+        <span className="agent"><ClaudeMark size={11} /></span>
       </div>
     </div>
   );
@@ -496,11 +374,7 @@ function ThreadCard({
 const EmptyPanel = memo(function EmptyPanel() {
   return (
     <>
-      <div className="kc-panel-bar">
-        <span className="tab">
-          <Glyph d={DOC} size={12} /> Diff
-        </span>
-      </div>
+      <div className="kc-panel-bar"><span className="tab"><Glyph d={DOC} size={12} /> Diff</span></div>
       <p className="kc-empty">No changes yet</p>
     </>
   );
@@ -510,12 +384,8 @@ const BrowserPanel = memo(function BrowserPanel() {
   return (
     <>
       <div className="kc-panel-bar">
-        <span className="tab muted">
-          <Glyph d={DOC} size={12} /> Diff
-        </span>
-        <span className="tab">
-          <Globe size={12} /> localhost:5173
-        </span>
+        <span className="tab muted"><Glyph d={DOC} size={12} /> Diff</span>
+        <span className="tab"><Globe size={12} /> localhost:5173</span>
       </div>
       <div className="kc-browser">
         <div className="kc-url">
@@ -528,22 +398,10 @@ const BrowserPanel = memo(function BrowserPanel() {
             <span className="page-button">Export CSV</span>
           </div>
           <ul>
-            <li>
-              <i className="on" />
-              INV-1042 Northwind <em>$1,240.00</em>
-            </li>
-            <li>
-              <i className="on" />
-              INV-1041 Alder Studio <em>$860.00</em>
-            </li>
-            <li>
-              <i />
-              INV-1040 Field &amp; Co <em>$2,115.50</em>
-            </li>
-            <li>
-              <i className="on" />
-              INV-1039 Marlow <em>$430.00</em>
-            </li>
+            <li><i className="on" />INV-1042 Northwind <em>$1,240.00</em></li>
+            <li><i className="on" />INV-1041 Alder Studio <em>$860.00</em></li>
+            <li><i />INV-1040 Field &amp; Co <em>$2,115.50</em></li>
+            <li><i className="on" />INV-1039 Marlow <em>$430.00</em></li>
           </ul>
         </div>
       </div>
@@ -566,11 +424,7 @@ function frameFor(step: number, { w, h }: { w: number; h: number }) {
   const scale = Math.min(1.25, w / DRAWN[frame], h / 560);
   return {
     frame,
-    style: {
-      transform: `scale(${scale.toFixed(4)})`,
-      width: Math.ceil(w / scale),
-      height: Math.ceil(h / scale),
-    },
+    style: { transform: `scale(${scale.toFixed(4)})`, width: Math.ceil(w / scale), height: Math.ceil(h / scale) },
   };
 }
 
@@ -608,10 +462,7 @@ const PIECES: readonly (readonly [string, CSSProperties])[] = [
   ["cart", at(9, 44, 32, 24)],
 ];
 const art = (name: string) =>
-  ({
-    "--day": `url(/site/${name}-day.webp)`,
-    "--night": `url(/site/${name}-night.webp)`,
-  }) as CSSProperties;
+  ({ "--day": `url(/site/${name}-day.webp)`, "--night": `url(/site/${name}-night.webp)` }) as CSSProperties;
 
 /** Puts one frame of the building site on the page. */
 function painter(view: HTMLElement) {
@@ -621,21 +472,13 @@ function painter(view: HTMLElement) {
     if (!cache.has(name)) cache.set(name, piece(name));
     return cache.get(name)!;
   };
-  const write = (
-    name: string,
-    key: "opacity" | "clipPath" | "transform" | "height",
-    value: string,
-  ) => {
+  const write = (name: string, key: "opacity" | "clipPath" | "transform" | "height", value: string) => {
     const { style } = get(name);
     if (style[key] !== value) style[key] = value;
   };
   const fade = (name: string, value: number) => write(name, "opacity", value.toFixed(2));
   const raise = (name: string, value: number) =>
-    write(
-      name,
-      "clipPath",
-      `inset(${((1 - Math.max(0, Math.min(1, value))) * 100).toFixed(2)}% -20% 0 -20%)`,
-    );
+    write(name, "clipPath", `inset(${((1 - Math.max(0, Math.min(1, value))) * 100).toFixed(2)}% -20% 0 -20%)`);
   const all = (selector: string) => [...view.querySelectorAll<HTMLElement>(selector)];
   const stones = all(".build-stones button");
   const words = all(".build-step");
@@ -643,12 +486,7 @@ function painter(view: HTMLElement) {
   const shades = all(".build-shade");
   const clouds = all(".build-clouds i");
   // The drawing is one line of chalk going up through all four floors.
-  const CHALK = [
-    [0, 43],
-    [43, 38],
-    [81, 38],
-    [119, 71],
-  ];
+  const CHALK = [[0, 43], [43, 38], [81, 38], [119, 71]];
 
   return (progress: number, approved: boolean, cell: number) => {
     const scene = sceneAt(progress, approved);
@@ -678,16 +516,9 @@ function painter(view: HTMLElement) {
     fade("gate-shut", approved ? 0 : scene.gate);
     fade("gate-open", approved ? scene.gate : 0);
     fade("cart", Math.min(scene.cart, scene.cartIn * 4));
-    write(
-      "cart",
-      "transform",
-      `translateX(${(((1 - scene.cartIn) * 70 - (approved ? 24 : 0)) * cell).toFixed(1)}px)`,
-    );
+    write("cart", "transform", `translateX(${(((1 - scene.cartIn) * 70 - (approved ? 24 : 0)) * cell).toFixed(1)}px)`);
     write("bridge", "clipPath", `inset(-20% ${((1 - scene.bridge) * 100).toFixed(2)}% -20% 0)`);
-    for (const [side, rope, crane] of [
-      ["left", scene.leftRope, scene.cranes],
-      ["right", scene.rightRope, scene.secondCrane],
-    ] as const) {
+    for (const [side, rope, crane] of [["left", scene.leftRope, scene.cranes], ["right", scene.rightRope, scene.secondCrane]] as const) {
       fade(`hook-${side}`, Math.max(0, crane * 6 - 5));
       write(`rope-${side}`, "height", `${(rope * cell).toFixed(1)}px`);
       write(`block-${side}`, "transform", `translateY(${(rope * cell).toFixed(1)}px)`);
@@ -716,8 +547,7 @@ function painter(view: HTMLElement) {
     });
     stones.forEach((stone, i) => {
       const value = Math.max(0, Math.min(1, progress - i)).toFixed(3);
-      if (stone.style.getPropertyValue("--fill") !== value)
-        stone.style.setProperty("--fill", value);
+      if (stone.style.getPropertyValue("--fill") !== value) stone.style.setProperty("--fill", value);
     });
   };
 }
@@ -728,11 +558,7 @@ function Stone({ kind }: { kind: "drawn" | "gold" | "blue" }) {
     let d = "";
     for (let x = 0; x < 26; x += 3) d += `M${x} 0h2v1h-2zM${x} 8h2v1h-2z`;
     for (let y = 0; y < 9; y += 3) d += `M0 ${y}h1v2h-1zM25 ${y}h1v2h-1z`;
-    return (
-      <svg viewBox="0 0 26 9" data-kind={kind} aria-hidden="true">
-        <path d={d} fill="currentColor" />
-      </svg>
-    );
+    return <svg viewBox="0 0 26 9" data-kind={kind} aria-hidden="true"><path d={d} fill="currentColor" /></svg>;
   }
   return (
     <svg viewBox="0 0 26 9" data-kind={kind} aria-hidden="true">
@@ -750,16 +576,7 @@ const HELPERS_SCENE = <HelpersScene />;
 const BROWSER = <BrowserScene />;
 
 /** The whole app as it looks at one step, drawn once and moved as one piece. */
-const AppScreen = memo(function AppScreen({
-  step,
-  active,
-  status,
-  busy,
-  typed,
-  placeholder,
-  fit,
-  children,
-}: {
+const AppScreen = memo(function AppScreen({ step, active, status, busy, typed, placeholder, fit, children }: {
   step: number;
   active: boolean;
   status: Status;
@@ -781,26 +598,15 @@ const AppScreen = memo(function AppScreen({
             </div>
             <div className="kc-search">
               <Glyph d={SEARCH} /> Search
-              <span className="tools">
-                <Glyph d={FOLDER} />
-                <Glyph d={COMPOSE} />
-              </span>
+              <span className="tools"><Glyph d={FOLDER} /><Glyph d={COMPOSE} /></span>
             </div>
             <div className="kc-threads">
               <ThreadCard badge="ST" project="storefront" title={TASK} status={status} current />
-              {OTHER_THREADS.map((thread) => (
-                <ThreadCard key={thread.title} {...thread} />
-              ))}
+              {OTHER_THREADS.map((thread) => <ThreadCard key={thread.title} {...thread} />)}
             </div>
             <div className="kc-groups">
-              {status !== "Done" && (
-                <span className="kc-group">
-                  Working <b>{step === 2 ? 3 : 1}</b>
-                </span>
-              )}
-              <span className="kc-group">
-                Settled <b>{status === "Done" ? 4 : 3}</b>
-              </span>
+              {status !== "Done" && <span className="kc-group">Working <b>{step === 2 ? 3 : 1}</b></span>}
+              <span className="kc-group">Settled <b>{status === "Done" ? 4 : 3}</b></span>
             </div>
           </aside>
 
@@ -811,18 +617,12 @@ const AppScreen = memo(function AppScreen({
               <span className="sep">/</span>
               <b>{TASK}</b>
             </div>
-            <div className="kc-stack">
-              <div className="kc-slot" data-active="true">
-                {children}
-              </div>
-            </div>
+            <div className="kc-stack"><div className="kc-slot" data-active="true">{children}</div></div>
             <div className="kc-composer">
               <span className={typed ? "typed" : "placeholder"}>{typed ?? placeholder}</span>
               <div className="kc-composer-bar">
                 <Glyph d={CLIP} />
-                <span className="model">
-                  <ClaudeMark size={13} /> Opus 5.6 High
-                </span>
+                <span className="model"><ClaudeMark size={13} /> Opus 5.6 High</span>
                 <span className={busy ? "send stop" : "send"} aria-hidden="true">
                   {busy ? <i /> : <ArrowUp size={13} />}
                 </span>
@@ -852,26 +652,10 @@ const ACTS: readonly (readonly BotAct[])[] = [
 ];
 
 const MORE = [
-  [
-    "key",
-    "Keys stay out of the chat",
-    "When an agent needs a secret, it asks in a private card. The value goes into a file on your computer.",
-  ],
-  [
-    "hourglass",
-    "Limits don’t lose your place",
-    "If you hit a usage limit, the thread can wait for the reset and carry on by itself.",
-  ],
-  [
-    "crate",
-    "Bring your past sessions",
-    "Import the Claude Code and Codex sessions you’ve already had in a project’s folder.",
-  ],
-  [
-    "fork",
-    "Try it two ways",
-    "Fork a thread at any point and take the same conversation in another direction.",
-  ],
+  ["key", "Keys stay out of the chat", "When an agent needs a secret, it asks in a private card. The value goes into a file on your computer."],
+  ["hourglass", "Limits don’t lose your place", "If you hit a usage limit, the thread can wait for the reset and carry on by itself."],
+  ["crate", "Bring your past sessions", "Import the Claude Code and Codex sessions you’ve already had in a project’s folder."],
+  ["fork", "Try it two ways", "Fork a thread at any point and take the same conversation in another direction."],
 ] as const;
 
 export function WorkflowSection() {
@@ -889,8 +673,7 @@ export function WorkflowSection() {
   const [beat, setBeat] = useState(0);
   const [size, setSize] = useState({ w: 0, h: 0, stacked: false });
   // Scrolling on takes the answer as yes, so the tower can carry on.
-  const answer: Decision =
-    passed && (decision === "pending" || decision === "declined") ? "approved" : decision;
+  const answer: Decision = passed && (decision === "pending" || decision === "declined") ? "approved" : decision;
   const approved = answer === "approved" || answer === "always";
   const allow = useRef(approved);
   const repaint = useRef<() => void>(null);
@@ -968,12 +751,11 @@ export function WorkflowSection() {
   // Each step's part of the app is fitted into the window.
   useLayoutEffect(() => {
     const element = view.current!;
-    const measure = () =>
-      setSize({
-        w: element.clientWidth,
-        h: element.clientHeight,
-        stacked: !window.matchMedia("(min-width: 64rem)").matches,
-      });
+    const measure = () => setSize({
+      w: element.clientWidth,
+      h: element.clientHeight,
+      stacked: !window.matchMedia("(min-width: 64rem)").matches,
+    });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -985,10 +767,7 @@ export function WorkflowSection() {
     if (reduced) return setStill(point);
     const range = track.current!.offsetHeight - stage.current!.offsetHeight;
     window.scrollTo({
-      top:
-        track.current!.getBoundingClientRect().top +
-        window.scrollY +
-        (point / steps.length) * range,
+      top: track.current!.getBoundingClientRect().top + window.scrollY + (point / steps.length) * range,
       behavior: "smooth",
     });
   }
@@ -1018,21 +797,14 @@ export function WorkflowSection() {
       typed: undo === 1 ? "Show whole dollars in the export." : undefined,
       scene: <UndoScene phase={undo} revert={() => goTo(reduced ? 5.6 : 5.56)} />,
     },
-    {
-      status: merged ? "Done" : "Working",
-      scene: <MergeScene merged={merged} merge={() => goTo(6.97)} />,
-    },
+    { status: merged ? "Done" : "Working", scene: <MergeScene merged={merged} merge={() => goTo(6.97)} /> },
   ];
 
   return (
     <section className="block-section build" id="workflows">
       <div className="build-track" ref={track}>
         <div className="build-stage" ref={stage} data-bar="page">
-          <div className="build-clouds" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </div>
+          <div className="build-clouds" aria-hidden="true"><i /><i /><i /></div>
           <div className="build-world" aria-hidden="true">
             {PIECES.map(([name, place]) => (
               <i key={name} data-piece={name} style={{ ...place, ...art(name) }} />
@@ -1045,42 +817,27 @@ export function WorkflowSection() {
             ))}
           </div>
           <div className="build-bot" aria-hidden="true">
-            <span
-              className="build-pose"
-              style={{ backgroundImage: `url(/site/pose-${step}.webp)` }}
-            />
+            <span className="build-pose" style={{ backgroundImage: `url(/site/pose-${step}.webp)` }} />
           </div>
 
           <div className="build-copy">
             <h2>One task, start to finish.</h2>
             <div className="build-stones" role="group" aria-label="Steps">
               {steps.map(({ title }, i) => (
-                <button
-                  key={title}
-                  type="button"
-                  data-state={i < step || merged ? "done" : i === step ? "now" : "next"}
-                  aria-label={`Step ${i + 1}: ${title}`}
-                  aria-current={i === step ? "step" : undefined}
-                  onClick={() => visit(i)}
-                >
-                  <Stone kind="drawn" />
-                  <Stone kind="gold" />
-                  <Stone kind="blue" />
+                <button key={title} type="button" data-state={i < step || merged ? "done" : i === step ? "now" : "next"}
+                  aria-label={`Step ${i + 1}: ${title}`} aria-current={i === step ? "step" : undefined} onClick={() => visit(i)}>
+                  <Stone kind="drawn" /><Stone kind="gold" /><Stone kind="blue" />
                 </button>
               ))}
             </div>
             <div className="build-steps">
               {steps.map(({ title, detail }, i) => (
                 <div key={title} className="build-step" data-on={i === step}>
-                  <p className="sr-only">
-                    Step {i + 1} of {steps.length}
-                  </p>
+                  <p className="sr-only">Step {i + 1} of {steps.length}</p>
                   <h3>{title}</h3>
                   <p>{detail}</p>
                   {steps[i + 1] && (
-                    <button type="button" onClick={() => visit(i + 1)}>
-                      Next: <b>{steps[i + 1].title}</b>
-                    </button>
+                    <button type="button" onClick={() => visit(i + 1)}>Next: <b>{steps[i + 1].title}</b></button>
                   )}
                 </div>
               ))}
@@ -1088,25 +845,12 @@ export function WorkflowSection() {
           </div>
 
           <div className="build-window" ref={view} role="group" aria-label="KingsCode desktop app">
-            {screens.map(
-              (
-                { status = "Working", busy = false, typed, placeholder = DEFAULT_PROMPT, scene },
-                i,
-              ) => (
-                <AppScreen
-                  key={steps[i].title}
-                  step={i}
-                  active={i === step}
-                  status={status}
-                  busy={busy}
-                  typed={typed}
-                  placeholder={placeholder}
-                  fit={size.w && !size.stacked ? fits[i] : undefined}
-                >
-                  {scene}
-                </AppScreen>
-              ),
-            )}
+            {screens.map(({ status = "Working", busy = false, typed, placeholder = DEFAULT_PROMPT, scene }, i) => (
+              <AppScreen key={steps[i].title} step={i} active={i === step} status={status} busy={busy} typed={typed}
+                placeholder={placeholder} fit={size.w && !size.stacked ? fits[i] : undefined}>
+                {scene}
+              </AppScreen>
+            ))}
           </div>
         </div>
       </div>

@@ -9,45 +9,13 @@ export interface BuildStep {
 }
 
 export const steps: BuildStep[] = [
-  {
-    title: "Read the plan first.",
-    detail:
-      "Ask for a plan and the agent writes one before it touches any code. Nothing starts until you say so.",
-    spot: -112,
-  },
-  {
-    title: "Give it its own copy.",
-    detail:
-      "Each task can work in its own copy of the project, so your files stay as they are until you merge.",
-    spot: -92,
-  },
-  {
-    title: "Share out the work.",
-    detail:
-      "An agent can hand parts of the task to others, each in its own thread, and collect the results.",
-    spot: -88,
-  },
-  {
-    title: "Approve what it runs.",
-    detail:
-      "Read each command before it runs. Approve it once, decline it, or allow it for the whole project.",
-    spot: -42,
-  },
-  {
-    title: "See it working.",
-    detail: "The agent opens your app in a real browser, clicks through it and checks the result.",
-    spot: -14,
-  },
-  {
-    title: "Undo any turn.",
-    detail: "Go back to before any message. Keep the files as they are, or take them back too.",
-    spot: -12,
-  },
-  {
-    title: "Merge when you’re ready.",
-    detail: "Read the diff, check the tests and merge the pull request without leaving the app.",
-    spot: -10,
-  },
+  { title: "Read the plan first.", detail: "Ask for a plan and the agent writes one before it touches any code. Nothing starts until you say so.", spot: -112 },
+  { title: "Give it its own copy.", detail: "Each task can work in its own copy of the project, so your files stay as they are until you merge.", spot: -92 },
+  { title: "Share out the work.", detail: "An agent can hand parts of the task to others, each in its own thread, and collect the results.", spot: -88 },
+  { title: "Approve what it runs.", detail: "Read each command before it runs. Approve it once, decline it, or allow it for the whole project.", spot: -42 },
+  { title: "See it working.", detail: "The agent opens your app in a real browser, clicks through it and checks the result.", spot: -14 },
+  { title: "Undo any turn.", detail: "Go back to before any message. Keep the files as they are, or take them back too.", spot: -12 },
+  { title: "Merge when you’re ready.", detail: "Read the diff, check the tests and merge the pull request without leaving the app.", spot: -10 },
 ];
 
 /** With motion off, each step shows the moment that explains it best. */
@@ -101,10 +69,7 @@ export function sceneAt(at: number, approved: boolean) {
     cart: approved ? 1 - span(at, 4.0, 4.4) : 1,
     built,
     /** Floors light up one after another, and go dark again the same way. */
-    lit: [0, 1, 2].map(
-      (n) =>
-        span(at, 4.4 + n * 0.14, 4.62 + n * 0.14) * (1 - span(at, 5.0 + n * 0.05, 5.2 + n * 0.05)),
-    ),
+    lit: [0, 1, 2].map((n) => span(at, 4.4 + n * 0.14, 4.62 + n * 0.14) * (1 - span(at, 5.0 + n * 0.05, 5.2 + n * 0.05))),
     lift,
     bridge: span(at, 6.45, 6.95),
   };
@@ -119,8 +84,7 @@ export function wordsAt(at: number, step: number) {
 }
 
 /** Each screen slides up over the one before it, like the next sheet on a pile. */
-export const screenAt = (at: number, step: number) =>
-  step === 0 ? 1 : span(at, step - 0.3, step + 0.22);
+export const screenAt = (at: number, step: number) => (step === 0 ? 1 : span(at, step - 0.3, step + 0.22));
 
 /** Where the bot hovers. It glides from one step's place to the next. */
 export function botAt(at: number) {

@@ -33,16 +33,12 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
 
   return (
     <>
-      {(page !== "home" || reduced) && (
-        <EveningScene home={home} still={reduced ? "night" : undefined} />
-      )}
+      {(page !== "home" || reduced) && <EveningScene home={home} still={reduced ? "night" : undefined} />}
       <footer className="site-footer">
         <div className="site-footer-in">
           <div className="site-footer-free">
             <p>Early alpha for macOS, Windows and Linux.</p>
-            <a className="button primary" href={`${home}#download`}>
-              Download
-            </a>
+            <a className="button primary" href={`${home}#download`}>Download</a>
           </div>
           <nav aria-label="Product">
             <strong>Product</strong>
@@ -57,17 +53,11 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
             <a href={`${home}#agents`}>Your agents</a>
             <a href={`${home}#architecture`}>Your computer</a>
           </nav>
-          {[
-            ["Project", project],
-            ["Trust", trust],
-          ].map(([title, links]) => (
+          {[["Project", project], ["Trust", trust]].map(([title, links]) => (
             <nav key={title as string} aria-label={title as string}>
               <strong>{title as string}</strong>
               {(links as typeof project).map(([label, href]) => (
-                <a href={href} key={label}>
-                  {label}
-                  <ArrowUpRight size={14} aria-hidden="true" />
-                </a>
+                <a href={href} key={label}>{label}<ArrowUpRight size={14} aria-hidden="true" /></a>
               ))}
             </nav>
           ))}

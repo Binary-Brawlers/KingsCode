@@ -79,10 +79,9 @@ export function sceneAt(ride: number, view: KeepView) {
     Math.min(lowest, Math.max(0, (TOP + STOREY * room + 38) * view.cell - view.height * focus));
   const here = clamp(ride, 0, ROOMS - 1);
   const from = Math.min(ROOMS - 2, Math.floor(here));
-  const down =
-    ride > ROOMS - 1
-      ? mix(stop(ROOMS - 1), lowest, clamp(ride - ROOMS + 1))
-      : mix(stop(from), stop(from + 1), here - from);
+  const down = ride > ROOMS - 1
+    ? mix(stop(ROOMS - 1), lowest, clamp(ride - ROOMS + 1))
+    : mix(stop(from), stop(from + 1), here - from);
   let x = view.right - RIGHT * view.cell;
   if (view.narrow) {
     const centered = (view.width - (RIGHT + LEFT) * view.cell) / 2;

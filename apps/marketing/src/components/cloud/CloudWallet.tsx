@@ -32,12 +32,7 @@ export function CloudWallet() {
   }, [seen]);
 
   return (
-    <section
-      className="cloud-wallet"
-      id="wallet"
-      ref={section}
-      aria-labelledby="cloud-wallet-title"
-    >
+    <section className="cloud-wallet" id="wallet" ref={section} aria-labelledby="cloud-wallet-title">
       <div className="cloud-wide cloud-wallet-head" data-in="">
         <h2 id="cloud-wallet-title">You always know what’s next.</h2>
         <p>
@@ -48,37 +43,15 @@ export function CloudWallet() {
 
       <div className="cloud-month" data-in="">
         {Array.from({ length: DAYS + 1 }, (_, i) => (
-          <i
-            key={i}
-            aria-hidden="true"
-            data-event={EVENTS.has(i)}
-            data-past={i <= day}
-            data-now={i === day}
-            style={{
-              height: `${(walletAt(i).balance / PEAK) * 100}%`,
-              transitionDelay: `${i * 16}ms`,
-            }}
-          />
+          <i key={i} aria-hidden="true" data-event={EVENTS.has(i)} data-past={i <= day} data-now={i === day}
+            style={{ height: `${(walletAt(i).balance / PEAK) * 100}%`, transitionDelay: `${i * 16}ms` }} />
         ))}
-        <input
-          type="range"
-          min={0}
-          max={DAYS}
-          step={1}
-          value={day}
+        <input type="range" min={0} max={DAYS} step={1} value={day}
           aria-label="Day of the month"
           aria-valuetext={`Day ${day}. ${formatDollars(moment.balance)} in the wallet. ${moment.title}`}
-          onPointerDown={() => {
-            touched.current = true;
-          }}
-          onKeyDown={() => {
-            touched.current = true;
-          }}
-          onChange={(event) => {
-            touched.current = true;
-            setDay(Number(event.target.value));
-          }}
-        />
+          onPointerDown={() => { touched.current = true; }}
+          onKeyDown={() => { touched.current = true; }}
+          onChange={(event) => { touched.current = true; setDay(Number(event.target.value)); }} />
       </div>
 
       <div className="cloud-wide cloud-wallet-read">

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { headerAfter, headerStart } from "./header.ts";
 
-const go = (state, inScene, ...stops) =>
-  stops.reduce((last, y) => headerAfter(last, y, inScene), state);
+const go = (state, inScene, ...stops) => stops.reduce((last, y) => headerAfter(last, y, inScene), state);
 
 test("scrolling down always puts the header away", () => {
   assert.equal(headerStart(0).shown, true);
