@@ -27,7 +27,7 @@ const PET_MARGIN: f64 = 8.0;
 /// The part of the window the bot itself covers: left, top, right, bottom in logical pixels.
 /// Keep in step with the avatar's box in `PetStage.tsx`.
 #[cfg(any(target_os = "windows", test))]
-const PET_BODY: (f64, f64, f64, f64) = (56.0, 0.0, 168.0, 148.0);
+const PET_BODY: (f64, f64, f64, f64) = (40.0, 0.0, 184.0, 144.0);
 
 /// A monitor's work area (the screen minus taskbars and docks) in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -387,11 +387,15 @@ mod tests {
     fn only_the_bot_itself_takes_the_cursor_back() {
         let window = (1000.0, 500.0);
         assert!(is_over((1112.0, 570.0), window, 1.0, PET_BODY));
+        assert!(is_over((1040.0, 570.0), window, 1.0, PET_BODY));
+        assert!(is_over((1183.0, 570.0), window, 1.0, PET_BODY));
+        assert!(!is_over((1184.0, 570.0), window, 1.0, PET_BODY));
         assert!(!is_over((1010.0, 570.0), window, 1.0, PET_BODY));
         assert!(!is_over((1112.0, 690.0), window, 1.0, PET_BODY));
         assert!(!is_over((990.0, 570.0), window, 1.0, PET_BODY));
         // At 150% scaling the same spot is further from the window's corner.
-        assert!(!is_over((1070.0, 570.0), window, 1.5, PET_BODY));
+        assert!(!is_over((1059.0, 570.0), window, 1.5, PET_BODY));
+        assert!(is_over((1060.0, 570.0), window, 1.5, PET_BODY));
         assert!(is_over((1168.0, 605.0), window, 1.5, PET_BODY));
     }
 }

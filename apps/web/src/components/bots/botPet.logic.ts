@@ -237,10 +237,6 @@ export function petLiveEvent(
   live: KingsBotEvent | null,
   user: {
     readonly voice: PetVoiceState["phase"];
-    /** Whether the bot has no task on hand. A run's own activity decides when there is one. */
-    readonly idle: boolean;
-    /** Counts greetings while the pointer is over the bot, or null when it is not. */
-    readonly greeting: number | null;
     /** Counts how often the bot has asked again for the user's answer. */
     readonly reminder: number;
   },
@@ -259,14 +255,6 @@ export function petLiveEvent(
       expression: "LoadingDots",
       gesture: null,
       cueId: run + ":voice",
-    };
-  if (user.greeting !== null && (live ? live.activity === "Idle" : user.idle))
-    return {
-      ...live,
-      activity: "Idle",
-      expression: "Delighted",
-      gesture: "Wave",
-      cueId: run + ":hello:" + user.greeting,
     };
   if (live && user.reminder > 0) return { ...live, cueId: live.cueId + ":again:" + user.reminder };
   return live ?? undefined;

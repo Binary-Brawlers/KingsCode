@@ -90,7 +90,12 @@ export function KingsBotAvatar(props: Props) {
         />
       </span>
       {props.animate && active && !failed && (
-        <LiveKingsBot key={renderer} {...props} onFail={setFailed} onWebGpuFail={retryWithWebGl} />
+        <LiveKingsBot
+          key={`${renderer}:${props.interactive}`}
+          {...props}
+          onFail={setFailed}
+          onWebGpuFail={retryWithWebGl}
+        />
       )}
     </span>
   );
@@ -224,7 +229,7 @@ function LiveKingsBot({
         enableSettling: false,
         enableRiveAssetCDN: false,
         shouldDisableGamepad: true,
-        shouldDisableRiveListeners: true,
+        shouldDisableRiveListeners: !interactive,
         onLoadError: fail,
         onAdvance() {
           // Drawing follows in this same task, so a microtask sees the finished frame.
@@ -258,7 +263,7 @@ function LiveKingsBot({
       element.removeEventListener("webglcontextlost", fail);
       player?.cleanup();
     };
-  }, [onFail, onWebGpuFail]);
+  }, [interactive, onFail, onWebGpuFail]);
 
   const onModel = preview?.onModel;
   useEffect(() => {

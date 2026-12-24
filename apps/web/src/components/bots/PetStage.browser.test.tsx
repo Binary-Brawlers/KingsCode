@@ -120,27 +120,33 @@ it("lets clicks through again after a cursor it never saw", async () => {
   expect(setIgnoreCursorEvents).toHaveBeenLastCalledWith(false);
 });
 
-it("moves with a drag and opens KingsCode with a click", async () => {
+it("moves by its handle or backdrop and leaves character presses to Rive", async () => {
   using main = mainWindow(threadMode);
   await using screen = await render(<PetStage />, { router: false });
   await expect.element(screen.getByTestId("pet-actions")).toBeInTheDocument();
   const stage = screen.getByRole("main").element();
-  const at = (type: string, x: number) =>
-    stage.dispatchEvent(
+  const avatar = screen.container.querySelector(".bot-avatar")!;
+  const at = (target: Element, type: string, x: number) =>
+    target.dispatchEvent(
       new PointerEvent(type, { bubbles: true, button: 0, buttons: 1, clientX: x, clientY: 40 }),
     );
-  at("pointerdown", 100);
-  at("pointermove", 102);
+  at(avatar, "pointerdown", 100);
+  at(avatar, "pointermove", 120);
+  at(avatar, "pointerup", 120);
+  avatar.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(startDragging).not.toHaveBeenCalled();
-  at("pointermove", 120);
-  at("pointermove", 140);
+
+  at(stage, "pointerdown", 100);
+  at(stage, "pointermove", 102);
+  expect(startDragging).not.toHaveBeenCalled();
+  at(stage, "pointermove", 120);
+  at(stage, "pointermove", 140);
   expect(startDragging).toHaveBeenCalledOnce();
-  stage.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+  at(screen.getByTitle("Drag to move").element(), "pointerdown", 100);
+  expect(startDragging).toHaveBeenCalledTimes(2);
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(main.requests).not.toContainEqual({ type: "open" });
-
-  await userEvent.click(screen.getByRole("main"), { position: { x: 100, y: 40 } });
-  await vi.waitFor(() => expect(main.requests).toContainEqual({ type: "open" }));
 });
 
 it("hides from the right-click menu", async () => {
