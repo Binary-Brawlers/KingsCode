@@ -271,7 +271,8 @@ function makeThreadSnapshot(
 }
 
 function compareIdbKeys(left: IDBValidKey, right: IDBValidKey): number {
-  const rank = (key: IDBValidKey) => (typeof key === "number" ? 0 : typeof key === "string" ? 1 : 2);
+  const rank = (key: IDBValidKey) =>
+    typeof key === "number" ? 0 : typeof key === "string" ? 1 : 2;
   const leftRank = rank(left);
   const rightRank = rank(right);
   if (leftRank !== rightRank) return leftRank - rightRank;
@@ -424,7 +425,8 @@ function installFakeIndexedDb(options?: {
                 )
                 .sort((left, right) => {
                   const diff = compareIdbKeys(left.key, right.key);
-                  const ordered = diff !== 0 ? diff : compareIdbKeys(left.primaryKey, right.primaryKey);
+                  const ordered =
+                    diff !== 0 ? diff : compareIdbKeys(left.primaryKey, right.primaryKey);
                   return direction === "prev" ? -ordered : ordered;
                 });
               let position = 0;
@@ -609,9 +611,7 @@ describe("IndexedDB thread cache LRU eviction", () => {
         (sum, value) =>
           sum +
           encoder.encode(
-            typeof value === "string"
-              ? value
-              : ((value as { payload: string }).payload ?? ""),
+            typeof value === "string" ? value : ((value as { payload: string }).payload ?? ""),
           ).length,
         0,
       );

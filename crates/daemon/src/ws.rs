@@ -47,12 +47,12 @@ use kingscode_protocol::{
     ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams, ThreadSuggestPromptParams,
     ThreadSuggestPromptResult, ThreadToolOutputParams, ThreadUnsubscribeParams,
     ThreadUnsubscribeResult, ThreadUpdateModelParams, ThreadUpdateModelResult,
-    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeResult,
-    TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult, TurnInterruptParams,
-    TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult, TurnQueueEditParams,
-    TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams, TurnRollbackParams,
-    TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus, UsageSummaryParams,
-    UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
+    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeParams,
+    ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult,
+    TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult,
+    TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams,
+    TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus,
+    UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
 };
 use kingscode_protocol::{AppSettings, OutboundNotificationSettings};
 use kingscode_usage::{UsageDirectories, UsageError};
@@ -2468,15 +2468,27 @@ async fn dispatch_rpc_inner(
             serialize_result(ThreadUnsubscribeResult { unsubscribed })
         }
         "threads.subscribe" => {
+            // Clients from before these params existed may send null.
+            let parsed: Option<ThreadsSubscribeParams> = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
             let rx = state.store.subscribe_global_threads();
             let projects = match state.store.list_projects().await {
                 Ok(list) => list,
                 Err(err) => return Err(map_core_error(err)),
             };
-            let threads = match state.store.list_threads(None, false).await {
+            let mut threads = match state.store.list_threads(None, false).await {
                 Ok(list) => list,
                 Err(err) => return Err(map_core_error(err)),
             };
+            if parsed.is_some_and(|options| options.excerpt_subagents) {
+                for thread in &mut threads {
+                    if let Some(subagent) = thread.subagent.as_mut() {
+                        subagent.excerpt();
+                    }
+                }
+            }
             let count = match state.store.count_pending_approvals().await {
                 Ok(count) => count,
                 Err(err) => return Err(map_core_error(err)),

@@ -526,7 +526,10 @@ const threadGroupIconKey = (icon: ProjectIconOverride | undefined) =>
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && threadGroupIconKey(a?.icon) === threadGroupIconKey(b?.icon);
+) =>
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  threadGroupIconKey(a?.icon) === threadGroupIconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,

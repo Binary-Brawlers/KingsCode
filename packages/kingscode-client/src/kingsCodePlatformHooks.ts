@@ -69,6 +69,9 @@ export interface KingsCodePlatformHooks {
   /** Skips periodic and network-restored agent re-probes, inactive-thread auto-settle, and linked pull-request sync. */
   readonly skipHostMaintenance?: boolean;
 
+  /** Turns a paged thread opens with. Earlier turns load in the usual page size. */
+  readonly openingThreadTurns?: number;
+
   /** Returns the shared default client, or a fresh session-owned client with a bootstrap provider. */
   getDaemonClient(getBootstrap?: DaemonBootstrapProvider): KingsCodeDaemonClient;
 

@@ -226,12 +226,16 @@ async function updateDaemonRegistration(
   return result === true;
 }
 
-/** Opens a bearer RPC session and returns its first shell and thread subscriptions. */
+/**
+ * Opens a bearer RPC session and returns its first shell and thread subscriptions. Calls
+ * `onAnswer` once the address proves to be this machine, before the shell downloads.
+ */
 export async function connectDaemonRoute(
   url: URL,
   environment: SavedEnvironment,
   token: string,
   signal: AbortSignal,
+  onAnswer: () => void,
   onShell: (snapshot: OrchestrationV2ShellSnapshot) => void,
   onDisconnect: (error: Error) => void,
 ): Promise<{
@@ -247,6 +251,7 @@ export async function connectDaemonRoute(
     throw new RouteUnavailableError("This address belongs to a different KingsCode machine.");
   }
   if (signal.aborted) throw new Error("The connection attempt was cancelled.");
+  onAnswer();
 
   const wsUrl = new URL("/ws", url);
   wsUrl.protocol = url.protocol === "https:" ? "wss:" : "ws:";

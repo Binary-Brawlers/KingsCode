@@ -111,13 +111,21 @@ export function isListedThread(
   return !parent || !liveThreadKeys.has(scopedThreadKey(parent.environmentId, parent.threadId));
 }
 
-function isChildNeedingAction(parent: ThreadSummary, child: ThreadSummary): boolean {
-  return (
-    child.id !== parent.id &&
-    isLiveThread(child) &&
-    (child.lineage.parentThreadId === parent.id || child.delegatedFrom?.threadId === parent.id) &&
-    getThreadStatus(child).section === "Needs Action"
-  );
+/** Groups the live children waiting on the user by the id of each thread they show under. */
+function indexChildrenNeedingAction(threads: readonly ThreadSummary[]) {
+  const childrenByParentId = new Map<string, ThreadSummary[]>();
+  for (const child of threads) {
+    if (!isLiveThread(child) || getThreadStatus(child).section !== "Needs Action") continue;
+    // A delegated child can name the same parent twice.
+    const parentIds = new Set([child.lineage.parentThreadId, child.delegatedFrom?.threadId]);
+    for (const parentId of parentIds) {
+      if (!parentId || parentId === child.id) continue;
+      const siblings = childrenByParentId.get(parentId);
+      if (siblings) siblings.push(child);
+      else childrenByParentId.set(parentId, [child]);
+    }
+  }
+  return childrenByParentId;
 }
 
 /** Places a listed row, promoting it to Needs Action when a nested child is waiting on the user. */
@@ -136,9 +144,10 @@ export function getNeedsActionBadge(
   const threadIds = new Set<string>();
   let count = 0;
   const threads = shell?.threads ?? [];
+  const childrenNeedingAction = indexChildrenNeedingAction(threads);
   for (const thread of threads) {
     if (!isLiveThread(thread) || !isListedThread(thread, liveThreadKeys)) continue;
-    const children = threads.filter((child) => isChildNeedingAction(thread, child));
+    const children = childrenNeedingAction.get(thread.id) ?? [];
     if (getThreadStatus(thread).section === "Needs Action" || children.length > 0) {
       count += 1;
       threadIds.add(thread.id);
@@ -161,6 +170,7 @@ export function listEnvironmentThreads(
 ): ThreadRowData[] {
   if (!shell) return [];
   const projectTitles = new Map(shell.projects.map((project) => [project.id, project.title]));
+  const childrenNeedingAction = indexChildrenNeedingAction(shell.threads);
   return shell.threads
     .filter(
       (thread) =>
@@ -177,7 +187,7 @@ export function listEnvironmentThreads(
       updatedAtMs: thread.updatedAt.epochMilliseconds,
       activity: thread,
       ...(thread.group ? { group: thread.group } : {}),
-      childNeedsAction: shell.threads.some((child) => isChildNeedingAction(thread, child)),
+      childNeedsAction: childrenNeedingAction.has(thread.id),
     }))
     .sort(compareNewest);
 }

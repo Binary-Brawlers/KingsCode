@@ -420,6 +420,7 @@ export type { ThreadUpdateWorkspaceResult } from "./generated/ThreadUpdateWorksp
 export type { ThreadUsageLimit } from "./generated/ThreadUsageLimit";
 export type { ThreadWorktreeOccupantsParams } from "./generated/ThreadWorktreeOccupantsParams";
 export type { ThreadWorktreeOccupantsResult } from "./generated/ThreadWorktreeOccupantsResult";
+export type { ThreadsSubscribeParams } from "./generated/ThreadsSubscribeParams";
 export type { ThreadsSubscribeResult } from "./generated/ThreadsSubscribeResult";
 export type { ToolOutputImageRef } from "./generated/ToolOutputImageRef";
 export type { ToolProbeStatus } from "./generated/ToolProbeStatus";

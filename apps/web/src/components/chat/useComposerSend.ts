@@ -1470,7 +1470,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = isLocalDraftThread
         ? draftSendGroup(
-            draftId === null ? undefined : useComposerDraftStore.getState().getDraftSession(draftId)?.group,
+            draftId === null
+              ? undefined
+              : useComposerDraftStore.getState().getDraftSession(draftId)?.group,
             environmentId,
           )
         : undefined;

@@ -9835,7 +9835,7 @@ describe("KingsCode thread groups adapter mapping", () => {
         listener("connected");
         return () => undefined;
       },
-      request: async <T,>(method: string, params: unknown): Promise<T> => {
+      request: async <T>(method: string, params: unknown): Promise<T> => {
         calls.push({ method, params });
         if (method === "system.info") return sampleSystemInfo() as T;
         if (method === "system.env_health") return sampleEnvHealth() as T;

@@ -1212,9 +1212,7 @@ describe("native subagent push subscription", () => {
 
 describe("IncrementalThreadProjection structural sharing", () => {
   it("reuses unchanged array and wrapper references across pure streaming text deltas", () => {
-    const checkpointFiles = [
-      { path: "src/app.ts", kind: "modified", additions: 10, deletions: 2 },
-    ];
+    const checkpointFiles = [{ path: "src/app.ts", kind: "modified", additions: 10, deletions: 2 }];
     const turns: DaemonTurn[] = [
       sampleTurn({
         id: "turn-1",
@@ -1368,9 +1366,7 @@ describe("IncrementalThreadProjection structural sharing", () => {
       projectRootPath: "/repo",
     });
     expect(withUpdatedCheckpoint.checkpoints).not.toBe(withNewTurn.checkpoints);
-    expect(withUpdatedCheckpoint.checkpoints[1]?.files).not.toBe(
-      withNewTurn.checkpoints[1]?.files,
-    );
+    expect(withUpdatedCheckpoint.checkpoints[1]?.files).not.toBe(withNewTurn.checkpoints[1]?.files);
     expect(withUpdatedCheckpoint.checkpoints[1]?.files[0]?.additions).toBe(12);
 
     // Plan update invalidates plans.

@@ -220,7 +220,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       request.kind === "rename"
         ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
         : (namedGroup ??
-            (createdGroup?.name === groupName ? createdGroup : { id: randomUUID(), name: groupName })),
+            (createdGroup?.name === groupName
+              ? createdGroup
+              : { id: randomUUID(), name: groupName })),
     );
   };
 

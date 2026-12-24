@@ -16,6 +16,7 @@ import type {
   Thread,
   ThreadEventRecord,
   ThreadSubscribeResult,
+  ThreadsSubscribeParams,
   ThreadsSubscribeResult,
   Turn,
 } from "@kingscode/protocol";
@@ -134,6 +135,8 @@ export interface DaemonClientOptions {
   readonly latencyReporter?: DaemonRequestLatencyReporter;
   /** Set to false when the host owns reconnection and requests must fail on a closed socket. */
   readonly reconnectOnRequest?: boolean;
+  /** Shortens delegated prompts and results in the thread list, for hosts that never show them. */
+  readonly excerptSubagents?: boolean;
   /**
    * Mints a fresh RPC ticket per connection for the default daemon-served browser target.
    * Reject with `DaemonAuthError` when the session is unauthorized to stop reconnecting.
@@ -198,12 +201,19 @@ export class KingsCodeDaemonClient {
   private pingCounter = 0;
   private disposed = false;
   private readonly reconnectOnRequest: boolean;
+  private readonly threadsSubscribeParams: ThreadsSubscribeParams;
 
   constructor(getBootstrap?: DaemonBootstrapProvider, options: DaemonClientOptions = {}) {
-    const { getWebSocketTicket, latencyReporter, reconnectOnRequest = true } = options;
+    const {
+      getWebSocketTicket,
+      latencyReporter,
+      reconnectOnRequest = true,
+      excerptSubagents,
+    } = options;
     this.getBootstrap = getBootstrap ?? (() => resolveDefaultDaemonBootstrap(getWebSocketTicket));
     this.latencyReporter = latencyReporter;
     this.reconnectOnRequest = reconnectOnRequest;
+    this.threadsSubscribeParams = excerptSubagents ? { excerptSubagents } : {};
   }
 
   getState(): DaemonConnectionState {
@@ -347,7 +357,10 @@ export class KingsCodeDaemonClient {
     void this.ensureConnected()
       .then(() => {
         if (shouldSubscribe || this.globalSubs.has(entry)) {
-          return this.sendRpcOverOpenSocket<ThreadsSubscribeResult>("threads.subscribe", {});
+          return this.sendRpcOverOpenSocket<ThreadsSubscribeResult>(
+            "threads.subscribe",
+            this.threadsSubscribeParams,
+          );
         }
         return null;
       })
@@ -1003,7 +1016,10 @@ export class KingsCodeDaemonClient {
     if (this.globalSubs.size === 0) {
       return;
     }
-    void this.sendRpcOverOpenSocket<ThreadsSubscribeResult>("threads.subscribe", {})
+    void this.sendRpcOverOpenSocket<ThreadsSubscribeResult>(
+      "threads.subscribe",
+      this.threadsSubscribeParams,
+    )
       .then((snapshot) => {
         for (const entry of this.globalSubs) {
           entry.callbacks.onInitialSnapshot(snapshot);

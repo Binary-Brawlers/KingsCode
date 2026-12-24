@@ -245,7 +245,10 @@ describe("threadGroups", () => {
     expect(second).toBe(first);
 
     // Archived members are edited too; a thread listed both live and archived counts once.
-    const archivedMember = makeShell("a3", { group: groupA, archivedAt: "2026-03-17T19:12:28.000Z" });
+    const archivedMember = makeShell("a3", {
+      group: groupA,
+      archivedAt: "2026-03-17T19:12:28.000Z",
+    });
     expect(
       threadGroupEditTargets(
         [archived, memberNoIcon, memberWithIcon, archivedMember, { ...memberNoIcon }],

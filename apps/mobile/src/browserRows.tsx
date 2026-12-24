@@ -323,7 +323,9 @@ export function ThreadRow({
             {formatRelativeTime(thread.updatedAtMs, nowMs)}
           </Text>
         </View>
-        {cachedAtMs !== undefined && <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />}
+        {cachedAtMs !== undefined && (
+          <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />
+        )}
       </BrowserRow>
     </View>
   );

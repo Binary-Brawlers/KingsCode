@@ -2798,8 +2798,7 @@ describe("EnvironmentThreads", () => {
       yield* Queue.offerAll(harness.inputs, [makeSnapshot(1, "Stream 1"), synchronized()]);
       const first = yield* awaitThreadState(
         harness.observed,
-        (value) =>
-          Option.isSome(value.data) && value.data.value.thread.title === "Stream 1",
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Stream 1",
       );
       expect(first.history).toEqual({
         historyCursor: "turns-before:2",
@@ -2813,8 +2812,7 @@ describe("EnvironmentThreads", () => {
       yield* Queue.offer(harness.inputs, makeSnapshot(2, "Stream 2"));
       const second = yield* awaitThreadState(
         harness.observed,
-        (value) =>
-          Option.isSome(value.data) && value.data.value.thread.title === "Stream 2",
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Stream 2",
       );
       expect(second.history).toBe(first.history);
 
@@ -2832,8 +2830,7 @@ describe("EnvironmentThreads", () => {
       });
       const third = yield* awaitThreadState(
         harness.observed,
-        (value) =>
-          Option.isSome(value.data) && value.data.value.thread.title === "Stream 3",
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Stream 3",
       );
       expect(third.history).not.toBe(second.history);
       expect(third.history.historyCursor).toBe("turns-before:1");
