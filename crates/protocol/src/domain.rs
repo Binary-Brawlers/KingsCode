@@ -46,6 +46,8 @@ pub enum ProviderKind {
     ClaudeCode,
     /// SubQ's OpenAI-compatible API, called by the daemon itself: no CLI or ACP adapter runs.
     Subq,
+    /// KingsCode Cloud's models, called by the daemon itself with the user's Cloud sign-in.
+    KingscodeCloud,
 }
 
 /// Lifecycle state of an orchestration thread.

@@ -1,4 +1,4 @@
-//! The tools KingsCode gives SubQ models: OpenAI function definitions, how each call is
+//! The tools KingsCode gives native models: OpenAI function definitions, how each call is
 //! presented and approved, and running it in the thread's folder.
 //!
 //! Argument names follow Claude Code's (`file_path`, `old_string`, `command`, ...) so approval

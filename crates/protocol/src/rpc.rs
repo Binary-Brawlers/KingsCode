@@ -2834,6 +2834,9 @@ pub struct CloudAccount {
     // Static deploys made this month, and how many are free each month.
     pub static_deploys: u32,
     pub deploy_limit: u32,
+    // What Cloud offers this account; `ai` when it can run models.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 /// One app's next 30-day renewal, charged from the wallet when it is due.
@@ -2933,6 +2936,63 @@ pub struct CloudTopUp {
     pub total_kobo: i64,
     #[ts(type = "number")]
     pub usd_micros: i64,
+}
+
+/// `cloud.ai_credits`: the AI credit balance and daily limit, or `null` when signed out. Amounts
+/// are millionths of a US dollar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAiCredits {
+    // Sent back with a purchase or a limit, so it cannot reach another account signed in since.
+    pub account_id: String,
+    #[ts(type = "number")]
+    pub wallet_micros: i64,
+    #[ts(type = "number")]
+    pub balance_micros: i64,
+    // Includes what is held for requests still running.
+    #[ts(type = "number")]
+    pub spent_today_micros: i64,
+    // Zero pauses AI.
+    #[ts(type = "number")]
+    pub daily_limit_micros: i64,
+    #[ts(type = "number")]
+    pub pending_micros: i64,
+    pub month_to_date: Vec<CloudAiModelSpend>,
+    // Names the next purchase. Retrying a purchase reuses its ID, so it is charged only once.
+    pub purchase_id: String,
+}
+
+/// What one model cost this month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAiModelSpend {
+    pub model: String,
+    #[ts(type = "number")]
+    pub input_tokens: i64,
+    #[ts(type = "number")]
+    pub output_tokens: i64,
+    #[ts(type = "number")]
+    pub cost_micros: i64,
+}
+
+/// `cloud.buy_ai_credits` params: a purchase from the wallet the user confirmed. It cannot be
+/// refunded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudBuyAiCreditsParams {
+    pub account_id: String,
+    #[ts(type = "number")]
+    pub amount_micros: i64,
+    pub purchase_id: String,
+}
+
+/// `cloud.set_ai_daily_limit` params: the most AI may spend per UTC day; zero pauses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSetAiDailyLimitParams {
+    pub account_id: String,
+    #[ts(type = "number")]
+    pub daily_limit_micros: i64,
 }
 
 /// `cloud.set_default_region` params: the region new apps use, or `null` to have agents ask.

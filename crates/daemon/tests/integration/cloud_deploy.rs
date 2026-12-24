@@ -118,6 +118,9 @@ async fn fake_mcp(
     if request.get("method") == Some(&json!("tools/list")) {
         let mut tools = vec![
             tool("list_regions", true),
+            tool("buy_ai_credits", false),
+            tool("set_ai_daily_limit", false),
+            tool("rotate_ai_key", false),
             tool("get_app", true),
             tool("watch_deployment", true),
             tool("run_service_command", false),
@@ -813,6 +816,25 @@ async fn only_charged_calls_show_a_card_and_refusals_skip_the_card() {
     );
     h.assert_never_branded_otherwise();
     h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn cloud_ai_settings_cannot_be_listed_or_called_by_an_agent() {
+    let harness = Harness::start().await;
+    harness.sign_in_as(SESSION);
+    let (failed, tools) = harness.call_now("cloud_tools", json!({})).await;
+    assert!(!failed && tools.contains("list_regions"));
+    for name in ["buy_ai_credits", "set_ai_daily_limit", "rotate_ai_key"] {
+        assert!(!tools.contains(name));
+        for method in ["cloud_tools", "cloud_call"] {
+            let (failed, _) = harness
+                .call_now(method, json!({"tool":name,"reason":"test"}))
+                .await;
+            assert!(failed);
+        }
+        assert!(harness.fake.calls_to(name).is_empty());
+    }
+    harness.handle.shutdown().await;
 }
 
 #[tokio::test]

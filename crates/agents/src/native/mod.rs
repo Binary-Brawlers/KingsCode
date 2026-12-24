@@ -1,15 +1,11 @@
-//! Native SubQ provider. The daemon calls SubQ's OpenAI-compatible Chat Completions API
-//! itself and runs the agent loop: it streams the model's reasoning and text, executes the
-//! tools it calls (read, search, edit, run commands) in the thread's folder with KingsCode's
-//! approvals, and feeds the results back until the model finishes. No CLI or ACP adapter runs.
-//!
-//! Each thread's conversation is kept in memory by its Session Actor and saved after every turn
-//! to `<data dir>/subq-sessions/<session id>.json`, so a thread picks up where it left off
-//! after the daemon restarts.
+//! In-process Chat Completions sessions. Each actor keeps the conversation between turns
+//! and runs the model and tools on a cancellable task.
 
-mod api;
+pub(crate) mod api;
+mod compaction;
+mod history;
 mod tools;
-mod usage_log;
+pub(crate) mod usage_log;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -17,46 +13,108 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use base64::Engine;
 use kingscode_core::CoreStore;
 use kingscode_core::rules::{RuleVerdict, permission_subject, rule_candidate};
 use kingscode_protocol::{
-    AcpAgentConfig, AgentAuthState, AgentConfigChoice, AgentConfigOption, AgentConfigValue,
-    AgentProbe, ApprovalDecision, ApprovalStatus, AttachmentRef, DurableEvent, EphemeralDelta,
-    InteractionMode, ProviderRetryStatus, ThreadStatus, TurnStatus,
+    AgentConfigValue, ApprovalDecision, ApprovalStatus, AttachmentRef, DurableEvent,
+    EphemeralDelta, InteractionMode, ProviderRetryStatus, ThreadStatus, TurnStatus,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{OnceCell, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use uuid::Uuid;
 
+use self::history::{
+    ChatRequest, MAX_RETAINED_INLINE_IMAGE_BYTES, assistant_message, push_partial_reply,
+    strip_older_inline_images, user_message,
+};
 use crate::acp::{SessionCommand, TurnEndedHook, TurnOutcome, now_epoch_ms};
 use crate::mcp_access::McpSessionProvider;
 use crate::native_mcp::KingsCodeTools;
-use crate::probe::wait_for_cancel;
 use crate::{TurnCheckpointHook, record_post_checkpoint};
 
 /// Model rounds (one request plus the tools it calls) allowed in a single turn.
 const MAX_ROUNDS: usize = 400;
-/// Output budget per request. Savant's reasoning counts against it.
-const MAX_OUTPUT_TOKENS: u32 = 32_000;
 /// Attempts per request for rate limits, server errors and dropped connections.
 const MAX_ATTEMPTS: u32 = 4;
-const MAX_RETRY_DELAY_SECS: u64 = 30;
+pub(crate) const MAX_RETRY_DELAY_SECS: u64 = 30;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(4);
-const MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_RETAINED_INLINE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-const INLINE_IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// Project instruction files read into the system prompt, first found wins.
 const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
 
-/// Configuration for a thread's SubQ Session Actor.
-#[derive(Debug, Clone)]
-pub struct SubqLaunchConfig {
+/// Credentials and model resolved for one turn, or a user-facing failure.
+pub(crate) type PrepareTurnFuture<'a> =
+    futures_util::future::BoxFuture<'a, Result<(api::Endpoint, NativeModel), api::ApiError>>;
+
+/// Provider-specific setup and retry policy for an in-process session.
+pub(crate) trait NativeProvider: Send + Sync {
+    /// Display name used in messages and logs.
+    fn name(&self) -> &'static str;
+    /// Prefix before the UUID of a new session.
+    fn session_id_prefix(&self) -> &'static str;
+    /// Context size to record when a turn fails before a model is available.
+    fn default_context_window(&self) -> Option<u64> {
+        None
+    }
+    /// Resolve credentials and model settings. Stop can cancel the future.
+    fn prepare_turn<'a>(
+        &'a self,
+        env: &'a BTreeMap<String, String>,
+        requested: Option<&'a str>,
+        config_values: &'a [AgentConfigValue],
+    ) -> PrepareTurnFuture<'a>;
+    /// Translate a failed response into a user-facing error.
+    fn status_error(&self, code: u16, body: &str, retry_after_secs: Option<u64>) -> api::ApiError;
+    /// Handle a definitively rejected credential before retrying a request.
+    fn renew_key<'a>(
+        &'a self,
+        _endpoint: &'a mut api::Endpoint,
+        error: api::ApiError,
+        _renewed: bool,
+        _model: &'a NativeModel,
+        _prompt_tokens: u64,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), api::ApiError>> {
+        Box::pin(async move { Err(error) })
+    }
+    /// Whether ambiguous failures can be retried.
+    fn retries_unknown_outcomes(&self) -> bool;
+}
+
+/// Chat model settings for all requests in a turn.
+#[derive(Clone)]
+pub(crate) struct NativeModel {
+    pub id: String,
+    pub context_window: u64,
+    /// Reply budget, including reasoning tokens.
+    pub max_output_tokens: u64,
+    pub supports_images: bool,
+    pub session: Option<SessionOptions>,
+    /// Omit reasoning controls for models without an effort setting.
+    pub effort: Option<String>,
+    pub rates: TokenRates,
+}
+
+/// Session-aware requests use nested reasoning controls and preserve tool reasoning in memory.
+#[derive(Clone)]
+pub(crate) struct SessionOptions {
+    pub compact_at: u64,
+    pub lowest_effort: Option<String>,
+}
+
+/// USD per million tokens for each part of a request.
+#[derive(Clone, Copy)]
+pub(crate) struct TokenRates {
+    pub input: f64,
+    pub cached_input: f64,
+    pub output: f64,
+}
+
+/// Launch settings for a thread's in-process session.
+pub(crate) struct NativeLaunchConfig {
     pub thread_id: String,
     pub provider_agent_id: String,
     /// Session to continue, if the thread already has one.
@@ -64,17 +122,22 @@ pub struct SubqLaunchConfig {
     pub cwd: PathBuf,
     /// Other folders the thread may read without asking (a project's tracked folders).
     pub extra_roots: Vec<PathBuf>,
-    /// Environment for commands; also where `SUBQ_API_KEY` and `SUBQ_BASE_URL` are read.
+    /// Environment for commands and provider setup.
     pub env: BTreeMap<String, String>,
     /// Where conversations are saved between daemon runs.
     pub sessions_dir: PathBuf,
     /// Where the usage ledger the Usage page scans is written.
     pub usage_dir: PathBuf,
+    /// Grants access to KingsCode's own tools.
+    pub mcp_provider: Option<Arc<dyn McpSessionProvider>>,
 }
 
 /// What every part of a session shares.
 struct Shared {
-    config: SubqLaunchConfig,
+    config: NativeLaunchConfig,
+    provider: Arc<dyn NativeProvider>,
+    session_id: OnceCell<String>,
+    client: OnceCell<reqwest::Client>,
     store: CoreStore,
     active_turns: Arc<AtomicUsize>,
     active_turns_hook: Option<Arc<dyn Fn(usize) + Send + Sync>>,
@@ -82,8 +145,6 @@ struct Shared {
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     /// Tool calls waiting on the user, by approval id.
     approvals: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
-    /// Grants the session KingsCode's own tools (subagent delegation, messaging the user, ...).
-    mcp_provider: Option<Arc<dyn McpSessionProvider>>,
     /// KingsCode's MCP tools, connected by the first turn that needs them. Their token is
     /// revoked when the session (and so this) is dropped.
     kingscode_tools: tokio::sync::Mutex<Option<Arc<KingsCodeTools>>>,
@@ -126,7 +187,7 @@ impl Shared {
     async fn kingscode_tools(&self) -> Option<Arc<KingsCodeTools>> {
         let mut connected = self.kingscode_tools.lock().await;
         if connected.is_none()
-            && let Some(provider) = self.mcp_provider.as_ref()
+            && let Some(provider) = self.config.mcp_provider.as_ref()
         {
             *connected = KingsCodeTools::connect(
                 provider,
@@ -144,21 +205,43 @@ impl Shared {
             .update_thread_status(self.thread_id(), status, message)
             .await;
     }
+
+    /// Allocate an ID only once preparation succeeds, before the first request.
+    async fn session_id(&self) -> &str {
+        self.session_id
+            .get_or_init(|| async {
+                let session_id =
+                    format!("{}-{}", self.provider.session_id_prefix(), Uuid::new_v4());
+                if let Err(err) = self
+                    .store
+                    .update_thread_provider_session_id(self.thread_id(), &session_id)
+                    .await
+                {
+                    warn!(error = %err, "failed to store {} session id", self.provider.name());
+                }
+
+                session_id
+            })
+            .await
+    }
 }
 
-/// Spawns a SubQ Session Actor for a thread.
-pub fn spawn_subq_session_actor(
-    config: SubqLaunchConfig,
+/// Spawns a native session actor for a thread.
+pub(crate) fn spawn_native_session_actor(
+    config: NativeLaunchConfig,
+    provider: Arc<dyn NativeProvider>,
     store: CoreStore,
     active_turns: Arc<AtomicUsize>,
     active_turns_hook: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     turn_ended_hook: Option<TurnEndedHook>,
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
-    mcp_provider: Option<Arc<dyn McpSessionProvider>>,
 ) -> mpsc::Sender<SessionCommand> {
     let (cmd_tx, cmd_rx) = mpsc::channel::<SessionCommand>(64);
     let session_id = config.existing_session_id.clone();
     let shared = Arc::new(Shared {
+        provider,
+        session_id: OnceCell::new_with(session_id),
+        client: OnceCell::new(),
         config,
         store,
         active_turns,
@@ -166,21 +249,32 @@ pub fn spawn_subq_session_actor(
         turn_ended_hook,
         checkpoint_hook,
         approvals: Mutex::new(HashMap::new()),
-        mcp_provider,
         kingscode_tools: tokio::sync::Mutex::new(None),
     });
     tokio::spawn(async move {
-        let actor = SubqActor {
+        let actor = NativeActor {
             shared,
-            client: None,
-            session_id,
-            history: Vec::new(),
-            history_loaded: false,
+            history: None,
             running: None,
         };
         actor.run(cmd_rx).await;
     });
     cmd_tx
+}
+
+/// The usage baseline and model identity deliberately do not survive a daemon restart.
+#[derive(Default)]
+struct Conversation {
+    messages: Vec<Value>,
+    previous_model: Option<String>,
+    usage: Option<(usize, u64)>,
+    compacted: bool,
+}
+
+/// Preparing a turn can fail before the saved session has even been loaded.
+enum TurnHistory {
+    Unchanged(Option<Conversation>),
+    Updated(Conversation),
 }
 
 /// A turn whose agent loop is running on its own task.
@@ -191,26 +285,23 @@ struct RunningTurn {
     stop_reason: Arc<Mutex<Option<String>>>,
     /// Set once the task has recorded how the turn ended.
     finished: Arc<AtomicBool>,
-    join: JoinHandle<Vec<Value>>,
+    join: JoinHandle<TurnHistory>,
 }
 
 /// What woke the actor up.
 enum Next {
-    Joined(Result<Vec<Value>, tokio::task::JoinError>),
+    Joined(Result<TurnHistory, tokio::task::JoinError>),
     Command(Option<SessionCommand>),
 }
 
-struct SubqActor {
+struct NativeActor {
     shared: Arc<Shared>,
-    client: Option<reqwest::Client>,
-    session_id: Option<String>,
-    /// The conversation so far as Chat Completions messages, without the system prompt.
-    history: Vec<Value>,
-    history_loaded: bool,
+    /// None until the first successful preparation loads the saved conversation.
+    history: Option<Conversation>,
     running: Option<RunningTurn>,
 }
 
-impl SubqActor {
+impl NativeActor {
     async fn run(mut self, mut cmd_rx: mpsc::Receiver<SessionCommand>) {
         loop {
             let next = match self.running.as_mut() {
@@ -285,7 +376,7 @@ impl SubqActor {
                 }
                 None
             }
-            // SubQ turns never ask for form input.
+            // Native turns never ask for form input.
             SessionCommand::RespondUserInput { .. } => None,
             SessionCommand::RespondSecret { reply, .. } => {
                 let _ = reply.send(Err(crate::acp::SecretReplyError::NotFound));
@@ -318,7 +409,7 @@ impl SubqActor {
             warn!(
                 thread_id = %self.shared.thread_id(),
                 error = %err,
-                "failed to close open tool calls on SubQ session shutdown"
+                "failed to close open tool calls on {} session shutdown", self.shared.provider.name()
             );
         }
     }
@@ -336,132 +427,51 @@ impl SubqActor {
                 self.on_turn_joined(joined).await;
             }
             Err(_) => {
-                warn!(thread_id = %self.shared.thread_id(), "SubQ turn did not stop in time");
+                warn!(thread_id = %self.shared.thread_id(), "{} turn did not stop in time", self.shared.provider.name());
                 running.join.abort();
             }
         }
     }
 
-    async fn on_turn_joined(&mut self, joined: Result<Vec<Value>, tokio::task::JoinError>) {
+    async fn on_turn_joined(&mut self, joined: Result<TurnHistory, tokio::task::JoinError>) {
         let Some(running) = self.running.take() else {
             return;
         };
         match joined {
-            Ok(mut history) => {
+            Ok(TurnHistory::Unchanged(history)) => self.history = history,
+            Ok(TurnHistory::Updated(mut history)) => {
                 // Keep the most recent turn's inline images in live memory (within budget) for
                 // follow-up turns while stripping older turns so memory stays bounded.
-                strip_older_inline_images(&mut history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
-                self.history = history;
-                self.save_history().await;
+                strip_older_inline_images(
+                    &mut history.messages,
+                    1,
+                    MAX_RETAINED_INLINE_IMAGE_BYTES,
+                );
+
+                self.shared.save_history(&history.messages).await;
+                self.history = Some(history);
             }
             Err(err) => {
-                warn!(thread_id = %self.shared.thread_id(), error = %err, "SubQ turn task ended abnormally");
+                warn!(thread_id = %self.shared.thread_id(), error = %err, "{} turn task ended abnormally", self.shared.provider.name());
                 if !running.finished.load(Ordering::SeqCst) {
                     let mut recorder = TurnRecorder::new(
                         Arc::clone(&self.shared),
                         running.turn_id,
-                        match &self.session_id {
-                            Some(id) => id.clone(),
-                            None => String::new(),
-                        },
                         None,
                         false,
                         running.finished,
                     );
                     recorder
                         .finish(TurnEnd::Failed {
-                            message: "The SubQ turn stopped unexpectedly.".to_string(),
+                            message: format!(
+                                "The {} turn stopped unexpectedly.",
+                                self.shared.provider.name()
+                            ),
                             auth_required: false,
                         })
                         .await;
                 }
             }
-        }
-    }
-
-    fn session_file(&self, session_id: &str) -> PathBuf {
-        let safe: String = session_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        self.shared.config.sessions_dir.join(format!("{safe}.json"))
-    }
-
-    /// Loads the saved conversation once, the first time a turn needs it.
-    async fn ensure_history(&mut self) {
-        if self.history_loaded {
-            return;
-        }
-        self.history_loaded = true;
-        let Some(session_id) = self.session_id.clone() else {
-            return;
-        };
-        let path = self.session_file(&session_id);
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => match serde_json::from_slice::<Vec<Value>>(&bytes) {
-                Ok(messages) => self.history = messages,
-                Err(err) => {
-                    warn!(path = %path.display(), error = %err, "ignoring unreadable SubQ session");
-                }
-            },
-            // A session started by another agent (before a hand-off) has no file.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => warn!(path = %path.display(), error = %err, "failed to read SubQ session"),
-        }
-    }
-
-    async fn ensure_session_id(&mut self) {
-        if self.session_id.is_some() {
-            return;
-        }
-        let session_id = format!("subq-{}", Uuid::new_v4());
-        if let Err(err) = self
-            .shared
-            .store
-            .update_thread_provider_session_id(self.shared.thread_id(), &session_id)
-            .await
-        {
-            warn!(error = %err, "failed to store SubQ session id");
-        }
-        self.session_id = Some(session_id);
-    }
-
-    async fn save_history(&self) {
-        let Some(session_id) = self.session_id.as_deref() else {
-            return;
-        };
-        let path = self.session_file(session_id);
-        let bytes = match encode_sanitized_history(&self.history) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                warn!(error = %err, "failed to encode SubQ session");
-                return;
-            }
-        };
-        if let Err(err) = tokio::fs::create_dir_all(&self.shared.config.sessions_dir).await {
-            warn!(error = %err, "failed to create the SubQ sessions folder");
-            return;
-        }
-        let partial = path.with_extension("json.partial");
-        let written = match tokio::fs::write(&partial, bytes).await {
-            Ok(()) => tokio::fs::rename(&partial, &path).await,
-            Err(err) => Err(err),
-        };
-        if let Err(err) = written {
-            warn!(path = %path.display(), error = %err, "failed to save SubQ session");
-        }
-    }
-
-    fn http_client(&mut self) -> Result<reqwest::Client, String> {
-        if let Some(client) = self.client.as_ref() {
-            return Ok(client.clone());
-        }
-        match api::http_client() {
-            Ok(client) => {
-                self.client = Some(client.clone());
-                Ok(client)
-            }
-            Err(err) => Err(err),
         }
     }
 
@@ -472,10 +482,6 @@ impl SubqActor {
         let mut recorder = TurnRecorder::new(
             Arc::clone(&self.shared),
             request.turn_id.clone(),
-            match &self.session_id {
-                Some(id) => id.clone(),
-                None => String::new(),
-            },
             request.pre_commit_sha.clone(),
             plan_mode,
             Arc::clone(&finished),
@@ -483,67 +489,28 @@ impl SubqActor {
         if self.running.is_some() {
             recorder
                 .finish(TurnEnd::Failed {
-                    message: "SubQ is still working on the previous message.".to_string(),
+                    message: format!(
+                        "{} is still working on the previous message.",
+                        self.shared.provider.name()
+                    ),
                     auth_required: false,
                 })
                 .await;
             return;
         }
-        let endpoint = match api::Endpoint::from_env(&self.shared.config.env) {
-            Ok(endpoint) => endpoint,
-            Err(message) => {
-                recorder
-                    .finish(TurnEnd::Failed {
-                        message,
-                        auth_required: true,
-                    })
-                    .await;
-                return;
-            }
-        };
-        let client = match self.http_client() {
-            Ok(client) => client,
-            Err(message) => {
-                recorder
-                    .finish(TurnEnd::Failed {
-                        message,
-                        auth_required: false,
-                    })
-                    .await;
-                return;
-            }
-        };
-        self.ensure_history().await;
-        self.ensure_session_id().await;
-        // The recorder keys ledger entries by session, which may only exist after the line above.
-        recorder.session_id = match &self.session_id {
-            Some(id) => id.clone(),
-            None => String::new(),
-        };
-
-        let user_message = user_message(&request.text, &request.attachments).await;
         let cancel = CancellationToken::new();
         let stop_reason = Arc::new(Mutex::new(None));
-        let config = &self.shared.config;
-        let runner = TurnRunner {
+
+        let turn_id = request.turn_id.clone();
+        let join = tokio::spawn(run_turn(
             recorder,
-            client,
-            endpoint,
-            tool_ctx: tools::ToolContext {
-                cwd: config.cwd.clone(),
-                extra_roots: config.extra_roots.clone(),
-                env: config.env.clone(),
-            },
-            kingscode_tools: None,
-            model: api::chat_model(request.model.as_deref()),
-            effort: api::reasoning_effort(&request.config_values),
-            cancel: cancel.clone(),
-            stop_reason: Arc::clone(&stop_reason),
-        };
-        let history = std::mem::take(&mut self.history);
-        let join = tokio::spawn(runner.run(history, user_message));
+            request,
+            self.history.take(),
+            cancel.clone(),
+            Arc::clone(&stop_reason),
+        ));
         self.running = Some(RunningTurn {
-            turn_id: request.turn_id,
+            turn_id,
             cancel,
             stop_reason,
             finished,
@@ -580,8 +547,8 @@ enum TurnEnd {
 struct TurnRecorder {
     shared: Arc<Shared>,
     turn_id: String,
-    /// SubQ session the turn's requests belong to; keys its usage ledger entries.
-    session_id: String,
+
+    context_window: Option<u64>,
     pre_commit_sha: Option<String>,
     plan_mode: bool,
     finished: Arc<AtomicBool>,
@@ -605,15 +572,14 @@ impl TurnRecorder {
     fn new(
         shared: Arc<Shared>,
         turn_id: String,
-        session_id: String,
         pre_commit_sha: Option<String>,
         plan_mode: bool,
         finished: Arc<AtomicBool>,
     ) -> Self {
         Self {
+            context_window: shared.provider.default_context_window(),
             shared,
             turn_id,
-            session_id,
             pre_commit_sha,
             plan_mode,
             finished,
@@ -719,25 +685,41 @@ impl TurnRecorder {
         self.flush_message().await;
     }
 
-    async fn record_usage(&mut self, usage: api::Usage, model: &str, request_id: &str) {
-        let used = usage.prompt_tokens + usage.completion_tokens;
-        self.context_used = i64::try_from(used).ok();
-        self.cost_usd += usage.cost_usd();
+    async fn record_usage(&mut self, usage: api::Usage, model: &NativeModel, request_id: &str) {
+        let cost_usd = usage.cost_usd(model.rates);
+        self.cost_usd += cost_usd;
         usage_log::append(
+            self.shared.provider.name(),
             &self.shared.config.usage_dir,
-            &self.session_id,
-            model,
+            self.shared.session_id().await,
+            &model.id,
             request_id,
             usage,
+            cost_usd,
         )
         .await;
+    }
+
+    /// Adds one reply's usage to the ledger, the turn's cost and the context meter.
+    async fn record_reply_usage(&mut self, usage: api::Usage, model: &NativeModel) {
+        let request_id = Uuid::new_v4().simple().to_string();
+        self.record_usage(usage, model, &request_id).await;
+        self.record_context(
+            usage.prompt_tokens.saturating_add(usage.completion_tokens),
+            model,
+        )
+        .await;
+    }
+
+    async fn record_context(&mut self, used: u64, model: &NativeModel) {
+        self.context_used = i64::try_from(used).ok();
         self.append(DurableEvent::ContextUsage {
             thread_id: self.shared.thread_id().to_string(),
             turn_id: self.turn_id.clone(),
             used,
-            size: api::CONTEXT_WINDOW_TOKENS,
+            size: model.context_window,
             cost_usd: Some(self.cost_usd),
-            auto_compact_threshold: None,
+            auto_compact_threshold: model.session.as_ref().map(|options| options.compact_at),
             breakdown: None,
         })
         .await;
@@ -833,7 +815,8 @@ impl TurnRecorder {
                 &self.turn_id,
                 turn_status,
                 self.context_used,
-                i64::try_from(api::CONTEXT_WINDOW_TOKENS).ok(),
+                self.context_window
+                    .and_then(|size| i64::try_from(size).ok()),
                 cost,
             )
             .await;
@@ -891,6 +874,87 @@ enum Approval {
     Cancelled,
 }
 
+/// Prepare on the turn task so a provider waiting for credentials can be interrupted.
+async fn run_turn(
+    mut recorder: TurnRecorder,
+    request: TurnRequest,
+    history: Option<Conversation>,
+    cancel: CancellationToken,
+    stop_reason: Arc<Mutex<Option<String>>>,
+) -> TurnHistory {
+    let shared = Arc::clone(&recorder.shared);
+    let config = &shared.config;
+    let preparation = shared.provider.prepare_turn(
+        &config.env,
+        request.model.as_deref(),
+        &request.config_values,
+    );
+    let (endpoint, model) = tokio::select! {
+        biased;
+        // Preserve an immediately available configuration error even if Stop is queued.
+        result = preparation => match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                recorder.finish(TurnEnd::Failed { message: error.message, auth_required: error.auth }).await;
+                return TurnHistory::Unchanged(history);
+            }
+        },
+        () = cancel.cancelled() => {
+            recorder.finish(interrupted(&stop_reason)).await;
+            return TurnHistory::Unchanged(history);
+        }
+    };
+    recorder.context_window = Some(model.context_window);
+    let client = match shared
+        .client
+        .get_or_try_init(|| async { api::http_client(shared.provider.as_ref()) })
+        .await
+    {
+        Ok(client) => client.clone(),
+        Err(message) => {
+            recorder
+                .finish(TurnEnd::Failed {
+                    message,
+                    auth_required: false,
+                })
+                .await;
+            return TurnHistory::Unchanged(history);
+        }
+    };
+    let history = match history {
+        Some(history) => history,
+        None => Conversation {
+            messages: shared.load_history().await,
+            ..Default::default()
+        },
+    };
+    shared.session_id().await;
+    let user_message =
+        user_message(&request.text, &request.attachments, model.supports_images).await;
+    let runner = TurnRunner {
+        recorder,
+        client,
+        endpoint,
+        tool_ctx: tools::ToolContext {
+            cwd: config.cwd.clone(),
+            extra_roots: config.extra_roots.clone(),
+            env: config.env.clone(),
+        },
+        kingscode_tools: None,
+        cancel,
+        stop_reason,
+    };
+    TurnHistory::Updated(runner.run(history, user_message, model).await)
+}
+
+fn interrupted(stop_reason: &Mutex<Option<String>>) -> TurnEnd {
+    let reason = match stop_reason.lock().clone() {
+        Some(reason) => reason,
+        None => "cancelled".to_string(),
+    };
+    TurnEnd::Interrupted { reason }
+}
+
 /// Runs one turn's agent loop on its own task.
 struct TurnRunner {
     recorder: TurnRecorder,
@@ -900,24 +964,27 @@ struct TurnRunner {
     /// Set when the turn starts: connecting runs here, where Stop can cut it short, rather than
     /// on the actor, which must stay free to handle Stop and shutdown.
     kingscode_tools: Option<Arc<KingsCodeTools>>,
-    model: String,
-    effort: &'static str,
     cancel: CancellationToken,
     stop_reason: Arc<Mutex<Option<String>>>,
 }
 
 impl TurnRunner {
-    fn interrupted(&self) -> TurnEnd {
-        let reason = match self.stop_reason.lock().clone() {
-            Some(reason) => reason,
-            None => "cancelled".to_string(),
-        };
-        TurnEnd::Interrupted { reason }
-    }
-
     /// Runs the turn to its end and returns the conversation including it.
-    async fn run(mut self, mut history: Vec<Value>, user_message: Value) -> Vec<Value> {
-        history.push(user_message);
+    async fn run(
+        mut self,
+        mut conversation: Conversation,
+        user_message: Value,
+        model: NativeModel,
+    ) -> Conversation {
+        if conversation.previous_model.as_ref() != Some(&model.id) {
+            history::strip_reasoning(&mut conversation.messages);
+            conversation.previous_model = Some(model.id.clone());
+        }
+        // The guard allows one compaction per reply. A turn that failed must not disable it for
+        // the next one.
+        conversation.compacted = false;
+        let initial_len = conversation.messages.len();
+        conversation.messages.push(user_message);
         let shared = Arc::clone(&self.recorder.shared);
         self.kingscode_tools = tokio::select! {
             biased;
@@ -935,48 +1002,90 @@ impl TurnRunner {
         }
         let system_message = json!({ "role": "system", "content": system });
         let stream_options = json!({ "include_usage": true });
-        let model = self.model.clone();
-        for _ in 0..MAX_ROUNDS {
-            // Serialized straight from the history: no copy of the conversation per round.
-            let body = ChatRequest {
-                model: &model,
-                messages: ChatMessages {
-                    system: &system_message,
-                    history: &history,
-                },
-                stream: true,
-                stream_options: &stream_options,
-                max_tokens: MAX_OUTPUT_TOKENS,
-                reasoning_effort: self.effort,
-                tools: &tool_definitions,
-                tool_choice: "auto",
-            };
-            let reply = match self.stream_reply(&body).await {
-                Ok(reply) => reply,
-                Err(StreamStop::Cancelled(partial)) => {
-                    push_partial_reply(&mut history, &partial);
-                    let end = self.interrupted();
-                    self.recorder.finish(end).await;
-                    return history;
+
+        let session_id = shared.session_id().await;
+        let (session_id, _) = session_id.split_at(session_id.floor_char_boundary(128));
+        let overhead = if model.session.is_some() {
+            compaction::estimate_message(&system_message)
+                + (tool_definitions.to_string().len() as u64).div_ceil(3)
+        } else {
+            0
+        };
+
+        for round in 0..MAX_ROUNDS {
+            let mut recovery = false;
+            let reply = loop {
+                let mut estimate = 0;
+                if let Some(options) = &model.session {
+                    estimate = conversation.estimate(overhead);
+                    if !conversation.compacted && (recovery || estimate > options.compact_at) {
+                        match self
+                            .compact(&mut conversation, &model, overhead, estimate, recovery)
+                            .await
+                        {
+                            Ok(after) => estimate = after,
+                            Err(end) => {
+                                // A failed summary must not commit even the pending prompt.
+                                if round == 0 {
+                                    conversation.messages.truncate(initial_len);
+                                }
+                                self.recorder.finish(end).await;
+                                return conversation;
+                            }
+                        }
+                    }
                 }
-                Err(StreamStop::Failed(failure)) => {
-                    let (err, partial) = *failure;
-                    push_partial_reply(&mut history, &partial);
-                    self.recorder
-                        .finish(TurnEnd::Failed {
-                            message: err.message,
-                            auth_required: err.auth,
-                        })
-                        .await;
-                    return history;
+                let mut without_images;
+                let messages = if model.supports_images {
+                    &conversation.messages
+                } else {
+                    without_images = conversation.messages.clone();
+                    history::strip_inline_images(&mut without_images);
+                    &without_images
+                };
+                let body = ChatRequest::new(
+                    &model,
+                    &system_message,
+                    messages,
+                    &stream_options,
+                    &tool_definitions,
+                    session_id,
+                );
+                match self.stream_reply(&body, &model, estimate).await {
+                    Ok(reply) => break reply,
+                    Err(StreamStop::Cancelled(partial)) => {
+                        self.record_partial_usage(&partial, &model).await;
+                        push_partial_reply(&mut conversation.messages, &partial);
+                        self.recorder.finish(interrupted(&self.stop_reason)).await;
+                        return conversation;
+                    }
+                    Err(StreamStop::Failed(failure)) => {
+                        let (err, partial) = *failure;
+                        if err.recovery == Some(api::Recovery::Compact)
+                            && !conversation.compacted
+                            && !recovery
+                            && model.session.is_some()
+                        {
+                            recovery = true;
+                            continue;
+                        }
+                        self.record_partial_usage(&partial, &model).await;
+                        push_partial_reply(&mut conversation.messages, &partial);
+                        self.recorder
+                            .finish(TurnEnd::Failed {
+                                message: err.message,
+                                auth_required: err.auth,
+                            })
+                            .await;
+                        return conversation;
+                    }
                 }
             };
+            conversation.compacted = false;
+            let history = &mut conversation.messages;
             self.recorder.flush().await;
             if let Some(usage) = reply.usage {
-                let request_id = Uuid::new_v4().simple().to_string();
-                self.recorder
-                    .record_usage(usage, &self.model, &request_id)
-                    .await;
+                self.recorder.record_reply_usage(usage, &model).await;
             }
             let calls: Vec<api::ToolCallDraft> = reply
                 .tool_calls
@@ -992,7 +1101,25 @@ impl TurnRunner {
                     call
                 })
                 .collect();
-            history.push(assistant_message(&reply.text, &calls));
+            if model.session.is_none() || reply.has_output() {
+                let mut message = assistant_message(&reply.text, &calls);
+                if !calls.is_empty()
+                    && !reply.reasoning_details.is_empty()
+                    && let Some(fields) = message.as_object_mut()
+                {
+                    fields.insert(
+                        "reasoning_details".into(),
+                        Value::Array(reply.reasoning_details),
+                    );
+                }
+                history.push(message);
+            }
+            if let Some(usage) = reply.usage {
+                conversation.usage = Some((
+                    history.len(),
+                    usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                ));
+            }
             if calls.is_empty() {
                 let stop_reason = match reply.finish_reason {
                     Some(reason) if reason == "length" => "max_tokens".to_string(),
@@ -1001,7 +1128,7 @@ impl TurnRunner {
                 self.recorder
                     .finish(TurnEnd::Completed { stop_reason })
                     .await;
-                return history;
+                return conversation;
             }
             let mut screenshots = Vec::new();
             let mut plan_submitted = false;
@@ -1021,14 +1148,14 @@ impl TurnRunner {
             }
             // Chat Completions requires all tool replies before the next user message.
             // Image parts belong in a multimodal message, never in the tool text.
-            if !screenshots.is_empty() {
+            if model.supports_images && !screenshots.is_empty() {
                 history.push(json!({"role":"user", "content":screenshots}));
-                strip_older_inline_images(&mut history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
+                strip_older_inline_images(history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
             }
             if self.cancel.is_cancelled() {
-                let end = self.interrupted();
+                let end = interrupted(&self.stop_reason);
                 self.recorder.finish(end).await;
-                return history;
+                return conversation;
             }
             if plan_submitted {
                 self.recorder
@@ -1036,117 +1163,164 @@ impl TurnRunner {
                         stop_reason: "plan_proposed".to_string(),
                     })
                     .await;
-                return history;
+                return conversation;
             }
         }
         self.recorder
             .finish(TurnEnd::Failed {
                 message: format!(
-                    "SubQ was still calling tools after {MAX_ROUNDS} rounds, so the turn was stopped."
+                    "{} was still calling tools after {MAX_ROUNDS} rounds, so the turn was stopped.", self.recorder.shared.provider.name()
                 ),
                 auth_required: false,
             })
             .await;
-        history
+        conversation
+    }
+
+    /// A reply that stopped after reporting its usage was still charged. SubQ never recorded these.
+    async fn record_partial_usage(&mut self, partial: &api::StreamedReply, model: &NativeModel) {
+        if model.session.is_some()
+            && let Some(usage) = partial.usage
+        {
+            self.recorder.record_reply_usage(usage, model).await;
+        }
     }
 
     /// Streams one completion, retrying transient failures that happen before any output.
     async fn stream_reply(
         &mut self,
         body: &ChatRequest<'_>,
+        model: &NativeModel,
+        prompt_tokens: u64,
     ) -> Result<api::StreamedReply, StreamStop> {
-        let mut attempt: u32 = 0;
+        let provider = Arc::clone(&self.recorder.shared.provider);
+        let mut policy = api::RequestPolicy::default();
         loop {
-            attempt += 1;
-            let sent = tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => {
-                    return Err(StreamStop::Cancelled(Box::default()));
-                }
-                sent = api::post_chat(&self.client, &self.endpoint, body, true) => sent,
+            policy.attempt += 1;
+            let result = self.stream_once(body, model.session.is_some()).await;
+            let (error, partial) = match result {
+                Err(StreamStop::Failed(failure)) => *failure,
+                other => return other,
             };
-            let mut response = match sent {
-                Ok(response) => response,
-                Err(err) => {
-                    if err.retryable && attempt < MAX_ATTEMPTS {
-                        if self.wait_to_retry(&err, attempt).await {
-                            continue;
-                        }
+            let decision = tokio::select! {
+                biased;
+                ()=self.cancel.cancelled()=>return Err(StreamStop::Cancelled(Box::new(partial))),
+                result=policy.recover(provider.as_ref(),&mut self.endpoint,error,model,prompt_tokens)=>result,
+            };
+            match decision {
+                Ok(None) => continue,
+                Ok(Some(error)) => {
+                    if !self.wait_to_retry(&error, policy.attempt).await {
                         return Err(StreamStop::Cancelled(Box::default()));
                     }
+                }
+                Err(error) => return Err(StreamStop::Failed(Box::new((error, partial)))),
+            }
+        }
+    }
+
+    async fn stream_once(
+        &mut self,
+        body: &ChatRequest<'_>,
+        preserve_reasoning: bool,
+    ) -> Result<api::StreamedReply, StreamStop> {
+        let provider = Arc::clone(&self.recorder.shared.provider);
+        let mut response = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(StreamStop::Cancelled(Box::default())),
+            sent = api::post_chat(provider.as_ref(), &self.client, &self.endpoint, body, true) => match sent {
+                Ok(response)=>response,
+                Err(error)=>return Err(StreamStop::Failed(Box::new((error,api::StreamedReply::default())))),
+            },
+        };
+        let mut reply = api::StreamedReply::default();
+        let mut parser = api::SseParser::default();
+        let mut streamed_reasoning = false;
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return Err(StreamStop::Cancelled(Box::new(reply))),
+                chunk = response.chunk() => chunk,
+            };
+            let bytes = match chunk {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) if reply.accepts_eof(provider.retries_unknown_outcomes()) => {
+                    return Ok(reply);
+                }
+                Ok(None) => {
                     return Err(StreamStop::Failed(Box::new((
-                        err,
-                        api::StreamedReply::default(),
+                        api::ApiError::unknown(provider.as_ref()),
+                        reply,
                     ))));
                 }
-            };
-            let mut reply = api::StreamedReply::default();
-            let mut parser = api::SseParser::default();
-            let mut streamed_reasoning = false;
-            let retry_after_drop = loop {
-                let chunk = tokio::select! {
-                    biased;
-                    () = self.cancel.cancelled() => return Err(StreamStop::Cancelled(Box::new(reply))),
-                    chunk = response.chunk() => chunk,
-                };
-                let bytes = match chunk {
-                    Ok(Some(bytes)) => bytes,
-                    Ok(None) => return Ok(reply),
-                    Err(err) => {
-                        let err = api::ApiError {
-                            message: format!("The connection to SubQ dropped: {err}"),
-                            auth: false,
-                            retryable: true,
-                            retry_after_secs: None,
-                        };
-                        if !reply.has_output() && !streamed_reasoning && attempt < MAX_ATTEMPTS {
-                            break err;
+                Err(err) => {
+                    let error = if provider.retries_unknown_outcomes() {
+                        api::ApiError {
+                            retryable: !reply.has_output() && !streamed_reasoning,
+                            ..api::ApiError::new(format!(
+                                "The connection to {} dropped: {err}",
+                                provider.name()
+                            ))
                         }
-                        return Err(StreamStop::Failed(Box::new((err, reply))));
-                    }
-                };
-                for item in parser.push(&bytes) {
-                    let data = match item {
-                        api::SseItem::Done => return Ok(reply),
-                        api::SseItem::Data(data) => data,
+                    } else {
+                        api::ApiError::unknown(provider.as_ref())
                     };
-                    let Ok(chunk) = serde_json::from_str::<Value>(&data) else {
-                        continue;
-                    };
-                    match reply.apply(&chunk) {
-                        Ok(delta) => {
-                            if let Some(reasoning) = delta.reasoning {
-                                streamed_reasoning = true;
-                                self.recorder.push_thinking(reasoning).await;
-                            }
-                            if let Some(text) = delta.text {
-                                self.recorder.push_text(text).await;
-                            }
-                        }
-                        Err(message) => {
-                            let err = api::ApiError {
-                                message: format!("SubQ stopped with an error: {message}"),
-                                auth: false,
-                                retryable: false,
-                                retry_after_secs: None,
-                            };
-                            return Err(StreamStop::Failed(Box::new((err, reply))));
-                        }
-                    }
+                    return Err(StreamStop::Failed(Box::new((error, reply))));
                 }
             };
-            if !self.wait_to_retry(&retry_after_drop, attempt).await {
-                return Err(StreamStop::Cancelled(Box::default()));
+            for item in parser.push(&bytes) {
+                let data = match item {
+                    api::SseItem::Done => return Ok(reply),
+                    api::SseItem::Data(data) => data,
+                };
+                let Ok(chunk) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
+                if preserve_reasoning
+                    && let Some(details) = chunk
+                        .pointer("/choices/0/delta/reasoning_details")
+                        .and_then(Value::as_array)
+                {
+                    reply.reasoning_details.extend(details.iter().cloned());
+                }
+                match reply.apply(&chunk) {
+                    Ok(delta) => {
+                        if let Some(reasoning) = delta.reasoning {
+                            streamed_reasoning = true;
+                            self.recorder.push_thinking(reasoning).await;
+                        }
+                        if let Some(text) = delta.text {
+                            self.recorder.push_text(text).await;
+                        }
+                    }
+                    Err(message) => {
+                        let mut error = if provider.retries_unknown_outcomes() {
+                            api::ApiError::new(format!(
+                                "{} stopped with an error: {message}",
+                                provider.name()
+                            ))
+                        } else {
+                            provider.status_error(200, &data, None)
+                        };
+                        if reply.has_output()
+                            || streamed_reasoning
+                            || !reply.reasoning_details.is_empty()
+                            || reply.usage.is_some()
+                            || reply.finish_reason.is_some()
+                        {
+                            error.retryable = false;
+                            error.recovery = None;
+                        }
+                        return Err(StreamStop::Failed(Box::new((error, reply))));
+                    }
+                }
             }
         }
     }
 
     /// Records the retry and waits before it. False when the turn was cancelled meanwhile.
     async fn wait_to_retry(&mut self, err: &api::ApiError, attempt: u32) -> bool {
-        let delay_secs = match err.retry_after_secs {
-            Some(secs) => secs.min(MAX_RETRY_DELAY_SECS),
-            None => (2_u64 << attempt.min(4)).min(MAX_RETRY_DELAY_SECS),
-        };
+        let delay_secs = err.delay_secs(attempt);
         let message = format!("{} Retrying in {delay_secs}s.", err.message);
         self.recorder
             .emit_retry(
@@ -1466,213 +1640,6 @@ fn decision_status(decision: ApprovalDecision) -> (ApprovalStatus, Approval) {
     }
 }
 
-/// The assistant's message for the history: its text and the tool calls it made.
-fn assistant_message(text: &str, calls: &[api::ToolCallDraft]) -> Value {
-    let content = if text.is_empty() {
-        Value::Null
-    } else {
-        Value::String(text.to_string())
-    };
-    if calls.is_empty() {
-        return json!({ "role": "assistant", "content": content });
-    }
-    let tool_calls: Vec<Value> = calls
-        .iter()
-        .map(|call| {
-            json!({
-                "id": call.id,
-                "type": "function",
-                "function": { "name": call.name, "arguments": call.arguments },
-            })
-        })
-        .collect();
-    json!({ "role": "assistant", "content": content, "tool_calls": tool_calls })
-}
-
-/// Keeps text that streamed before a stop; tool calls that never ran are dropped, since every
-/// call in the history needs a result.
-fn push_partial_reply(history: &mut Vec<Value>, partial: &api::StreamedReply) {
-    if !partial.text.trim().is_empty() {
-        history.push(assistant_message(&partial.text, &[]));
-    }
-}
-
-/// The user's prompt as a Chat Completions message: images inline (Savant reads them), other
-/// attachments listed by path so the model can read them with its tools.
-async fn user_message(text: &str, attachments: &[AttachmentRef]) -> Value {
-    let mut images: Vec<Value> = Vec::new();
-    let mut others: Vec<AttachmentRef> = Vec::new();
-    for attachment in attachments {
-        match inline_image(attachment).await {
-            Some(part) => images.push(part),
-            None => others.push(attachment.clone()),
-        }
-    }
-    let text = crate::acp::format_prompt_with_attachments(text, &others);
-    if images.is_empty() {
-        return json!({ "role": "user", "content": text });
-    }
-    let mut parts = vec![json!({ "type": "text", "text": text })];
-    parts.extend(images);
-    json!({ "role": "user", "content": parts })
-}
-
-async fn inline_image(attachment: &AttachmentRef) -> Option<Value> {
-    let mime = attachment.mime_type.trim().to_ascii_lowercase();
-    if !INLINE_IMAGE_TYPES.contains(&mime.as_str())
-        || attachment.size_bytes > MAX_INLINE_IMAGE_BYTES
-    {
-        return None;
-    }
-    let Some(path) = attachment.path.as_deref() else {
-        return None;
-    };
-    let Ok(bytes) = tokio::fs::read(path).await else {
-        return None;
-    };
-    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_INLINE_IMAGE_BYTES) {
-        return None;
-    }
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(json!({
-        "type": "image_url",
-        "image_url": { "url": format!("data:{mime};base64,{data}") },
-    }))
-}
-
-fn is_image_url_part(part: &Value) -> bool {
-    part.get("type").and_then(Value::as_str) == Some("image_url")
-}
-
-fn has_inline_images(messages: &[Value]) -> bool {
-    messages.iter().any(|message| {
-        message
-            .get("content")
-            .and_then(Value::as_array)
-            .is_some_and(|parts| parts.iter().any(is_image_url_part))
-    })
-}
-
-/// Keeps inline images in up to `keep_recent_user_turns` most recent image-bearing user
-/// messages whose cumulative `"image_url.url"` byte length fits within `max_kept_bytes`, and
-/// replaces all older (and any non-user) inline image parts with a note in place.
-fn strip_older_inline_images(
-    messages: &mut [Value],
-    keep_recent_user_turns: usize,
-    max_kept_bytes: usize,
-) {
-    let mut kept_turns: usize = 0;
-    let mut kept_bytes: usize = 0;
-    for message in messages.iter_mut().rev() {
-        let is_user = message.get("role").and_then(Value::as_str) == Some("user");
-        let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        let mut image_count: usize = 0;
-        let mut message_image_bytes: usize = 0;
-        for part in parts.iter() {
-            if is_image_url_part(part) {
-                image_count += 1;
-                let url_len = match part
-                    .get("image_url")
-                    .and_then(|value| value.get("url"))
-                    .and_then(Value::as_str)
-                {
-                    Some(url) => url.len(),
-                    None => 0,
-                };
-                message_image_bytes = message_image_bytes.saturating_add(url_len);
-            }
-        }
-        if image_count == 0 {
-            continue;
-        }
-        let keep = is_user
-            && kept_turns < keep_recent_user_turns
-            && kept_bytes.saturating_add(message_image_bytes) <= max_kept_bytes;
-        if keep {
-            kept_turns += 1;
-            kept_bytes = kept_bytes.saturating_add(message_image_bytes);
-        } else {
-            for part in parts {
-                if is_image_url_part(part) {
-                    *part = inline_image_note();
-                }
-            }
-        }
-    }
-}
-
-/// Replaces the inline image data in `messages` with a note, in place. Saved sessions hold the
-/// note, not the base64.
-fn strip_inline_images(messages: &mut [Value]) {
-    for message in messages {
-        let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        for part in parts {
-            if is_image_url_part(part) {
-                *part = inline_image_note();
-            }
-        }
-    }
-}
-
-/// Encodes `history` for disk persistence, stripping any inline image blobs without mutating
-/// the caller's live in-memory history.
-fn encode_sanitized_history(history: &[Value]) -> Result<Vec<u8>, serde_json::Error> {
-    if has_inline_images(history) {
-        let mut sanitized = history.to_vec();
-        strip_inline_images(&mut sanitized);
-        serde_json::to_vec(&sanitized)
-    } else {
-        serde_json::to_vec(history)
-    }
-}
-
-fn inline_image_note() -> Value {
-    json!({ "type": "text", "text": "[An image was attached here.]" })
-}
-
-/// A Chat Completions request serialized from borrowed parts, so the conversation is not
-/// copied to build it.
-#[derive(serde::Serialize)]
-struct ChatRequest<'a> {
-    model: &'a str,
-    messages: ChatMessages<'a>,
-    stream: bool,
-    stream_options: &'a Value,
-    max_tokens: u32,
-    reasoning_effort: &'a str,
-    tools: &'a Value,
-    tool_choice: &'a str,
-}
-
-/// The system message followed by the conversation, as one JSON array.
-struct ChatMessages<'a> {
-    system: &'a Value,
-    history: &'a [Value],
-}
-
-impl serde::Serialize for ChatMessages<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut seq = match serializer.serialize_seq(Some(self.history.len() + 1)) {
-            Ok(seq) => seq,
-            Err(err) => return Err(err),
-        };
-        if let Err(err) = seq.serialize_element(self.system) {
-            return Err(err);
-        }
-        for message in self.history {
-            if let Err(err) = seq.serialize_element(message) {
-                return Err(err);
-            }
-        }
-        seq.end()
-    }
-}
-
 /// The system prompt: where the agent works, how to use its tools, and the project's own
 /// instructions file when it has one.
 async fn system_prompt(
@@ -1729,429 +1696,4 @@ async fn project_instructions(cwd: &Path) -> Option<(&'static str, String)> {
         }
     }
     None
-}
-
-/// Checks the SubQ key and reports Savant's models and effort levels. Never spawns anything.
-pub(crate) async fn probe_subq_until_cancelled(
-    agent: &AcpAgentConfig,
-    env: &BTreeMap<String, String>,
-    cancel: watch::Receiver<bool>,
-) -> AgentProbe {
-    let mut probe = AgentProbe {
-        agent_id: agent.id.clone(),
-        probed_at_ms: now_epoch_ms(),
-        agent_name: Some("SubQ".to_string()),
-        agent_version: None,
-        config_options: config_options(&[]),
-        model_config_options: BTreeMap::new(),
-        slash_commands: Vec::new(),
-        auth_state: AgentAuthState::Unknown,
-        account: None,
-        auth_methods: Vec::new(),
-        can_logout: false,
-        error: None,
-        usage_limits: None,
-    };
-    let endpoint = match api::Endpoint::from_env(env) {
-        Ok(endpoint) => endpoint,
-        Err(message) => {
-            probe.auth_state = AgentAuthState::Unauthenticated;
-            probe.error = Some(message);
-            return probe;
-        }
-    };
-    let client = match api::http_client() {
-        Ok(client) => client,
-        Err(message) => {
-            probe.error = Some(message);
-            return probe;
-        }
-    };
-    let listed = tokio::select! {
-        listed = api::list_models(&client, &endpoint) => listed,
-        () = wait_for_cancel(cancel) => {
-            probe.error = Some("KingsCode is shutting down".to_string());
-            return probe;
-        }
-    };
-    match listed {
-        Ok(ids) => {
-            probe.auth_state = AgentAuthState::Authenticated;
-            probe.config_options = config_options(&ids);
-        }
-        Err(err) if err.auth => {
-            probe.auth_state = AgentAuthState::Unauthenticated;
-            probe.error = Some(err.message);
-        }
-        // Without a model list the key may still work; the first turn will tell.
-        Err(err) if !err.retryable => {}
-        Err(err) => probe.error = Some(err.message),
-    }
-    probe
-}
-
-/// The model picker (Savant models, plus newer Savant ids the API lists) and effort levels.
-fn config_options(listed_ids: &[String]) -> Vec<AgentConfigOption> {
-    let mut models: Vec<AgentConfigChoice> = api::CHAT_MODELS
-        .iter()
-        .map(|(id, name, description)| AgentConfigChoice {
-            value: (*id).to_string(),
-            name: (*name).to_string(),
-            description: Some((*description).to_string()),
-        })
-        .collect();
-    for id in listed_ids {
-        if id.starts_with("subq-savant") && !models.iter().any(|model| &model.value == id) {
-            models.push(AgentConfigChoice {
-                value: id.clone(),
-                name: id.clone(),
-                description: None,
-            });
-        }
-    }
-    let efforts = api::EFFORT_LEVELS
-        .iter()
-        .map(|level| AgentConfigChoice {
-            value: (*level).to_string(),
-            name: match *level {
-                "low" => "Low",
-                "max" => "Max",
-                _ => "High",
-            }
-            .to_string(),
-            description: None,
-        })
-        .collect();
-    vec![
-        AgentConfigOption {
-            id: "model".to_string(),
-            name: "Model".to_string(),
-            description: None,
-            category: Some("model".to_string()),
-            current_value: Some(api::DEFAULT_MODEL.to_string()),
-            choices: models,
-        },
-        AgentConfigOption {
-            id: "effort".to_string(),
-            name: "Effort".to_string(),
-            description: Some("How hard Savant thinks before answering.".to_string()),
-            category: Some("thought_level".to_string()),
-            current_value: Some(api::DEFAULT_EFFORT.to_string()),
-            choices: efforts,
-        },
-    ]
-}
-
-/// Asks SubQ for one short reply (thread titles, commit messages, branch names), with low
-/// effort unless `config_values` picks another.
-pub(crate) async fn prompt_subq_once_until_cancelled(
-    env: &BTreeMap<String, String>,
-    model: Option<&str>,
-    config_values: &[AgentConfigValue],
-    prompt: &str,
-    cancel: watch::Receiver<bool>,
-) -> Result<String, String> {
-    let endpoint = match api::Endpoint::from_env(env) {
-        Ok(endpoint) => endpoint,
-        Err(message) => return Err(message),
-    };
-    let client = match api::http_client() {
-        Ok(client) => client,
-        Err(message) => return Err(message),
-    };
-    let effort = if config_values
-        .iter()
-        .any(|value| value.config_id == "effort")
-    {
-        api::reasoning_effort(config_values)
-    } else {
-        "low"
-    };
-    let model = api::chat_model(model);
-    tokio::select! {
-        reply = api::complete_once(&client, &endpoint, &model, effort, prompt) => match reply {
-            Ok(text) => Ok(text),
-            Err(err) => Err(err.message),
-        },
-        () = wait_for_cancel(cancel) => Err("KingsCode is shutting down".to_string()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn assistant_messages_carry_tool_calls_and_null_content() {
-        let calls = vec![api::ToolCallDraft {
-            id: "call_1".to_string(),
-            name: "read_file".to_string(),
-            arguments: "{\"file_path\":\"a\"}".to_string(),
-        }];
-        let message = assistant_message("", &calls);
-        assert_eq!(message.get("content"), Some(&Value::Null));
-        assert_eq!(
-            message.pointer("/tool_calls/0/function/name"),
-            Some(&json!("read_file"))
-        );
-        let plain = assistant_message("Done.", &[]);
-        assert_eq!(plain, json!({"role": "assistant", "content": "Done."}));
-    }
-
-    #[test]
-    fn partial_replies_keep_text_but_never_unanswered_tool_calls() {
-        let mut history = Vec::new();
-        let mut partial = api::StreamedReply {
-            text: "Half an answer".to_string(),
-            ..Default::default()
-        };
-        partial.tool_calls.push((0, api::ToolCallDraft::default()));
-        push_partial_reply(&mut history, &partial);
-        assert_eq!(
-            history,
-            vec![json!({"role": "assistant", "content": "Half an answer"})]
-        );
-        push_partial_reply(&mut history, &api::StreamedReply::default());
-        assert_eq!(history.len(), 1);
-    }
-
-    #[test]
-    fn saved_sessions_drop_inline_image_data() {
-        let message = json!({"role": "user", "content": [
-            {"type": "text", "text": "look"},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-        ]});
-        let mut saved = message;
-        strip_inline_images(std::slice::from_mut(&mut saved));
-        assert_eq!(
-            saved.pointer("/content/1/text"),
-            Some(&json!("[An image was attached here.]"))
-        );
-        assert_eq!(saved.pointer("/content/0/text"), Some(&json!("look")));
-    }
-
-    #[test]
-    fn finished_turn_history_keeps_a_note_instead_of_image_data() {
-        let image = json!({"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", "A".repeat(4096))}});
-        let mut history = vec![
-            json!({"role": "user", "content": [{"type": "text", "text": "see"}, image.clone()]}),
-            json!({"role": "assistant", "content": "ok"}),
-            json!({"role": "tool", "tool_call_id": "c1", "content": "done"}),
-            json!({"role": "user", "content": [image]}),
-        ];
-        strip_inline_images(&mut history);
-        let encoded = match serde_json::to_string(&history) {
-            Ok(text) => text,
-            Err(err) => panic!("history should encode: {err}"),
-        };
-        assert!(!encoded.contains("base64"), "no image data may remain");
-        assert_eq!(
-            history.first().and_then(|m| m.pointer("/content/1")),
-            Some(&json!({"type": "text", "text": "[An image was attached here.]"}))
-        );
-        assert_eq!(
-            history.get(1),
-            Some(&json!({"role": "assistant", "content": "ok"}))
-        );
-        // A later request built from the stripped history is still a valid conversation.
-        let system = json!({"role": "system", "content": "sys"});
-        let request = ChatRequest {
-            model: "m",
-            messages: ChatMessages {
-                system: &system,
-                history: &history,
-            },
-            stream: true,
-            stream_options: &json!({"include_usage": true}),
-            max_tokens: MAX_OUTPUT_TOKENS,
-            reasoning_effort: "high",
-            tools: &json!([]),
-            tool_choice: "auto",
-        };
-        let body = match serde_json::to_value(&request) {
-            Ok(body) => body,
-            Err(err) => panic!("request should encode: {err}"),
-        };
-        assert_eq!(body.pointer("/messages/0"), Some(&system));
-        assert_eq!(
-            body.pointer("/messages/4/content/0/text"),
-            Some(&json!("[An image was attached here.]"))
-        );
-    }
-
-    #[test]
-    fn recent_turn_inline_image_is_retained_in_memory_within_budget() {
-        let url_one = format!("data:image/png;base64,{}", "A".repeat(128));
-        let image_one = json!({"type": "image_url", "image_url": {"url": url_one.clone()}});
-        let mut history = vec![
-            json!({"role": "user", "content": [{"type": "text", "text": "see"}, image_one]}),
-            json!({"role": "assistant", "content": "looks good"}),
-        ];
-
-        strip_older_inline_images(&mut history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
-        assert!(has_inline_images(&history));
-        assert_eq!(
-            history
-                .first()
-                .and_then(|m| m.pointer("/content/1/image_url/url")),
-            Some(&json!(url_one))
-        );
-
-        // Over budget: even the latest turn's image is stripped when it exceeds max_kept_bytes.
-        let mut over_budget = history.clone();
-        strip_older_inline_images(&mut over_budget, 1, url_one.len().saturating_sub(1));
-        assert!(!has_inline_images(&over_budget));
-        assert_eq!(
-            over_budget
-                .first()
-                .and_then(|m| m.pointer("/content/1/text")),
-            Some(&json!("[An image was attached here.]"))
-        );
-    }
-
-    #[test]
-    fn older_turn_inline_image_is_stripped_once_a_newer_image_arrives() {
-        let url_one = "data:image/png;base64,AAAA";
-        let url_two = "data:image/png;base64,BBBB";
-        let mut history = vec![
-            json!({"role": "user", "content": [
-                {"type": "text", "text": "first"},
-                {"type": "image_url", "image_url": {"url": url_one}},
-            ]}),
-            json!({"role": "assistant", "content": "ok"}),
-            json!({"role": "user", "content": [
-                {"type": "text", "text": "second"},
-                {"type": "image_url", "image_url": {"url": url_two}},
-            ]}),
-            json!({"role": "assistant", "content": "done"}),
-        ];
-
-        strip_older_inline_images(&mut history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
-        assert_eq!(
-            history.first().and_then(|m| m.pointer("/content/1/text")),
-            Some(&json!("[An image was attached here.]"))
-        );
-        assert_eq!(
-            history
-                .get(2)
-                .and_then(|m| m.pointer("/content/1/image_url/url")),
-            Some(&json!(url_two))
-        );
-    }
-
-    #[test]
-    fn sanitized_save_strips_retained_images_without_mutating_live_history() {
-        let url = "data:image/png;base64,CCCC";
-        let mut history = vec![
-            json!({"role": "user", "content": [
-                {"type": "text", "text": "inspect"},
-                {"type": "image_url", "image_url": {"url": url}},
-            ]}),
-            json!({"role": "assistant", "content": "working on it"}),
-        ];
-
-        strip_older_inline_images(&mut history, 1, MAX_RETAINED_INLINE_IMAGE_BYTES);
-        let saved_bytes = match encode_sanitized_history(&history) {
-            Ok(bytes) => bytes,
-            Err(err) => panic!("sanitized history should encode: {err}"),
-        };
-        let saved_json: Value = match serde_json::from_slice(&saved_bytes) {
-            Ok(value) => value,
-            Err(err) => panic!("saved history should decode: {err}"),
-        };
-        assert_eq!(
-            saved_json.pointer("/0/content/1/text"),
-            Some(&json!("[An image was attached here.]"))
-        );
-        // Live history still keeps the image for follow-up Turn 2.
-        assert!(has_inline_images(&history));
-        assert_eq!(
-            history
-                .first()
-                .and_then(|m| m.pointer("/content/1/image_url/url")),
-            Some(&json!(url))
-        );
-    }
-
-    #[test]
-    fn borrowed_chat_requests_encode_like_the_json_body() {
-        let history = vec![
-            json!({"role": "user", "content": "hi"}),
-            json!({"role": "assistant", "content": null, "tool_calls": []}),
-        ];
-        let system = json!({"role": "system", "content": "sys"});
-        let stream_options = json!({"include_usage": true});
-        let tools = json!([{"type": "function"}]);
-        let request = ChatRequest {
-            model: "savant",
-            messages: ChatMessages {
-                system: &system,
-                history: &history,
-            },
-            stream: true,
-            stream_options: &stream_options,
-            max_tokens: MAX_OUTPUT_TOKENS,
-            reasoning_effort: "medium",
-            tools: &tools,
-            tool_choice: "auto",
-        };
-        let mut messages = vec![system.clone()];
-        messages.extend(history.iter().cloned());
-        let expected = json!({
-            "model": "savant",
-            "messages": messages,
-            "stream": true,
-            "stream_options": { "include_usage": true },
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            "reasoning_effort": "medium",
-            "tools": tools,
-            "tool_choice": "auto",
-        });
-        match serde_json::to_value(&request) {
-            Ok(body) => assert_eq!(body, expected),
-            Err(err) => panic!("request should encode: {err}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn user_messages_list_non_image_attachments() {
-        let message = user_message(
-            "Fix it",
-            &[AttachmentRef {
-                id: "1".to_string(),
-                name: "log.txt".to_string(),
-                mime_type: "text/plain".to_string(),
-                size_bytes: 10,
-                path: Some("/tmp/log.txt".to_string()),
-            }],
-        )
-        .await;
-        let Some(content) = message.get("content").and_then(Value::as_str) else {
-            panic!("expected text content");
-        };
-        assert!(content.starts_with("Fix it"));
-        assert!(content.contains("log.txt (/tmp/log.txt)"));
-    }
-
-    #[test]
-    fn config_options_list_savant_models_and_effort() {
-        let options = config_options(&[
-            "subq-savant-1.5".to_string(),
-            "subq-snap-1.2".to_string(),
-            api::DEFAULT_MODEL.to_string(),
-        ]);
-        let Some(models) = options.iter().find(|option| option.id == "model") else {
-            panic!("missing model option");
-        };
-        let values: Vec<&str> = models.choices.iter().map(|c| c.value.as_str()).collect();
-        assert_eq!(
-            values,
-            vec!["subq-savant-latest", "subq-savant-1.4", "subq-savant-1.5"]
-        );
-        let Some(effort) = options.iter().find(|option| option.id == "effort") else {
-            panic!("missing effort option");
-        };
-        assert_eq!(effort.current_value.as_deref(), Some("high"));
-        assert_eq!(effort.choices.len(), 3);
-    }
 }

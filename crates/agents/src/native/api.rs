@@ -1,95 +1,41 @@
-//! SubQ's OpenAI-compatible Chat Completions API: endpoint and key lookup, requests, the SSE
-//! stream reader, and token pricing.
-//!
-//! Savant rejects several common OpenAI parameters with a 400 (any `temperature` other than 1,
-//! `reasoning_effort: "none"`, `max_completion_tokens`, `logprobs`, forced `tool_choice`), so
-//! requests built here send only `max_tokens`, `reasoning_effort` and `tool_choice: "auto"`.
+//! Chat Completions requests, SSE parsing and streamed replies.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
-use kingscode_protocol::AgentConfigValue;
 use serde_json::{Value, json};
 
-/// SubQ's API root, unless `SUBQ_BASE_URL` names another.
-pub(crate) const DEFAULT_BASE_URL: &str = "https://api.subq.ai/v1";
-/// Environment variable holding the SubQ API key (from console.subq.ai/api-keys).
-pub(crate) const API_KEY_ENV: &str = "SUBQ_API_KEY";
-/// Optional environment variable overriding [`DEFAULT_BASE_URL`].
-pub(crate) const BASE_URL_ENV: &str = "SUBQ_BASE_URL";
-/// Model used when a turn asks for none (or for `default`).
-pub(crate) const DEFAULT_MODEL: &str = "subq-savant-latest";
-/// Savant's context window.
-pub(crate) const CONTEXT_WINDOW_TOKENS: u64 = 4_000_000;
-/// Effort used when a turn asks for none; Savant's own default.
-pub(crate) const DEFAULT_EFFORT: &str = "high";
-/// Effort levels Savant accepts. It always reasons, so there is no `none`.
-pub(crate) const EFFORT_LEVELS: [&str; 3] = ["low", "high", "max"];
-
-/// Chat models offered in the model picker, as `(id, name, description)`. Snap models are
-/// decision models on a separate endpoint and cannot chat, so they are never listed.
-pub(crate) const CHAT_MODELS: [(&str, &str, &str); 2] = [
-    (
-        DEFAULT_MODEL,
-        "Savant (latest)",
-        "Always the newest Savant release. 4M-token context.",
-    ),
-    (
-        "subq-savant-1.4",
-        "Savant 1.4",
-        "Pinned Savant release. 4M-token context.",
-    ),
-];
-
-/// USD per million input, cached input and output tokens (Savant pricing).
-const INPUT_USD_PER_MTOK: f64 = 0.10;
-const CACHED_INPUT_USD_PER_MTOK: f64 = 0.01;
-const OUTPUT_USD_PER_MTOK: f64 = 0.50;
+use super::{MAX_ATTEMPTS, MAX_RETRY_DELAY_SECS, NativeModel, NativeProvider, TokenRates};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// Longest silence tolerated mid-stream. Savant can think for a while before its first token.
+/// Longest silence tolerated mid-stream.
 const READ_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Where to send requests and the key to send with them.
-#[derive(Debug, Clone)]
 pub(crate) struct Endpoint {
     pub(crate) base_url: String,
     pub(crate) api_key: String,
 }
 
 impl Endpoint {
-    /// Reads the key (and optional base URL) from the agent's environment.
-    ///
-    /// # Errors
-    /// Returns a message for the user when no key is set.
-    pub(crate) fn from_env(env: &BTreeMap<String, String>) -> Result<Self, String> {
-        let api_key = match env.get(API_KEY_ENV).map(|key| key.trim()) {
-            Some(key) if !key.is_empty() => key.to_string(),
-            _ => return Err(missing_key_message()),
-        };
-        let base_url = match env.get(BASE_URL_ENV).map(|url| url.trim()) {
-            Some(url) if !url.is_empty() => url.trim_end_matches('/').to_string(),
-            _ => DEFAULT_BASE_URL.to_string(),
-        };
-        Ok(Self { base_url, api_key })
-    }
-
-    fn url(&self, path: &str) -> String {
+    /// Join an API path to the configured root.
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
     }
 }
 
-/// What to tell the user when `SUBQ_API_KEY` is missing.
-pub(crate) fn missing_key_message() -> String {
-    format!(
-        "Add your SubQ API key ({API_KEY_ENV}) in Settings → Providers → SubQ. Keys are at console.subq.ai/api-keys."
-    )
+/// Recovery is only safe before any output has arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    RenewKey,
+    CheckFunds,
+    Compact,
 }
 
 /// A failed request, worded for the user.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ApiError {
     pub(crate) message: String,
+    pub(crate) recovery: Option<Recovery>,
     /// The key was missing, invalid or not allowed to use the model.
     pub(crate) auth: bool,
     /// Worth trying again (rate limits, server errors, dropped connections).
@@ -99,56 +45,69 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
-    pub(crate) fn transport(err: &reqwest::Error) -> Self {
-        let retryable = err.is_timeout() || err.is_connect() || err.is_request() || err.is_body();
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
-            message: format!("Couldn't reach SubQ: {err}"),
+            message: message.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Fail closed when replaying a request might charge the user twice.
+    pub(crate) fn unknown(provider: &dyn NativeProvider) -> Self {
+        Self::new(format!(
+            "The {} request may have been charged and was not repeated. Check your credits before trying again.",
+            provider.name()
+        ))
+    }
+
+    pub(super) fn delay_secs(&self, attempt: u32) -> u64 {
+        match self.retry_after_secs {
+            Some(secs) => secs.min(MAX_RETRY_DELAY_SECS),
+            None => (2_u64 << attempt.min(4)).min(MAX_RETRY_DELAY_SECS),
+        }
+    }
+
+    /// Classify transport failures before deciding whether a replay is safe.
+    pub(crate) fn transport(provider: &dyn NativeProvider, err: &reqwest::Error) -> Self {
+        if !provider.retries_unknown_outcomes() && (!err.is_connect() || err.is_timeout()) {
+            return Self::unknown(provider);
+        }
+        let retryable = err.is_connect()
+            || (provider.retries_unknown_outcomes()
+                && (err.is_timeout() || err.is_request() || err.is_body()));
+        Self {
+            message: format!("Couldn't reach {}: {err}", provider.name()),
             auth: false,
             retryable,
-            retry_after_secs: None,
+            ..Default::default()
         }
     }
 }
 
-/// Builds the HTTP client used for every SubQ request.
+/// Builds the HTTP client used for every chat request.
 ///
 /// # Errors
 /// Fails only if TLS cannot be set up.
-pub(crate) fn http_client() -> Result<reqwest::Client, String> {
+pub(crate) fn http_client(provider: &dyn NativeProvider) -> Result<reqwest::Client, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    match reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(concat!("KingsCode/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        .build()
-    {
+        .read_timeout(READ_TIMEOUT);
+    if !provider.retries_unknown_outcomes() {
+        // Keep retries under our control so an ambiguous failure cannot cause a second charge.
+        builder = builder
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none());
+    }
+    match builder.build() {
         Ok(client) => Ok(client),
-        Err(err) => Err(format!("Couldn't set up a connection to SubQ: {err}")),
-    }
-}
-
-/// The model to request: `requested` unless it is empty or `default`.
-pub(crate) fn chat_model(requested: Option<&str>) -> String {
-    match requested.map(str::trim) {
-        Some(model) if !model.is_empty() && model != "default" => model.to_string(),
-        _ => DEFAULT_MODEL.to_string(),
-    }
-}
-
-/// The `reasoning_effort` to send: the turn's `effort` value when Savant accepts it.
-pub(crate) fn reasoning_effort(config_values: &[AgentConfigValue]) -> &'static str {
-    let requested = config_values
-        .iter()
-        .find(|value| value.config_id == "effort")
-        .map(|value| value.value.trim().to_ascii_lowercase());
-    match requested {
-        Some(level) => match EFFORT_LEVELS.iter().find(|known| **known == level) {
-            Some(known) => known,
-            None => DEFAULT_EFFORT,
-        },
-        None => DEFAULT_EFFORT,
+        Err(err) => Err(format!(
+            "Couldn't set up a connection to {}: {err}",
+            provider.name()
+        )),
     }
 }
 
@@ -157,22 +116,23 @@ pub(crate) fn reasoning_effort(config_values: &[AgentConfigValue]) -> &'static s
 /// # Errors
 /// Returns an [`ApiError`] for a transport failure or a non-success status.
 pub(crate) async fn post_chat<B>(
+    provider: &dyn NativeProvider,
     client: &reqwest::Client,
     endpoint: &Endpoint,
     body: &B,
     streaming: bool,
 ) -> Result<reqwest::Response, ApiError>
 where
-    B: serde::Serialize + ?Sized,
+    B: serde::Serialize,
 {
     let payload = match serde_json::to_vec(body) {
         Ok(bytes) => bytes,
         Err(err) => {
             return Err(ApiError {
-                message: format!("Couldn't encode the SubQ request: {err}"),
+                message: format!("Couldn't encode the {} request: {err}", provider.name()),
                 auth: false,
                 retryable: false,
-                retry_after_secs: None,
+                ..Default::default()
             });
         }
     };
@@ -191,47 +151,9 @@ where
         .body(payload);
     let response = match request.send().await {
         Ok(response) => response,
-        Err(err) => return Err(ApiError::transport(&err)),
+        Err(err) => return Err(ApiError::transport(provider, &err)),
     };
-    check_status(response).await
-}
-
-/// Lists the model ids the key can use (`GET /models`).
-///
-/// # Errors
-/// Returns an [`ApiError`] for a transport failure or a non-success status.
-pub(crate) async fn list_models(
-    client: &reqwest::Client,
-    endpoint: &Endpoint,
-) -> Result<Vec<String>, ApiError> {
-    let request = client
-        .get(endpoint.url("models"))
-        .bearer_auth(&endpoint.api_key)
-        .timeout(Duration::from_secs(15));
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(err) => return Err(ApiError::transport(&err)),
-    };
-    let response = match check_status(response).await {
-        Ok(response) => response,
-        Err(err) => return Err(err),
-    };
-    let body: Value = match response.bytes().await {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(_) => Value::Null,
-        },
-        Err(err) => return Err(ApiError::transport(&err)),
-    };
-    let ids = match body.get("data").and_then(Value::as_array) {
-        Some(models) => models
-            .iter()
-            .filter_map(|model| model.get("id").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect(),
-        None => Vec::new(),
-    };
-    Ok(ids)
+    check_status(provider, response).await
 }
 
 /// One non-streaming completion of `prompt`, for short text such as titles and commit messages.
@@ -239,6 +161,7 @@ pub(crate) async fn list_models(
 /// # Errors
 /// Returns an [`ApiError`] when the request fails or the reply has no text.
 pub(crate) async fn complete_once(
+    provider: &dyn NativeProvider,
     client: &reqwest::Client,
     endpoint: &Endpoint,
     model: &str,
@@ -249,11 +172,10 @@ pub(crate) async fn complete_once(
         "model": model,
         "messages": [{ "role": "user", "content": prompt }],
         "stream": false,
-        // Savant's reasoning counts against this budget; SubQ recommends more than 16k.
         "max_tokens": 16_384,
         "reasoning_effort": effort,
     });
-    let response = match post_chat(client, endpoint, &body, false).await {
+    let response = match post_chat(provider, client, endpoint, &body, false).await {
         Ok(response) => response,
         Err(err) => return Err(err),
     };
@@ -262,14 +184,17 @@ pub(crate) async fn complete_once(
             Ok(value) => value,
             Err(err) => {
                 return Err(ApiError {
-                    message: format!("SubQ sent a reply KingsCode couldn't read: {err}"),
+                    message: format!(
+                        "{} sent a reply KingsCode couldn't read: {err}",
+                        provider.name()
+                    ),
                     auth: false,
                     retryable: false,
-                    retry_after_secs: None,
+                    ..Default::default()
                 });
             }
         },
-        Err(err) => return Err(ApiError::transport(&err)),
+        Err(err) => return Err(ApiError::transport(provider, &err)),
     };
     match reply
         .pointer("/choices/0/message/content")
@@ -278,15 +203,19 @@ pub(crate) async fn complete_once(
     {
         Some(text) if !text.is_empty() => Ok(text.to_string()),
         _ => Err(ApiError {
-            message: "SubQ replied without any text".to_string(),
+            message: format!("{} replied without any text", provider.name()),
             auth: false,
             retryable: false,
-            retry_after_secs: None,
+            ..Default::default()
         }),
     }
 }
 
-async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, ApiError> {
+/// Return successful responses or map failures using the provider's retry policy.
+pub(crate) async fn check_status(
+    provider: &dyn NativeProvider,
+    response: reqwest::Response,
+) -> Result<reqwest::Response, ApiError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -295,54 +224,31 @@ async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, 
         .headers()
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok());
+        .and_then(|value| {
+            let value = value.trim();
+            if let Ok(seconds) = value.parse::<u64>() {
+                return Some(seconds);
+            }
+            if provider.retries_unknown_outcomes() {
+                return None;
+            }
+            // Retry-After can also be an HTTP date. Never guess an earlier delay.
+            let date = value.replace("GMT", "+0000");
+            match jiff::Timestamp::strptime("%a, %d %b %Y %H:%M:%S %z", date) {
+                Ok(time) => Some(
+                    time.as_second()
+                        .saturating_sub(jiff::Timestamp::now().as_second())
+                        .max(0) as u64,
+                ),
+                Err(_) => Some(u64::MAX),
+            }
+        });
     let body = match response.text().await {
         Ok(text) => text,
         Err(_) => String::new(),
     };
-    let detail = error_detail(&body);
-    let code = status.as_u16();
-    let auth = code == 401 || code == 403;
-    let retryable = code == 408 || code == 409 || code == 429 || code >= 500;
-    let message = if code == 401 {
-        format!(
-            "SubQ rejected the API key ({API_KEY_ENV}). Check it in Settings → Providers → SubQ."
-        )
-    } else {
-        match detail {
-            Some(detail) => format!("SubQ returned {code}: {detail}"),
-            None => format!("SubQ returned {code}"),
-        }
-    };
-    Err(ApiError {
-        message,
-        auth,
-        retryable,
-        retry_after_secs,
-    })
-}
 
-/// The `error.message` (or a short body) of a failed response.
-fn error_detail(body: &str) -> Option<String> {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
-        let message = value
-            .pointer("/error/message")
-            .or_else(|| value.get("message"))
-            .or_else(|| value.get("detail"))
-            .and_then(Value::as_str);
-        if let Some(message) = message {
-            return Some(message.trim().to_string());
-        }
-    }
-    let mut short: String = trimmed.chars().take(400).collect();
-    if short.len() < trimmed.len() {
-        short.push('…');
-    }
-    Some(short)
+    Err(provider.status_error(status.as_u16(), &body, retry_after_secs))
 }
 
 /// One `data:` payload from a server-sent event stream.
@@ -424,7 +330,7 @@ fn parse_sse_line(line: &[u8], items: &mut Vec<SseItem>) {
     }
 }
 
-/// Token counts SubQ reported for one request.
+/// Token counts reported for one request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Usage {
     pub(crate) prompt_tokens: u64,
@@ -433,7 +339,7 @@ pub(crate) struct Usage {
 }
 
 impl Usage {
-    fn from_value(value: &Value) -> Option<Self> {
+    pub(crate) fn from_value(value: &Value) -> Option<Self> {
         let prompt_tokens = value.get("prompt_tokens").and_then(Value::as_u64);
         let completion_tokens = value.get("completion_tokens").and_then(Value::as_u64);
         if prompt_tokens.is_none() && completion_tokens.is_none() {
@@ -458,14 +364,14 @@ impl Usage {
         })
     }
 
-    /// What the request cost in USD at Savant's prices.
+    /// What the request cost in USD at the selected model’s prices.
     #[allow(clippy::cast_precision_loss)]
-    pub(crate) fn cost_usd(&self) -> f64 {
+    pub(crate) fn cost_usd(&self, rates: TokenRates) -> f64 {
         let cached = self.cached_tokens.min(self.prompt_tokens);
         let uncached = self.prompt_tokens - cached;
-        (uncached as f64 * INPUT_USD_PER_MTOK
-            + cached as f64 * CACHED_INPUT_USD_PER_MTOK
-            + self.completion_tokens as f64 * OUTPUT_USD_PER_MTOK)
+        (uncached as f64 * rates.input
+            + cached as f64 * rates.cached_input
+            + self.completion_tokens as f64 * rates.output)
             / 1_000_000.0
     }
 }
@@ -489,12 +395,18 @@ pub(crate) struct ChunkDelta {
 #[derive(Debug, Default)]
 pub(crate) struct StreamedReply {
     pub(crate) text: String,
+    pub(crate) reasoning_details: Vec<Value>,
     pub(crate) tool_calls: Vec<(u64, ToolCallDraft)>,
     pub(crate) finish_reason: Option<String>,
     pub(crate) usage: Option<Usage>,
 }
 
 impl StreamedReply {
+    /// A clean EOF without [DONE] can still be a truncated reply.
+    pub(super) fn accepts_eof(&self, retries_unknown_outcomes: bool) -> bool {
+        self.finish_reason.is_some() || retries_unknown_outcomes
+    }
+
     /// Whether anything worth keeping has arrived.
     pub(crate) fn has_output(&self) -> bool {
         !self.text.is_empty() || !self.tool_calls.is_empty()
@@ -585,56 +497,125 @@ impl StreamedReply {
     }
 }
 
+/// Bound key replacement independently of transient retries for a single request.
+#[derive(Default)]
+pub(super) struct RequestPolicy {
+    pub attempt: u32,
+    renewed: bool,
+}
+
+impl RequestPolicy {
+    /// Decide whether to resend immediately, wait, or surface the error.
+    pub async fn recover(
+        &mut self,
+        provider: &dyn NativeProvider,
+        endpoint: &mut Endpoint,
+        mut error: ApiError,
+        model: &NativeModel,
+        prompt_tokens: u64,
+    ) -> Result<Option<ApiError>, ApiError> {
+        if matches!(
+            error.recovery,
+            Some(Recovery::RenewKey | Recovery::CheckFunds)
+        ) {
+            match provider
+                .renew_key(endpoint, error, self.renewed, model, prompt_tokens)
+                .await
+            {
+                Ok(()) => {
+                    self.renewed = true;
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if error.retryable && self.attempt < MAX_ATTEMPTS {
+            return Ok(Some(error));
+        }
+        if !provider.retries_unknown_outcomes() {
+            error.message = error.message.replace(&endpoint.api_key, "[redacted]");
+        }
+        Err(error)
+    }
+}
+
+/// A tool-free response. Keep usage even when the text is empty or truncated.
+pub(crate) struct TextReply {
+    pub text: String,
+    pub truncated: bool,
+    pub usage: Option<Usage>,
+}
+
+/// Keep short tasks and compaction on the same tool-free request format.
+pub(crate) fn text_body(model: &NativeModel, session_id: &str, messages: Value) -> Value {
+    let mut body = json!({
+        "model":model.id,"session_id":session_id,"max_tokens":model.max_output_tokens,
+        "stream":false,"messages":messages,
+    });
+    if let (Some(level), Some(fields)) = (&model.effort, body.as_object_mut()) {
+        fields.insert("reasoning".into(), json!({"effort":level}));
+    }
+    body
+}
+
+/// Send a tool-free request with the same safe retry and key policy as a streamed turn.
+pub(crate) async fn complete_text(
+    provider: &dyn NativeProvider,
+    client: &reqwest::Client,
+    endpoint: &mut Endpoint,
+    model: &NativeModel,
+    body: &Value,
+    prompt_tokens: u64,
+) -> Result<TextReply, ApiError> {
+    let mut policy = RequestPolicy::default();
+    loop {
+        policy.attempt += 1;
+        let error = match post_chat(provider, client, endpoint, body, false).await {
+            Ok(response) => {
+                let bytes = match response.bytes().await {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Err(ApiError::unknown(provider)),
+                };
+                let Ok(reply) = serde_json::from_slice::<Value>(&bytes) else {
+                    return Err(ApiError::unknown(provider));
+                };
+                if reply.get("error").is_none() {
+                    let text = match reply
+                        .pointer("/choices/0/message/content")
+                        .and_then(Value::as_str)
+                    {
+                        Some(text) => text.trim().to_string(),
+                        None => String::new(),
+                    };
+                    return Ok(TextReply {
+                        text,
+                        truncated: reply
+                            .pointer("/choices/0/finish_reason")
+                            .and_then(Value::as_str)
+                            == Some("length"),
+                        usage: reply.get("usage").and_then(Usage::from_value),
+                    });
+                }
+                provider.status_error(200, &reply.to_string(), None)
+            }
+            Err(error) => error,
+        };
+        match policy
+            .recover(provider, endpoint, error, model, prompt_tokens)
+            .await
+        {
+            Err(error) => return Err(error),
+            Ok(None) => continue,
+            Ok(Some(error)) => {
+                tokio::time::sleep(Duration::from_secs(error.delay_secs(policy.attempt))).await
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn endpoint_needs_a_key_and_defaults_the_base_url() {
-        assert!(Endpoint::from_env(&env(&[])).is_err());
-        assert!(Endpoint::from_env(&env(&[(API_KEY_ENV, "  ")])).is_err());
-        let Ok(endpoint) = Endpoint::from_env(&env(&[(API_KEY_ENV, " sk-1 ")])) else {
-            panic!("a key should be enough");
-        };
-        assert_eq!(endpoint.api_key, "sk-1");
-        assert_eq!(
-            endpoint.url("chat/completions"),
-            "https://api.subq.ai/v1/chat/completions"
-        );
-        let Ok(custom) = Endpoint::from_env(&env(&[
-            (API_KEY_ENV, "sk-1"),
-            (BASE_URL_ENV, "http://localhost:9000/v1/"),
-        ])) else {
-            panic!("a key should be enough");
-        };
-        assert_eq!(custom.url("/models"), "http://localhost:9000/v1/models");
-    }
-
-    #[test]
-    fn model_and_effort_fall_back_to_savant_defaults() {
-        assert_eq!(chat_model(None), DEFAULT_MODEL);
-        assert_eq!(chat_model(Some("default")), DEFAULT_MODEL);
-        assert_eq!(chat_model(Some("subq-savant-1.4")), "subq-savant-1.4");
-        let effort = |value: &str| {
-            reasoning_effort(&[AgentConfigValue {
-                config_id: "effort".to_string(),
-                value: value.to_string(),
-            }])
-        };
-        assert_eq!(reasoning_effort(&[]), "high");
-        assert_eq!(effort("MAX"), "max");
-        assert_eq!(effort("low"), "low");
-        // Savant rejects `none` (and anything else unknown), so it is never sent.
-        assert_eq!(effort("none"), "high");
-        assert_eq!(effort("medium"), "high");
-    }
 
     #[test]
     fn sse_parser_joins_split_lines_and_stops_at_done() {
@@ -742,7 +723,31 @@ mod tests {
         };
         assert_eq!(usage.cached_tokens, 400);
         // 600 uncached * 0.10 + 400 cached * 0.01 + 200 output * 0.50, per million.
-        assert!((usage.cost_usd() - 0.000_164).abs() < 1e-12);
+        assert!(
+            (usage.cost_usd(TokenRates {
+                input: 0.10,
+                cached_input: 0.01,
+                output: 0.50
+            }) - 0.000_164)
+                .abs()
+                < 1e-12
+        );
+    }
+
+    #[test]
+    fn eof_without_done_requires_a_finish_reason_for_strict_providers() {
+        let mut reply = StreamedReply {
+            text: "partial".to_string(),
+            ..Default::default()
+        };
+        assert!(!reply.accepts_eof(false));
+        assert!(reply.accepts_eof(true));
+        assert!(
+            reply
+                .apply(&json!({"choices":[{"finish_reason":"stop"}]}))
+                .is_ok()
+        );
+        assert!(reply.accepts_eof(false));
     }
 
     #[test]
@@ -752,15 +757,5 @@ mod tests {
             Err(message) => assert_eq!(message, "context too long"),
             Ok(_) => panic!("expected an error"),
         }
-    }
-
-    #[test]
-    fn error_detail_prefers_the_json_message() {
-        assert_eq!(
-            error_detail(r#"{"error":{"message":"temperature must be 1"}}"#).as_deref(),
-            Some("temperature must be 1")
-        );
-        assert_eq!(error_detail("  ").as_deref(), None);
-        assert_eq!(error_detail("Bad gateway").as_deref(), Some("Bad gateway"));
     }
 }

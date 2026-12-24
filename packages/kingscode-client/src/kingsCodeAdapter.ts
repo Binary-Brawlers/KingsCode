@@ -98,6 +98,7 @@ import type {
   CloudRegion as DaemonCloudRegion,
   CloudSignInResult as DaemonCloudSignInResult,
   CloudStatus as DaemonCloudStatus,
+  CloudAiCredits as DaemonCloudAiCredits,
   CloudTopUp as DaemonCloudTopUp,
   SystemKeybindingsGetResult,
   SystemKeybindingsSetParams,
@@ -256,6 +257,8 @@ import {
   CloudError,
   type CloudSetDefaultRegionInput,
   type CloudSignInEmailInput,
+  type CloudBuyAiCreditsInput,
+  type CloudSetAiDailyLimitInput,
   type CloudTopUpInput,
   type HostResourcesSnapshot,
   type IsoDateTime,
@@ -1413,6 +1416,19 @@ const DRIVER_ACP_AGENTS: ReadonlyArray<{
     },
   },
   {
+    driver: ProviderDriverKind.make("kingscodeCloud"),
+    defaults: {
+      id: "kingscode-cloud",
+      displayName: "KingsCode Cloud",
+      command: "kingscode-cloud",
+      args: [],
+      defaultModel: null,
+      enabled: false,
+      provider: "kingscode_cloud",
+      env: [],
+    },
+  },
+  {
     // SubQ has no CLI: the daemon calls SubQ's API itself. `command` is only a label; the
     // daemon never runs it. The API key comes from the agent's SUBQ_API_KEY variable.
     driver: ProviderDriverKind.make("subq"),
@@ -2186,7 +2202,9 @@ export function modelsForAgent(
   probe: AgentProbe | undefined,
   customModels: unknown = [],
 ): Array<ServerProviderModel> {
-  const fallbackCapabilities = probe ? capabilitiesFromOptions(probe.configOptions) : null;
+  const isCloud = agent.provider === "kingscode_cloud";
+  const fallbackCapabilities =
+    probe && !isCloud ? capabilitiesFromOptions(probe.configOptions) : null;
   const modelConfigOptions = probe?.modelConfigOptions;
   const modelOption = probe?.configOptions.find((option) => option.category === "model");
   const models = (modelOption ? usableChoices(modelOption) : []).map((choice) => {
@@ -2194,6 +2212,7 @@ export function modelsForAgent(
     return {
       slug: choice.value,
       name: choice.name,
+      ...(isCloud && choice.description?.trim() ? { description: choice.description.trim() } : {}),
       isCustom: false,
       isDefault: choice.value === modelOption?.currentValue?.trim(),
       capabilities:
@@ -2202,6 +2221,8 @@ export function modelsForAgent(
           : fallbackCapabilities,
     };
   });
+  // Only the signed-in account determines which Cloud models can be used.
+  if (isCloud) return probe?.authState === "authenticated" ? models : [];
   const listedModels: Array<ServerProviderModel> =
     models.length > 0
       ? models
@@ -2585,7 +2606,7 @@ export function mapSystemToServerConfig(
       (!isNativeClaude &&
         MANAGED_INSTALL_COMMANDS.has(agent.command.trim()) &&
         isSupportedInstallPlatform(info));
-    const found = toolStatus?.found ?? false;
+    const found = agent.provider === "kingscode_cloud" || (toolStatus?.found ?? false);
     const meetsMinimum = toolStatus?.meetsMinimum ?? true;
     const version = probe?.agentVersion?.trim() || toolStatus?.version?.trim() || null;
     const toolError = found && !meetsMinimum ? toolStatus?.error?.trim() : undefined;
@@ -3869,6 +3890,7 @@ export interface IncrementalThreadProjectionStats {
 }
 
 interface ThreadProjectionFoldContext {
+  readonly driver: ProviderDriverKind;
   readonly threadId: ThreadId;
   readonly rawThreadId: string;
   readonly activeProviderThreadId: ProviderThreadId | null;
@@ -3888,6 +3910,7 @@ function buildThreadProjectionFoldContext(
   return {
     threadId: ThreadId.make(thread.id),
     rawThreadId: thread.id,
+    driver: driverForAgentId(thread.providerAgentId),
     activeProviderThreadId,
     providerSessionId: thread.providerSessionId ?? null,
     imageWorkspaceRoot: thread.worktreePath?.trim() || projectRootPath?.trim() || undefined,
@@ -3899,6 +3922,7 @@ function sameThreadProjectionFoldContext(
   right: ThreadProjectionFoldContext,
 ): boolean {
   return (
+    left.driver === right.driver &&
     left.rawThreadId === right.rawThreadId &&
     left.activeProviderThreadId === right.activeProviderThreadId &&
     left.providerSessionId === right.providerSessionId &&
@@ -4654,6 +4678,27 @@ export class IncrementalThreadProjection {
       }
 
       case "tool_call_started": {
+        if (evt.tool_kind === "compaction") {
+          this.rawItems.push({
+            id: TurnItemId.make(`item-tool-${evt.call_id}`),
+            threadId,
+            runId: toRunId(evt.turn_id),
+            nodeId: NodeId.make(`node-tool-${evt.call_id}`),
+            providerThreadId: ctx.activeProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: this.rawItems.length,
+            status: "running",
+            title: null,
+            startedAt: evtTimestamp,
+            completedAt: null,
+            updatedAt: evtTimestamp,
+            type: "compaction",
+            driver: ctx.driver,
+          });
+          break;
+        }
         if (!evt.parent_call_id) {
           const planSteps = extractPlanStepsFromToolCall({
             title: evt.title,
@@ -4734,6 +4779,27 @@ export class IncrementalThreadProjection {
       case "tool_call_finished": {
         if (this.planToolCallIds.has(evt.call_id)) break;
         const existing = this.toolAccumulators.get(evt.call_id);
+        if (!existing) {
+          const index = this.findRawItemIndex(`item-tool-${evt.call_id}`);
+          const item = this.rawItems[index];
+          if (item?.type === "compaction") {
+            if (evt.kind === "tool_call_finished") {
+              const { beforeTokenCount, afterTokenCount } = asConfigRecord(evt.raw_output);
+              const isTokenCount = (value: unknown): value is number =>
+                typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+              this.rawItems[index] = {
+                ...item,
+                status: mapToolStatus(evt.status, "completed"),
+                completedAt: evtTimestamp,
+                updatedAt: evtTimestamp,
+                ...(evt.output ? { summary: evt.output } : {}),
+                ...(isTokenCount(beforeTokenCount) ? { beforeTokenCount } : {}),
+                ...(isTokenCount(afterTokenCount) ? { afterTokenCount } : {}),
+              };
+            }
+            break;
+          }
+        }
         const eventImages = evt.images ?? [];
         // An image result's text is only its output text: its raw output holds image stubs.
         const nextOutput =
@@ -4915,6 +4981,8 @@ export class IncrementalThreadProjection {
 
       case "permission_requested": {
         const requestId = RuntimeRequestId.make(evt.approval_id);
+        // The daemon answers these itself, so the user must never be shown a card to answer.
+        const isAutoResolved = evt.auto_resolved === true;
         const runId = toRunId(evt.turn_id);
         const nodeId = NodeId.make(`node-approval-${evt.approval_id}`);
         this.runtimeRequestsById.set(evt.approval_id, {
@@ -4923,7 +4991,7 @@ export class IncrementalThreadProjection {
           providerTurnId: null,
           nativeRequestRef: null,
           kind: "permission",
-          status: "pending",
+          status: isAutoResolved ? "resolved" : "pending",
           responseCapability: {
             type: "live",
             providerSessionId: ProviderSessionId.make(
@@ -4931,7 +4999,7 @@ export class IncrementalThreadProjection {
             ),
           },
           createdAt: evtTimestamp,
-          resolvedAt: null,
+          resolvedAt: isAutoResolved ? evtTimestamp : null,
         });
         this.runtimeRequestsVersion += 1;
         const idx = this.rawItems.length;
@@ -4947,10 +5015,10 @@ export class IncrementalThreadProjection {
           nativeItemRef: null,
           parentItemId: null,
           ordinal: idx,
-          status: "running",
+          status: isAutoResolved ? "completed" : "running",
           title: evt.tool_name,
           startedAt: evtTimestamp,
-          completedAt: null,
+          completedAt: isAutoResolved ? evtTimestamp : null,
           updatedAt: evtTimestamp,
           type: "approval_request",
           requestId,
@@ -5290,6 +5358,7 @@ export class IncrementalThreadProjection {
             : {
                 class: "provider_error" as const,
                 message: evt.message.trim().slice(0, 4_096).trim() || "Turn failed",
+                ...(evt.auth_required ? { driver: ctx.driver } : {}),
                 code: evt.auth_required ? "auth_required" : null,
                 retryable: false,
               };
@@ -5359,6 +5428,23 @@ export class IncrementalThreadProjection {
 
       case "turn_completed":
       case "turn_interrupted": {
+        if (evt.kind === "turn_interrupted") {
+          const finishedAt = utcFromMs(evt.finished_at_ms);
+          for (const [index, item] of this.rawItems.entries()) {
+            if (
+              item.type === "compaction" &&
+              item.runId === evt.turn_id &&
+              item.status === "running"
+            ) {
+              this.rawItems[index] = {
+                ...item,
+                status: "interrupted",
+                completedAt: finishedAt,
+                updatedAt: finishedAt,
+              };
+            }
+          }
+        }
         const existingIdx = this.providerRetryItemIndexByTurnId.get(evt.turn_id);
         const prevItem = existingIdx !== undefined ? this.rawItems[existingIdx] : undefined;
         if (
@@ -6867,6 +6953,13 @@ export function mergeAgentProbe(
   previous: AgentProbe | undefined,
   incoming: AgentProbe,
 ): AgentProbe {
+  // An added instance's id is `<driver>_<label>`.
+  if (
+    driverForAgentId(incoming.agentId) === "kingscodeCloud" ||
+    incoming.agentId.startsWith("kingscodeCloud_")
+  ) {
+    return incoming;
+  }
   if (!previous || !incoming.error?.trim() || incoming.authState === "unauthenticated") {
     return incoming;
   }
@@ -12341,6 +12434,22 @@ export function createKingsCodeRpcSessionLayer(
               return runDaemonRpc<DaemonCloudStatus>("cloud.sign_out").pipe(
                 Effect.mapError((error) => new CloudError({ message: error.message })),
               );
+            case WS_METHODS.serverGetCloudAiCredits:
+              return runDaemonRpc<DaemonCloudAiCredits | null>("cloud.ai_credits").pipe(
+                Effect.mapError(
+                  (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                ),
+              );
+            case WS_METHODS.serverCloudBuyAiCredits:
+              return runDaemonRpc<Record<string, never>>(
+                "cloud.buy_ai_credits",
+                payload as CloudBuyAiCreditsInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
+            case WS_METHODS.serverCloudSetAiDailyLimit:
+              return runDaemonRpc<Record<string, never>>(
+                "cloud.set_ai_daily_limit",
+                payload as CloudSetAiDailyLimitInput,
+              ).pipe(Effect.mapError((error) => new CloudError({ message: error.message })));
             case WS_METHODS.serverCloudTopUp:
               return runDaemonRpc<DaemonCloudTopUp>(
                 "cloud.top_up",

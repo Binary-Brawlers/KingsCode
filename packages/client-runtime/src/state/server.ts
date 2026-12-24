@@ -1756,6 +1756,21 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverCloudSignOut,
       onSettled: noteCloudSessionChange,
     }),
+    cloudAiCredits: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-ai-credits",
+      tag: WS_METHODS.serverGetCloudAiCredits,
+      refreshTrigger: ({ environmentId }) => cloudSessionChangesAtom(environmentId),
+    }),
+    cloudBuyAiCredits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-buy-ai-credits",
+      tag: WS_METHODS.serverCloudBuyAiCredits,
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudSetAiDailyLimit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-set-ai-daily-limit",
+      tag: WS_METHODS.serverCloudSetAiDailyLimit,
+      onSettled: noteCloudSessionChange,
+    }),
     cloudTopUp: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-top-up",
       tag: WS_METHODS.serverCloudTopUp,

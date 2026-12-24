@@ -7,12 +7,12 @@ mod aggregate;
 mod antigravity;
 mod claude;
 mod codex;
+mod ledger;
 mod opencode;
 mod opencode_limits;
 mod pricing;
 mod records;
 mod scan;
-mod subq;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,6 +75,8 @@ pub struct UsageDirectories {
     /// The SubQ session actor's usage ledger, under the daemon's data directory; `None` when
     /// the caller has no data directory (such as Codex-only limit readers).
     pub subq_usage: Option<PathBuf>,
+    /// KingsCode Cloud request ledger under the daemon data directory.
+    pub kingscode_cloud_usage: Option<PathBuf>,
 }
 
 impl UsageDirectories {
@@ -103,11 +105,13 @@ impl UsageDirectories {
             opencode_data: configured("XDG_DATA_HOME", ".local/share").join("opencode"),
             antigravity_brain: home.join(".gemini").join("antigravity-cli").join("brain"),
             subq_usage: None,
+            kingscode_cloud_usage: None,
         }
     }
 
-    /// Adds the SubQ usage ledger under the daemon's data directory.
-    pub fn with_subq_usage(mut self, data_dir: &Path) -> Self {
+    /// Adds the daemon usage ledgers under the daemon's data directory.
+    pub fn with_daemon_usage(mut self, data_dir: &Path) -> Self {
+        self.kingscode_cloud_usage = Some(data_dir.join("kingscode-cloud-usage"));
         self.subq_usage = Some(data_dir.join("subq-usage"));
         self
     }
@@ -829,6 +833,9 @@ impl UsageService {
             directories
                 .subq_usage
                 .map(|dir| (UsageProviderKind::Subq, dir)),
+            directories
+                .kingscode_cloud_usage
+                .map(|dir| (UsageProviderKind::KingscodeCloud, dir)),
         ]
         .into_iter()
         .flatten()
@@ -1497,6 +1504,7 @@ mod tests {
                     opencode_data: opencode_dir,
                     antigravity_brain: antigravity_dir,
                     subq_usage: Some(root.path().join("missing_subq")),
+                    kingscode_cloud_usage: None,
                 },
             )
             .await
@@ -1551,28 +1559,36 @@ mod tests {
 
     #[tokio::test]
     async fn summary_scans_the_subq_usage_ledger() {
+        check_usage_ledger(UsageProviderKind::Subq, "subq-usage").await;
+    }
+
+    #[tokio::test]
+    async fn summary_scans_the_cloud_usage_ledger() {
+        check_usage_ledger(UsageProviderKind::KingscodeCloud, "kingscode-cloud-usage").await;
+    }
+
+    async fn check_usage_ledger(provider: UsageProviderKind, directory: &str) {
         let root = match tempdir() {
             Ok(dir) => dir,
             Err(error) => panic!("tempdir failed: {error}"),
         };
         let data_dir = root.path().join("data");
-        let subq_dir = root.path().join("subq-usage");
-        for dir in [&data_dir, &subq_dir] {
+        let ledger_dir = root.path().join(directory);
+        for dir in [&data_dir, &ledger_dir] {
             if let Err(error) = fs::create_dir_all(dir) {
                 panic!("create_dir_all failed: {error}");
             }
         }
         write_cached_rates(&data_dir);
 
-        // Two requests in one session; the second repeats the first's request id and must not
-        // count twice through its dedupe key.
+        // The second request appears twice and must be charged only once.
         let ledger = [
             r#"{"timestamp":"2026-11-28T12:00:00Z","model":"subq-savant-latest","request_id":"r1","prompt_tokens":1000,"completion_tokens":200,"cached_tokens":400,"cost_usd":0.000164}"#,
             r#"{"timestamp":"2026-11-28T12:05:00Z","model":"subq-savant-latest","request_id":"r2","prompt_tokens":500,"completion_tokens":100,"cached_tokens":0,"cost_usd":0.0001}"#,
             r#"{"timestamp":"2026-11-28T12:05:00Z","model":"subq-savant-latest","request_id":"r2","prompt_tokens":500,"completion_tokens":100,"cached_tokens":0,"cost_usd":0.0001}"#,
         ];
         if let Err(error) = fs::write(
-            subq_dir.join("subq-session-1.jsonl"),
+            ledger_dir.join("subq-session-1.jsonl"),
             format!("{}\n", ledger.join("\n")),
         ) {
             panic!("write ledger failed: {error}");
@@ -1598,8 +1614,10 @@ mod tests {
                     codex_sessions: root.path().join("missing_codex"),
                     opencode_data: root.path().join("missing_opencode"),
                     antigravity_brain: root.path().join("missing_agy"),
-                    subq_usage: Some(subq_dir),
-                },
+                    subq_usage: None,
+                    kingscode_cloud_usage: None,
+                }
+                .with_daemon_usage(root.path()),
             )
             .await
         {
@@ -1609,9 +1627,9 @@ mod tests {
 
         assert_eq!(summary.buckets.len(), 1);
         let Some(bucket) = summary.buckets.first() else {
-            panic!("expected a SubQ bucket");
+            panic!("expected a ledger bucket");
         };
-        assert_eq!(bucket.provider, UsageProviderKind::Subq);
+        assert_eq!(bucket.provider, provider);
         assert_eq!(bucket.model, "subq-savant-latest");
         assert_eq!(bucket.records, 2);
         assert_eq!(bucket.sessions, 1);
@@ -1621,15 +1639,27 @@ mod tests {
         assert_eq!(bucket.cost_source, UsageCostSource::ProviderReported);
         assert!((bucket.cost_usd - 0.000264).abs() < 1e-12);
 
-        let subq_source = summary
+        let ledger_source = summary
             .sources
             .iter()
-            .find(|source| source.fingerprint.provider == UsageProviderKind::Subq);
+            .find(|source| source.fingerprint.provider == provider);
         assert_eq!(
-            subq_source.map(|source| source.status),
+            ledger_source.map(|source| source.status),
             Some(UsageSourceStatus::Ok)
         );
-        assert_eq!(subq_source.map(|source| source.distinct_sessions), Some(1));
+        assert_eq!(
+            ledger_source.map(|source| source.distinct_sessions),
+            Some(1)
+        );
+
+        let (files, _) = crate::scan::load_scan_cache(&service.data_dir);
+        assert!(files.values().any(|file| {
+            file.provider == provider
+                && file
+                    .rollups
+                    .iter()
+                    .any(|rollup| rollup.provider == provider && rollup.reported_cost_usd.is_some())
+        }));
     }
 
     #[tokio::test]
@@ -1696,6 +1726,7 @@ mod tests {
                     opencode_data: opencode_dir,
                     antigravity_brain: root.path().join("missing_agy"),
                     subq_usage: Some(root.path().join("missing_subq")),
+                    kingscode_cloud_usage: None,
                 },
             )
             .await
@@ -1834,6 +1865,7 @@ mod tests {
             opencode_data: opencode_dir.clone(),
             antigravity_brain: root.path().join("missing_agy"),
             subq_usage: Some(subq_dir.clone()),
+            kingscode_cloud_usage: None,
         };
 
         let first = match service.summary(make_params(), make_dirs()).await {
@@ -1981,6 +2013,7 @@ mod tests {
             opencode_data: opencode_dir.clone(),
             antigravity_brain: root.path().join("missing_agy"),
             subq_usage: Some(root.path().join("missing_subq")),
+            kingscode_cloud_usage: None,
         };
 
         // Run twice: first cold (populates cache), second warm (hits cache with straddling slots).
@@ -2083,6 +2116,7 @@ mod tests {
             opencode_data: opencode_dir.clone(),
             antigravity_brain: root.path().join("missing_agy"),
             subq_usage: Some(root.path().join("missing_subq")),
+            kingscode_cloud_usage: None,
         };
 
         // First scan observes the pending message and records opencodeHasPending in cache.
@@ -2252,6 +2286,7 @@ mod tests {
             opencode_data: root.path().join("missing_opencode"),
             antigravity_brain: root.path().join("missing_agy"),
             subq_usage: Some(root.path().join("missing_subq")),
+            kingscode_cloud_usage: None,
         };
 
         for run in 0..2 {
@@ -2326,6 +2361,7 @@ mod tests {
             opencode_data: root.path().join("missing_opencode"),
             antigravity_brain: root.path().join("missing_agy"),
             subq_usage: Some(root.path().join("missing_subq")),
+            kingscode_cloud_usage: None,
         };
 
         let first = match service.summary(make_params(), make_dirs()).await {

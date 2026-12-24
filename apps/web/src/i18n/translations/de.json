@@ -13002,5 +13002,21 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "85ed47d29d173b57": "KI-Guthaben",
+  "988751efe6f862f3": "Bei KingsCode Cloud anmelden",
+  "8f7a5bb22976c95b": "KI ist für dieses Konto noch nicht verfügbar.",
+  "08b520468c16029e": "{held} für laufende Anfragen reserviert · heute {spent} ausgegeben",
+  "05736cc396a1e0bb": "Tageslimit (USD)",
+  "39c031d0863e8b8b": "Wird um Mitternacht UTC zurückgesetzt. Mit 0 pausierst du die KI.",
+  "4be3ac2e60ed00be": "Ausgaben nach Modell in diesem Monat",
+  "73fb80540b29f8d1": "Guthaben kaufen",
+  "1ddaf758fe3150ea": "Wallet-Guthaben {balance} · mindestens 1 $, nur ganze Cent",
+  "07a074f273c837d3": "Betrag in USD",
+  "90c4ee7e55af7b8d": "{amount} aus deiner KingsCode Cloud-Wallet in KI-Guthaben umwandeln? Dieser Kauf ist nicht erstattungsfähig.",
+  "56e9fabcabc90c46": "Bestätigen",
+  "8f7c8996c2ecceb9": "Prüfe den Anmeldestatus für KingsCode Cloud, Claude Code, Codex, Antigravity oder OpenCode.",
+  "6667e00585f65eaa": "KingsCode Cloud KI-Guthaben Tageslimit",
+  "874d3705b30da727": "Nicht angemeldet",
+  "136d25e5efc907bc": "Aufladen"
 }

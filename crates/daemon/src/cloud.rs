@@ -8,6 +8,8 @@
 //! clients name a sign-in by an `attemptId` the daemon makes up. Agents go through the tools in
 //! `mcp/tools/cloud.rs`.
 
+mod ai;
+
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -124,12 +126,17 @@ struct SessionState {
     sign_outs: u64,
     /// Bumped whenever a session is saved or deleted.
     version: u64,
+    ai_catalog: Option<(Instant, kingscode_agents::cloud_ai::CloudAiCatalog)>,
+    /// AI keys handed out in this session. A request that started with any other key belongs to
+    /// an earlier account, and must not continue on this one's credits.
+    ai_keys: Vec<String>,
 }
 
 /// The KingsCode Cloud session of this daemon, the sign-ins in progress, the cards open for Cloud
 /// calls, and the new sites whose first deployment is running.
 pub struct Cloud {
     token_path: PathBuf,
+    ai_key_lock: tokio::sync::Mutex<()>,
     region_path: PathBuf,
     origin: String,
     device_label: String,
@@ -152,6 +159,7 @@ impl Cloud {
     pub fn new(data_dir: &Path, origin: String, device_label: String) -> Self {
         Self {
             token_path: data_dir.join(TOKEN_FILE),
+            ai_key_lock: tokio::sync::Mutex::new(()),
             region_path: data_dir.join(REGION_FILE),
             origin: origin.trim_end_matches('/').to_string(),
             device_label,
@@ -885,34 +893,44 @@ impl Cloud {
                 "You signed out while this sign-in was waiting. Sign in again.".to_string(),
             );
         }
-        if token.is_empty()
-            || token.len() > MAX_TOKEN_CHARS
-            || !token.chars().all(|c| c.is_ascii_graphic())
-        {
+        if !Self::valid_secret(token) {
             return Err("KingsCode Cloud sent a session KingsCode cannot use.".to_string());
         }
-        // Written in the drafts folder and moved over the old session, so a failed write keeps
-        // the old one. The draft is created empty and locked to its owner before the token goes
-        // in.
-        let drafts = self.token_path.with_file_name(DRAFTS_FOLDER);
+        if let Err(message) = Self::delete_secret(&self.ai_key_path()) {
+            return Err(message);
+        }
+        if let Err(message) = Self::save_secret(&self.token_path, token) {
+            return Err(message);
+        }
+        *self.tools.lock() = None;
+        session.ai_catalog = None;
+        session.ai_keys.clear();
+        session.version += 1;
+        Ok(())
+    }
+
+    fn valid_secret(secret: &str) -> bool {
+        !secret.is_empty()
+            && secret.len() <= MAX_TOKEN_CHARS
+            && secret.chars().all(|c| c.is_ascii_graphic())
+    }
+
+    /// Lock the empty draft to its owner before writing a session or AI key to it.
+    fn save_secret(path: &Path, secret: &str) -> Result<(), String> {
+        let drafts = path.with_file_name(DRAFTS_FOLDER);
         let draft = drafts.join(uuid::Uuid::new_v4().to_string());
         let saved = std::fs::create_dir_all(&drafts)
             .and_then(|()| restrict_folder_to_owner(&drafts))
             .and_then(|()| kingscode_agents::mcp_access::write_private_file(&draft, ""))
             .and_then(|()| restrict_to_owner(&draft))
-            .and_then(|()| std::fs::write(&draft, token))
-            .and_then(|()| std::fs::rename(&draft, &self.token_path));
-        // Another account may see other tools.
-        *self.tools.lock() = None;
+            .and_then(|()| std::fs::write(&draft, secret))
+            .and_then(|()| std::fs::rename(&draft, path));
         match saved {
-            Ok(()) => {
-                session.version += 1;
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(err) => {
-                warn!(error = %err, "failed to save the KingsCode Cloud session");
+                warn!(error = %err, "failed to save KingsCode Cloud credentials");
                 let _ = std::fs::remove_file(&draft);
-                Err("KingsCode could not save the KingsCode Cloud session.".to_string())
+                Err("KingsCode could not save the KingsCode Cloud credentials.".to_string())
             }
         }
     }
@@ -938,8 +956,17 @@ impl Cloud {
     /// Deletes the saved session. The caller holds `session`, passed in to record the change.
     fn forget_token(&self, session: &mut SessionState) -> Result<(), String> {
         *self.tools.lock() = None;
+        session.ai_catalog = None;
+        session.ai_keys.clear();
         session.version += 1;
-        match std::fs::remove_file(&self.token_path) {
+        // Try both, so a stuck AI key never keeps the user signed in.
+        let key_deleted = Self::delete_secret(&self.ai_key_path());
+        let token_deleted = Self::delete_secret(&self.token_path);
+        token_deleted.and(key_deleted)
+    }
+
+    fn delete_secret(path: &Path) -> Result<(), String> {
+        match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => {
@@ -1271,6 +1298,14 @@ fn read_account(body: &Value) -> CloudAccount {
         renewals_due: Vec::new(),
         static_deploys: 0,
         deploy_limit: 0,
+        features: match body.get("features").and_then(Value::as_array) {
+            Some(features) => features
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            None => Vec::new(),
+        },
     }
 }
 
@@ -1557,6 +1592,8 @@ fn build_client() -> Option<reqwest::Client> {
     match reqwest::Client::builder()
         .user_agent(concat!("KingsCode/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(REQUEST_TIMEOUT)
+        // Replaying a POST could rotate a key or repeat a purchase.
+        .retry(reqwest::retry::never())
         // A redirect would take the session to an address nobody checked.
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1601,6 +1638,7 @@ mod tests {
     fn the_account_reads_the_user_and_their_first_account() {
         let body = json!({
             "user": { "email": "ada@example.com", "github_login": "ada" },
+            "features": ["ai"],
             "accounts": [{ "plan": "payg", "balance_micros": 12_400_000, "is_suspended": false }],
         });
         assert_eq!(
@@ -1614,6 +1652,7 @@ mod tests {
                 renewals_due: Vec::new(),
                 static_deploys: 0,
                 deploy_limit: 0,
+                features: vec!["ai".to_string()],
             }
         );
         let bare = read_account(&json!({ "user": {} }));

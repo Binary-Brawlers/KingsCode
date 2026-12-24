@@ -4,4 +4,4 @@ import type { CloudRenewal } from "./CloudRenewal";
 /**
  * `cloud.account`: the signed-in KingsCode Cloud account, or `null` when signed out.
  */
-export type CloudAccount = { email: string | null, login: string | null, plan: string | null, balanceMicros: number, isSuspended: boolean, renewalsDue: Array<CloudRenewal>, staticDeploys: number, deployLimit: number, };
+export type CloudAccount = { email: string | null, login: string | null, plan: string | null, balanceMicros: number, isSuspended: boolean, renewalsDue: Array<CloudRenewal>, staticDeploys: number, deployLimit: number, features: Array<string>, };
