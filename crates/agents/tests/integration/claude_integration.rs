@@ -15,11 +15,11 @@ use kingscode_env::EnvResolver;
 #[cfg(unix)]
 use kingscode_protocol::ProjectUpdateParams;
 use kingscode_protocol::{
-    AgentAuthMethodKind, AgentAuthState, AgentConfigValue, AppSettings, ApprovalDecision,
-    ApprovalRuleDecision, ApprovalRulesUpsertParams, ApprovalStatus, CheckpointFileSummary,
-    ContextBreakdown, DurableEvent, EphemeralDelta, InteractionMode, PendingRequestKind,
-    ProjectAddParams, ProviderKind, ProviderRetryStatus, RuntimeMode, ThreadCreateParams,
-    ThreadStatus, TurnStatus, UserInputAction, UserInputStatus,
+    AcpAgentEnvVar, AgentAuthMethodKind, AgentAuthState, AgentConfigValue, AppSettings,
+    ApprovalDecision, ApprovalRuleDecision, ApprovalRulesUpsertParams, ApprovalStatus,
+    CheckpointFileSummary, ContextBreakdown, DurableEvent, EphemeralDelta, InteractionMode,
+    PendingRequestKind, ProjectAddParams, ProviderKind, ProviderRetryStatus, RuntimeMode,
+    ThreadCreateParams, ThreadStatus, TurnStatus, UserInputAction, UserInputStatus,
 };
 use kingscode_test_fixtures::fake_claude_cli_bin_path;
 use parking_lot::Mutex;
@@ -1059,6 +1059,45 @@ async fn claude_probe_reports_models_effort_commands_account_and_logout() {
 
     let after_logout = ok_or_panic(fx.manager.logout(AGENT_ID).await, "logout");
     assert_eq!(after_logout.error, None);
+    fx.manager.shutdown_all().await;
+}
+
+async fn set_agent_env(store: &CoreStore, name: &str, value: &str) {
+    let mut settings = ok_or_panic(store.get_settings().await, "get_settings");
+    let Some(agent) = settings
+        .acp_agents
+        .iter_mut()
+        .find(|agent| agent.id == AGENT_ID)
+    else {
+        panic!("missing default agent {AGENT_ID}");
+    };
+    agent.env.push(AcpAgentEnvVar {
+        name: name.to_string(),
+        value: value.to_string(),
+    });
+    ok_or_panic(store.set_settings(&settings).await, "set_settings");
+}
+
+#[tokio::test]
+async fn claude_probe_reports_unauthenticated_when_initialize_has_token_source_none() {
+    let fx = setup(None).await;
+    set_agent_env(&fx.store, "FAKE_CLAUDE_SIGNED_OUT", "1").await;
+    let probe = ok_or_panic(fx.manager.probe(AGENT_ID, true).await, "probe");
+    assert_eq!(probe.error, None);
+    assert_eq!(probe.auth_state, AgentAuthState::Unauthenticated);
+    assert_eq!(probe.account, None);
+    assert_eq!(probe.usage_limits, None);
+    fx.manager.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn claude_probe_falls_back_to_auth_status_when_initialize_omits_account() {
+    let fx = setup(None).await;
+    set_agent_env(&fx.store, "FAKE_CLAUDE_SIGNED_OUT", "omit_account").await;
+    let probe = ok_or_panic(fx.manager.probe(AGENT_ID, true).await, "probe");
+    assert_eq!(probe.error, None);
+    assert_eq!(probe.auth_state, AgentAuthState::Unauthenticated);
+    assert_eq!(probe.account, None);
     fx.manager.shutdown_all().await;
 }
 
