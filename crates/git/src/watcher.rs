@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::{broadcast, mpsc};
 use tracing::debug;
@@ -301,6 +301,17 @@ impl WorkspaceWatcher {
         self.watched.lock().keys().cloned().collect()
     }
 
+    /// Adds a reference to an existing watch, returning whether there was one.
+    fn retain_existing(&self, key: &str) -> bool {
+        match self.watched.lock().get_mut(key) {
+            Some(existing) => {
+                existing.ref_count = existing.ref_count.saturating_add(1);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Starts (or increments ref-count for) watching `cwd` plus its gitdir & `refs`.
     pub async fn watch(
         &self,
@@ -354,71 +365,87 @@ impl WorkspaceWatcher {
             git_dirs.iter().map(|dir| dir.join("objects")).collect();
         let metadata_cache = runner.metadata_cache_handle();
 
-        let mut guard = self.watched.lock();
-        if let Some(existing) = guard.get_mut(&key) {
-            existing.ref_count = existing.ref_count.saturating_add(1);
+        if self.retain_existing(&key) {
             return Ok(key);
         }
 
         let (signal_tx, mut signal_rx) = coalescing_signal();
         let watch_root_for_cb = canon.clone();
-        let mut watcher =
-            match notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-                // Linux reports opening and closing a file as events too. Reads never change
-                // `git status`, and reacting to them would loop: reloading `.gitignore` opens it.
-                if let Ok(event) = res
-                    && !event.kind.is_access()
+        let handle_event = move |res: Result<Event, notify::Error>| {
+            // Linux reports opening and closing a file as events too. Reads never change
+            // `git status`, and reacting to them would loop: reloading `.gitignore` opens it.
+            if let Ok(event) = res
+                && !event.kind.is_access()
+            {
+                if let Some(rules) = ignore_rules.as_deref()
+                    && event
+                        .paths
+                        .iter()
+                        .any(|p| p.file_name().is_some_and(|name| name == ".gitignore"))
                 {
-                    if let Some(rules) = ignore_rules.as_deref()
-                        && event
-                            .paths
-                            .iter()
-                            .any(|p| p.file_name().is_some_and(|name| name == ".gitignore"))
-                    {
-                        rules.reload();
-                    }
-                    if event.paths.iter().any(|p| {
-                        is_metadata_invalidation_path(
-                            p,
-                            git_dir_for_cache.as_deref(),
-                            common_dir_for_cache.as_deref(),
-                        )
-                    }) {
-                        match (
-                            git_dir_for_cache.as_deref(),
-                            common_dir_for_cache.as_deref(),
-                        ) {
-                            (Some(gd), Some(cd)) => metadata_cache.invalidate_for_git_dirs(gd, cd),
-                            _ => metadata_cache.invalidate_for_path(&watch_root_for_cb),
-                        }
-                    }
-                    let relevant = event.paths.iter().any(|p| {
-                        is_relevant_event_path(
-                            p,
-                            &git_dirs,
-                            &git_object_dirs,
-                            ignore_rules.as_deref(),
-                        )
-                    });
-                    if relevant {
-                        signal_tx.notify();
+                    rules.reload();
+                }
+                if event.paths.iter().any(|p| {
+                    is_metadata_invalidation_path(
+                        p,
+                        git_dir_for_cache.as_deref(),
+                        common_dir_for_cache.as_deref(),
+                    )
+                }) {
+                    match (
+                        git_dir_for_cache.as_deref(),
+                        common_dir_for_cache.as_deref(),
+                    ) {
+                        (Some(gd), Some(cd)) => metadata_cache.invalidate_for_git_dirs(gd, cd),
+                        _ => metadata_cache.invalidate_for_path(&watch_root_for_cb),
                     }
                 }
-            }) {
-                Ok(w) => w,
+                let relevant = event.paths.iter().any(|p| {
+                    is_relevant_event_path(p, &git_dirs, &git_object_dirs, ignore_rules.as_deref())
+                });
+                if relevant {
+                    signal_tx.notify();
+                }
+            }
+        };
+
+        // Linux adds a watch for every folder before this returns, which takes a while in a large
+        // worktree. Neither the async runtime nor the `watched` lock may wait on it.
+        let watch_root = canon.clone();
+        let started = tokio::task::spawn_blocking(move || {
+            // Git tracks a symlink as a link, so what it points to never changes `git status`.
+            // Following links also never finishes in practice when packages link to each other
+            // in circles, as pnpm workspaces do.
+            let config = Config::default().with_follow_symlinks(false);
+            let mut watcher = match RecommendedWatcher::new(handle_event, config) {
+                Ok(watcher) => watcher,
                 Err(err) => return Err(crate::GitError::Io(format!("create fs watcher: {err}"))),
             };
-
-        if let Err(err) = watcher.watch(&canon, RecursiveMode::Recursive) {
-            return Err(crate::GitError::Io(format!(
-                "watch worktree '{}': {err}",
-                canon.display()
-            )));
-        }
-        for (dir, mode) in extra_dirs {
-            if let Err(err) = watcher.watch(&dir, mode) {
-                debug!(path = %dir.display(), error = %err, "failed to watch auxiliary git dir");
+            if let Err(err) = watcher.watch(&watch_root, RecursiveMode::Recursive) {
+                return Err(crate::GitError::Io(format!(
+                    "watch worktree '{}': {err}",
+                    watch_root.display()
+                )));
             }
+            for (dir, mode) in extra_dirs {
+                if let Err(err) = watcher.watch(&dir, mode) {
+                    debug!(path = %dir.display(), error = %err, "failed to watch auxiliary git dir");
+                }
+            }
+            Ok(watcher)
+        })
+        .await;
+        let watcher = match started {
+            Ok(Ok(watcher)) => watcher,
+            Ok(Err(err)) => return Err(err),
+            Err(err) => return Err(crate::GitError::Io(format!("start fs watcher: {err}"))),
+        };
+
+        let mut guard = self.watched.lock();
+        // Another caller may have started watching this folder in the meantime.
+        if let Some(existing) = guard.get_mut(&key) {
+            existing.ref_count = existing.ref_count.saturating_add(1);
+            return Ok(key);
         }
 
         let tx_out = self.tx.clone();
