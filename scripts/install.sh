@@ -87,8 +87,12 @@ esac
 
 tmp=$(mktemp -d)
 staging=""
+switch_dir=""
 cleanup() {
   rm -rf "$tmp"
+  if [ -n "$switch_dir" ]; then
+    rm -rf "$switch_dir"
+  fi
   if [ -n "$staging" ] && [ -d "$staging" ]; then
     rm -rf "$staging"
   fi
@@ -156,8 +160,25 @@ if [ -n "$backup" ]; then
   rm -rf "$backup"
 fi
 
-ln -sfn "$version_dir" "${install_dir}/current"
-ln -sfn "${install_dir}/current/bin/kingscode" "${bin_dir}/kingscode"
+# Stage each link on the destination filesystem. Without -T (GNU) or -h
+# (BSD), mv would put the new link inside the previous release directory.
+switch_link() {
+  destination="$2/$3"
+  if [ -d "$destination" ] && [ ! -L "$destination" ]; then
+    error "$destination is a directory, not a release symlink."
+  fi
+  switch_dir=$(mktemp -d "$2/.switch.XXXXXX")
+  ln -s "$1" "$switch_dir/link"
+  case "$system" in
+    Darwin) mv -fh "$switch_dir/link" "$destination" ;;
+    Linux) mv -fT "$switch_dir/link" "$destination" ;;
+  esac
+  rmdir "$switch_dir"
+  switch_dir=""
+}
+
+switch_link "$version_dir" "$install_dir" current
+switch_link "${install_dir}/current/bin/kingscode" "$bin_dir" kingscode
 
 echo "Installed kingscode ${version} (${label}) in ${version_dir}"
 case ":${PATH:-}:" in
@@ -169,7 +190,25 @@ case ":${PATH:-}:" in
 esac
 echo
 echo "Next steps:"
-echo "  kingscode service install"
+case "$system" in
+  Linux) definition="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service" ;;
+  Darwin) definition="$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ;;
+esac
+if [ -f "$definition" ]; then
+  if ! "$version_dir/bin/kingscode" service repair; then
+    echo "Warning: service repair failed. Retry with kingscode service repair." >&2
+  fi
+  echo "  Restart when ready to use the installed version:"
+  case "$system" in
+    Linux) echo "  systemctl --user restart kingscode.service" ;;
+    Darwin)
+      echo '  launchctl bootout "gui/$(id -u)/com.kingscode.daemon"'
+      echo '  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.kingscode.daemon.plist"'
+      ;;
+  esac
+else
+  echo "  kingscode service install"
+fi
 echo "  kingscode pair"
 }
 
