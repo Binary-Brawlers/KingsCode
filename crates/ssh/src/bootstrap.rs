@@ -10,7 +10,9 @@ use url::Url;
 
 use crate::manager::SshManager;
 use crate::process::{COMMAND_TIMEOUT, io_error};
-use crate::{RemoteServerKind, SshError, SshServiceStatus, SshTarget, version};
+use crate::{
+    RemoteServerKind, SshError, SshServiceInstallResult, SshServiceStatus, SshTarget, version,
+};
 
 const RESULT_MARKER: &str = "KINGSCODE_SSH_RESULT\n";
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -29,9 +31,11 @@ struct DaemonInfo {
     port: Option<u16>,
     version: Option<String>,
     pid: Option<u32>,
+    #[serde(rename = "dataDir")]
+    data_dir: Option<String>,
 }
 
-pub(crate) struct Inspection {
+struct Inspection {
     version: Option<String>,
     daemon: DaemonInfo,
 }
@@ -70,7 +74,11 @@ impl<'a> Remote<'a> {
         }
     }
 
-    pub(crate) async fn ensure_daemon(&self, inspection: Inspection) -> Result<Daemon, SshError> {
+    pub(crate) async fn ensure_daemon(&self) -> Result<Daemon, SshError> {
+        let inspection = match self.inspect().await {
+            Ok(inspection) => inspection,
+            Err(error) => return Err(error),
+        };
         match inspection.daemon.running_daemon(RemoteServerKind::External) {
             Ok(Some(server)) => return Ok(server),
             Ok(None) => {}
@@ -161,6 +169,114 @@ impl<'a> Remote<'a> {
                 "Invalid remote KingsCode service status.".into(),
             )),
         }
+    }
+
+    pub(crate) async fn require_service_status(&self) -> Result<SshServiceStatus, SshError> {
+        match self.service_status().await {
+            Ok(Some(status)) => Ok(status),
+            Ok(None) => Err(SshError::ServiceFailed(
+                "Update the remote KingsCode CLI to inspect and install its service.".into(),
+            )),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn install_service(
+        &self,
+        managed_pid: Option<u32>,
+    ) -> Result<(SshServiceInstallResult, Option<RemoteServerKind>), SshError> {
+        const ACTION: &str = "install the remote KingsCode service";
+        let status = match self.require_service_status().await {
+            Ok(status) => status,
+            Err(error) => return Err(error),
+        };
+        let refused = |code: &str, message: &str| {
+            Ok((
+                SshServiceInstallResult {
+                    ok: false,
+                    code: code.into(),
+                    message: message.into(),
+                    linger_enabled: status.linger,
+                },
+                None,
+            ))
+        };
+        if status.installed {
+            return refused(
+                "already-installed",
+                "A KingsCode service is already installed.",
+            );
+        }
+        if !status.supported {
+            return refused(
+                "unsupported-platform",
+                "The host does not support a KingsCode user service.",
+            );
+        }
+        let info = match self.inspect().await {
+            Ok(inspection) => inspection.daemon,
+            Err(error) => return Err(error),
+        };
+        let Some(data_dir) = info
+            .data_dir
+            .filter(|dir| !dir.is_empty() && !dir.contains('\0'))
+        else {
+            return Err(SshError::InvalidResponse(
+                "identify the remote KingsCode data directory",
+            ));
+        };
+        let pid = match (info.running, info.pid) {
+            (true, Some(pid @ 2..=2_147_483_647)) => pid.to_string(),
+            (false, None) => String::new(),
+            _ => return refused("daemon-conflict", "Cannot verify the current daemon PID."),
+        };
+        let managed = if managed_pid.is_some() && info.pid == managed_pid {
+            "yes"
+        } else {
+            "no"
+        };
+        let output = match self
+            .action(
+                "service-install",
+                ACTION,
+                &[
+                    ("KINGSCODE_SSH_DATA_DIR", &data_dir),
+                    ("KINGSCODE_SSH_PID", &pid),
+                    ("KINGSCODE_SSH_MANAGED", managed),
+                ],
+                Duration::from_secs(60),
+            )
+            .await
+        {
+            Ok(output) => output,
+            Err(error) => return Err(error),
+        };
+        let payload = match result_payload(&output, ACTION) {
+            Ok(payload) => payload,
+            Err(error) => return Err(error),
+        };
+        let Some((code, message)) = payload.split_once('\n') else {
+            return Err(SshError::InvalidResponse(ACTION));
+        };
+        let restart = match code {
+            "installed" => Some(RemoteServerKind::External),
+            "install-failed" if !pid.is_empty() => Some(RemoteServerKind::Managed),
+            "install-failed" | "daemon-conflict" | "stop-failed" | "already-installed" => None,
+            _ => return Err(SshError::InvalidResponse(ACTION)),
+        };
+        let linger_enabled = match self.service_status().await {
+            Ok(Some(status)) => status.linger,
+            _ => None,
+        };
+        Ok((
+            SshServiceInstallResult {
+                ok: code == "installed",
+                code: code.to_owned(),
+                message: message.trim().to_owned(),
+                linger_enabled,
+            },
+            restart,
+        ))
     }
 
     // Only a confirmed absence or a definition for another data directory permits
@@ -327,7 +443,7 @@ impl Remote<'_> {
         }
     }
 
-    pub(crate) async fn inspect(&self) -> Result<Inspection, SshError> {
+    async fn inspect(&self) -> Result<Inspection, SshError> {
         const ACTION: &str = "inspect the remote KingsCode daemon";
         let output = match self.action("inspect", ACTION, &[], COMMAND_TIMEOUT).await {
             Ok(output) => output,
@@ -350,7 +466,7 @@ impl Remote<'_> {
             .map_err(|_| SshError::InvalidResponse(ACTION))
     }
 
-    async fn wait_for_port(&self, kind: RemoteServerKind) -> Result<Daemon, SshError> {
+    pub(crate) async fn wait_for_port(&self, kind: RemoteServerKind) -> Result<Daemon, SshError> {
         loop {
             let inspection = match self.inspect().await {
                 Ok(inspection) => inspection,

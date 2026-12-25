@@ -48,6 +48,17 @@ case "$1" in
                 printf '{"schema":1,"manager":"systemd","supported":true,"installed":%s,"enabled":%s,"dataDirMatches":%s,"state":"inactive","linger":true}\n' \
                     "$installed" "$enabled" "$matches"
                 ;;
+            install)
+                [ "$3" = --data-dir ] && [ "$4" = "$state" ] || exit 2
+                [ ! -f "$state/runtime.json" ] || exit 3
+                if [ -f "$state/fail-install" ]; then
+                    echo 'fixture install error' >&2
+                    exit 1
+                fi
+                echo enabled > "$state/service"
+                : > "$starts"
+                echo 'fixture installed'
+                ;;
             start)
                 [ "$3" = --json ] || exit 2
                 if [ "$service" != enabled ]; then
@@ -62,6 +73,8 @@ case "$1" in
         ;;
     serve)
         case " $* " in *' --no-web '*) ;; *) exit 2 ;; esac
+        trap 'rm -f "$state/runtime.json" "$starts"; exit 0' TERM
+        printf '{"pid":%s}\n' "$$" > "$state/runtime.json"
         # The test runner reads this marker even when sshd runs the stub as another user.
         (umask 022; printf '%s\n' "$$" >> "$starts")
         printf '{"ready":true,"port":%s,"httpUrl":"http://127.0.0.1:%s","version":"%s","environmentId":"%s","pairingCode":"fixture-bootstrap-code","pairingExpiresAt":"2099-01-01T00:00:00Z"}\n' \

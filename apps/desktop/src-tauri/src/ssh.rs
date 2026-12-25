@@ -8,7 +8,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use kingscode_ssh::{
     DiscoveredHost, EnsureOptions, EnsureOutcome, PasswordPromptRequest, PasswordPrompter,
-    SshBootstrap, SshManager, SshManagerConfig, SshTarget,
+    SshBootstrap, SshManager, SshManagerConfig, SshServiceInstallResult, SshServiceStatus,
+    SshTarget,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -260,6 +261,31 @@ pub async fn ensure_ssh_environment(
             message: error.to_string(),
         },
     })
+}
+
+#[tauri::command]
+pub async fn get_ssh_service_status(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+) -> Result<SshServiceStatus, String> {
+    state
+        .manager
+        .get_ssh_service_status(&target)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Explicit user action. Agents on this host are interrupted and resume after the restart.
+#[tauri::command]
+pub async fn install_ssh_service(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+) -> Result<SshServiceInstallResult, String> {
+    state
+        .manager
+        .install_ssh_service(&target)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

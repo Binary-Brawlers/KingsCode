@@ -923,7 +923,53 @@ mod openssh {
         require_ok(fs::write(&service, "legacy"), "simulate old service CLI");
         let legacy = ensure_ready(&manager, &fixture.target, false).await;
         assert_eq!(legacy.remote_server_kind, RemoteServerKind::Managed);
-        assert_daemon_running(&starts, false);
+        let original = assert_daemon_running(&starts, false);
+        require_ok(fs::write(&service, "absent"), "restore modern service CLI");
+        let status = require_ok(
+            manager.get_ssh_service_status(&fixture.target).await,
+            "query service",
+        );
+        assert!(!status.installed);
+
+        let runtime = data.join("runtime.json");
+        require_ok(
+            fs::write(&runtime, "{}"),
+            "simulate changed runtime identity",
+        );
+        let refused = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "check daemon identity",
+        );
+        assert_eq!(refused.code, "daemon-conflict");
+        assert_eq!(assert_daemon_running(&starts, false), original);
+        require_ok(
+            fs::write(&runtime, json!({"pid": original.as_raw()}).to_string()),
+            "restore fixture PID",
+        );
+        let fail = data.join("fail-install");
+        require_ok(fs::write(&fail, ""), "fail fixture installation");
+        let failed = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "roll back installation",
+        );
+        assert_eq!(failed.code, "install-failed", "{failed:?}");
+        assert_eq!(failed.message, "fixture install error");
+        assert_ne!(assert_daemon_running(&starts, false), original);
+
+        require_ok(fs::remove_file(fail), "restore fixture installation");
+        let installed = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "install fixture service",
+        );
+        assert!(installed.ok, "{installed:?}");
+        assert_eq!(installed.linger_enabled, Some(true));
+        let running = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(running.remote_server_kind, RemoteServerKind::External);
+        let repeated = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "protect existing service",
+        );
+        assert_eq!(repeated.code, "already-installed");
         manager.shutdown().await;
         daemon_http.abort();
     }

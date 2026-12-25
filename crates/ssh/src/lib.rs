@@ -108,6 +108,16 @@ pub struct SshServiceStatus {
     pub detail: Option<String>,
 }
 
+/// Outcome of an explicit request to install the daemon as a user service.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshServiceInstallResult {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    pub linger_enabled: Option<bool>,
+}
+
 /// Indicates whether the caller needs a fresh pairing code.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EnsureOptions {
@@ -291,6 +301,20 @@ impl SshManager {
         _target: &SshTarget,
         _options: EnsureOptions,
     ) -> Result<EnsureOutcome, SshError> {
+        Err(SshError::Unsupported(UNSUPPORTED))
+    }
+
+    pub async fn get_ssh_service_status(
+        &self,
+        _target: &SshTarget,
+    ) -> Result<SshServiceStatus, SshError> {
+        Err(SshError::Unsupported(UNSUPPORTED))
+    }
+
+    pub async fn install_ssh_service(
+        &self,
+        _target: &SshTarget,
+    ) -> Result<SshServiceInstallResult, SshError> {
         Err(SshError::Unsupported(UNSUPPORTED))
     }
 
