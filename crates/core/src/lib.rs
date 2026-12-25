@@ -76,4 +76,6 @@ pub enum CoreError {
     AlreadyClaimed(String),
     #[error("scheduled delivery already started: {0}")]
     ScheduledDeliveryAlreadyStarted(String),
+    #[error("the thread now lets the agent do more than when this was scheduled")]
+    ScheduledPermissionLoosened,
 }

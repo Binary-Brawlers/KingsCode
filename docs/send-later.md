@@ -97,6 +97,7 @@ type ScheduledMessageDelivery = {
 type ScheduledMessageError = { code: ScheduledMessageErrorCode; message: string };
 type ScheduledMessageErrorCode =
   | "target_deleted" | "target_archived" | "project_unavailable" | "permission_changed"
+  | "access_revoked"
   | "agent_unavailable" | "workspace_unavailable" | "attachment_unavailable"
   | "source_failed" | "source_unavailable" | "usage_still_limited"
   | "internal";
@@ -137,13 +138,16 @@ type ScheduledMessageSummary = Omit<ScheduledMessage, "submission"> & {
 
 **Invariants**
 
-1. `turns.scheduled_delivery_id` and `queued_messages.scheduled_delivery_id` are nullable with partial unique indexes. The ID is written in the same statement that inserts the row, and moves from the queue row to the turn row. The turn row is written before the provider is contacted, so for a claimed delivery: a turn row means started, a queue row means queued, and neither means not admitted and safe to retry.
+1. `turns.scheduled_delivery_id` and `queued_messages.scheduled_delivery_id` are nullable with partial unique indexes. The ID is written in the same statement that inserts the row, and moves from the queue row to the turn row. The same transaction sets the delivery's `admitted_at_ms`, which stays when the row goes. The turn row is written before the provider is contacted, so for a claimed delivery: a turn row means started, a queue row means queued, and no `admitted_at_ms` means never sent and safe to retry. A message the user took out of the queue is therefore never sent again.
 2. Status after admission is derived from those rows by one idempotent reconcile operation, run on startup, after turn and queue changes, and on the poll interval. Nothing holds a long-lived waiter per message.
 3. `delete_thread` settles every unadmitted or queued message for that thread ID in its own transaction. This includes a reserved new-thread ID whose thread already exists, so a crash can never recreate a deleted thread.
-4. For a reply, delivery goes ahead only when the thread's current runtime and interaction modes are as strict as the saved ones or stricter. Otherwise the message becomes `needs_review` with `permission_changed`. The thread's modes are never changed to fit the message. Send now and Reschedule are the user's acceptance of the thread's current modes, which are then saved with the message.
+4. Delivery goes ahead only when the thread's current runtime and interaction modes are as strict as the saved ones or stricter. This is checked with the modes the turn starts with, so it also holds for a message that waited in the queue and for a new thread made before a crash. Otherwise the message becomes `needs_review` with `permission_changed`, and the queue moves on to the next one. The thread's modes are never changed to fit the message. Send now, on the scheduled message or in the queue, and Reschedule are the user's acceptance of the thread's current modes, which are then saved with the message.
 5. A scheduled message never carries computer-use authority.
 6. A reply whose thread was deleted becomes `cancelled` with `target_deleted`. A usage-reset message is put off at most three times while the limit is still in place, then waits for the user with `usage_still_limited`.
-7. `ThreadBusy` during admission means not admitted. Keep the claim and retry shortly.
+7. A message is not sent unasked once the access of the client that last saved it was revoked. It becomes `needs_review` with `access_revoked`, and anyone who may operate threads can send or reschedule it. An expired session does not count.
+8. Pausing also holds back a claim the daemon left behind, and the hour of grace always counts from when the message was due.
+9. A thread ID reserved for a scheduled message cannot be used to create another thread.
+10. `ThreadBusy` during admission means not admitted. Keep the claim and retry shortly.
 
 ## Phase 1 — Send Later
 

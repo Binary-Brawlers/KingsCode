@@ -355,6 +355,8 @@ function useDateChoice(
           problem: gt("The clocks go forward that day and skip this time."),
         };
       case "past":
+        // The fields only show the minute; a time taken as is may still be ahead within it.
+        if (picked !== null && picked > nowMs) return at(picked);
         return { trigger: null, problem: gt("Choose a time in the future.") };
       case "too_far":
         return { trigger: null, problem: gt("Choose a time within the next year.") };

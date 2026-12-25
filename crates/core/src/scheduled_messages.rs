@@ -5,10 +5,10 @@
 //! carrying its delivery ID by [`CoreStore::reconcile_scheduled_deliveries`].
 
 use kingscode_protocol::{
-    ScheduledMessage, ScheduledMessageDelivery, ScheduledMessageDeliveryCause,
-    ScheduledMessageDestination, ScheduledMessageError, ScheduledMessageErrorCode,
-    ScheduledMessageListView, ScheduledMessageStatus, ScheduledMessageSubmission,
-    ScheduledMessageTrigger,
+    InteractionMode, RuntimeMode, ScheduledMessage, ScheduledMessageDelivery,
+    ScheduledMessageDeliveryCause, ScheduledMessageDestination, ScheduledMessageError,
+    ScheduledMessageErrorCode, ScheduledMessageListView, ScheduledMessageStatus,
+    ScheduledMessageSubmission, ScheduledMessageTrigger,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,9 @@ use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 use crate::CoreError;
-use crate::store::{CoreStore, db_err, now_epoch_ms, row_i64, row_opt_i64, row_opt_str, row_str};
+use crate::store::{
+    CoreStore, db_err, now_epoch_ms, row_i64, row_opt_i64, row_opt_str, row_str, runtime_mode_rank,
+};
 
 const MESSAGE_LIST_LIMIT_DEFAULT: i64 = 50;
 const MESSAGE_LIST_LIMIT_MAX: i64 = 200;
@@ -29,12 +31,11 @@ const ATTENTION_STATUSES: &str = "'missed', 'needs_review', 'agent_failed'";
 const HISTORY_STATUSES: &str =
     "'completed', 'agent_failed', 'interrupted', 'cancelled', 'removed_from_queue'";
 const EDITABLE_STATUSES: &str = "'pending', 'missed', 'needs_review'";
-/// A delivery that no turn and no queued message carries was never admitted. Every write that
-/// says so checks it in the same statement, since a send can fail after its turn was stored.
-const NOT_ADMITTED: &str = "NOT EXISTS (SELECT 1 FROM turns t \
-     WHERE t.scheduled_delivery_id = scheduled_messages.latest_delivery_id) \
-     AND NOT EXISTS (SELECT 1 FROM queued_messages q \
-     WHERE q.scheduled_delivery_id = scheduled_messages.latest_delivery_id)";
+/// Storing the turn or queue row that carries a delivery marks it admitted in the same
+/// transaction, so the mark outlives a row the user removes. Every write that says a delivery was
+/// never sent checks it in the same statement, since a send can fail after its turn was stored.
+const NOT_ADMITTED: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_deliveries a \
+     WHERE a.id = scheduled_messages.latest_delivery_id AND a.admitted_at_ms IS NOT NULL)";
 
 /// How long after a usage limit resets a message waiting for it is sent, so it really has reset.
 pub const USAGE_RESET_GRACE_MS: i64 = 30_000;
@@ -120,6 +121,7 @@ fn error_code_str(code: ScheduledMessageErrorCode) -> &'static str {
         ScheduledMessageErrorCode::TargetArchived => "target_archived",
         ScheduledMessageErrorCode::ProjectUnavailable => "project_unavailable",
         ScheduledMessageErrorCode::PermissionChanged => "permission_changed",
+        ScheduledMessageErrorCode::AccessRevoked => "access_revoked",
         ScheduledMessageErrorCode::AgentUnavailable => "agent_unavailable",
         ScheduledMessageErrorCode::WorkspaceUnavailable => "workspace_unavailable",
         ScheduledMessageErrorCode::AttachmentUnavailable => "attachment_unavailable",
@@ -136,6 +138,7 @@ fn parse_error_code(raw: &str) -> Result<ScheduledMessageErrorCode, CoreError> {
         "target_archived" => Ok(ScheduledMessageErrorCode::TargetArchived),
         "project_unavailable" => Ok(ScheduledMessageErrorCode::ProjectUnavailable),
         "permission_changed" => Ok(ScheduledMessageErrorCode::PermissionChanged),
+        "access_revoked" => Ok(ScheduledMessageErrorCode::AccessRevoked),
         "agent_unavailable" => Ok(ScheduledMessageErrorCode::AgentUnavailable),
         "workspace_unavailable" => Ok(ScheduledMessageErrorCode::WorkspaceUnavailable),
         "attachment_unavailable" => Ok(ScheduledMessageErrorCode::AttachmentUnavailable),
@@ -163,13 +166,6 @@ fn parse_cause(raw: &str) -> Result<ScheduledMessageDeliveryCause, CoreError> {
         other => Err(CoreError::InvalidState(format!(
             "unknown scheduled message delivery cause '{other}'"
         ))),
-    }
-}
-
-fn destination_thread_id(destination: &ScheduledMessageDestination) -> &str {
-    match destination {
-        ScheduledMessageDestination::Thread { thread_id, .. }
-        | ScheduledMessageDestination::NewThread { thread_id, .. } => thread_id,
     }
 }
 
@@ -495,8 +491,8 @@ fn target_deleted() -> ScheduledMessageError {
 }
 
 /// What a claimed message's state is, given the turn or queue row that carries its delivery.
-/// `None` when that says nothing: a claim with neither row was never admitted, and deciding what
-/// to do about it is the dispatcher's job. With `thread_deleted`, the rows are about to go.
+/// `None` when that says nothing: the claim was never admitted, and deciding what to do about it
+/// is the dispatcher's job. With `thread_deleted`, the rows are about to go.
 fn derive_admitted_state(
     status: ScheduledMessageStatus,
     delivery: &ScheduledMessageDelivery,
@@ -546,13 +542,22 @@ fn derive_admitted_state(
     if queued.is_some() && !thread_deleted {
         return Some((ScheduledMessageStatus::Queued, None, next));
     }
-    let error = thread_deleted.then(target_deleted);
-    let status = match status {
-        _ if queued.is_some() => ScheduledMessageStatus::RemovedFromQueue,
-        ScheduledMessageStatus::Queued => ScheduledMessageStatus::RemovedFromQueue,
-        ScheduledMessageStatus::Running => ScheduledMessageStatus::Interrupted,
-        _ if thread_deleted => ScheduledMessageStatus::Cancelled,
-        _ => return None,
+    let mut error = thread_deleted.then(target_deleted);
+    let admitted = queued.is_some()
+        || delivery.admitted_at_ms.is_some()
+        || status == ScheduledMessageStatus::Queued;
+    let status = if status == ScheduledMessageStatus::Running || delivery.turn_id.is_some() {
+        ScheduledMessageStatus::Interrupted
+    } else if admitted && !thread_deleted && delivery.error.is_some() {
+        // Taken out of the queue by `hold_queued_scheduled_message`.
+        error.clone_from(&delivery.error);
+        ScheduledMessageStatus::NeedsReview
+    } else if admitted {
+        ScheduledMessageStatus::RemovedFromQueue
+    } else if thread_deleted {
+        ScheduledMessageStatus::Cancelled
+    } else {
+        return None;
     };
     next.finished_at_ms = ended_now;
     Some((status, error, next))
@@ -599,7 +604,7 @@ async fn reconcile_claimed(
         let Some((status, error, next)) = derive_admitted_state(
             message.status,
             delivery,
-            destination_thread_id(&message.destination),
+            message.destination.target_thread_id(),
             turn.as_ref(),
             queued.as_ref(),
             deleted_thread_id.is_some(),
@@ -707,6 +712,74 @@ pub(crate) async fn settle_scheduled_messages_for_deleted_thread(
     }
 }
 
+/// Whether a thread lets the agent do more on its own now than the saved modes did.
+pub fn allows_more(
+    saved: (RuntimeMode, InteractionMode),
+    current: (RuntimeMode, InteractionMode),
+) -> bool {
+    runtime_mode_rank(current.0) > runtime_mode_rank(saved.0)
+        || (saved.1 == InteractionMode::Plan && current.1 != InteractionMode::Plan)
+}
+
+/// Marks a delivery as sent, inside the transaction that stores the row carrying it.
+pub(crate) async fn mark_admitted(
+    tx: &mut Transaction<'_, Sqlite>,
+    delivery_id: &str,
+    thread_id: &str,
+    turn_id: Option<&str>,
+    queued_message_id: Option<&str>,
+    now_ms: i64,
+) -> Result<(), CoreError> {
+    match sqlx::query(
+        "UPDATE scheduled_message_deliveries SET \
+         admitted_at_ms = COALESCE(admitted_at_ms, ?), thread_id = ?, \
+         turn_id = COALESCE(?, turn_id), \
+         queued_message_id = COALESCE(?, queued_message_id) WHERE id = ?",
+    )
+    .bind(now_ms)
+    .bind(thread_id)
+    .bind(turn_id)
+    .bind(queued_message_id)
+    .bind(delivery_id)
+    .execute(&mut **tx)
+    .await
+    {
+        Ok(_) => Ok(()),
+        Err(err) => Err(db_err("mark a scheduled delivery admitted", err)),
+    }
+}
+
+/// Refuses a usage-reset trigger whose thread already moved on. Checked in the transaction that
+/// saves the message, so the automatic continuation and the message never both go out.
+async fn check_limited_source(
+    tx: &mut Transaction<'_, Sqlite>,
+    trigger: &ScheduledMessageTrigger,
+) -> Result<(), CoreError> {
+    let ScheduledMessageTrigger::UsageReset {
+        source_thread_id: Some(thread_id),
+        source_turn_id: Some(turn_id),
+        ..
+    } = trigger
+    else {
+        return Ok(());
+    };
+    match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ? AND usage_limit_turn_id = ? \
+         AND limit_resume_pending = 0)",
+    )
+    .bind(thread_id)
+    .bind(turn_id)
+    .fetch_one(&mut **tx)
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CoreError::InvalidInput(
+            "That thread is no longer stopped by the usage limit.".to_string(),
+        )),
+        Err(err) => Err(db_err("check the limited thread", err)),
+    }
+}
+
 /// Replaces the uploads a message holds on to.
 async fn hold_blobs(
     tx: &mut Transaction<'_, Sqlite>,
@@ -783,8 +856,9 @@ impl CoreStore {
         trigger: &ScheduledMessageTrigger,
         submission: &ScheduledMessageSubmission,
     ) -> Result<Option<ScheduledMessage>, CoreError> {
-        let row = match sqlx::query(sqlx::AssertSqlSafe(message_select(
-            "WHERE m.creator = ? AND m.client_request_id = ?",
+        let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {MESSAGE_SELECT_FIELDS}, m.edited AS edited FROM scheduled_messages m \
+             {LATEST_DELIVERY_JOIN} WHERE m.creator = ? AND m.client_request_id = ?"
         )))
         .bind(creator)
         .bind(client_request_id)
@@ -801,10 +875,15 @@ impl CoreStore {
             Err(err) => return Err(err),
         };
         // An edit since the first save makes the content differ, but it is still that message.
-        let edited = existing.revision > 1;
+        let edited = match row_i64(&row, "edited") {
+            Ok(edited) => edited != 0,
+            Err(err) => return Err(err),
+        };
         let same = existing.project_id == project_id
-            && same_destination(&existing.destination, destination)
-            && (edited || (existing.trigger == *trigger && existing.submission == *submission));
+            && (edited
+                || (same_destination(&existing.destination, destination)
+                    && existing.trigger == *trigger
+                    && existing.submission == *submission));
         if same {
             Ok(Some(existing))
         } else {
@@ -840,15 +919,16 @@ impl CoreStore {
         let inserted = match sqlx::query(
             "INSERT INTO scheduled_messages (id, client_request_id, creator, project_id, \
              thread_id, destination_json, trigger_type, trigger_json, source_thread_id, \
-             source_turn_id, submission_json, status, due_at_ms, created_at_ms, updated_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) \
+             source_turn_id, submission_json, status, due_at_ms, created_at_ms, updated_at_ms, \
+             authorized_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, ?13, ?13, ?3) \
              ON CONFLICT(creator, client_request_id) DO NOTHING",
         )
         .bind(&id)
         .bind(client_request_id)
         .bind(creator)
         .bind(project_id)
-        .bind(destination_thread_id(destination))
+        .bind(destination.target_thread_id())
         .bind(&destination_json)
         .bind(columns.kind)
         .bind(&trigger_json)
@@ -856,7 +936,6 @@ impl CoreStore {
         .bind(columns.source_turn_id)
         .bind(&submission_json)
         .bind(columns.due_at_ms)
-        .bind(now_ms)
         .bind(now_ms)
         .execute(&mut *tx)
         .await
@@ -881,6 +960,9 @@ impl CoreStore {
                 Ok(None) => Err(CoreError::NotFound("scheduled message".to_string())),
                 Err(err) => Err(err),
             };
+        }
+        if let Err(err) = check_limited_source(&mut tx, trigger).await {
+            return Err(err);
         }
         if let Err(err) = hold_blobs(&mut tx, &id, submission).await {
             return Err(err);
@@ -1045,9 +1127,10 @@ impl CoreStore {
 
     /// Changes when a message is sent, what it says, or both. A new trigger puts a missed or
     /// paused message back on the schedule. `destination` replaces the saved permission modes
-    /// once the user has seen that the thread's changed.
+    /// once the user has seen that the thread's changed. `editor` answers for it from here on.
     pub async fn update_scheduled_message(
         &self,
+        editor: &str,
         id: &str,
         expected_revision: i64,
         destination: Option<&ScheduledMessageDestination>,
@@ -1093,6 +1176,7 @@ impl CoreStore {
              error_code = CASE WHEN ?2 IS NULL THEN error_code END, \
              error_message = CASE WHEN ?2 IS NULL THEN error_message END, \
              destination_json = COALESCE(?10, destination_json), \
+             edited = 1, authorized_by = ?11, \
              revision = revision + 1, updated_at_ms = ?7 \
              WHERE id = ?8 AND revision = ?9 AND status IN ({EDITABLE_STATUSES})"
         )))
@@ -1110,6 +1194,7 @@ impl CoreStore {
         .bind(id)
         .bind(expected_revision)
         .bind(&destination_json)
+        .bind(editor)
         .execute(&mut *tx)
         .await
         {
@@ -1119,6 +1204,11 @@ impl CoreStore {
         if !updated {
             let _ = tx.rollback().await;
             return Err(self.transition_failure(id, expected_revision).await);
+        }
+        if let Some(trigger) = trigger
+            && let Err(err) = check_limited_source(&mut tx, trigger).await
+        {
+            return Err(err);
         }
         if let Some(submission) = submission
             && let Err(err) = hold_blobs(&mut tx, id, submission).await
@@ -1367,15 +1457,10 @@ impl CoreStore {
         }
     }
 
-    /// Claimed messages no turn or queued message carries, in the order they were due. After a
-    /// restart these were provably never sent.
+    /// Claimed messages that were never sent, in the order they were due.
     pub async fn unadmitted_scheduled_messages(&self) -> Result<Vec<ScheduledMessage>, CoreError> {
         match sqlx::query(sqlx::AssertSqlSafe(message_select(
-            "WHERE m.status = 'dispatching' \
-             AND NOT EXISTS (SELECT 1 FROM turns t \
-             WHERE t.scheduled_delivery_id = m.latest_delivery_id) \
-             AND NOT EXISTS (SELECT 1 FROM queued_messages q \
-             WHERE q.scheduled_delivery_id = m.latest_delivery_id) \
+            "WHERE m.status = 'dispatching' AND d.admitted_at_ms IS NULL \
              ORDER BY d.claimed_at_ms ASC, m.due_at_ms ASC, m.created_at_ms ASC, m.id ASC",
         )))
         .fetch_all(self.db().reader())
@@ -1383,6 +1468,138 @@ impl CoreStore {
         {
             Ok(rows) => rows_to_messages(rows),
             Err(err) => Err(db_err("unadmitted_scheduled_messages", err)),
+        }
+    }
+
+    /// Accepts a thread's modes for the message a delivery sends: the user asked for it to go out
+    /// now, and sees them.
+    pub async fn accept_scheduled_delivery_modes(
+        &self,
+        delivery_id: &str,
+        modes: (RuntimeMode, InteractionMode),
+    ) -> Result<(), CoreError> {
+        let (runtime_mode, interaction_mode) = match (
+            encode_json(&modes.0, "runtime mode"),
+            encode_json(&modes.1, "interaction mode"),
+        ) {
+            (Ok(runtime_mode), Ok(interaction_mode)) => (runtime_mode, interaction_mode),
+            (Err(err), _) | (_, Err(err)) => return Err(err),
+        };
+        match sqlx::query(
+            "UPDATE scheduled_messages SET edited = 1, destination_json = json_set(\
+             destination_json, '$.runtimeMode', json(?), '$.interactionMode', json(?)) \
+             WHERE latest_delivery_id = ?",
+        )
+        .bind(runtime_mode)
+        .bind(interaction_mode)
+        .bind(delivery_id)
+        .execute(self.db().writer())
+        .await
+        {
+            Ok(_) => Ok(()),
+            Err(err) => Err(db_err("accept_scheduled_delivery_modes", err)),
+        }
+    }
+
+    /// Fails with [`CoreError::ScheduledPermissionLoosened`] when a thread with these modes lets
+    /// the agent do more than the user agreed to for the message this delivery sends.
+    pub async fn check_scheduled_delivery_modes(
+        &self,
+        delivery_id: &str,
+        current: (RuntimeMode, InteractionMode),
+    ) -> Result<(), CoreError> {
+        let raw = match sqlx::query_scalar::<_, String>(
+            "SELECT destination_json FROM scheduled_messages WHERE latest_delivery_id = ?",
+        )
+        .bind(delivery_id)
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return Ok(()),
+            Err(err) => return Err(db_err("check_scheduled_delivery_modes", err)),
+        };
+        match decode_json::<ScheduledMessageDestination>(&raw, "destination") {
+            Ok(saved) if allows_more(saved.modes(), current) => {
+                Err(CoreError::ScheduledPermissionLoosened)
+            }
+            Ok(_) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Takes a scheduled message out of the queue because its thread's permissions grew while it
+    /// waited. The next reconcile puts it up for review.
+    pub async fn hold_queued_scheduled_message(
+        &self,
+        thread_id: &str,
+        queued_message_id: &str,
+        delivery_id: &str,
+    ) -> Result<(), CoreError> {
+        let mut tx = match self.db().writer().begin().await {
+            Ok(tx) => tx,
+            Err(err) => return Err(db_err("begin hold_queued_scheduled_message tx", err)),
+        };
+        match sqlx::query("DELETE FROM queued_messages WHERE id = ? AND thread_id = ?")
+            .bind(queued_message_id)
+            .bind(thread_id)
+            .execute(&mut *tx)
+            .await
+        {
+            Ok(result) if result.rows_affected() == 1 => {}
+            // The user removed it first.
+            Ok(_) => return Ok(()),
+            Err(err) => return Err(db_err("hold_queued_scheduled_message", err)),
+        }
+        if let Err(err) = sqlx::query(
+            "UPDATE scheduled_message_deliveries SET error_code = ?, error_message = ? \
+             WHERE id = ?",
+        )
+        .bind(error_code_str(ScheduledMessageErrorCode::PermissionChanged))
+        .bind(CoreError::ScheduledPermissionLoosened.to_string())
+        .bind(delivery_id)
+        .execute(&mut *tx)
+        .await
+        {
+            return Err(db_err("record why a scheduled message was held", err));
+        }
+        if let Err(err) = tx.commit().await {
+            return Err(db_err("commit hold_queued_scheduled_message tx", err));
+        }
+        match self.publish_queue(thread_id).await {
+            Ok(_) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Whether the client that last approved a message had its access revoked since.
+    pub async fn scheduled_message_access_revoked(&self, id: &str) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM scheduled_messages m \
+             JOIN auth_clients c ON m.authorized_by = 'client:' || c.id \
+             WHERE m.id = ? AND c.revoked_at_ms IS NOT NULL)",
+        )
+        .bind(id)
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(revoked) => Ok(revoked),
+            Err(err) => Err(db_err("scheduled_message_access_revoked", err)),
+        }
+    }
+
+    /// Whether a thread ID is set aside for a scheduled message that has yet to start it.
+    pub async fn is_reserved_thread_id(&self, thread_id: &str) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM scheduled_messages \
+             WHERE thread_id = ? AND status IN ({OPEN_STATUSES}))"
+        )))
+        .bind(thread_id)
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(reserved) => Ok(reserved),
+            Err(err) => Err(db_err("is_reserved_thread_id", err)),
         }
     }
 
@@ -1566,6 +1783,19 @@ mod tests {
             queued_message_id: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn only_a_looser_thread_needs_another_look() {
+        use InteractionMode::{Default as Build, Plan};
+        use RuntimeMode::{ApprovalRequired, Auto, FullAccess};
+        assert!(!allows_more((Auto, Build), (Auto, Build)));
+        assert!(allows_more((ApprovalRequired, Build), (FullAccess, Build)));
+        assert!(!allows_more((FullAccess, Build), (ApprovalRequired, Build)));
+        assert!(allows_more((FullAccess, Plan), (FullAccess, Build)));
+        assert!(!allows_more((FullAccess, Build), (FullAccess, Plan)));
+        // Stricter in one way does not make up for looser in the other.
+        assert!(allows_more((Auto, Plan), (ApprovalRequired, Build)));
     }
 
     #[test]

@@ -214,7 +214,7 @@ pub(crate) fn map_core_error(err: CoreError) -> RpcError {
     let code = match err {
         CoreError::NotFound(_) => "not_found",
         CoreError::InvalidInput(_) => "invalid_params",
-        CoreError::InvalidState(_) => "invalid_state",
+        CoreError::InvalidState(_) | CoreError::ScheduledPermissionLoosened => "invalid_state",
         CoreError::RequestIdReused(_) => "request_id_reused",
         CoreError::RevisionConflict(_) => "revision_conflict",
         CoreError::AlreadyClaimed(_) | CoreError::ScheduledDeliveryAlreadyStarted(_) => {
@@ -2100,6 +2100,20 @@ async fn dispatch_rpc_inner(
                     message: "Thread groups is off on this machine. Turn it on in Settings → Labs."
                         .to_string(),
                 });
+            }
+            // A scheduled message would take this thread for the one it was going to start.
+            if let Some(id) = parsed.id.as_deref() {
+                match state.store.is_reserved_thread_id(id).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        return Err(RpcError {
+                            code: "invalid_params".to_string(),
+                            message: "That thread ID is reserved for a scheduled message."
+                                .to_string(),
+                        });
+                    }
+                    Err(err) => return Err(map_core_error(err)),
+                }
             }
             let thread = match create_thread_internal(state, parsed, None).await {
                 Ok(t) => t,

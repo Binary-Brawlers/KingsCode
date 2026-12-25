@@ -287,13 +287,13 @@ describe("scheduled message contracts", () => {
     expect(decoded.messages[1]?.trigger).toEqual(new UnknownUnionMember("type", "future_trigger"));
     expect(decoded.messages[2]?.status).toBe("future_status");
     expect(decoded.messages[3]?.error?.code).toBe("future_error");
-    const all = { cancel: true, sendNow: true, reschedule: true };
+    const all = { cancel: true, sendNow: true, reschedule: true, remove: false };
     expect(decoded.messages.map(scheduledMessageActions)).toEqual([
       all,
       all,
-      { cancel: false, sendNow: false, reschedule: false },
+      { cancel: false, sendNow: false, reschedule: false, remove: false },
       all,
-      { cancel: true, sendNow: false, reschedule: false },
+      { cancel: true, sendNow: false, reschedule: false, remove: false },
       all,
     ]);
   });

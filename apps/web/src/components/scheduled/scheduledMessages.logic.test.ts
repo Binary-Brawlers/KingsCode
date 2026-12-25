@@ -126,9 +126,16 @@ describe("scheduled message lists", () => {
 
   it("keeps older history pages when the newest one is fetched again", () => {
     const loaded = { messages: [message("b"), message("a")], nextCursor: "older" };
-    const merged = mergeHistoryPage(loaded, { messages: [message("c"), message("b")] });
+    const merged = mergeHistoryPage(loaded, {
+      messages: [message("c"), message("b")],
+      nextCursor: "after-b",
+    });
     expect(ids(merged.messages)).toEqual(["c", "b", "a"]);
     expect(merged.nextCursor).toBe("older");
+
+    // So many finished meanwhile that some are in neither: page through them again.
+    const apart = { messages: [message("z"), message("y")], nextCursor: "after-y" };
+    expect(mergeHistoryPage({ ...loaded, nextCursor: null }, apart)).toEqual(apart);
   });
 
   it("previews chips by name and an attachment-only message by its count", () => {

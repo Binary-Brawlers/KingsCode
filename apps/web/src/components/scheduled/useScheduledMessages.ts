@@ -15,18 +15,34 @@ import {
 const NO_MESSAGES: ReadonlyArray<ScheduledMessageSummary> = [];
 const NO_MESSAGES_ATOM = Atom.make(NO_MESSAGES);
 
-/** An environment's messages that are not finished, soonest first. */
+const liveAtom = (environmentId: EnvironmentId) =>
+  serverEnvironment.scheduledMessagesLive({ environmentId, input: {} });
+
+/** An environment's messages that are not finished, soonest first; null until they are in. */
 const openMessagesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
-    const live = AsyncResult.getOrElse(
-      get(serverEnvironment.scheduledMessagesLive({ environmentId, input: {} })),
-      () => null,
-    );
+    const live = AsyncResult.getOrElse(get(liveAtom(environmentId)), () => null);
     return live === null ? null : [...live.messages].sort(compareScheduledMessages);
   }).pipe(Atom.withLabel(`web-scheduled-messages:${environmentId}`)),
 );
 
 const openMessagesListAtom = environmentAtomList("web-scheduled-messages-list", openMessagesAtom);
+
+/** The list stopped updating for a reason other than the connection. */
+const liveFailedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const live = get(liveAtom(environmentId));
+    return AsyncResult.isFailure(live) && !live.waiting;
+  }).pipe(Atom.withLabel(`web-scheduled-messages-failed:${environmentId}`)),
+);
+
+const liveFailedListAtom = environmentAtomList("web-scheduled-messages-failures", liveFailedAtom);
+
+export const useScheduledMessagesFailed = (environmentId: EnvironmentId) =>
+  useAtomValue(liveFailedAtom(environmentId));
+
+export const retryScheduledMessages = (environmentId: EnvironmentId) =>
+  appAtomRegistry.refresh(liveAtom(environmentId));
 
 /** What the environment can schedule, or null when it cannot and Send Later stays hidden. */
 export function useScheduledMessageCapability(environmentId: EnvironmentId | null) {
@@ -58,11 +74,9 @@ export function useAllScheduledMessages() {
     (environment) =>
       (environment.serverConfig?.environment.capabilities.scheduledMessages ?? null) !== null,
   );
-  const lists = useAtomValue(
-    openMessagesListAtom(
-      environmentIdsKey(scheduling.map((environment) => environment.environmentId)),
-    ),
-  );
+  const key = environmentIdsKey(scheduling.map((environment) => environment.environmentId));
+  const lists = useAtomValue(openMessagesListAtom(key));
+  const failures = useAtomValue(liveFailedListAtom(key));
   const entries: ScheduledMessageEntry[] = scheduling
     .flatMap(({ environmentId }, index) =>
       (lists[index] ?? NO_MESSAGES).map((message) => ({ environmentId, message })),
@@ -73,8 +87,12 @@ export function useAllScheduledMessages() {
     environments: scheduling,
     loading: scheduling.some(
       (environment, index) =>
-        environment.connection.phase === "connected" && (lists[index] ?? null) === null,
+        environment.connection.phase === "connected" &&
+        (lists[index] ?? null) === null &&
+        failures[index] !== true,
     ),
+    /** Some list could not be read, so nothing here is not the same as nothing scheduled. */
+    failed: failures.includes(true),
   };
 }
 

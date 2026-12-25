@@ -125,6 +125,7 @@ export const KnownScheduledMessageErrorCode = Schema.Literals([
   "target_archived",
   "project_unavailable",
   "permission_changed",
+  "access_revoked",
   "agent_unavailable",
   "workspace_unavailable",
   "attachment_unavailable",
@@ -217,6 +218,15 @@ export type ScheduledMessageSummary = typeof ScheduledMessageSummary.Type;
 
 const UNSENT_STATUSES: ReadonlySet<string> = new Set(["pending", "missed", "needs_review"]);
 
+/** Sent ones still under way belong to their thread, which has the controls for them. */
+const FINISHED_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "agent_failed",
+  "interrupted",
+  "cancelled",
+  "removed_from_queue",
+]);
+
 /** The payload versions this client can show in full and save again. */
 const EDITABLE_PAYLOAD_VERSIONS: ReadonlySet<number> = new Set([1, 2]);
 
@@ -231,10 +241,17 @@ export function scheduledMessageActions(
   readonly cancel: boolean;
   readonly sendNow: boolean;
   readonly reschedule: boolean;
+  /** Take it off the list; the conversation stays. */
+  readonly remove: boolean;
 } {
   const cancel = UNSENT_STATUSES.has(message.status);
   const known = cancel && !isUnknownUnionMember(message.destination);
-  return { cancel, sendNow: known, reschedule: known };
+  return {
+    cancel,
+    sendNow: known,
+    reschedule: known,
+    remove: FINISHED_STATUSES.has(message.status),
+  };
 }
 
 /** Whether the text of a message that can be rescheduled can be edited here too. */

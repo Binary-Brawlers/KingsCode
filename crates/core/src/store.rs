@@ -3441,6 +3441,19 @@ impl CoreStore {
             }
             return Err(db_err("insert turn", err));
         }
+        if let Some(delivery_id) = scheduled_delivery_id
+            && let Err(err) = crate::scheduled_messages::mark_admitted(
+                &mut tx,
+                delivery_id,
+                thread_id,
+                Some(&turn_id),
+                None,
+                now_ms,
+            )
+            .await
+        {
+            return Err(err);
+        }
 
         // New work brings a settled or snoozed thread back to Active. A user's
         // explicit "keep active" choice stays.

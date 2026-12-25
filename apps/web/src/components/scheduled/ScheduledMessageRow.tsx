@@ -67,9 +67,6 @@ export function ScheduledMessageRow({
   const needsUser = scheduledMessageOpenView(message) === "attention";
   const Icon = needsUser ? TriangleAlertIcon : CalendarClockIcon;
   const disabled = !canOperate || actions.busy;
-  const finished = !allowed.cancel;
-  // Sent ones still under way belong to their thread, which has the controls for them.
-  const removable = finished && !["dispatching", "queued", "running"].includes(message.status);
   return (
     <article
       className={cn("flex flex-col gap-1.5 px-3 py-2.5 text-sm", className)}
@@ -107,7 +104,7 @@ export function ScheduledMessageRow({
       </p>
       {children}
       {problem !== null ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
-      {allowed.cancel || removable ? (
+      {allowed.cancel || allowed.remove ? (
         <div className="-ms-2 flex flex-wrap items-center gap-0.5">
           {allowed.sendNow ? (
             <Button
@@ -154,7 +151,7 @@ export function ScheduledMessageRow({
               <T>Cancel</T>
             </Button>
           ) : null}
-          {removable ? (
+          {allowed.remove ? (
             <SharedTooltipTrigger
               render={
                 <Button

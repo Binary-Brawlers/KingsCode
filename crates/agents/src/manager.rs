@@ -1356,6 +1356,18 @@ impl AgentManager {
         if is_thread_busy(&thread) {
             return Err(AgentError::ThreadBusy);
         }
+        // Here, because the turn runs with the modes just read, however long the message waited.
+        if let Some(delivery_id) = scheduled_delivery_id.as_deref()
+            && let Err(err) = self
+                .store
+                .check_scheduled_delivery_modes(
+                    delivery_id,
+                    (thread.runtime_mode, thread.interaction_mode),
+                )
+                .await
+        {
+            return Err(AgentError::Core(err));
+        }
 
         let mut thread = thread;
         let mut handed_off_from: Option<(String, Option<String>)> = None;
@@ -2064,8 +2076,37 @@ impl AgentManager {
         queued_message_id: Option<&str>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         // The queue moves on by itself here, so only the message's author counts.
-        self.start_queued_signaled(thread_id, queued_message_id, None, true)
-            .await
+        self.start_next(thread_id, queued_message_id, None).await
+    }
+
+    /// Starts a queued message without anyone asking for it. A scheduled one that may no longer go
+    /// out, or that an earlier start already sent, leaves the queue and the next one starts.
+    async fn start_next(
+        &self,
+        thread_id: &str,
+        queued_message_id: Option<&str>,
+        steer: Option<&PendingSteer>,
+    ) -> Result<TurnFollowUpResult, AgentError> {
+        loop {
+            let result = self
+                .start_queued_inner(thread_id, queued_message_id, None, true, steer, false)
+                .await;
+            let left_queue = match &result {
+                Ok(started) => started
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.status != TurnStatus::Running),
+                Err(AgentError::Core(CoreError::ScheduledPermissionLoosened)) => true,
+                Err(_) => false,
+            };
+            if !left_queue || queued_message_id.is_some() {
+                return result;
+            }
+            match self.store.get_queued_message(thread_id, None).await {
+                Ok(Some(_)) => {}
+                _ => return result,
+            }
+        }
     }
 
     /// [`Self::start_queued`], sending the first outcome through `start_signal` so the RPC can
@@ -2087,6 +2128,7 @@ impl AgentManager {
             start_signal,
             starter_can_operate_computer,
             None,
+            true,
         )
         .await
     }
@@ -2098,6 +2140,8 @@ impl AgentManager {
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
         starter_can_operate_computer: bool,
         steer: Option<&PendingSteer>,
+        // The user picked this message to go now, and sees the thread it goes to.
+        chosen: bool,
     ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
@@ -2149,7 +2193,7 @@ impl AgentManager {
                     .remove_queued_message(thread_id, &queued.id)
                     .await
                 {
-                    warn!(error = %err, "failed to remove an already-started queued message");
+                    return Err(AgentError::Core(err));
                 }
                 if let Some(signal) = start_signal.as_ref() {
                     let _ = signal.send(TurnStartSignal::Turn(turn.clone())).await;
@@ -2158,6 +2202,17 @@ impl AgentManager {
                     turn: Some(turn),
                     queued: None,
                 });
+            }
+            if chosen
+                && let Err(err) = self
+                    .store
+                    .accept_scheduled_delivery_modes(
+                        delivery_id,
+                        (thread.runtime_mode, thread.interaction_mode),
+                    )
+                    .await
+            {
+                return Err(AgentError::Core(err));
             }
         }
 
@@ -2216,14 +2271,27 @@ impl AgentManager {
                 queued.provider_text.clone(),
                 queued.context_json.clone(),
                 queued.provider_agent_id.clone(),
-                scheduled_delivery_id,
+                scheduled_delivery_id.clone(),
                 start_signal.clone(),
                 self.computer_use_hook(can_operate_computer, steer_hook),
             )
             .await
         {
             Ok(turn) => turn,
-            Err(err) => return Err(err),
+            Err(err) => {
+                if matches!(
+                    err,
+                    AgentError::Core(CoreError::ScheduledPermissionLoosened)
+                ) && let Some(delivery_id) = scheduled_delivery_id.as_deref()
+                    && let Err(err) = self
+                        .store
+                        .hold_queued_scheduled_message(thread_id, &queued.id, delivery_id)
+                        .await
+                {
+                    return Err(AgentError::Core(err));
+                }
+                return Err(err);
+            }
         };
         // The turn already started, so a failure here only leaves a stale row; don't fail it.
         if let Err(err) = self
@@ -2307,10 +2375,7 @@ impl AgentManager {
                 return;
             }
         }
-        if let Err(err) = self
-            .start_queued_inner(&thread_id, next_id, None, true, steer.as_ref())
-            .await
-        {
+        if let Err(err) = self.start_next(&thread_id, next_id, steer.as_ref()).await {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
         }
     }

@@ -275,6 +275,11 @@ impl CoreStore {
         } else {
             "(SELECT COALESCE(MAX(position), 0) + 1 FROM queued_messages WHERE thread_id = ?)"
         };
+        let now_ms = now_epoch_ms();
+        let mut tx = match self.db().writer().begin().await {
+            Ok(tx) => tx,
+            Err(err) => return Err(db_err("begin enqueue_message tx", err)),
+        };
         let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO queued_messages ({QUEUE_COLUMNS}, can_operate_computer, \
              scheduled_delivery_id) \
@@ -288,13 +293,13 @@ impl CoreStore {
         .bind(&message.message_id)
         .bind(&message.model)
         .bind(&config_values_json)
-        .bind(now_epoch_ms())
+        .bind(now_ms)
         .bind(&message.provider_text)
         .bind(&context_json)
         .bind(&message.provider_agent_id)
         .bind(message.can_operate_computer)
         .bind(&message.scheduled_delivery_id)
-        .execute(self.db().writer())
+        .execute(&mut *tx)
         .await;
         if let Err(err) = inserted {
             // Only a repeat of the same delivery is a repeat; any other clash is a real error.
@@ -303,7 +308,7 @@ impl CoreStore {
                     "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE scheduled_delivery_id = ?)",
                 )
                 .bind(delivery_id)
-                .fetch_one(self.db().writer())
+                .fetch_one(&mut *tx)
                 .await
             {
                 return Err(CoreError::ScheduledDeliveryAlreadyStarted(
@@ -311,6 +316,22 @@ impl CoreStore {
                 ));
             }
             return Err(db_err("enqueue_message", err));
+        }
+        if let Some(delivery_id) = message.scheduled_delivery_id.as_deref()
+            && let Err(err) = crate::scheduled_messages::mark_admitted(
+                &mut tx,
+                delivery_id,
+                thread_id,
+                None,
+                Some(&id),
+                now_ms,
+            )
+            .await
+        {
+            return Err(err);
+        }
+        if let Err(err) = tx.commit().await {
+            return Err(db_err("commit enqueue_message tx", err));
         }
 
         let queue = match self.publish_queue(thread_id).await {
@@ -323,7 +344,8 @@ impl CoreStore {
         }
     }
 
-    /// The scheduled delivery ID a queued message carries, if any.
+    /// The scheduled delivery ID a queued message carries, if any. Fails when the message is gone:
+    /// it was started or removed, and must not be sent as an ordinary one.
     pub async fn queued_message_scheduled_delivery_id(
         &self,
         thread_id: &str,
@@ -338,7 +360,8 @@ impl CoreStore {
         .fetch_optional(self.db().reader())
         .await
         {
-            Ok(value) => Ok(value.flatten()),
+            Ok(Some(delivery_id)) => Ok(delivery_id),
+            Ok(None) => Err(not_found(queued_message_id)),
             Err(err) => Err(db_err("queued_message_scheduled_delivery_id", err)),
         }
     }
@@ -513,7 +536,10 @@ impl CoreStore {
     }
 
     /// Records the current queue as a `QueueUpdated` event and returns it.
-    async fn publish_queue(&self, thread_id: &str) -> Result<Vec<QueuedMessage>, CoreError> {
+    pub(crate) async fn publish_queue(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<QueuedMessage>, CoreError> {
         let queued = match self.list_queued_messages(thread_id).await {
             Ok(list) => list,
             Err(err) => return Err(err),

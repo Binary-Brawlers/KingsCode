@@ -13,7 +13,7 @@ use kingscode_daemon::{DaemonConfig, DaemonHandle, build_router};
 use kingscode_protocol::{
     ClientFrame, InteractionMode, RuntimeMode, ScheduledMessage, ScheduledMessageDestination,
     ScheduledMessageErrorCode, ScheduledMessageStatus, ScheduledMessageSubmission,
-    ScheduledMessageTrigger, ServerFrame, ThreadCreateParams, WorkspaceMode,
+    ScheduledMessageTrigger, ServerFrame, ThreadCreateParams, ThreadStatus, WorkspaceMode,
 };
 use kingscode_test_fixtures::fake_claude_cli_bin_path;
 use serde_json::{Value, json};
@@ -1005,7 +1005,7 @@ impl Fixture {
             _project_dir: project_dir,
             project_id: project.id,
             thread_id,
-            // Far enough that the daemon's own loop never gets to it.
+            // Far enough that the daemon's own loop never gets to it, claimed or not.
             due_at_ms: now_ms() + HOUR_MS,
             handle,
         }
@@ -1127,7 +1127,8 @@ async fn a_claim_a_crash_left_behind_is_sent_exactly_once_into_its_reserved_thre
     assert_eq!(thread.runtime_mode, RuntimeMode::AutoAcceptEdits);
     assert_eq!(fx.turn_count("reserved-thread").await, 1);
 
-    // Left behind too long: ask instead of sending unasked.
+    // Paused before the daemon came back: a claim left behind waits like any other message.
+    // Then it is an hour past its time, however recent the claim: ask instead of sending unasked.
     let stale = fx.schedule("stale", fx.reply(), fx.due_at_ms).await;
     ok(
         store
@@ -1135,9 +1136,82 @@ async fn a_claim_a_crash_left_behind_is_sent_exactly_once_into_its_reserved_thre
             .await,
         "claim stale",
     );
-    fx.dispatcher.tick(now_ms() + HOUR_MS + 1_000).await;
+    let late_ms = fx.due_at_ms + HOUR_MS + 1;
+    let paused = |paused: bool| json!({ "scheduledMessagesPaused": paused });
+    ok(store.set_ui_settings(&paused(true)).await, "pause");
+    fx.dispatcher.tick(fx.due_at_ms).await;
+    fx.dispatcher.tick(late_ms).await;
+    wait_for_status(&fx.handle, &stale.id, ScheduledMessageStatus::Dispatching).await;
+    ok(store.set_ui_settings(&paused(false)).await, "resume");
+    fx.dispatcher.tick(late_ms).await;
     wait_for_status(&fx.handle, &stale.id, ScheduledMessageStatus::Missed).await;
     assert_eq!(fx.turn_count(&fx.thread_id).await, 0);
+    fx.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn permissions_that_grow_while_a_message_is_queued_hold_it_back() {
+    let fx = Fixture::new().await;
+    let state = fx.handle.state();
+    let store = &state.store;
+    let modes = async |runtime_mode: RuntimeMode| {
+        ok(
+            store
+                .set_thread_runtime_mode(&fx.thread_id, runtime_mode)
+                .await,
+            "set mode",
+        );
+    };
+    let ask_first = ScheduledMessageDestination::Thread {
+        thread_id: fx.thread_id.clone(),
+        runtime_mode: RuntimeMode::ApprovalRequired,
+        interaction_mode: InteractionMode::Default,
+    };
+    modes(RuntimeMode::ApprovalRequired).await;
+    // Keeps the message in the queue until the test lets it move on.
+    ok(
+        store
+            .update_thread_status(&fx.thread_id, ThreadStatus::SetupRunning, None)
+            .await,
+        "busy",
+    );
+    let message = fx.schedule("held", ask_first, fx.due_at_ms).await;
+    fx.dispatcher.tick(fx.due_at_ms).await;
+    wait_for_status(&fx.handle, &message.id, ScheduledMessageStatus::Queued).await;
+    ok(
+        state
+            .agent_manager
+            .queue_message(
+                &fx.thread_id,
+                kingscode_core::queue::NewQueuedMessage {
+                    text: "an ordinary message behind it".to_string(),
+                    ..Default::default()
+                },
+            )
+            .await,
+        "queue behind",
+    );
+
+    modes(RuntimeMode::FullAccess).await;
+    ok(
+        store
+            .update_thread_status(&fx.thread_id, ThreadStatus::Idle, None)
+            .await,
+        "idle",
+    );
+    ok(
+        state.agent_manager.start_queued(&fx.thread_id, None).await,
+        "move the queue on",
+    );
+    fx.dispatcher.tick(fx.due_at_ms).await;
+    let held = wait_for_status(&fx.handle, &message.id, ScheduledMessageStatus::NeedsReview).await;
+    assert_eq!(
+        held.error.map(|error| error.code),
+        Some(ScheduledMessageErrorCode::PermissionChanged)
+    );
+    // Only the ordinary one started.
+    assert_eq!(fx.turn_count(&fx.thread_id).await, 1);
+    assert_eq!(ok(store.list_notifications(10).await, "told").len(), 1);
     fx.handle.shutdown().await;
 }
 

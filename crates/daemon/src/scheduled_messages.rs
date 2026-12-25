@@ -1,8 +1,8 @@
 //! Sends scheduled messages ("Send Later") when they are due.
 //!
-//! A due message is claimed first, which stores a delivery ID. The turn or queued message that
-//! carries the prompt stores the same ID in its own insert, so a claim without either was
-//! provably never sent and can be sent again after a crash, and one with either never is.
+//! A due message is claimed first, which stores a delivery ID. Storing the turn or queued message
+//! that carries the prompt marks that delivery as sent in the same transaction, so a claim without
+//! the mark was provably never sent and can be sent after a crash, and one with it never is again.
 //! Everything else about a sent message is derived from that turn or queued message by
 //! `CoreStore::reconcile_scheduled_deliveries`.
 
@@ -14,14 +14,13 @@ use std::time::Duration;
 
 use kingscode_agents::AgentError;
 use kingscode_core::queue::NewQueuedMessage;
-use kingscode_core::scheduled_messages::{USAGE_RESET_GRACE_MS, UnadmittedOutcome};
-use kingscode_core::store::runtime_mode_rank;
+use kingscode_core::scheduled_messages::{USAGE_RESET_GRACE_MS, UnadmittedOutcome, allows_more};
 use kingscode_core::{CoreError, GlobalBroadcastItem, NewNotification};
 use kingscode_protocol::{
-    DurableEvent, InteractionMode, NotificationAction, NotificationLevel, NotificationSourceKind,
-    RuntimeMode, ScheduledMessage, ScheduledMessageDeliveryCause, ScheduledMessageDestination,
-    ScheduledMessageError, ScheduledMessageErrorCode, ScheduledMessageStatus,
-    ScheduledMessageTrigger, Thread, ThreadCreateParams, ThreadStatus, WorkspaceMode,
+    DurableEvent, NotificationAction, NotificationLevel, NotificationSourceKind, ScheduledMessage,
+    ScheduledMessageDeliveryCause, ScheduledMessageDestination, ScheduledMessageError,
+    ScheduledMessageErrorCode, ScheduledMessageStatus, ScheduledMessageTrigger, Thread,
+    ThreadCreateParams, ThreadStatus, WorkspaceMode,
 };
 use parking_lot::Mutex;
 use tokio::sync::broadcast::error::RecvError;
@@ -76,17 +75,10 @@ fn delivery_id(message: &ScheduledMessage) -> Option<&str> {
         .map(|delivery| delivery.id.as_str())
 }
 
-fn destination_thread_id(message: &ScheduledMessage) -> &str {
-    match &message.destination {
-        ScheduledMessageDestination::Thread { thread_id, .. }
-        | ScheduledMessageDestination::NewThread { thread_id, .. } => thread_id,
-    }
-}
-
 /// Hands a claimed message to its thread's worker. Does nothing when that delivery is already
 /// there.
 pub(crate) fn admit(state: &Arc<DaemonState>, message: ScheduledMessage) {
-    let thread_id = destination_thread_id(&message).to_string();
+    let thread_id = message.destination.target_thread_id().to_string();
     {
         let mut lanes = state.scheduled_deliveries.lanes.lock();
         if let Some(lane) = lanes.get_mut(&thread_id) {
@@ -163,11 +155,24 @@ async fn deliver(state: &Arc<DaemonState>, message: &ScheduledMessage) -> bool {
             }
         }
     }
-    if let Err(err) = state.store.reconcile_scheduled_deliveries().await {
+    if let Err(err) = reconcile(state).await {
         warn!(error = %err, "could not reconcile scheduled messages");
     }
     publish_changed(state);
     done
+}
+
+/// Brings sent messages in line with their turns, and tells the user about any the queue held
+/// back. `true` when something changed.
+async fn reconcile(state: &Arc<DaemonState>) -> Result<bool, CoreError> {
+    let changed = match state.store.reconcile_scheduled_deliveries().await {
+        Ok(changed) => changed,
+        Err(err) => return Err(err),
+    };
+    for id in &changed {
+        notify_attention(state, id).await;
+    }
+    Ok(!changed.is_empty())
 }
 
 async fn send(
@@ -195,8 +200,22 @@ async fn send(
         .delivery
         .as_ref()
         .is_some_and(|delivery| delivery.cause == ScheduledMessageDeliveryCause::SendNow);
-    if !chosen_now && let Err(unsent) = check_usage_limit(state, message).await {
-        return Err(unsent);
+    if !chosen_now {
+        match store.scheduled_message_access_revoked(&message.id).await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(review(
+                    ScheduledMessageErrorCode::AccessRevoked,
+                    "The device that scheduled this no longer has access.",
+                ));
+            }
+            Err(err) => {
+                return Err(review(ScheduledMessageErrorCode::Internal, err.to_string()));
+            }
+        }
+        if let Err(unsent) = check_usage_limit(state, message).await {
+            return Err(unsent);
+        }
     }
     let thread = match destination_thread(state, message, delivery_id).await {
         Ok(thread) => thread,
@@ -235,6 +254,12 @@ async fn send(
                 ) =>
             {
                 return Err(Unsent::Settled(UnadmittedOutcome::TargetDeleted));
+            }
+            Err(AgentError::Core(err @ CoreError::ScheduledPermissionLoosened)) => {
+                return Err(review(
+                    ScheduledMessageErrorCode::PermissionChanged,
+                    err.to_string(),
+                ));
             }
             Err(err @ (AgentError::ActorUnavailable | AgentError::InvalidState(_))) => {
                 return Err(review(
@@ -292,7 +317,11 @@ async fn destination_thread(
     delivery_id: &str,
 ) -> Result<Thread, Unsent> {
     // A thread under the reserved ID means an earlier try got as far as creating it.
-    match state.store.get_thread(destination_thread_id(message)).await {
+    match state
+        .store
+        .get_thread(message.destination.target_thread_id())
+        .await
+    {
         Ok(thread) => return Ok(thread),
         Err(CoreError::NotFound(_)) => {}
         Err(err) => return Err(review(ScheduledMessageErrorCode::Internal, err.to_string())),
@@ -419,22 +448,19 @@ fn worktree_named(entry: &str, name: &str) -> Option<(String, String)> {
     }
 }
 
-/// Whether the thread may do more on its own now than when the message was scheduled.
-fn allows_more(
-    saved: (RuntimeMode, InteractionMode),
-    current: (RuntimeMode, InteractionMode),
-) -> bool {
-    runtime_mode_rank(current.0) > runtime_mode_rank(saved.0)
-        || (saved.1 == InteractionMode::Plan && current.1 != InteractionMode::Plan)
-}
-
-/// Whether the message may go to the thread as it is now. `chosen_now` is an explicit Send now:
-/// the user sees the thread's settings, as with any other message.
+/// Whether the message may go to the thread as it is now. `chosen_now` is an explicit Send now,
+/// which also accepted the thread's modes.
 fn check_thread(
     message: &ScheduledMessage,
     thread: &Thread,
     chosen_now: bool,
 ) -> Result<(), Unsent> {
+    if thread.project_id != message.project_id {
+        return Err(review(
+            ScheduledMessageErrorCode::ProjectUnavailable,
+            "The thread belongs to another project now.",
+        ));
+    }
     if thread.archived {
         return Err(review(
             ScheduledMessageErrorCode::TargetArchived,
@@ -461,19 +487,14 @@ fn check_thread(
             "The thread's worktree setup failed.",
         ));
     }
-    if let ScheduledMessageDestination::Thread {
-        runtime_mode,
-        interaction_mode,
-        ..
-    } = &message.destination
-        && allows_more(
-            (*runtime_mode, *interaction_mode),
-            (thread.runtime_mode, thread.interaction_mode),
-        )
-    {
+    // Checked again when the turn starts; here so that it does not wait in the queue in vain.
+    if allows_more(
+        message.destination.modes(),
+        (thread.runtime_mode, thread.interaction_mode),
+    ) {
         return Err(review(
             ScheduledMessageErrorCode::PermissionChanged,
-            "The thread now lets the agent do more than when this was scheduled.",
+            CoreError::ScheduledPermissionLoosened.to_string(),
         ));
     }
     Ok(())
@@ -585,10 +606,13 @@ impl MessageDispatcher {
         for id in &resolved {
             notify_attention(state, id).await;
         }
-        let mut changed = match store.reconcile_scheduled_deliveries().await {
-            Ok(ids) => !ids.is_empty() || !resolved.is_empty(),
+        let mut changed = match reconcile(state).await {
+            Ok(changed) => changed || !resolved.is_empty(),
             Err(err) => return Err(err),
         };
+        let paused = UiSettingsView::load(store)
+            .await
+            .bool(PAUSED_SETTING, false);
 
         // Claimed but never sent: the daemon stopped in between, or the thread was not ready.
         let unsent = match store.unadmitted_scheduled_messages().await {
@@ -599,7 +623,15 @@ impl MessageDispatcher {
             let Some(delivery) = message.delivery.as_ref() else {
                 continue;
             };
-            let late = now_ms.saturating_sub(delivery.claimed_at_ms) > self.timing.missed_grace_ms;
+            let wanted_at_ms = match delivery.cause {
+                ScheduledMessageDeliveryCause::SendNow => delivery.claimed_at_ms,
+                ScheduledMessageDeliveryCause::Trigger if paused => continue,
+                ScheduledMessageDeliveryCause::Trigger => match delivery.due_at_ms {
+                    Some(due_at_ms) => due_at_ms,
+                    None => delivery.claimed_at_ms,
+                },
+            };
+            let late = now_ms.saturating_sub(wanted_at_ms) > self.timing.missed_grace_ms;
             if !late || self.is_sending(state, &message) {
                 admit(state, message);
                 continue;
@@ -617,10 +649,7 @@ impl MessageDispatcher {
             }
         }
 
-        if UiSettingsView::load(store)
-            .await
-            .bool(PAUSED_SETTING, false)
-        {
+        if paused {
             if changed {
                 publish_changed(state);
             }
@@ -664,7 +693,7 @@ impl MessageDispatcher {
             .scheduled_deliveries
             .lanes
             .lock()
-            .get(destination_thread_id(message))
+            .get(message.destination.target_thread_id())
             .is_some_and(|lane| {
                 lane.iter()
                     .any(|waiting| delivery_id(waiting) == delivery_id(message))
@@ -710,7 +739,11 @@ pub fn spawn_dispatch_loop(state: Arc<DaemonState>) {
                         Err(RecvError::Closed) => return,
                     },
                     end = turn_ends.recv(), if watching => match end {
-                        Ok(_) | Err(RecvError::Lagged(_)) => break,
+                        // The queue moves on at the same moment; look at where that got to.
+                        Ok(_) | Err(RecvError::Lagged(_)) => {
+                            tokio::time::sleep(EVENT_DEBOUNCE).await;
+                            break;
+                        }
                         Err(RecvError::Closed) => return,
                     },
                     update = threads.recv() => match update {
@@ -738,19 +771,6 @@ pub fn spawn_dispatch_loop(state: Arc<DaemonState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_looser_thread_needs_another_look() {
-        use InteractionMode::{Default as Build, Plan};
-        use RuntimeMode::{ApprovalRequired, Auto, FullAccess};
-        assert!(!allows_more((Auto, Build), (Auto, Build)));
-        assert!(allows_more((ApprovalRequired, Build), (FullAccess, Build)));
-        assert!(!allows_more((FullAccess, Build), (ApprovalRequired, Build)));
-        assert!(allows_more((FullAccess, Plan), (FullAccess, Build)));
-        assert!(!allows_more((FullAccess, Build), (FullAccess, Plan)));
-        // Stricter in one way does not make up for looser in the other.
-        assert!(allows_more((Auto, Plan), (ApprovalRequired, Build)));
-    }
 
     #[test]
     fn finds_the_worktree_made_for_a_reserved_thread() {

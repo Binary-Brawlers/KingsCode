@@ -76,12 +76,23 @@ export function useScheduledMessageActions(
       const provider = appAtomRegistry
         .get(serverEnvironment.providersValueAtom(environmentId))
         ?.find((candidate) => candidate.instanceId === message.providerInstanceId);
+      const waiting = isUnknownUnionMember(message.trigger) ? null : message.trigger;
+      // The limit it already waits for, which the agent's usage windows may not include.
+      const stopped =
+        waiting?.type === "usage_reset" &&
+        waiting.sourceThreadId !== null &&
+        waiting.sourceTurnId !== null &&
+        waiting.expectedAtMs > Date.now()
+          ? {
+              threadId: waiting.sourceThreadId,
+              turnId: waiting.sourceTurnId,
+              resetsAtMs: waiting.expectedAtMs,
+            }
+          : null;
       const trigger = await requestSendLaterTrigger({
         environmentId,
         rescheduling: true,
-        mode: isUnknownUnionMember(message.trigger)
-          ? "date"
-          : (MODE_BY_TRIGGER[message.trigger.type] ?? "date"),
+        mode: waiting === null ? "date" : (MODE_BY_TRIGGER[waiting.type] ?? "date"),
         destinationThreadId: isUnknownUnionMember(message.destination)
           ? null
           : message.destination.threadId,
@@ -90,7 +101,7 @@ export function useScheduledMessageActions(
           providerInstanceId: message.providerInstanceId,
           model: message.model ?? "",
           usageLimits: provider?.usageLimits,
-          stopped: null,
+          stopped,
         }),
         ...(message.dueAtMs !== null && message.dueAtMs > Date.now()
           ? { sendAtMs: message.dueAtMs }

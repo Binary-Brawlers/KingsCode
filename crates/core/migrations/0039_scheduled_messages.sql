@@ -4,6 +4,11 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
     id                TEXT PRIMARY KEY,
     client_request_id TEXT NOT NULL,
     creator           TEXT NOT NULL,
+    -- Who last approved what it says and when it goes out; nothing is sent for them unasked once
+    -- their access is revoked.
+    authorized_by     TEXT NOT NULL,
+    -- Changed since it was created, so a repeated create no longer has to match it.
+    edited            INTEGER NOT NULL DEFAULT 0,
     project_id        TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     -- A plain indexed ID, not a foreign key: a new thread's ID is reserved before the thread
     -- exists, and deleting the thread must keep the message with its failure reason.
@@ -55,6 +60,8 @@ CREATE TABLE IF NOT EXISTS scheduled_message_deliveries (
     cause                TEXT NOT NULL,
     due_at_ms            INTEGER,
     claimed_at_ms        INTEGER NOT NULL,
+    -- Set in the transaction that stores the turn or queue row, and kept when that row goes:
+    -- NULL means it was never sent.
     admitted_at_ms       INTEGER,
     started_at_ms        INTEGER,
     finished_at_ms       INTEGER,

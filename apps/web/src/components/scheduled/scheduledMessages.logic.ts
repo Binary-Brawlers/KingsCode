@@ -122,12 +122,16 @@ export function scheduledMessageProblem(
       return resolve(msg("Its thread was deleted."));
     case "target_archived":
       return resolve(msg("Its thread is archived. Unarchive the thread, then send it."));
-    case "project_unavailable":
-      return resolve(msg("Its project is no longer available."));
     case "permission_changed":
       return resolve(
         msg(
           "The thread now gives the agent more access than when you scheduled this. Sending or rescheduling it accepts that.",
+        ),
+      );
+    case "access_revoked":
+      return resolve(
+        msg(
+          "The device that scheduled this no longer has access. Send or reschedule it to approve it yourself.",
         ),
       );
     case "usage_still_limited":
@@ -267,14 +271,32 @@ export function scheduledDayLabel(
   }).format(atMs);
 }
 
-/** Puts a newer page of history in front of what is loaded, keeping how far back that reaches. */
-export function mergeHistoryPage<Message extends Pick<ScheduledMessageSummary, "id">>(
+type HistoryMessage = Pick<ScheduledMessageSummary, "id">;
+
+/** Two stretches of history as one, keeping the newer copy of a message that is in both. */
+export function joinHistoryPages<Message extends HistoryMessage>(
+  newer: ReadonlyArray<Message>,
+  older: ReadonlyArray<Message>,
+): ReadonlyArray<Message> {
+  const seen = new Set(newer.map((message) => message.id));
+  return [...newer, ...older.filter((message) => !seen.has(message.id))];
+}
+
+/**
+ * Puts the newest page of history in front of what is loaded, keeping how far back that reaches.
+ * When more than a page finished in between, the two don't meet: then only the newest page counts,
+ * so its cursor leads through the ones in the middle.
+ */
+export function mergeHistoryPage<Message extends HistoryMessage>(
   loaded: { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null },
-  newest: { readonly messages: ReadonlyArray<Message> },
+  newest: { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null },
 ): { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null } {
-  const fresh = new Set(newest.messages.map((message) => message.id));
+  const known = new Set(loaded.messages.map((message) => message.id));
+  if (newest.nextCursor === null || !newest.messages.some((message) => known.has(message.id))) {
+    return newest;
+  }
   return {
-    messages: [...newest.messages, ...loaded.messages.filter((message) => !fresh.has(message.id))],
+    messages: joinHistoryPages(newest.messages, loaded.messages),
     nextCursor: loaded.nextCursor,
   };
 }

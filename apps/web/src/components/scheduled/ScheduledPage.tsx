@@ -1,6 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@kingscode/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   isUnknownUnionMember,
   type ScheduledMessageId,
@@ -38,7 +39,11 @@ import {
   type ScheduledMessageEntry,
 } from "./scheduledMessages.logic";
 import type { ScheduledSearch } from "./scheduledSearch";
-import { useAllScheduledMessages } from "./useScheduledMessages";
+import {
+  retryScheduledMessages,
+  useAllScheduledMessages,
+  useScheduledMessagesFailed,
+} from "./useScheduledMessages";
 import { useScheduleTimeFormat } from "./useScheduleTimeFormat";
 
 const ALL = "all";
@@ -51,7 +56,7 @@ export function ScheduledPage() {
   const search = useSearch({ from: "/_chat/scheduled" });
   const navigate = useNavigate();
   const gt = useGT();
-  const { entries, environments, loading } = useAllScheduledMessages();
+  const { entries, environments, loading, failed } = useAllScheduledMessages();
   const projects = useProjects();
   const view = search.view ?? "upcoming";
   const shownEnvironments = environments.filter(
@@ -188,7 +193,7 @@ export function ScheduledPage() {
             <div className="p-4">
               <Spinner />
             </div>
-          ) : view === "attention" ? (
+          ) : failed ? null : view === "attention" ? (
             <ScheduledEmpty
               title={gt("Nothing needs your attention")}
               description={gt("Messages that were missed or could not be sent show here.")}
@@ -302,23 +307,23 @@ const useScheduledPause = (environmentId: EnvironmentId) => {
     (settings) => settings.scheduledMessagesPaused,
   );
   const update = useUpdateEnvironmentSettings(environmentId);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canChange = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   return {
     paused,
-    canOperate,
+    canChange,
     setPaused: (scheduledMessagesPaused: boolean) => update({ scheduledMessagesPaused }),
   };
 };
 
 function PauseButton({ environment }: { readonly environment: EnvironmentPresentation }) {
-  const { paused, canOperate, setPaused } = useScheduledPause(environment.environmentId);
+  const { paused, canChange, setPaused } = useScheduledPause(environment.environmentId);
   // The notice below the header offers Resume.
   if (paused) return null;
   return (
     <Button
       size="sm"
       variant="outline"
-      disabled={!canOperate || !isConnected(environment)}
+      disabled={!canChange || !isConnected(environment)}
       onClick={() => setPaused(true)}
     >
       <PauseIcon />
@@ -330,8 +335,30 @@ function PauseButton({ environment }: { readonly environment: EnvironmentPresent
 /** Why a machine's messages may not go out on time, or may be out of date here. */
 function EnvironmentNotice({ environment }: { readonly environment: EnvironmentPresentation }) {
   const gt = useGT();
-  const { paused, canOperate, setPaused } = useScheduledPause(environment.environmentId);
+  const { paused, canChange, setPaused } = useScheduledPause(environment.environmentId);
   const connected = isConnected(environment);
+  const failed = useScheduledMessagesFailed(environment.environmentId);
+  if (connected && failed) {
+    return (
+      <div
+        role="alert"
+        className="flex items-center gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm"
+      >
+        <span className="min-w-0 flex-1 text-muted-foreground">
+          {gt("Could not load the scheduled messages on {name}, so this may be out of date.", {
+            name: environment.label,
+          })}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => retryScheduledMessages(environment.environmentId)}
+        >
+          <T>Try again</T>
+        </Button>
+      </div>
+    );
+  }
   if (connected && !paused) return null;
   return (
     <div
@@ -349,7 +376,7 @@ function EnvironmentNotice({ environment }: { readonly environment: EnvironmentP
             })}
       </span>
       {connected ? (
-        <Button size="sm" variant="outline" disabled={!canOperate} onClick={() => setPaused(false)}>
+        <Button size="sm" variant="outline" disabled={!canChange} onClick={() => setPaused(false)}>
           <PlayIcon />
           <T context="verb, lets scheduled messages go out again">Resume</T>
         </Button>

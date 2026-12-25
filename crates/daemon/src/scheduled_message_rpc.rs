@@ -64,7 +64,9 @@ fn internal(message: impl Into<String>) -> RpcError {
 fn map_store_error(err: CoreError) -> RpcError {
     let code = match err {
         CoreError::NotFound(_) => "not_found",
-        CoreError::InvalidInput(_) | CoreError::InvalidState(_) => "invalid_params",
+        CoreError::InvalidInput(_)
+        | CoreError::InvalidState(_)
+        | CoreError::ScheduledPermissionLoosened => "invalid_params",
         CoreError::RequestIdReused(_) => "request_id_reused",
         CoreError::RevisionConflict(_) => "revision_conflict",
         CoreError::AlreadyClaimed(_) | CoreError::ScheduledDeliveryAlreadyStarted(_) => {
@@ -339,16 +341,67 @@ async fn accepted_destination(
     if !held_back {
         return None;
     }
-    let Some(thread_id) = reply_thread_id(&message.destination) else {
-        return None;
+    let thread = match state
+        .store
+        .get_thread(message.destination.target_thread_id())
+        .await
+    {
+        Ok(thread) => thread,
+        Err(_) => return None,
     };
-    match state.store.get_thread(thread_id).await {
-        Ok(thread) => Some(ScheduledMessageDestination::Thread {
-            thread_id: thread.id,
-            runtime_mode: thread.runtime_mode,
-            interaction_mode: thread.interaction_mode,
-        }),
-        Err(_) => None,
+    let mut accepted = message.destination.clone();
+    match &mut accepted {
+        ScheduledMessageDestination::Thread {
+            runtime_mode,
+            interaction_mode,
+            ..
+        }
+        | ScheduledMessageDestination::NewThread {
+            runtime_mode,
+            interaction_mode,
+            ..
+        } => {
+            *runtime_mode = thread.runtime_mode;
+            *interaction_mode = thread.interaction_mode;
+        }
+    }
+    Some(accepted)
+}
+
+/// Claims a message the user wants sent now. If its thread exists, they see its modes, so those
+/// are what the message may run with.
+async fn claim_now(
+    state: &Arc<DaemonState>,
+    input: &ScheduledMessageSendNowInput,
+) -> Result<ScheduledMessage, CoreError> {
+    let store = &state.store;
+    let message = match store
+        .claim_scheduled_message_now(&input.id, input.expected_revision)
+        .await
+    {
+        Ok(message) => message,
+        Err(err) => return Err(err),
+    };
+    let Some(delivery) = message.delivery.as_ref() else {
+        return Ok(message);
+    };
+    let thread = match store
+        .get_thread(message.destination.target_thread_id())
+        .await
+    {
+        Ok(thread) => thread,
+        Err(CoreError::NotFound(_)) => return Ok(message),
+        Err(err) => return Err(err),
+    };
+    match store
+        .accept_scheduled_delivery_modes(
+            &delivery.id,
+            (thread.runtime_mode, thread.interaction_mode),
+        )
+        .await
+    {
+        Ok(()) => store.get_scheduled_message(&message.id).await,
+        Err(err) => Err(err),
     }
 }
 
@@ -494,6 +547,8 @@ pub(crate) async fn dispatch(
                     "scheduledMessages.subscribe takes no parameters.",
                 ));
             }
+            // Before the snapshot, so a change in between is still pushed.
+            let changes = state.automation_hub.subscribe();
             let snapshot = match open_snapshot(state).await {
                 Ok(snapshot) => snapshot,
                 Err(err) => return Err(err),
@@ -503,6 +558,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                changes,
                 TOPIC_SCHEDULED_MESSAGES,
                 |event| matches!(event, HubEvent::ScheduledMessagesChanged),
                 |state| async move {
@@ -541,6 +597,7 @@ pub(crate) async fn dispatch(
             let message = match state
                 .store
                 .update_scheduled_message(
+                    &creator_id(auth),
                     &input.id,
                     input.expected_revision,
                     destination.as_ref(),
@@ -576,11 +633,7 @@ pub(crate) async fn dispatch(
                 Ok(input) => input,
                 Err(err) => return Err(err),
             };
-            let message = match state
-                .store
-                .claim_scheduled_message_now(&input.id, input.expected_revision)
-                .await
-            {
+            let message = match claim_now(state, &input).await {
                 Ok(message) => message,
                 Err(err) => return Err(map_store_error(err)),
             };

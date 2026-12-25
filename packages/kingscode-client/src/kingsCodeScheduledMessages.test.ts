@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   ScheduledMessageClientRequestId,
   ScheduledMessageRpcError,
+  UnknownUnionMember,
   WS_METHODS,
   type ScheduledMessageCreateInput,
 } from "@kingscode/contracts";
@@ -103,11 +104,17 @@ it("saves the agent, options and worktree settings an ordinary send would use, a
 });
 
 it("uses the richer payload once the agent must see more than the text", async () => {
-  const { requests, call } = setup(saved, { providerText: "Fix the tests\n<context>" });
-  await call(WS_METHODS.scheduledMessagesCreate, create);
+  const context = { providerText: "Fix the tests\n<context>" };
+  const { requests, call } = setup(saved, context);
+  const input = { ...create, clientRequestId: ScheduledMessageClientRequestId.make("context") };
+  await call(WS_METHODS.scheduledMessagesCreate, input);
+  // Asked again after a lost reply, once the referenced thread has moved on.
+  context.providerText = "Fix the tests\n<newer context>";
+  await call(WS_METHODS.scheduledMessagesCreate, input);
   expect(requests[0]?.params).toMatchObject({
     submission: { version: 2, text: "Fix the tests", providerText: "Fix the tests\n<context>" },
   });
+  expect(requests[1]).toEqual(requests[0]);
 });
 
 it("leaves the saved text alone when only the time changes", async () => {
@@ -117,14 +124,28 @@ it("leaves the saved text alone when only the time changes", async () => {
   expect(requests[0]?.params).toEqual(input);
 });
 
-it("names summaries' agents the way the UI does", async () => {
+it("names summaries' agents the way the UI does, and marks what only a newer daemon knows", async () => {
   const { call } = setup(() => ({
-    messages: [{ id: "message", providerAgentId: "agent-codex" }],
+    messages: [
+      {
+        id: "message",
+        providerAgentId: "agent-codex",
+        trigger: create.trigger,
+        destination: { type: "future_place" },
+      },
+    ],
     nextCursor: null,
   }));
   expect(await call(WS_METHODS.scheduledMessagesList, { view: "history" })).toMatchObject({
     success: {
-      messages: [{ id: "message", providerInstanceId: "codex" }],
+      messages: [
+        {
+          id: "message",
+          providerInstanceId: "codex",
+          trigger: create.trigger,
+          destination: new UnknownUnionMember("type", "future_place"),
+        },
+      ],
       nextCursor: null,
     },
   });

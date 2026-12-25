@@ -12,7 +12,9 @@ import {
   EnvironmentAuthorizationError,
   isUnknownUnionMember,
   OrchestrationMessageContext,
+  ScheduledMessageDestination,
   ScheduledMessageRpcError,
+  ScheduledMessageTrigger,
   WS_METHODS,
   type ChatAttachment,
   type ProjectId,
@@ -83,6 +85,14 @@ export const handlesScheduledMessages = (method: string): boolean =>
   SCHEDULED_MESSAGE_RPC_METHODS.has(method);
 
 const decodeContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
+const decodeTrigger = Schema.decodeUnknownOption(ScheduledMessageTrigger);
+const decodeDestination = Schema.decodeUnknownOption(ScheduledMessageDestination);
+
+/** A kind only a newer daemon knows becomes an unknown member, which the UI checks for. */
+const readUnions = (message: Pick<DaemonSummary, "trigger" | "destination">) => ({
+  trigger: Option.getOrElse(decodeTrigger(message.trigger), () => message.trigger),
+  destination: Option.getOrElse(decodeDestination(message.destination), () => message.destination),
+});
 
 async function toDaemonSubmission(
   adapter: ScheduledMessageAdapter,
@@ -120,6 +130,7 @@ export function mapDaemonScheduledMessage(
       : Option.getOrNull(decodeContext(submission.contextJson));
   return {
     ...message,
+    ...readUnions(message),
     submission: {
       version: submission.version,
       text: submission.text,
@@ -146,10 +157,34 @@ function mapSummaries(
       ({ providerAgentId, ...summary }) =>
         ({
           ...summary,
+          ...readUnions(summary),
           providerInstanceId: adapter.instanceIdForAgentId(providerAgentId),
         }) as unknown as ScheduledMessageSummary,
     ),
   };
+}
+
+/**
+ * What recent creates carried. Asking again after a lost reply must send the same thing, and a
+ * referenced thread may have moved on since.
+ */
+const createdSubmissions = new Map<string, Promise<DaemonSubmission>>();
+const CREATED_SUBMISSIONS_MAX = 8;
+
+function submissionForCreate(
+  adapter: ScheduledMessageAdapter,
+  input: ScheduledMessageCreateInput,
+): Promise<DaemonSubmission> {
+  const known = createdSubmissions.get(input.clientRequestId);
+  if (known !== undefined) return known;
+  const submission = toDaemonSubmission(adapter, input.submission);
+  createdSubmissions.set(input.clientRequestId, submission);
+  submission.catch(() => createdSubmissions.delete(input.clientRequestId));
+  const [oldest] = createdSubmissions.keys();
+  if (createdSubmissions.size > CREATED_SUBMISSIONS_MAX && oldest !== undefined) {
+    createdSubmissions.delete(oldest);
+  }
+  return submission;
 }
 
 async function toDaemonParams(
@@ -170,7 +205,7 @@ async function toDaemonParams(
               worktreeSubmodules: adapter.worktreeSubmodules(input.projectId),
             }
           : input.destination,
-      submission: await toDaemonSubmission(adapter, input.submission),
+      submission: await submissionForCreate(adapter, input),
     };
   }
   if (method === WS_METHODS.scheduledMessagesUpdate) {

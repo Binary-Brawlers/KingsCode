@@ -197,6 +197,7 @@ pub enum ScheduledMessageErrorCode {
     TargetArchived,
     ProjectUnavailable,
     PermissionChanged,
+    AccessRevoked,
     AgentUnavailable,
     WorkspaceUnavailable,
     AttachmentUnavailable,
@@ -380,6 +381,31 @@ pub struct ScheduledMessageDeleteResult {
 
 /// Longest preview the list and stream carry, in characters.
 pub const SCHEDULED_MESSAGE_PREVIEW_CHARS: usize = 280;
+
+impl ScheduledMessageDestination {
+    /// How much the agent may do, as the user last saw it.
+    pub fn modes(&self) -> (RuntimeMode, InteractionMode) {
+        match self {
+            Self::Thread {
+                runtime_mode,
+                interaction_mode,
+                ..
+            }
+            | Self::NewThread {
+                runtime_mode,
+                interaction_mode,
+                ..
+            } => (*runtime_mode, *interaction_mode),
+        }
+    }
+
+    /// The thread it goes to; for a new thread, the ID reserved for it.
+    pub fn target_thread_id(&self) -> &str {
+        match self {
+            Self::Thread { thread_id, .. } | Self::NewThread { thread_id, .. } => thread_id,
+        }
+    }
+}
 
 impl ScheduledMessage {
     /// The list/stream view of this message, with at most 280 characters of text.

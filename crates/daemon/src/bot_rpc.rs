@@ -1289,6 +1289,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_BOTS,
                 |event| matches!(event, HubEvent::BotsChanged),
                 |state| async move {

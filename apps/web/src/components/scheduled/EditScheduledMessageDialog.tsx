@@ -179,6 +179,7 @@ function EditForm({
             <Textarea
               id={`${id}-text`}
               autoFocus
+              readOnly={saving}
               value={text}
               rows={6}
               onChange={(event) => {
@@ -207,6 +208,7 @@ function EditForm({
                       type="button"
                       size="icon-xs"
                       variant="ghost-muted"
+                      disabled={saving}
                       aria-label={gt("Remove {name}", { name })}
                       onClick={() =>
                         setAttachments((current) =>

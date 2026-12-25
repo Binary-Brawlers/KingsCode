@@ -304,7 +304,8 @@ fn map_core_http_error(err: CoreError) -> Response {
         | CoreError::RequestIdReused(_)
         | CoreError::RevisionConflict(_)
         | CoreError::AlreadyClaimed(_)
-        | CoreError::ScheduledDeliveryAlreadyStarted(_) => StatusCode::CONFLICT,
+        | CoreError::ScheduledDeliveryAlreadyStarted(_)
+        | CoreError::ScheduledPermissionLoosened => StatusCode::CONFLICT,
         CoreError::Database(_) | CoreError::Io(_) | CoreError::Serialization(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }

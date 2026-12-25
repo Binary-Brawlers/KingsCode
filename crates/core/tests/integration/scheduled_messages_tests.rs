@@ -4,6 +4,7 @@
 use std::fmt::Debug;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use kingscode_core::auth_store::NewAuthClient;
 use kingscode_core::queue::NewQueuedMessage;
 use kingscode_core::scheduled_messages::{USAGE_RESET_GRACE_MS, UnadmittedOutcome};
 use kingscode_core::{CoreDb, CoreError, CoreStore};
@@ -382,7 +383,7 @@ async fn stale_revisions_and_claimed_messages_are_distinguished_and_rescheduling
 
     assert!(matches!(
         store
-            .update_scheduled_message(&message.id, 99, None, Some(&at(future)), None)
+            .update_scheduled_message("owner", &message.id, 99, None, Some(&at(future)), None)
             .await,
         Err(CoreError::RevisionConflict(_))
     ));
@@ -398,6 +399,7 @@ async fn stale_revisions_and_claimed_messages_are_distinguished_and_rescheduling
     let updated = ok(
         store
             .update_scheduled_message(
+                "owner",
                 &message.id,
                 1,
                 None,
@@ -449,7 +451,14 @@ async fn stale_revisions_and_claimed_messages_are_distinguished_and_rescheduling
     assert_eq!(missed.revision, 2);
     let rescheduled = ok(
         store
-            .update_scheduled_message(&missed.id, missed.revision, None, Some(&at(future)), None)
+            .update_scheduled_message(
+                "owner",
+                &missed.id,
+                missed.revision,
+                None,
+                Some(&at(future)),
+                None,
+            )
             .await,
         "reschedule missed",
     );
@@ -477,7 +486,14 @@ async fn stale_revisions_and_claimed_messages_are_distinguished_and_rescheduling
     assert_eq!(review.error.as_ref().map(|err| err.code), Some(error.code));
     assert!(
         store
-            .update_scheduled_message(&message.id, review.revision, None, Some(&at(future)), None)
+            .update_scheduled_message(
+                "owner",
+                &message.id,
+                review.revision,
+                None,
+                Some(&at(future)),
+                None
+            )
             .await
             .is_ok()
     );
@@ -489,6 +505,7 @@ async fn stale_revisions_and_claimed_messages_are_distinguished_and_rescheduling
     assert!(matches!(
         store
             .update_scheduled_message(
+                "owner",
                 &claimed_for_conflict.id,
                 claimed_for_conflict.revision,
                 None,
@@ -1031,6 +1048,171 @@ async fn a_delivery_is_only_given_up_while_nothing_carries_it_and_it_is_the_late
 }
 
 #[tokio::test]
+async fn a_message_taken_out_of_the_queue_is_not_sent_again() {
+    let data = ok(tempfile::tempdir(), "data");
+    let proj = ok(tempfile::tempdir(), "proj");
+    let store = open_store(&data).await;
+    let project_id = add_project(&store, &proj).await;
+    let thread = create_thread(&store, &project_id, None).await;
+    let enqueue = async |request_id: &str, destination: ScheduledMessageDestination| {
+        let message = create_message(
+            &store,
+            "owner",
+            request_id,
+            &project_id,
+            &destination,
+            "queued",
+            10_000,
+        )
+        .await;
+        let delivery_id = delivery_id(&claim_trigger(&store, &message).await);
+        let queued = ok(
+            store
+                .enqueue_message(
+                    &thread.id,
+                    NewQueuedMessage {
+                        text: "queued".to_string(),
+                        scheduled_delivery_id: Some(delivery_id.clone()),
+                        ..NewQueuedMessage::default()
+                    },
+                    false,
+                )
+                .await,
+            "enqueue",
+        );
+        (message.id, delivery_id, queued.id)
+    };
+
+    // By the user, before anything looked at the queue.
+    let (message_id, delivery_id, queued_id) = enqueue("removed", reply(&thread.id)).await;
+    ok(
+        store.remove_queued_message(&thread.id, &queued_id).await,
+        "remove",
+    );
+    assert!(ok(store.unadmitted_scheduled_messages().await, "unadmitted").is_empty());
+    assert!(!ok(
+        store
+            .settle_unadmitted_delivery(&delivery_id, &UnadmittedOutcome::Missed)
+            .await,
+        "settle"
+    ));
+    ok(store.reconcile_scheduled_deliveries().await, "reconcile");
+    assert_eq!(
+        get_message(&store, &message_id).await.status,
+        ScheduledMessageStatus::RemovedFromQueue
+    );
+    // A start that read the message before it went must not take it for an ordinary one.
+    assert!(matches!(
+        store
+            .queued_message_scheduled_delivery_id(&thread.id, &queued_id)
+            .await,
+        Err(CoreError::NotFound(_))
+    ));
+
+    // Because the thread now lets the agent do more than the user agreed to.
+    let asked_first = ScheduledMessageDestination::Thread {
+        thread_id: thread.id.clone(),
+        runtime_mode: RuntimeMode::ApprovalRequired,
+        interaction_mode: InteractionMode::Default,
+    };
+    let (message_id, delivery_id, queued_id) = enqueue("held", asked_first).await;
+    let now = (RuntimeMode::FullAccess, InteractionMode::Default);
+    assert!(matches!(
+        store
+            .check_scheduled_delivery_modes(&delivery_id, now)
+            .await,
+        Err(CoreError::ScheduledPermissionLoosened)
+    ));
+    ok(
+        store
+            .hold_queued_scheduled_message(&thread.id, &queued_id, &delivery_id)
+            .await,
+        "hold",
+    );
+    ok(store.reconcile_scheduled_deliveries().await, "reconcile");
+    let held = get_message(&store, &message_id).await;
+    assert_eq!(held.status, ScheduledMessageStatus::NeedsReview);
+    assert_eq!(
+        held.error.map(|error| error.code),
+        Some(ScheduledMessageErrorCode::PermissionChanged)
+    );
+    let again = ok(
+        store
+            .claim_scheduled_message_now(&message_id, held.revision)
+            .await,
+        "send now",
+    );
+    let again = some(again.delivery, "second delivery").id;
+    ok(
+        store.accept_scheduled_delivery_modes(&again, now).await,
+        "accept",
+    );
+    ok(
+        store.check_scheduled_delivery_modes(&again, now).await,
+        "accepted modes",
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_client_no_longer_answers_for_its_messages() {
+    let data = ok(tempfile::tempdir(), "data");
+    let proj = ok(tempfile::tempdir(), "proj");
+    let store = open_store(&data).await;
+    let project_id = add_project(&store, &proj).await;
+    let thread = create_thread(&store, &project_id, None).await;
+    ok(
+        store
+            .insert_auth_client(NewAuthClient {
+                id: "phone".to_string(),
+                label: "Phone".to_string(),
+                client_surface: "mobile".to_string(),
+                token_hash: "hash".to_string(),
+                scopes_json: "[]".to_string(),
+                peer_environment_id: None,
+                mcp_access_json: None,
+                created_at_ms: 1,
+                expires_at_ms: None,
+            })
+            .await,
+        "client",
+    );
+    let message = create_message(
+        &store,
+        "client:phone",
+        "phone",
+        &project_id,
+        &reply(&thread.id),
+        "from the phone",
+        10_000,
+    )
+    .await;
+    let revoked = async || {
+        ok(
+            store.scheduled_message_access_revoked(&message.id).await,
+            "revoked",
+        )
+    };
+    assert!(!revoked().await);
+    ok(store.revoke_auth_client("phone", 2).await, "revoke");
+    assert!(revoked().await);
+    // Someone else approves it.
+    ok(
+        store
+            .update_scheduled_message(
+                "owner",
+                &message.id,
+                message.revision,
+                None,
+                Some(&at(20_000)),
+                None,
+            )
+            .await,
+        "reschedule",
+    );
+    assert!(!revoked().await);
+}
+
+#[tokio::test]
 async fn a_message_after_a_turn_waits_for_exactly_that_turn_to_succeed() {
     let data = ok(tempfile::tempdir(), "data");
     let proj = ok(tempfile::tempdir(), "proj");
@@ -1139,6 +1321,39 @@ async fn a_message_for_a_usage_reset_follows_it_and_replaces_auto_resume() {
         );
     };
     set_reset(reset_at_ms).await;
+    let after_reset = ScheduledMessageTrigger::UsageReset {
+        provider_instance_id: "opencode".to_string(),
+        limit_id: None,
+        source_thread_id: Some(thread.id.clone()),
+        source_turn_id: Some(turn.id.clone()),
+        expected_at_ms: reset_at_ms,
+    };
+    // Too late: the automatic continuation already took this limit.
+    let set_resuming = async |resuming: bool| {
+        ok(
+            sqlx::query("UPDATE threads SET limit_resume_pending = ? WHERE id = ?")
+                .bind(resuming)
+                .bind(&thread.id)
+                .execute(store.db().writer())
+                .await,
+            "set resuming",
+        );
+    };
+    set_resuming(true).await;
+    assert!(matches!(
+        store
+            .create_scheduled_message(
+                "owner",
+                "too-late",
+                &project_id,
+                &reply(&thread.id),
+                &after_reset,
+                &submission("too late"),
+            )
+            .await,
+        Err(CoreError::InvalidInput(_))
+    ));
+    set_resuming(false).await;
     let resumable = async || {
         ok(
             store.list_usage_limit_resume_candidates(&[]).await,
@@ -1155,13 +1370,7 @@ async fn a_message_for_a_usage_reset_follows_it_and_replaces_auto_resume() {
                 "reset",
                 &project_id,
                 &reply(&thread.id),
-                &ScheduledMessageTrigger::UsageReset {
-                    provider_instance_id: "opencode".to_string(),
-                    limit_id: None,
-                    source_thread_id: Some(thread.id.clone()),
-                    source_turn_id: Some(turn.id.clone()),
-                    expected_at_ms: reset_at_ms,
-                },
+                &after_reset,
                 &submission("after the reset"),
             )
             .await,

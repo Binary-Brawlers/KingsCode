@@ -34,6 +34,7 @@ import { useState } from "react";
 
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerThreadTarget,
   type DraftThreadEnvMode,
@@ -72,6 +73,7 @@ import {
   withReplyReference,
 } from "../chat/chatViewSend";
 import { composerDraftContentChanged } from "../chat/composerSend.logic";
+import { pendingDraftWork } from "../chat/pendingDraftWork";
 import { holdComposerSend } from "../chat/preparingComposerImages";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -177,13 +179,14 @@ export function useScheduleMessage(input: ScheduleMessageInput) {
     composerRef.current?.resetCursorState({ prompt });
   };
 
-  const undo = async (message: ScheduledMessage, snapshot: ComposerSendSnapshot) => {
+  /** `snapshot` is null when the composer still holds what was scheduled. */
+  const undo = async (message: ScheduledMessage, snapshot: ComposerSendSnapshot | null) => {
     const result = await cancel({
       environmentId,
       input: { id: message.id, expectedRevision: message.revision },
     });
     if (result._tag === "Success") {
-      putBack(snapshot);
+      if (snapshot !== null) putBack(snapshot);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -225,7 +228,7 @@ export function useScheduleMessage(input: ScheduleMessageInput) {
           children: m(msg("Undo")),
           onClick: () => {
             toastManager.close(toastId);
-            void undo(message, snapshot);
+            void undo(message, keptNewerDraft ? null : snapshot);
           },
         },
       }),
@@ -284,6 +287,13 @@ export function useScheduleMessage(input: ScheduleMessageInput) {
     }
     const held = holdComposerSend(composerDraftTarget);
     if (held && (await held).status === "cancelled") return;
+    if (pendingDraftWork.has(composerTargetKey(composerDraftTarget))) {
+      notify(
+        m(msg("Still bringing attached context into this message.")),
+        m(msg("Schedule it again once its chip resolves.")),
+      );
+      return;
+    }
     // The composer's settings are read from the screen, which may show another thread by now.
     const context =
       currentRouteThreadKeyRef.current === routeThreadKey

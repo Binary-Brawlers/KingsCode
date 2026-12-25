@@ -15,7 +15,11 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { mergeHistoryPage, scheduleErrorMessage } from "./scheduledMessages.logic";
+import {
+  joinHistoryPages,
+  mergeHistoryPage,
+  scheduleErrorMessage,
+} from "./scheduledMessages.logic";
 import { useScheduledMessages } from "./useScheduledMessages";
 
 const PAGE_SIZE = 50;
@@ -46,9 +50,9 @@ export function ScheduledHistory({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // A message leaves the open list when it finishes, which is when it shows up here.
-  const openIds = useScheduledMessages(environmentId)
-    .map((message) => message.id)
+  // A message that finishes leaves the open list, or stays there as failed; both show up here.
+  const openStates = useScheduledMessages(environmentId)
+    .map((message) => `${message.id}:${message.status}`)
     .join(",");
 
   const load = async (cursor: string | null) => {
@@ -81,7 +85,7 @@ export function ScheduledHistory({
       stale = true;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- load is rebuilt each render from the values listed here
-  }, [environmentId, projectId, connected, openIds, attempt]);
+  }, [environmentId, projectId, connected, openStates, attempt]);
 
   if (history === null) {
     if (error === null) {
@@ -135,7 +139,7 @@ export function ScheduledHistory({
               setLoadingMore(false);
               if (page === null) return;
               setHistory((current) => ({
-                messages: mergeHistoryPage(page, current ?? page).messages,
+                messages: joinHistoryPages(current?.messages ?? [], page.messages),
                 nextCursor: page.nextCursor,
               }));
             });
