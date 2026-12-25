@@ -1,6 +1,7 @@
-//! Background service management (`kingscode service install|uninstall|repair|status|logs`)
+//! Background service management (`kingscode service install|uninstall|repair|status|start|logs`)
 //! for Linux (`systemd --user`) and macOS (`launchd`).
 
+mod control;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod definition;
 
@@ -308,7 +309,10 @@ async fn wait_for_healthy_daemon(data_dir: &Path) -> bool {
     let deadline = tokio::time::Instant::now() + HEALTH_WAIT_TIMEOUT;
     loop {
         if let Ok(client) = DaemonHttpClient::connect(data_dir)
-            && client.probe_health().await
+            && matches!(
+                tokio::time::timeout_at(deadline, client.probe_health()).await,
+                Ok(true)
+            )
         {
             return true;
         }
@@ -345,7 +349,7 @@ fn repair() -> i32 {
         return 1;
     }
     #[cfg(target_os = "linux")]
-    if run_command_checked("systemctl", &["--user", "daemon-reload"]).is_err() {
+    if !control::reload() {
         eprintln!(
             "Updated the service file. Run `systemctl --user daemon-reload` before the next restart."
         );
@@ -526,7 +530,9 @@ async fn run_linux(command: ServiceCommand) -> i32 {
             println!("Uninstalled {}.", unit_path.display());
             0
         }
-        ServiceCommand::Status => {
+        ServiceCommand::Start(args) => control::start(args).await,
+        ServiceCommand::Status(args) if args.json => control::status(&args.data_dir),
+        ServiceCommand::Status(_) => {
             match Command::new("systemctl")
                 .args(["--user", "status", SYSTEMD_UNIT_NAME, "--no-pager"])
                 .status()
@@ -686,7 +692,9 @@ async fn run_macos(command: ServiceCommand) -> i32 {
             println!("Uninstalled {}.", plist_path.display());
             0
         }
-        ServiceCommand::Status => {
+        ServiceCommand::Start(args) => control::start(args).await,
+        ServiceCommand::Status(args) if args.json => control::status(&args.data_dir),
+        ServiceCommand::Status(_) => {
             let domain = match macos_gui_domain() {
                 Ok(d) => d,
                 Err(msg) => {
@@ -755,6 +763,12 @@ async fn run_macos(command: ServiceCommand) -> i32 {
 
 /// Runs `kingscode service`, returning the process exit code.
 pub async fn run(command: ServiceCommand) -> i32 {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    match command {
+        ServiceCommand::Start(args) => return control::start(args).await,
+        ServiceCommand::Status(args) if args.json => return control::status(&args.data_dir),
+        _ => {}
+    }
     #[cfg(target_os = "linux")]
     {
         run_linux(command).await

@@ -232,7 +232,11 @@ fn launchd(text: &str) -> Option<Definition> {
     let Some(key) = xml.find("<key>ProgramArguments</key>") else {
         return None;
     };
-    let Some((_, array)) = xml.get(key..).and_then(|s| s.split_once("<array>")) else {
+    let Some(array) = xml
+        .get(key..)
+        .and_then(|s| s.strip_prefix("<key>ProgramArguments</key>"))
+        .and_then(|s| s.trim_start().strip_prefix("<array>"))
+    else {
         return None;
     };
     let base = xml.len() - array.len();
@@ -257,6 +261,19 @@ fn launchd(text: &str) -> Option<Definition> {
     let Some((exe, span)) = tokens.next() else {
         return None;
     };
+    // With an explicit Program, the first argument is only argv[0].
+    let (exe, span, insert) = if let Some((before, after)) = xml.split_once("<key>Program</key>") {
+        let Some(value) = after.trim_start().strip_prefix("<string>") else {
+            return None;
+        };
+        let Some((raw, _)) = value.split_once("</string>") else {
+            return None;
+        };
+        let start = xml.len() - value.len();
+        (xml_string(raw), start..start + raw.len(), before.len())
+    } else {
+        (exe, span, key)
+    };
     let env_data_dir = xml
         .split_once("<key>KINGSCODE_DATA_DIR</key>")
         .and_then(|(_, tail)| tail.trim_start().strip_prefix("<string>"))
@@ -267,7 +284,7 @@ fn launchd(text: &str) -> Option<Definition> {
         executable_span: span,
         args: tokens.map(|(word, _)| word).collect(),
         env_data_dir,
-        timeout_insert: (!xml.contains("<key>ExitTimeOut</key>")).then_some(key),
+        timeout_insert: (!xml.contains("<key>ExitTimeOut</key>")).then_some(insert),
         plist: true,
     })
 }
