@@ -72,9 +72,15 @@ describe("createTauriSshBridge", () => {
     remotePort: 3200,
     remoteServerKind: "managed",
   };
-  const httpOptions = { credentials: "omit", redirect: "error", cache: "no-store" };
+  const httpOptions = {
+    signal: expect.any(AbortSignal),
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+  };
 
   afterEach(() => {
+    vi.restoreAllMocks();
     invokeMock.mockReset();
     listenMock.mockReset();
     vi.unstubAllGlobals();
@@ -99,7 +105,7 @@ describe("createTauriSshBridge", () => {
       bootstrap,
     );
     await expect(
-      bridge.ensureSshEnvironment(target, { issuePairingToken: false }),
+      bridge.ensureSshEnvironment(target, { issuePairingToken: false, compression: false }),
     ).resolves.toEqual(reattached);
     await bridge.disconnectSshEnvironment(target);
     await bridge.resolveSshPasswordPrompt("prompt-1", "answer");
@@ -110,11 +116,45 @@ describe("createTauriSshBridge", () => {
       ["resolve_ssh_host", { alias: "devbox" }],
       ["ensure_ssh_environment", { target, options: undefined }],
       ["ensure_ssh_environment", { target, options: { issuePairingToken: true } }],
-      ["ensure_ssh_environment", { target, options: { issuePairingToken: false } }],
+      [
+        "ensure_ssh_environment",
+        { target, options: { issuePairingToken: false, compression: false } },
+      ],
       ["disconnect_ssh_environment", { target }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-1", password: "answer" }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-2", password: null }],
     ]);
+  });
+
+  it("preserves new failure codes on the rejected bootstrap", async () => {
+    invokeMock.mockResolvedValue({
+      type: "ssh-environment-failed",
+      code: "future-code",
+      message: "Forward failed",
+    });
+    await expect(createTauriSshBridge().ensureSshEnvironment(target)).rejects.toMatchObject({
+      sshFailureCode: "future-code",
+      message: "Forward failed",
+    });
+  });
+
+  it("aborts stalled SSH requests on timeout or caller cancellation", async () => {
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    vi.stubGlobal(
+      "fetch",
+      (_url: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    );
+    const bridge = createTauriSshBridge();
+    const controller = new AbortController();
+    const session = bridge.fetchSshSessionState(httpBaseUrl, "token", controller.signal);
+    controller.abort();
+    await expect(session).rejects.toMatchObject({ name: "AbortError" });
+    const descriptor = bridge.fetchSshEnvironmentDescriptor(httpBaseUrl);
+    expect(deadline).toHaveBeenCalledWith(10_000);
+    timeout.abort(new DOMException("Deadline", "TimeoutError"));
+    await expect(descriptor).rejects.toMatchObject({ name: "TimeoutError" });
   });
 
   it("rejects the bootstrap promise with the prompt cancellation message", async () => {

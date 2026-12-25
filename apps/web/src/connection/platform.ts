@@ -195,6 +195,27 @@ export function currentClientMetadata() {
 
 function sshPreparationError(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
+  const code =
+    cause instanceof Error && "sshFailureCode" in cause && typeof cause.sshFailureCode === "string"
+      ? cause.sshFailureCode
+      : undefined;
+  if (code !== undefined) {
+    const fields = { detail: message, sshFailureCode: code };
+    switch (code) {
+      case "ssh-auth-failed":
+        return new ConnectionBlockedError({ ...fields, reason: "authentication" });
+      case "host-key-unknown":
+      case "host-key-changed":
+      case "unsupported-platform":
+      case "service-disabled":
+        return new ConnectionBlockedError({ ...fields, reason: "configuration" });
+      default:
+        return new ConnectionTransientError({
+          ...fields,
+          reason: code === "timeout" ? "timeout" : "remote-unavailable",
+        });
+    }
+  }
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",
@@ -253,7 +274,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
     });
   }
   const descriptor = yield* Effect.tryPromise({
-    try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
+    try: (signal) => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl, signal),
     catch: sshPreparationError,
   });
   if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
@@ -268,7 +289,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
     });
   }
   const access = yield* Effect.tryPromise({
-    try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
+    try: (signal) => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken, signal),
     catch: (cause) => {
       const error = sshPreparationError(cause);
       // A reused remote server on another build can fail to decode the grant
@@ -321,7 +342,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       });
       // Check identity before sending saved credentials or pairing.
       const descriptor = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
+        try: (signal) => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl, signal),
         catch: sshPreparationError,
       });
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
@@ -336,8 +357,23 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         });
       }
       const session = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: sshPreparationError,
+        try: (signal) => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken, signal),
+        catch: (cause) => {
+          if (
+            cause instanceof Error &&
+            "httpStatus" in cause &&
+            (cause.httpStatus === 401 || cause.httpStatus === 403)
+          ) {
+            return new ConnectionBlockedError({
+              reason: cause.httpStatus === 401 ? "authentication" : "permission",
+              detail: m(msg("The environment credential is invalid.")),
+              httpStatus: cause.httpStatus,
+              hop: "server",
+              via: "direct",
+            });
+          }
+          return sshPreparationError(cause);
+        },
       });
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
       const granted = session.permissions ?? session.scopes ?? [];

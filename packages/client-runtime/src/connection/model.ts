@@ -104,6 +104,7 @@ const ConnectionFailureFields = {
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
   httpStatus: Schema.optionalKey(Schema.Number),
+  sshFailureCode: Schema.optionalKey(Schema.String),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(

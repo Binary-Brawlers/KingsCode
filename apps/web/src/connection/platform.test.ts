@@ -164,6 +164,7 @@ describe("desktop SSH pairing", () => {
       expect(exchange).toHaveBeenCalledExactlyOnceWith(
         SSH_BOOTSTRAP.httpBaseUrl,
         "abandoned-token",
+        expect.any(AbortSignal),
       );
     }),
   );
@@ -196,6 +197,7 @@ describe("desktop SSH pairing", () => {
         expect(exchange).toHaveBeenCalledExactlyOnceWith(
           SSH_BOOTSTRAP.httpBaseUrl,
           "pairing-token",
+          expect.any(AbortSignal),
         );
       }
     }),
@@ -223,7 +225,11 @@ describe("desktop SSH pairing", () => {
       expect(provisioned.bearerToken).toBe("bearer-token");
       expect(ensure).toHaveBeenCalledTimes(2);
       expect(calls).toEqual(["disconnect", "ensure", "descriptor", "token"]);
-      expect(exchange).toHaveBeenCalledExactlyOnceWith(SSH_BOOTSTRAP.httpBaseUrl, "pairing-token");
+      expect(exchange).toHaveBeenCalledExactlyOnceWith(
+        SSH_BOOTSTRAP.httpBaseUrl,
+        "pairing-token",
+        expect.any(AbortSignal),
+      );
     }),
   );
 
@@ -259,6 +265,56 @@ describe("desktop SSH pairing", () => {
           "SSH remote API request failed during bootstrap-bearer-session.",
         ),
       ).toBeInstanceOf(ConnectionTransientError);
+    }),
+  );
+
+  it.effect(
+    "blocks only actionable SSH failures and preserves unknown codes and legacy errors",
+    () =>
+      Effect.gen(function* () {
+        const bridge = makeBridge([]);
+        const ensure = vi.spyOn(bridge, "ensureSshEnvironment");
+        const blocked = [
+          "ssh-auth-failed",
+          "host-key-unknown",
+          "host-key-changed",
+          "unsupported-platform",
+          "service-disabled",
+        ];
+        for (const sshFailureCode of [...blocked, "timeout", "ssh-unreachable", "future-code"]) {
+          ensure.mockRejectedValueOnce(Object.assign(new Error("SSH failed"), { sshFailureCode }));
+          const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+          expect(error).toMatchObject({
+            _tag: blocked.includes(sshFailureCode)
+              ? "ConnectionBlockedError"
+              : "ConnectionTransientError",
+            sshFailureCode,
+          });
+        }
+        ensure.mockRejectedValueOnce("Old desktop failed");
+        const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(ConnectionTransientError);
+        expect(error.detail).toContain("Old desktop failed");
+      }),
+  );
+
+  it.effect("blocks when the SSH session endpoint refuses the saved credential", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "fetchSshSessionState").mockRejectedValue(
+        Object.assign(new Error("Unauthorized"), { httpStatus: 401 }),
+      );
+      const error = yield* prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "revoked",
+      }).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        hop: "server",
+        via: "direct",
+      });
     }),
   );
 
