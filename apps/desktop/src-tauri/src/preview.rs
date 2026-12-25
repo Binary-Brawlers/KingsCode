@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+#[cfg(any(not(target_os = "macos"), test))]
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -420,8 +422,27 @@ pub fn webview_label_for_tab(tab_id: &str) -> String {
     }
 }
 
-/// Derives a deterministic 16-byte `WKWebsiteDataStore` UUID for a non-incognito profile so
-/// preview tabs never share storage with the main app webview.
+/// Folder inside the app's local data directory that holds one subfolder per preview profile.
+#[cfg(any(not(target_os = "macos"), test))]
+const PREVIEW_PROFILES_DIR: &str = "preview-profiles";
+
+/// Browser data folder for a non-incognito profile on Windows and Linux, where
+/// `profile_identifier` is not set. Without a folder of its own a preview uses the main app
+/// webview's, and clearing the preview's data then erases the app's local storage and IndexedDB.
+///
+/// The name comes from the profile's id hash, so an arbitrary profile id is always a safe path.
+#[cfg(any(not(target_os = "macos"), test))]
+fn data_directory_for_profile(local_data_dir: &Path, profile_id: &str) -> Option<PathBuf> {
+    data_store_id_for_profile(profile_id).map(|store_id| {
+        local_data_dir
+            .join(PREVIEW_PROFILES_DIR)
+            .join(format!("{:032x}", u128::from_be_bytes(store_id)))
+    })
+}
+
+/// Derives a deterministic 16-byte UUID for a non-incognito profile so preview tabs never share
+/// storage with the main app webview. It is the `WKWebsiteDataStore` id on macOS and names the
+/// profile's data folder elsewhere.
 pub fn data_store_id_for_profile(profile_id: &str) -> Option<[u8; 16]> {
     let trimmed = profile_id.trim();
     if trimmed == INCOGNITO_PROFILE_ID {
@@ -888,17 +909,24 @@ fn spawn_child_webview(
             }
         });
 
-    if let Some(store_id) = data_store_id_for_profile(&spec.profile_id) {
-        // Only macOS has used the id so far. Setting it on Windows would move previews to a new,
-        // empty WebView2 profile and sign people out of the sites they use there.
-        #[cfg(target_os = "macos")]
-        {
-            builder = builder.profile_identifier(store_id);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = store_id;
-    } else {
-        builder = builder.incognito(true);
+    #[cfg(target_os = "macos")]
+    {
+        builder = match data_store_id_for_profile(&spec.profile_id) {
+            Some(store_id) => builder.profile_identifier(store_id),
+            None => builder.incognito(true),
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Fail instead of falling back to the default folder, which is the main app's.
+        let local_data_dir = match app.path().app_local_data_dir() {
+            Ok(dir) => dir,
+            Err(err) => return Err(format!("Failed to resolve the preview data folder: {err}")),
+        };
+        builder = match data_directory_for_profile(&local_data_dir, &spec.profile_id) {
+            Some(data_dir) => builder.data_directory(data_dir),
+            None => builder.incognito(true),
+        };
     }
     #[cfg(target_os = "windows")]
     {
@@ -3148,6 +3176,7 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     use url::Url;
@@ -3155,11 +3184,11 @@ mod tests {
     use super::{
         MAX_PICK_HTML_BYTES, MAX_PICK_SENTINEL_FRAGMENT_BYTES, PickSentinelError,
         PickSentinelOutcome, PreviewLiveness, PreviewPickedElementRect,
-        build_element_picker_script, clamp_zoom_factor, data_store_id_for_profile,
-        decode_percent_encoded_utf8, format_allowlisted_styles, generate_pick_nonce,
-        next_preview_eviction_delay, normalize_color_scheme, parse_pick_sentinel_url,
-        sanitize_favicon_data_url, select_preview_evictions, should_apply_tab_update,
-        truncate_utf8_bytes, webview_label_for_tab,
+        build_element_picker_script, clamp_zoom_factor, data_directory_for_profile,
+        data_store_id_for_profile, decode_percent_encoded_utf8, format_allowlisted_styles,
+        generate_pick_nonce, next_preview_eviction_delay, normalize_color_scheme,
+        parse_pick_sentinel_url, sanitize_favicon_data_url, select_preview_evictions,
+        should_apply_tab_update, truncate_utf8_bytes, webview_label_for_tab,
     };
 
     const TTL: Duration = Duration::from_secs(5 * 60);
@@ -3264,6 +3293,35 @@ mod tests {
         assert!(default_a.is_some());
         assert_eq!(default_a, default_b);
         assert_ne!(default_a, work);
+    }
+
+    #[test]
+    fn profile_data_directories_stay_apart_from_the_app_and_each_other() {
+        let app_dir = Path::new("app-data");
+        let dir = |profile_id: &str| data_directory_for_profile(app_dir, profile_id);
+
+        assert!(dir("incognito").is_none());
+        assert!(dir("default").is_some());
+        assert_eq!(dir("default"), dir("  "));
+        assert_ne!(dir("default"), dir("profile-work"));
+
+        // Profile ids never reach the path, so one cannot point back at the app's own folder.
+        for profile_id in ["default", "profile-work", "..", "../..", "/", "C:\\", "a/b"] {
+            let folder = match dir(profile_id) {
+                Some(folder) => folder,
+                None => panic!("{profile_id} should have a folder"),
+            };
+            assert_eq!(
+                folder.parent(),
+                Some(app_dir.join("preview-profiles").as_path())
+            );
+            let name = match folder.file_name().and_then(|name| name.to_str()) {
+                Some(name) => name,
+                None => panic!("{profile_id} should have a folder name"),
+            };
+            assert_eq!(name.len(), 32);
+            assert!(name.chars().all(|ch| ch.is_ascii_hexdigit()));
+        }
     }
 
     #[test]
