@@ -8,7 +8,11 @@ import {
 import type { EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { promptLinkAppPath } from "@kingscode/shared/promptLinks";
-import { readPairingAppLink, resolveRemotePairingTarget } from "@kingscode/shared/remote";
+import {
+  readCloudFixAppLink,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "@kingscode/shared/remote";
 import { useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
@@ -33,6 +37,7 @@ import { assetEnvironment } from "../../state/assets";
 import { readProject, readThreadShell } from "../../state/entities";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironment } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
+import { serverEnvironment } from "../../state/server";
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -94,6 +99,10 @@ export function DesktopWebLinkCoordinator() {
     reportFailure: false,
     refresh: true,
   });
+  const loadCloudApps = useAtomQueryRunner(serverEnvironment.cloudApps, {
+    reportFailure: false,
+    refresh: true,
+  });
   const connectPairingEnvironment = useAtomCommand(connectPairing, { reportFailure: false });
   const httpBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironment?.environmentId ?? null);
   const queueRef = useRef(Promise.resolve());
@@ -149,6 +158,62 @@ export function DesktopWebLinkCoordinator() {
       title: gt("Backend added"),
       description: gt("The environment is saved and will reconnect on app startup."),
     });
+  };
+
+  /**
+   * Drafts a request to fix a failed deployment in the app's linked project. It is never sent
+   * from here: any page can open such a link, so the user reads and sends it.
+   */
+  const fixDeploymentFromLink = async (service: string, deploymentId: string) => {
+    const reportFixFailure = (description: string) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not open the failed deployment"),
+          description,
+        }),
+      );
+    const environmentId = primaryEnvironment?.environmentId;
+    if (environmentId === undefined) {
+      reportFixFailure(gt("Turn on the local environment, then try again."));
+      return;
+    }
+    const apps = await loadCloudApps({ environmentId, input: {} });
+    if (apps._tag === "Failure") {
+      const error = squashAtomCommandFailure(apps);
+      reportFixFailure(thrownErrorMessage(error, m) ?? gt("Your Cloud apps could not be loaded."));
+      return;
+    }
+    const app = apps.value.find(
+      (candidate) =>
+        candidate.appId === service ||
+        candidate.services.some(({ serviceTag }) => serviceTag === service),
+    );
+    if (app === undefined) {
+      reportFixFailure(
+        gt(
+          "Sign in to the KingsCode Cloud account that owns this app in Settings, then try again.",
+        ),
+      );
+      return;
+    }
+    const folder = app.linkedFolders[0];
+    if (folder === undefined) {
+      reportFixFailure(
+        gt("Link {app} to its project in the Deployments settings, then try again.", {
+          app: app.name,
+        }),
+      );
+      return;
+    }
+    await projectsSettled();
+    const opened = await openThread(scopeProjectRef(environmentId, folder.projectId), {
+      prompt: gt(
+        "Deployment {deploymentId} of my KingsCode Cloud app {service} failed. Read its log with get_deployment_logs, find out why it failed and fix the cause in this project. Show me the fix, and ask me before you deploy again.",
+        { deploymentId, service },
+      ),
+    });
+    if (!opened) reportFixFailure(gt("Its project could not be opened."));
   };
 
   const startThread = async (url: string): Promise<ScopedThreadRef | null> => {
@@ -209,6 +274,11 @@ export function DesktopWebLinkCoordinator() {
     const pairingUrl = readPairingAppLink(url);
     if (pairingUrl !== null) {
       await pairFromLink(pairingUrl);
+      return;
+    }
+    const cloudFix = readCloudFixAppLink(url);
+    if (cloudFix !== null) {
+      await fixDeploymentFromLink(cloudFix.service, cloudFix.deploymentId);
       return;
     }
     const appPath = promptLinkAppPath(url);

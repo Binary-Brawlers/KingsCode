@@ -261,6 +261,23 @@ export const readPairingAppLink = (value: string): string | null => {
   return url.searchParams.get(PAIRING_APP_LINK_PARAM)?.trim() || null;
 };
 
+const CLOUD_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/**
+ * Reads a `kingscode://cloud/fix` link from the KingsCode Cloud dashboard. Any web page can open
+ * one, so it only holds plain IDs: anything else, such as text meant for an agent, is refused.
+ */
+export const readCloudFixAppLink = (
+  value: string,
+): { readonly service: string; readonly deploymentId: string } | null => {
+  const url = parseUrl(value);
+  if (!url || !APP_LINK_PROTOCOL.test(url.protocol)) return null;
+  if (url.host !== "cloud" || url.pathname !== "/fix") return null;
+  const service = url.searchParams.get("service") ?? "";
+  const deploymentId = url.searchParams.get("deployment") ?? "";
+  return CLOUD_ID.test(service) && CLOUD_ID.test(deploymentId) ? { service, deploymentId } : null;
+};
+
 export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;
