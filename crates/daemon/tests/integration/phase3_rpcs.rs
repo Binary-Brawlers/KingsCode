@@ -1372,6 +1372,20 @@ async fn add_worktree_project(
     .to_string()
 }
 
+/// A setup script that runs until `gate` exists, then creates `done`.
+fn wait_then_touch_script(gate: &Path, done: &Path) -> String {
+    let (gate, done) = (gate.display(), done.display());
+    if cfg!(windows) {
+        // Setup scripts run in cmd.exe there, which has no sleep; the ping takes a second.
+        format!(
+            "for /l %i in (0,0,1) do @if exist \"{gate}\" (type nul > \"{done}\" & exit 0) \
+             else (ping -n 2 127.0.0.1 > nul)"
+        )
+    } else {
+        format!("while [ ! -e '{gate}' ]; do sleep 0.05; done; touch '{done}'")
+    }
+}
+
 fn launch_params(project_id: &str, thread_id: &str, wait: bool) -> Value {
     json!({
         "id": thread_id,
@@ -1419,7 +1433,7 @@ async fn a_first_message_that_waits_for_setup_starts_once_after_it() {
     let (_data, proj, handle) = start_daemon().await;
     let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
     let gate = worktrees.path().join("go");
-    let script = format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display());
+    let script = wait_then_touch_script(&gate, &worktrees.path().join("done"));
     let mut ws = connect(&handle).await;
     let project =
         add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), &script).await;
@@ -1480,11 +1494,7 @@ async fn setup_ending_does_not_disturb_a_turn_that_did_not_wait() {
     let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
     let gate = worktrees.path().join("go");
     let done = worktrees.path().join("done");
-    let script = format!(
-        "while [ ! -e '{}' ]; do sleep 0.05; done; touch '{}'",
-        gate.display(),
-        done.display()
-    );
+    let script = wait_then_touch_script(&gate, &done);
     let mut ws = connect(&handle).await;
     let project =
         add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), &script).await;
