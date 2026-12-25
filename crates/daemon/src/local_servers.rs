@@ -104,29 +104,14 @@ impl LocalServerMonitor {
         snapshot
     }
 
-    /// Confirms the discovered process still owns the pinned listener before a preview connects.
-    pub(crate) async fn confirm_listener(&self, addr: SocketAddr) -> bool {
+    /// Confirms the process a preview was opened for still owns its listener. Only that process is
+    /// inspected, so another discovered server that took over the port does not pass.
+    pub(crate) async fn confirm_listener(addr: SocketAddr, pid: u32) -> bool {
         let host = match addr.ip() {
             std::net::IpAddr::V4(ip) if ip == std::net::Ipv4Addr::LOCALHOST => "127.0.0.1",
             std::net::IpAddr::V6(ip) if ip == std::net::Ipv6Addr::LOCALHOST => "[::1]",
             _ => return false,
         };
-        let pid = self
-            .latest
-            .lock()
-            .servers
-            .iter()
-            .find(|server| server.port == addr.port() && server.host == host)
-            .and_then(|server| server.pid);
-        let Some(pid) = pid else {
-            return false;
-        };
-        Self::listener_owned_by(addr, host, pid).await
-    }
-
-    async fn listener_owned_by(addr: SocketAddr, host: &str, pid: u32) -> bool {
-        // Use the cached attribution to inspect only this PID. The cache alone can outlive
-        // the listener, especially when the discovery poller has no subscribers.
         #[cfg(target_os = "macos")]
         let listeners = read_lsof_tcp_listeners(&[pid]).await;
         #[cfg(target_os = "linux")]
@@ -1373,7 +1358,7 @@ nnot-a-port
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
-    async fn preview_listener_confirmation_rejects_stale_discovery() {
+    async fn preview_listener_confirmation_rejects_closed_and_foreign_listeners() {
         let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
             Ok(listener) => listener,
             Err(error) => panic!("bind preview listener: {error}"),
@@ -1382,23 +1367,12 @@ nnot-a-port
             Ok(addr) => addr,
             Err(error) => panic!("read preview listener address: {error}"),
         };
-        let monitor = super::LocalServerMonitor::new();
-        monitor
-            .latest
-            .lock()
-            .servers
-            .push(kingscode_protocol::DiscoveredLocalServerInfo {
-                host: addr.ip().to_string(),
-                port: addr.port(),
-                url: format!("http://{addr}"),
-                process_name: None,
-                pid: Some(std::process::id()),
-                terminal: None,
-                agent: None,
-            });
-        assert!(monitor.confirm_listener(addr).await);
+        let own_pid = std::process::id();
+        assert!(super::LocalServerMonitor::confirm_listener(addr, own_pid).await);
+        // PID 1 stands in for the original server after this process took over its port.
+        assert!(!super::LocalServerMonitor::confirm_listener(addr, 1).await);
         drop(listener);
-        assert!(!monitor.confirm_listener(addr).await);
+        assert!(!super::LocalServerMonitor::confirm_listener(addr, own_pid).await);
     }
 
     #[test]

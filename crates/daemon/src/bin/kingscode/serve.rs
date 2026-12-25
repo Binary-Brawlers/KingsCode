@@ -238,6 +238,14 @@ pub async fn run(args: ServeArgs) -> i32 {
     };
     let state = daemon.state();
 
+    if effective_exposure == ExposureMode::Lan {
+        eprintln!(
+            "Warning: LAN connections are not encrypted. Anyone who can watch traffic on this \
+             network could capture a device's login. Use this only on networks you trust, or use \
+             --tailscale."
+        );
+    }
+
     if args.tailscale
         && let Err(err) = dispatch_exposure(
             state,
