@@ -4358,12 +4358,22 @@ fn apply_initialize(init: &Value, probe: &mut AgentProbe) {
         probe.slash_commands = parse_claude_commands(commands);
     }
     if let Some(account) = init.get("account").filter(|account| account.is_object()) {
-        probe.auth_state = AgentAuthState::Authenticated;
-        probe.account = Some(account_from(
-            string_field(account, "email"),
-            string_field(account, "organization"),
-            string_field(account, "subscriptionType"),
-        ));
+        let token_source = string_field(account, "tokenSource");
+        if token_source
+            .as_deref()
+            .is_some_and(|source| source.eq_ignore_ascii_case("none"))
+        {
+            probe.auth_state = AgentAuthState::Unauthenticated;
+            probe.account = None;
+            return;
+        }
+        let email = string_field(account, "email");
+        let organization = string_field(account, "organization");
+        let plan = string_field(account, "subscriptionType");
+        if token_source.is_some() || email.is_some() || organization.is_some() || plan.is_some() {
+            probe.auth_state = AgentAuthState::Authenticated;
+            probe.account = Some(account_from(email, organization, plan));
+        }
     }
 }
 
@@ -4436,16 +4446,18 @@ pub(crate) async fn probe_claude_until_cancelled(
         }
         _ = wait_for_cancel(cancel.clone()) => Err("KingsCode is shutting down".to_string()),
     };
-    if outcome.is_ok() {
-        probe.usage_limits = Some(request_usage_limits(&mut process, cancel).await);
+    match outcome {
+        Ok(init) => {
+            apply_initialize(&init, &mut probe);
+            if probe.auth_state != AgentAuthState::Unauthenticated {
+                probe.usage_limits = Some(request_usage_limits(&mut process, cancel).await);
+            }
+        }
+        Err(err) => probe.error = Some(err),
     }
     process.terminate(store).await;
 
-    match outcome {
-        Ok(init) => apply_initialize(&init, &mut probe),
-        Err(err) => probe.error = Some(err),
-    }
-    if probe.account.is_none() && !*cancel_for_auth.borrow() {
+    if probe.auth_state == AgentAuthState::Unknown && !*cancel_for_auth.borrow() {
         apply_auth_status(agent, env, cwd, &mut probe).await;
     }
     probe
@@ -4526,13 +4538,13 @@ fn parse_claude_background_tasks(
 mod tests {
     use super::{
         AgentAuthState, AgentProbe, BTreeMap, CLAUDE_AUTO_COMPACT_WINDOW_ENV, ClaudeContextSplit,
-        HashMap, TurnEnd, apply_ask_elicitation_response, ask_user_questions_to_schema,
-        claude_auto_compact_threshold, claude_default_efforts, claude_model_options,
-        claude_session_args, default_claude_effort, extract_ask_user_questions, is_auth_error,
-        launch_effort, parse_claude_background_tasks, parse_claude_models, parse_context_split,
-        parse_result_usage, resume_compaction_question, resume_compaction_schema,
-        resume_return_result, thinking_configured_outside, usage_limits_from_response,
-        with_anthropic_base_url_hint, with_fast_mode_settings,
+        HashMap, TurnEnd, apply_ask_elicitation_response, apply_initialize,
+        ask_user_questions_to_schema, claude_auto_compact_threshold, claude_default_efforts,
+        claude_model_options, claude_session_args, default_claude_effort,
+        extract_ask_user_questions, is_auth_error, launch_effort, parse_claude_background_tasks,
+        parse_claude_models, parse_context_split, parse_result_usage, resume_compaction_question,
+        resume_compaction_schema, resume_return_result, thinking_configured_outside,
+        usage_limits_from_response, with_anthropic_base_url_hint, with_fast_mode_settings,
     };
     use kingscode_protocol::AgentBackgroundTask;
     use kingscode_protocol::AgentUsageLimitsUnavailableReason;
@@ -5224,6 +5236,105 @@ mod tests {
         assert_eq!(
             custom_only.pointer("/answers/Which database should we use?"),
             Some(&json!("DuckDB"))
+        );
+    }
+
+    fn empty_probe() -> AgentProbe {
+        AgentProbe {
+            agent_id: "claude-code".to_string(),
+            probed_at_ms: 0,
+            agent_name: Some("Claude Code".to_string()),
+            agent_version: None,
+            config_options: Vec::new(),
+            model_config_options: BTreeMap::new(),
+            slash_commands: Vec::new(),
+            auth_state: AgentAuthState::Unknown,
+            account: None,
+            auth_methods: Vec::new(),
+            can_logout: true,
+            error: None,
+            usage_limits: None,
+        }
+    }
+
+    #[test]
+    fn apply_initialize_marks_token_source_none_as_unauthenticated() {
+        for source in ["none", " NONE "] {
+            let mut probe = empty_probe();
+            apply_initialize(
+                &json!({
+                    "account": {
+                        "tokenSource": source,
+                        "apiProvider": "firstParty"
+                    }
+                }),
+                &mut probe,
+            );
+            assert_eq!(probe.auth_state, AgentAuthState::Unauthenticated);
+            assert_eq!(probe.account, None);
+        }
+    }
+
+    #[test]
+    fn apply_initialize_leaves_empty_or_provider_only_account_unknown() {
+        for init in [
+            json!({ "account": { "apiProvider": "firstParty" } }),
+            json!({ "account": {} }),
+        ] {
+            let mut probe = empty_probe();
+            apply_initialize(&init, &mut probe);
+            assert_eq!(probe.auth_state, AgentAuthState::Unknown);
+            assert_eq!(probe.account, None);
+        }
+    }
+
+    #[test]
+    fn apply_initialize_authenticates_api_key_and_populated_accounts() {
+        let mut api_key_probe = empty_probe();
+        apply_initialize(
+            &json!({
+                "account": {
+                    "tokenSource": "ANTHROPIC_API_KEY",
+                    "apiProvider": "firstParty"
+                }
+            }),
+            &mut api_key_probe,
+        );
+        assert_eq!(api_key_probe.auth_state, AgentAuthState::Authenticated);
+        assert_eq!(
+            api_key_probe.account.as_ref().map(|a| a.label.as_str()),
+            Some("Claude account")
+        );
+
+        let mut account_probe = empty_probe();
+        apply_initialize(
+            &json!({
+                "account": {
+                    "email": "dev@example.com",
+                    "organization": "Acme",
+                    "subscriptionType": "max",
+                    "apiProvider": "firstParty"
+                }
+            }),
+            &mut account_probe,
+        );
+        assert_eq!(account_probe.auth_state, AgentAuthState::Authenticated);
+        let details = account_probe.account.as_ref().map(|a| {
+            (
+                a.label.as_str(),
+                a.email.as_deref(),
+                a.organization.as_deref(),
+                a.plan.as_deref(),
+            )
+        });
+        assert_eq!(
+            details,
+            Some((
+                "dev@example.com",
+                Some("dev@example.com"),
+                Some("Acme"),
+                Some("max"),
+            ))
         );
     }
 }

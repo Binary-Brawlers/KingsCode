@@ -2663,7 +2663,13 @@ export function mapSystemToServerConfig(
       installed: found,
       version,
       ...(versionAdvisory ? { versionAdvisory } : {}),
-      status: found && !probeError ? "ready" : "warning",
+      status: !found
+        ? "warning"
+        : probe?.authState === "unauthenticated"
+          ? "error"
+          : probeError
+            ? "warning"
+            : "ready",
       availability: found ? "available" : "unavailable",
       ...(found
         ? probeError
