@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   },

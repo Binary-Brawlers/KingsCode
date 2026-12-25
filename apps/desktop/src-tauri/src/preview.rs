@@ -889,7 +889,14 @@ fn spawn_child_webview(
         });
 
     if let Some(store_id) = data_store_id_for_profile(&spec.profile_id) {
-        builder = builder.data_store_identifier(store_id);
+        // Only macOS has used the id so far. Setting it on Windows would move previews to a new,
+        // empty WebView2 profile and sign people out of the sites they use there.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.profile_identifier(store_id);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = store_id;
     } else {
         builder = builder.incognito(true);
     }
