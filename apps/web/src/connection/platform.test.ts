@@ -358,7 +358,7 @@ describe("desktop SSH pairing", () => {
         ConnectionOnboarding.prepareSshRegistration({
           target: TARGET,
           ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
-        }).pipe(Effect.provide(layer), Effect.provide(registry));
+        }).pipe(Effect.provide(Layer.merge(layer, registry)));
       const error = yield* Effect.flip(prepare());
       expect(error.message).toContain("Add route");
       expect(calls).toEqual(["ensure"]);

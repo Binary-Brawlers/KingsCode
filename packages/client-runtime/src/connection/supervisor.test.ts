@@ -34,18 +34,18 @@ const failingSupervisor = Effect.fnUntraced(function* (
     { target, profile: Option.none(), enabled: true },
     { initiallyDesired: true },
   ).pipe(
-    Effect.provide(Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never })),
     Effect.provide(
-      Wakeups.layer({
-        changes: Stream.fromQueue(changes),
-        ...(isVisible === undefined ? {} : { isVisible }),
-      }),
-    ),
-    Effect.provide(
-      Layer.mock(ConnectionDriver, {
-        connect: (_, report) =>
-          report({ stage: "preparing" }).pipe(Effect.andThen(Effect.fail(failure))),
-      }),
+      Layer.mergeAll(
+        Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
+        Wakeups.layer({
+          changes: Stream.fromQueue(changes),
+          ...(isVisible === undefined ? {} : { isVisible }),
+        }),
+        Layer.mock(ConnectionDriver, {
+          connect: (_, report) =>
+            report({ stage: "preparing" }).pipe(Effect.andThen(Effect.fail(failure))),
+        }),
+      ),
     ),
   );
   const read = TestClock.adjust(0).pipe(Effect.andThen(SubscriptionRef.get(supervisor.state)));

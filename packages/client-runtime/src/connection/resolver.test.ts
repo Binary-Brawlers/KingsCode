@@ -237,7 +237,7 @@ describe("ConnectionResolver", () => {
           platform: { os: "linux", arch: "x64" },
           orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
           capabilities: { repositoryIdentity: true },
-        };
+        } as const;
         const target = new SshConnectionTarget({
           environmentId: ENVIRONMENT_ID,
           label: "SSH",
@@ -261,8 +261,7 @@ describe("ConnectionResolver", () => {
           }),
           Layer.mock(ConnectionProfileStore.ConnectionProfileStore, { put: () => Effect.void }),
           Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore, {
-            get: () =>
-              Effect.succeed(Option.some(new BearerConnectionCredential({ token: "saved" }))),
+            get: () => Effect.succeedSome(new BearerConnectionCredential({ token: "saved" })),
           }),
           Layer.mock(ClientCapabilities.PrimaryEnvironmentAuth, {}),
           Layer.mock(ClientCapabilities.ClientPresentation, {
@@ -294,8 +293,7 @@ describe("ConnectionResolver", () => {
           Layer.mock(RemoteDpopAccessTokenStore, {}),
         );
         const resolver = yield* ConnectionResolver.make.pipe(
-          Effect.provide(RemoteEnvironmentAuthorization.layer),
-          Effect.provide(services),
+          Effect.provide(RemoteEnvironmentAuthorization.layer.pipe(Layer.provideMerge(services))),
         );
         const prepared = yield* resolver.prepare(entry, "first-frame");
         expect(calls).toEqual(["ensure", "session"]);
