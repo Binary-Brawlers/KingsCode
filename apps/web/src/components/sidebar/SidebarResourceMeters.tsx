@@ -360,7 +360,7 @@ function ResourceMetersPanel({
       ) : (
         <>
           {machineMenu}
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-1">
             {status === null
               ? meters.map((meter) => (
                   <CompactMeter
@@ -405,7 +405,10 @@ function MachineMenu({
         render={
           <MenuTrigger
             aria-label={status === null ? triggerLabel : `${triggerLabel}: ${status}`}
-            className="flex min-w-0 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground"
+            className={cn(
+              "flex min-w-0 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground",
+              !compact && "self-start",
+            )}
             data-resource-meters-machine={machine.environmentId}
           />
         }
@@ -430,9 +433,10 @@ function MachineMenu({
             {status === null ? null : (
               <span className="shrink-0 text-muted-foreground/70">{status}</span>
             )}
+            {/* Compact has no room for it: the readings would be cut short. */}
+            <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
           </>
         )}
-        <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
       </SharedTooltipTrigger>
       <MenuPopup
         align="start"
@@ -593,7 +597,11 @@ function CompactMeter({
       render={
         <div
           {...meterAriaProps(meter, accessibleLabel)}
-          className="flex min-w-0 items-center gap-1 tabular-nums"
+          className={cn(
+            "flex min-w-0 items-center gap-1 tabular-nums",
+            // "100%" cut to "10…" would read as an idle machine.
+            meter.kind === "cpu" && "shrink-0",
+          )}
         />
       }
       label={tooltip}
