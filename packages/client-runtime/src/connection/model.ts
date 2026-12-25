@@ -104,6 +104,7 @@ const ConnectionFailureFields = {
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
   httpStatus: Schema.optionalKey(Schema.Number),
+  sshFailureCode: Schema.optionalKey(Schema.String),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
@@ -143,6 +144,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
 export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlockedError;
 
 export const DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+export type BearerSocketAuth = "first-frame" | "ticket";
 
 export type PreparedHttpAuthorization =
   | {

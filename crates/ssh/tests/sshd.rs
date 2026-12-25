@@ -209,10 +209,14 @@ mod openssh {
                     "ListenAddress {HOST}\nPort {port}\nHostKey {}\nPidFile {}\n\
                      AuthorizedKeysFile {}\nStrictModes no\nAllowUsers {username}\n\
                      AuthenticationMethods publickey\nPasswordAuthentication no\n\
-                     KbdInteractiveAuthentication no\nUsePAM no\nPermitUserRC no\nLogLevel VERBOSE\n",
+                     KbdInteractiveAuthentication no\nUsePAM no\nPermitUserRC no\nLogLevel VERBOSE\n\
+                     SetEnv HOME={}/home KINGSCODE_DATA_DIR={}/data XDG_CONFIG_HOME={}/config\n",
                     host_key.display(),
                     root.join("sshd.pid").display(),
                     authorized_keys.display(),
+                    root.display(),
+                    root.display(),
+                    root.display(),
                 ),
             ),
             "write sshd configuration",
@@ -342,7 +346,11 @@ mod openssh {
     ) -> SshManagerConfig {
         let remote_env = [
             ("HOME", root.join("home").display().to_string()),
-            ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_string()),
+            (
+                "PATH",
+                format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", root.display()),
+            ),
+            ("XDG_CONFIG_HOME", root.join("config").display().to_string()),
             (
                 "KINGSCODE_INSTALL_DIR",
                 root.join("install").display().to_string(),
@@ -375,10 +383,12 @@ mod openssh {
     }
 
     async fn serve_descriptor(listener: TcpListener, starts: PathBuf) {
-        let body =
-            json!({ "environmentId": ENVIRONMENT_ID, "label": ALIAS, "serverVersion": VERSION });
+        let mut request = 0;
         while let Ok((stream, _)) = listener.accept().await {
-            let _ = timeout(Duration::from_secs(2), async {
+            request += 1;
+            let body = json!({ "environmentId": ENVIRONMENT_ID, "label": ALIAS,
+                "serverVersion": VERSION, "request": request });
+            let _ = timeout(Duration::from_secs(6), async {
                 let mut stream = BufReader::new(stream);
                 let mut line = String::new();
                 if !matches!(stream.read_line(&mut line).await, Ok(count) if count > 0) {
@@ -393,6 +403,9 @@ mod openssh {
                     if line == "\r\n" {
                         break;
                     }
+                }
+                if starts.with_file_name("slow").exists() {
+                    sleep(Duration::from_millis(3200)).await;
                 }
                 let (status, payload) = if wanted_path && starts.is_file() {
                     ("200 OK", body.to_string())
@@ -420,6 +433,7 @@ mod openssh {
                     target,
                     EnsureOptions {
                         issue_pairing_token,
+                        compression: None,
                     },
                 )
                 .await,
@@ -538,25 +552,33 @@ mod openssh {
         eprintln!("skipping sshd integration test: {reason}");
     }
 
-    #[tokio::test]
-    async fn provisions_and_recovers_a_tunnel() {
+    async fn private_sshd(root: &Path) -> Option<Sshd> {
         let Some(sshd) = find_program("sshd") else {
             skip_unless_ci("sshd not found");
-            return;
+            return None;
         };
         let Some(keygen) = find_program("ssh-keygen") else {
             skip_unless_ci("ssh-keygen not found");
-            return;
+            return None;
         };
         let Some(ssh) = find_program("ssh") else {
             skip_unless_ci("ssh not found");
-            return;
+            return None;
         };
         if geteuid().is_root() {
             skip_unless_ci("run as a non-root user to exercise unprivileged sshd");
-            return;
+            return None;
         }
 
+        require_ok(
+            fs::create_dir(root.join("home")),
+            "create temporary SSH home",
+        );
+        Some(start_sshd(root, &sshd, &keygen, ssh).await)
+    }
+
+    #[tokio::test]
+    async fn provisions_and_recovers_a_tunnel() {
         // OpenSSH appends a temporary suffix to ControlPath before binding its Unix socket.
         let temp = require_ok(
             tempfile::Builder::new()
@@ -565,7 +587,9 @@ mod openssh {
             "create short SSH fixture directory",
         );
         let root = temp.path();
-        let fixture = start_sshd(root, &sshd, &keygen, ssh).await;
+        let Some(fixture) = private_sshd(root).await else {
+            return;
+        };
         let release = package_release(root);
         let install = root.join("install");
         let bin = root.join("bin");
@@ -574,10 +598,6 @@ mod openssh {
         let starts = data.join("starts");
         let commands = data.join("commands");
         require_ok(fs::create_dir(&data), "create remote data directory");
-        require_ok(
-            fs::create_dir(root.join("home")),
-            "create isolated bootstrap home",
-        );
         let listener = require_ok(
             TcpListener::bind((HOST, 0)).await,
             "bind stub daemon listener",
@@ -620,6 +640,15 @@ mod openssh {
         ));
         let first = ensure_ready(&manager, &fixture.target, true).await;
         assert_eq!(first.target, fixture.target);
+        assert_eq!(first.remote_version.as_deref(), Some(VERSION));
+        assert_eq!(
+            first
+                .environment_descriptor
+                .as_ref()
+                .and_then(|v| v.get("environmentId"))
+                .and_then(Value::as_str),
+            Some(ENVIRONMENT_ID)
+        );
         assert_eq!(first.remote_port, remote_port);
         assert_eq!(first.remote_server_kind, RemoteServerKind::Managed);
         assert_eq!(first.pairing_token.as_deref(), Some(PAIR_CODE));
@@ -641,6 +670,7 @@ mod openssh {
         assert_eq!(reused.http_base_url, first.http_base_url);
         assert_eq!(reused.ws_base_url, first.ws_base_url);
         assert_eq!(reused.remote_port, remote_port);
+        assert_ne!(first.environment_descriptor, reused.environment_descriptor);
         assert_eq!(reused.remote_server_kind, first.remote_server_kind);
         assert_eq!(reused.pairing_token, None);
         assert_eq!(
@@ -719,6 +749,29 @@ mod openssh {
             "reopen SSH preview forward",
         );
 
+        require_ok(fs::write(data.join("slow"), ""), "slow down descriptor");
+        let slow = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(slow.http_base_url, first.http_base_url);
+        assert_preview_echo(old_preview).await;
+        require_ok(
+            fs::remove_file(data.join("slow")),
+            "restore descriptor speed",
+        );
+
+        let listener = require_ok(TcpListener::bind((HOST, 0)).await, "bind changed port");
+        let remote_port = require_ok(listener.local_addr(), "read changed port").port();
+        require_ok(
+            fs::write(data.join("port"), remote_port.to_string()),
+            "advertise changed port",
+        );
+        daemon_http.abort();
+        let daemon_http = tokio::spawn(serve_descriptor(listener, starts.clone()));
+        let moved = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(moved.remote_port, remote_port);
+        assert_preview_echo(old_preview).await;
+        wait_for_forward_to_close(first_address).await;
+        let first_address = assert_descriptor_through_forward(&moved).await;
+
         let socket = match fixture.control_socket() {
             Some(socket) => socket,
             None => panic!(
@@ -734,7 +787,6 @@ mod openssh {
         wait_for_forward_to_close(SocketAddr::from(([127, 0, 0, 1], old_preview))).await;
         let reconnected = ensure_ready(&manager, &fixture.target, true).await;
         assert_eq!(reconnected.remote_port, remote_port);
-        assert_eq!(reconnected.remote_server_kind, RemoteServerKind::External);
         assert_eq!(reconnected.remote_server_kind, RemoteServerKind::External);
         assert_eq!(reconnected.pairing_token.as_deref(), Some(PAIR_CODE));
         let new_address = assert_descriptor_through_forward(&reconnected).await;
@@ -771,6 +823,155 @@ mod openssh {
         manager.shutdown().await;
         daemon_http.abort();
         preview_echo.abort();
+    }
+
+    #[tokio::test]
+    async fn selects_service_and_release_before_launch() {
+        let temp = require_ok(
+            tempfile::Builder::new()
+                .prefix("kc-svc-")
+                .tempdir_in("/tmp"),
+            "create service fixture",
+        );
+        let root = temp.path();
+        let Some(fixture) = private_sshd(root).await else {
+            return;
+        };
+        let release = package_release(root);
+        let data = root.join("data");
+        require_ok(
+            fs::create_dir(&data),
+            "create temporary service data directory",
+        );
+        require_ok(
+            fs::create_dir(root.join("bin")),
+            "create temporary bin directory",
+        );
+        let cli = root.join("bin/kingscode");
+        let stub = include_str!("fixtures/sshd/kingscode.sh");
+        let stage = |version: &str| {
+            let script = stub.replace(
+                "version=${KINGSCODE_TEST_VERSION:?}",
+                &format!("version={version}"),
+            );
+            require_ok(fs::write(&cli, script), "stage existing CLI");
+            require_ok(
+                fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)),
+                "make CLI executable",
+            );
+        };
+        let listener = require_ok(
+            TcpListener::bind((HOST, 0)).await,
+            "bind service HTTP listener",
+        );
+        let port = require_ok(listener.local_addr(), "read service HTTP address").port();
+        let starts = data.join("starts");
+        let service = data.join("service");
+        let daemon_http = tokio::spawn(serve_descriptor(listener, starts.clone()));
+        let manager = SshManager::new(
+            fixture_config(
+                root,
+                &release,
+                fixture.ssh_program.clone(),
+                fixture.ssh_config.clone(),
+                port,
+            ),
+            Arc::new(NoPassword),
+        );
+
+        stage("dev");
+        for (mode, expected) in [
+            ("enabled", "install-failed"),
+            ("disabled", "service-disabled"),
+            ("unhealthy", "service-failed"),
+        ] {
+            require_ok(fs::write(&service, mode), "select fixture service state");
+            let Err(error) = manager
+                .ensure(&fixture.target, EnsureOptions::default())
+                .await
+            else {
+                panic!("unexpected launch for {mode}");
+            };
+            assert_eq!(error.code(), expected, "{error}");
+            assert!(!starts.exists());
+            assert!(!root.join("install").exists());
+            stage("10.0.0");
+        }
+        require_ok(fs::write(&service, "enabled"), "enable service");
+        let newer = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(newer.remote_server_kind, RemoteServerKind::External);
+        assert_eq!(newer.remote_version.as_deref(), Some("10.0.0"));
+        assert!(!root.join("install").exists());
+        assert!(
+            !require_ok(
+                fs::read_to_string(data.join("commands")),
+                "read service calls"
+            )
+            .lines()
+            .any(|call| call == "serve")
+        );
+
+        // Simulate a stopped service and an older executable on the same master.
+        require_ok(fs::remove_file(&starts), "stop fixture service");
+        stage("9.9.9-rc.1");
+        let upgraded = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(upgraded.remote_version.as_deref(), Some(VERSION));
+        assert_eq!(upgraded.remote_server_kind, RemoteServerKind::External);
+        assert!(root.join("install/current/bin/kingscode").is_file());
+
+        require_ok(fs::remove_file(&starts), "stop fixture service");
+        require_ok(fs::write(&service, "legacy"), "simulate old service CLI");
+        let legacy = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(legacy.remote_server_kind, RemoteServerKind::Managed);
+        let original = assert_daemon_running(&starts, false);
+        require_ok(fs::write(&service, "absent"), "restore modern service CLI");
+        let status = require_ok(
+            manager.get_ssh_service_status(&fixture.target).await,
+            "query service",
+        );
+        assert!(!status.installed);
+
+        let runtime = data.join("runtime.json");
+        require_ok(
+            fs::write(&runtime, "{}"),
+            "simulate changed runtime identity",
+        );
+        let refused = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "check daemon identity",
+        );
+        assert_eq!(refused.code, "daemon-conflict");
+        assert_eq!(assert_daemon_running(&starts, false), original);
+        require_ok(
+            fs::write(&runtime, json!({"pid": original.as_raw()}).to_string()),
+            "restore fixture PID",
+        );
+        let fail = data.join("fail-install");
+        require_ok(fs::write(&fail, ""), "fail fixture installation");
+        let failed = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "roll back installation",
+        );
+        assert_eq!(failed.code, "install-failed", "{failed:?}");
+        assert_eq!(failed.message, "fixture install error");
+        assert_ne!(assert_daemon_running(&starts, false), original);
+
+        require_ok(fs::remove_file(fail), "restore fixture installation");
+        let installed = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "install fixture service",
+        );
+        assert!(installed.ok, "{installed:?}");
+        assert_eq!(installed.linger_enabled, Some(true));
+        let running = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(running.remote_server_kind, RemoteServerKind::External);
+        let repeated = require_ok(
+            manager.install_ssh_service(&fixture.target).await,
+            "protect existing service",
+        );
+        assert_eq!(repeated.code, "already-installed");
+        manager.shutdown().await;
+        daemon_http.abort();
     }
 
     #[tokio::test]

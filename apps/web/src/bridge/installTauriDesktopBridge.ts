@@ -153,15 +153,19 @@ async function fetchSshJson<T>(
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") {
     throw new Error("SSH requests require a forwarded loopback URL.");
   }
+  const timeout = AbortSignal.timeout(10_000);
   const response = await fetch(url.href, {
     ...init,
+    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     credentials: "omit",
     redirect: "error",
     cache: "no-store",
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    throw new Error(`[ssh_http:${response.status}] ${body || response.statusText}`);
+    throw Object.assign(new Error(`[ssh_http:${response.status}] ${body || response.statusText}`), {
+      httpStatus: response.status,
+    });
   }
   return decode(await response.json());
 }
@@ -206,21 +210,25 @@ export function createTauriSshBridge(): Pick<
         { target, options },
       );
       if ("type" in result) {
+        if (result.type === "ssh-environment-failed") {
+          throw Object.assign(new Error(result.message), { sshFailureCode: result.code });
+        }
         throw new Error(result.message);
       }
       return result;
     },
     disconnectSshEnvironment: (target) => invokeSsh("disconnect_ssh_environment", { target }),
-    fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
+    fetchSshEnvironmentDescriptor: (httpBaseUrl, signal) =>
       fetchSshJson(
         httpBaseUrl,
         "/.well-known/t3/environment",
         Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor),
-        { method: "GET" },
+        { method: "GET", signal: signal ?? null },
       ),
-    bootstrapSshBearerSession: (httpBaseUrl, credential) =>
+    bootstrapSshBearerSession: (httpBaseUrl, credential, signal) =>
       fetchSshJson(httpBaseUrl, "/oauth/token", Schema.decodeUnknownSync(AuthAccessTokenResult), {
         method: "POST",
+        signal: signal ?? null,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: AuthTokenExchangeGrantType,
@@ -231,13 +239,14 @@ export function createTauriSshBridge(): Pick<
           client_device_type: "desktop",
         }),
       }),
-    fetchSshSessionState: (httpBaseUrl, bearerToken) =>
+    fetchSshSessionState: (httpBaseUrl, bearerToken, signal) =>
       fetchSshJson(
         httpBaseUrl,
         "/api/auth/session",
         Schema.decodeUnknownSync(Schema.toCodecJson(AuthSessionState)),
         {
           method: "GET",
+          signal: signal ?? null,
           headers: { Authorization: `Bearer ${bearerToken}` },
         },
       ),

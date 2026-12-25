@@ -335,7 +335,27 @@ export const prepareSshRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.prepareSshRegistration",
 )(function* (input: SshConnectionInput) {
   const gateway = yield* ClientCapabilities.SshEnvironmentGateway;
-  const provisioned = yield* gateway.provision(input.target, input.expectedEnvironmentId);
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  // An SSH pairing creates a long-lived session. Reject duplicate Add environment
+  // requests before redemption. Add route explicitly names the intended host.
+  const checkNewEnvironment = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+    const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+    if (saved !== undefined) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("{host} is already saved. Use Add route in that environment's settings.", {
+            host: saved.target.label,
+          }),
+        ),
+      });
+    }
+  });
+  const provisioned = yield* gateway.provision(
+    input.target,
+    input.expectedEnvironmentId,
+    input.expectedEnvironmentId === undefined ? checkNewEnvironment : undefined,
+  );
   const connectionId = `ssh:${provisioned.environmentId}:${sshTargetKey(provisioned.bootstrap.target)}`;
   const label = input.label?.trim() || provisioned.label || provisioned.bootstrap.target.alias;
 
