@@ -138,7 +138,7 @@ impl SshManager {
             // forwards after reconnecting and receive their new local ports.
             connection.daemon_forward = None;
             connection.preview_forwards.clear();
-            match self.start_master(&connection).await {
+            match self.start_master(&connection, options.compression).await {
                 Ok(true) => {}
                 Ok(false) => {
                     return Ok(EnsureOutcome::PromptCancelled {
@@ -377,7 +377,11 @@ impl SshManager {
         }
     }
 
-    async fn start_master(&self, connection: &Connection) -> Result<bool, SshError> {
+    async fn start_master(
+        &self,
+        connection: &Connection,
+        compression: Option<bool>,
+    ) -> Result<bool, SshError> {
         const ACTION: &str = "open the SSH connection";
         let askpass = match self
             .askpass
@@ -390,6 +394,7 @@ impl SshManager {
             Err(error) => return Err(error),
         };
         let mut command = self.ssh(&connection.target, &connection.socket);
+        configure_compression(&mut command, compression);
         let mut prompt_target = connection.target.clone();
         if let Ok(resolved_config) = resolve_config(
             &self.config.ssh_program,
@@ -470,10 +475,10 @@ impl SshManager {
             stdout: Vec::new(),
             stderr,
         };
-        if is_unknown_host_key_error(&output) {
-            return Err(SshError::HostKeyNotKnown);
-        }
         match checked(output, ACTION) {
+            Err(error) if error.code() == "host-key-unknown" => {
+                Err(SshError::HostKeyNotKnown(error.to_string()))
+            }
             Ok(_) => self.control(connection, "check", None).await.map(|()| true),
             Err(error) => Err(error),
         }
@@ -536,7 +541,7 @@ impl SshManager {
                 }
             }
         }
-        Err(last_error)
+        Err(SshError::ForwardFailed(last_error.to_string()))
     }
 
     async fn forward_healthy(&self, forward: Forward) -> bool {
@@ -653,12 +658,17 @@ impl SshManager {
     }
 }
 
-fn is_unknown_host_key_error(output: &Output) -> bool {
-    if output.status.success() {
-        return false;
+fn configure_compression(command: &mut Command, compression: Option<bool>) {
+    if let Some(enabled) = compression {
+        command.args([
+            "-o",
+            if enabled {
+                "Compression=yes"
+            } else {
+                "Compression=no"
+            },
+        ]);
     }
-    let diagnostic = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    diagnostic.contains("host key is known") && diagnostic.contains("strict checking")
 }
 
 fn control_socket(directory: &Path, key: &str) -> Result<PathBuf, SshError> {
@@ -748,22 +758,55 @@ mod tests {
     use crate::PasswordPromptRequest;
     use parking_lot::Mutex as SyncMutex;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::process::ExitStatusExt;
 
     #[test]
-    fn recognizes_unknown_host_key_with_strict_checking() {
-        let output = Output {
-            status: std::process::ExitStatus::from_raw(255 << 8),
-            stdout: Vec::new(),
-            stderr: b"No ED25519 host key is known for server.example and you have requested strict checking.\n".to_vec(),
-        };
-        assert!(is_unknown_host_key_error(&output));
+    fn classifies_ssh_diagnostics_without_losing_detail() {
+        for (detail, code) in [
+            (
+                "No ED25519 host key is known for host and you have requested strict checking.",
+                "host-key-unknown",
+            ),
+            (
+                "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.",
+                "host-key-changed",
+            ),
+            ("Host key verification failed.", "unknown"),
+            (
+                "user@host: Permission denied (publickey,password).",
+                "ssh-auth-failed",
+            ),
+            ("sh: install: Permission denied", "unknown"),
+            ("ssh: Could not resolve hostname example", "ssh-unreachable"),
+            (
+                "ssh: connect to host example port 22: Connection refused",
+                "ssh-unreachable",
+            ),
+            (
+                "Warning: local port forwarding failed for listen port 4321",
+                "forward-failed",
+            ),
+        ] {
+            let error = SshError::Command {
+                action: "connect",
+                detail: detail.into(),
+            };
+            assert_eq!(error.code(), code);
+            assert!(error.to_string().contains(detail));
+        }
+        assert_eq!(SshError::Timeout("connect").code(), "timeout");
+    }
 
-        let changed_key = Output {
-            stderr: b"Host key verification failed.".to_vec(),
-            ..output
-        };
-        assert!(!is_unknown_host_key_error(&changed_key));
+    #[test]
+    fn compression_respects_config_by_default() {
+        for (compression, expected) in [
+            (None, vec![]),
+            (Some(true), vec!["-o", "Compression=yes"]),
+            (Some(false), vec!["-o", "Compression=no"]),
+        ] {
+            let mut command = Command::new("ssh");
+            configure_compression(&mut command, compression);
+            assert!(command.as_std().get_args().eq(expected));
+        }
     }
 
     #[test]

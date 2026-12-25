@@ -89,6 +89,8 @@ impl std::fmt::Debug for SshBootstrap {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EnsureOptions {
     pub issue_pairing_token: bool,
+    /// Overrides ssh_config only when establishing a new control master.
+    pub compression: Option<bool>,
 }
 
 /// The result of establishing a tunnel, including user cancellation during authentication.
@@ -147,9 +149,21 @@ pub enum SshError {
     #[error("Invalid SSH destination. Use a bare host alias and a valid SSH username.")]
     InvalidAlias,
     #[error(
-        "SSH host key is not in known_hosts. Add the server's verified host key, then reconnect."
+        "SSH host key is not in known_hosts. Add the server's verified host key, then reconnect. {0}"
     )]
-    HostKeyNotKnown,
+    HostKeyNotKnown(String),
+    #[error("{0}")]
+    InstallFailed(String),
+    #[error("{0}")]
+    UnsupportedPlatform(String),
+    #[error("{0}")]
+    ServiceDisabled(String),
+    #[error("{0}")]
+    ServiceFailed(String),
+    #[error("{0}")]
+    DaemonUnresponsive(String),
+    #[error("{0}")]
+    ForwardFailed(String),
     /// The requested preview port is zero.
     #[error("The SSH preview port must be between 1 and 65535.")]
     InvalidPreviewPort,
@@ -182,6 +196,51 @@ pub enum SshError {
     MissingAsset { version: String, label: String },
     #[error("{0}")]
     Bootstrap(String),
+}
+
+impl SshError {
+    /// Stable failure category for the desktop. Keep the diagnostic in Display.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unsupported(_) | Self::UnsupportedPlatform(_) => "unsupported-platform",
+            Self::HostKeyNotKnown(_) => "host-key-unknown",
+            Self::InstallFailed(_) | Self::MissingAsset { .. } => "install-failed",
+            Self::ServiceDisabled(_) => "service-disabled",
+            Self::ServiceFailed(_) => "service-failed",
+            Self::DaemonUnresponsive(_) => "daemon-unresponsive",
+            Self::ForwardFailed(_) | Self::PreviewMasterUnavailable => "forward-failed",
+            Self::Timeout(_) => "timeout",
+            Self::Command { detail, .. } => ssh_diagnostic_code(detail),
+            _ => "unknown",
+        }
+    }
+}
+
+fn ssh_diagnostic_code(detail: &str) -> &'static str {
+    let text = detail.to_ascii_lowercase();
+    if text.contains("remote host identification has changed")
+        || text.contains("host key for ") && text.contains(" has changed")
+    {
+        "host-key-changed"
+    } else if text.contains("host key is known") && text.contains("strict checking") {
+        "host-key-unknown"
+    } else if text.contains("permission denied (")
+        || text.contains("too many authentication failures")
+        || text.contains("permission denied, please try again")
+    {
+        "ssh-auth-failed"
+    } else if text.contains("could not resolve hostname")
+        || text.contains("no route to host")
+        || text.contains("network is unreachable")
+        || text.contains("connection refused")
+        || text.contains("connection timed out")
+    {
+        "ssh-unreachable"
+    } else if text.contains("port forwarding failed") || text.contains("cannot listen to port") {
+        "forward-failed"
+    } else {
+        "unknown"
+    }
 }
 
 /// Returns the stable connection key used to serialize operations on a target.

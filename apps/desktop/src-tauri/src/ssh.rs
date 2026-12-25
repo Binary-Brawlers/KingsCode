@@ -218,12 +218,19 @@ pub async fn resolve_ssh_host(alias: String) -> Result<SshTarget, String> {
 pub struct SshEnsureOptions {
     #[serde(default)]
     issue_pairing_token: bool,
+    compression: Option<bool>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum SshEnsureResult {
     Ready(SshBootstrap),
+    Failed {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        code: &'static str,
+        message: String,
+    },
     PromptCancelled {
         #[serde(rename = "type")]
         kind: &'static str,
@@ -237,24 +244,22 @@ pub async fn ensure_ssh_environment(
     target: SshTarget,
     options: Option<SshEnsureOptions>,
 ) -> Result<SshEnsureResult, String> {
-    let issue_pairing_token = options.is_some_and(|options| options.issue_pairing_token);
-    state
-        .manager
-        .ensure(
-            &target,
-            EnsureOptions {
-                issue_pairing_token,
-            },
-        )
-        .await
-        .map(|outcome| match outcome {
-            EnsureOutcome::Ready(bootstrap) => SshEnsureResult::Ready(bootstrap),
-            EnsureOutcome::PromptCancelled { message } => SshEnsureResult::PromptCancelled {
-                kind: "ssh-password-prompt-cancelled",
-                message,
-            },
-        })
-        .map_err(|error| error.to_string())
+    let options = options.map_or_else(EnsureOptions::default, |options| EnsureOptions {
+        issue_pairing_token: options.issue_pairing_token,
+        compression: options.compression,
+    });
+    Ok(match state.manager.ensure(&target, options).await {
+        Ok(EnsureOutcome::Ready(bootstrap)) => SshEnsureResult::Ready(bootstrap),
+        Ok(EnsureOutcome::PromptCancelled { message }) => SshEnsureResult::PromptCancelled {
+            kind: "ssh-password-prompt-cancelled",
+            message,
+        },
+        Err(error) => SshEnsureResult::Failed {
+            kind: "ssh-environment-failed",
+            code: error.code(),
+            message: error.to_string(),
+        },
+    })
 }
 
 #[tauri::command]

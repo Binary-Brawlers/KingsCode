@@ -420,6 +420,7 @@ mod openssh {
                     target,
                     EnsureOptions {
                         issue_pairing_token,
+                        compression: None,
                     },
                 )
                 .await,
