@@ -176,6 +176,27 @@ test("groups consecutive tools by run, with stable keys and virtualized children
   assert.deepEqual(expandTimelineRows(rows, new Set()), rows);
 });
 
+test("labels Cloud custom-domain operations in mobile timeline rows", () => {
+  for (const [status, expected] of [
+    ["running", "Setting a free kingscode.site address"],
+    ["completed", "Set a free kingscode.site address"],
+    ["failed", "Failed to set a free kingscode.site address"],
+  ] as const) {
+    const item = {
+      ...makeItem(`address-${status}`, 1),
+      type: "dynamic_tool",
+      toolName: "mcp__kingscode__cloud_call",
+      input: { tool: "set_site_address" },
+      status,
+    } as const;
+    const [group] = buildTimelineRows(makeProjection([item]));
+    assert.ok(group?.kind === "toolGroup");
+    const row = group.tools[0];
+    assert.ok(row);
+    assert.equal(row.title, expected);
+  }
+});
+
 test("links each visible completed turn to its checkpoint and ignores active and rolled back runs", () => {
   function makeRun(ordinal: number, status: OrchestrationV2Run["status"]): OrchestrationV2Run {
     return {

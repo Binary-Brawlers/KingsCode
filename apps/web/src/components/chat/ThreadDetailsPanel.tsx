@@ -15,6 +15,7 @@ import { useKingsCodeProjectFileState } from "../../hooks/useKingsCodeProjectFil
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
+import { scratchChatFolder } from "../settings/cloudSettings.logic";
 import ProjectScriptsControl, {
   type NewProjectScriptInput,
   type ProjectScriptActionResult,
@@ -260,7 +261,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 
                     {show.deploy ? (
                       <ThreadDeployButton
+                        key={props.threadId}
                         environmentId={props.environmentId}
+                        projectId={props.projectId}
+                        threadId={props.threadId}
+                        chatFolder={
+                          project && isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
+                            ? scratchChatFolder(project.workspaceRoot, props.worktreePath)
+                            : undefined
+                        }
                         composerTarget={props.composerDraftTarget}
                         onComposerFocusRequest={props.onComposerFocusRequest}
                       />

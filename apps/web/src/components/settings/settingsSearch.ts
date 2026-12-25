@@ -1313,7 +1313,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/deployments",
     searchTerms: [
       msg(
-        "deploy host hosting publish website app online domain kingscode cloud wallet top up balance sign in region",
+        "deploy host hosting publish website app online domain kingscode cloud wallet top up balance sign in region your apps logs restart roll back link",
       ),
     ],
   },

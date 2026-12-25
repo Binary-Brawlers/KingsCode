@@ -96,8 +96,11 @@ export function readSecretCard(requestedSchema: unknown): SecretCard | null {
     label,
     reason: typeof card.reason === "string" ? card.reason : "",
     // Cards an agent asked for itself hand the value to that agent; KingsCode's own
-    // `request_secret` saves it to a file.
-    delivery: card.delivery === "agent" ? "agent" : "file",
+    // `request_secret` saves it to a file. A deployment's private variables go to KingsCode Cloud
+    // only, so neither note is true for them and the card shows its general one.
+    ...(card.delivery === "cloud"
+      ? {}
+      : { delivery: card.delivery === "agent" ? ("agent" as const) : ("file" as const) }),
     ...(url === undefined ? {} : { url }),
     ...(placeholder === undefined ? {} : { placeholder }),
     ...(fields.length === 0 ? {} : { fields }),

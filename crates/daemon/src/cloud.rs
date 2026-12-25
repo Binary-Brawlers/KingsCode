@@ -9,6 +9,9 @@
 //! `mcp/tools/cloud.rs`.
 
 mod ai;
+mod apps;
+
+pub use apps::{folder_in_project, listed_apps};
 
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
@@ -59,6 +62,8 @@ const ZIP_MIME_TYPE: &str = "application/zip";
 
 /// What agents read when this KingsCode is not signed in.
 pub const NOT_SET_UP: &str = "KingsCode Cloud isn't set up yet. Ask the user to sign in under Settings → Deployments, then try again. Never ask for credentials in chat.";
+/// Follows an error after which nobody knows whether Cloud ran the call, or charged for it.
+const MAY_HAVE_RUN: &str = "The operation may still be running there: check before repeating it.";
 const ACCOUNT_CHANGED: &str = "The KingsCode Cloud account changed after the user approved this, so nothing was sent. Ask again so the user can approve it for the current account.";
 const TOOLS_SESSION_CHANGED: &str =
     "The KingsCode Cloud sign-in changed while KingsCode was listing its tools. Try again.";
@@ -137,6 +142,7 @@ struct SessionState {
 pub struct Cloud {
     token_path: PathBuf,
     ai_key_lock: tokio::sync::Mutex<()>,
+    app_change_lock: tokio::sync::Mutex<()>,
     region_path: PathBuf,
     origin: String,
     device_label: String,
@@ -160,6 +166,7 @@ impl Cloud {
         Self {
             token_path: data_dir.join(TOKEN_FILE),
             ai_key_lock: tokio::sync::Mutex::new(()),
+            app_change_lock: tokio::sync::Mutex::new(()),
             region_path: data_dir.join(REGION_FILE),
             origin: origin.trim_end_matches('/').to_string(),
             device_label,
@@ -168,8 +175,21 @@ impl Cloud {
             tools: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             new_sites: Mutex::new(HashMap::new()),
-            session: Mutex::new(SessionState::default()),
+            session: Mutex::new(SessionState {
+                // A client keeps a session number between seeing a price and running the action.
+                // Starting at a random one stops a number from before a restart from naming a
+                // later sign-in. It stays under 2^53, which JavaScript carries exactly.
+                version: u64::from(uuid::Uuid::new_v4().as_fields().0) << 20,
+                ..SessionState::default()
+            }),
         }
+    }
+
+    /// Held from the last look at an app or a folder's link until Cloud answered the change that
+    /// relies on it. Without it, two chats can each create an app for one folder, or undo each
+    /// other's variables, which Cloud only takes as a whole list. Never held while a card is open.
+    pub async fn lock_app_changes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.app_change_lock.lock().await
     }
 
     /// Whether a session is saved, and the default region. Does not ask Cloud.
@@ -614,14 +634,20 @@ impl Cloud {
         let response = match sent {
             Ok(response) => response,
             Err(err) if err.is_timeout() => {
-                return Err(
-                    "KingsCode Cloud did not answer in time. The operation may still be running there: check before repeating it."
-                        .to_string(),
-                );
+                return Err(format!(
+                    "KingsCode Cloud did not answer in time. {MAY_HAVE_RUN}"
+                ));
+            }
+            // Without a connection nothing was sent. Any later failure hides what Cloud did.
+            Err(err) if err.is_connect() => {
+                return Err(format!(
+                    "Could not reach KingsCode Cloud: {}",
+                    err.without_url()
+                ));
             }
             Err(err) => {
                 return Err(format!(
-                    "Could not reach KingsCode Cloud: {}",
+                    "KingsCode lost its connection to KingsCode Cloud: {}. {MAY_HAVE_RUN}",
                     err.without_url()
                 ));
             }
@@ -644,7 +670,7 @@ impl Cloud {
             Ok(text) => text,
             Err(err) => {
                 return Err(format!(
-                    "KingsCode Cloud's answer was cut off: {}",
+                    "KingsCode Cloud's answer was cut off: {}. {MAY_HAVE_RUN}",
                     err.without_url()
                 ));
             }
@@ -652,7 +678,7 @@ impl Cloud {
         match serde_json::from_str::<Value>(&text) {
             Ok(message) => read_result(&message),
             Err(_) => Err(format!(
-                "KingsCode Cloud sent an answer KingsCode cannot read (HTTP {}).",
+                "KingsCode Cloud sent an answer KingsCode cannot read (HTTP {}). {MAY_HAVE_RUN}",
                 status.as_u16()
             )),
         }

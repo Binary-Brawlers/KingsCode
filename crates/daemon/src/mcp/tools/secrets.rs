@@ -6,12 +6,15 @@
 //! stay readable for 24 hours so later turns can reuse them, and are deleted
 //! sooner when the thread is deleted or the daemon stops. Only the card (label,
 //! reason, field names) is stored, as a user-input request marked with `x-kingscode-secret`.
+//!
+//! `deploy_project` asks for private variables on the same card. Those values are never written to
+//! a file: they stay in memory until they are sent to KingsCode Cloud.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kingscode_protocol::{SECRET_SCHEMA_MARKER, UserInputStatus};
+use kingscode_protocol::{SECRET_SCHEMA_MARKER, Thread, UserInputStatus};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
@@ -24,8 +27,9 @@ const MAX_LABEL_CHARS: usize = 100;
 const MAX_REASON_CHARS: usize = 1_000;
 const MAX_URL_CHARS: usize = 2_048;
 const MAX_PLACEHOLDER_CHARS: usize = 200;
-const MAX_FIELDS: usize = 8;
-const MAX_FIELD_NAME_CHARS: usize = 64;
+/// Most values one card asks for.
+pub(super) const MAX_FIELDS: usize = 8;
+pub(super) const MAX_FIELD_NAME_CHARS: usize = 64;
 /// Longest value one card input accepts.
 const MAX_SECRET_CHARS: usize = 16_384;
 
@@ -40,6 +44,12 @@ const ENDED_NOTE: &str =
 const TIMED_OUT_NOTE: &str =
     "No answer in time. Don't ask in chat; ask again only if it is still needed.";
 const SAVED_NOTE: &str = "The value is in the file(s) above and nowhere else. Read it only inside a command (for example `$(cat <path>)`); never print it or put it in chat. The file is deleted after 24 hours, when the thread is deleted, or when KingsCode quits.";
+/// Follows the notes above when a deployment stops because its private variables were not entered.
+const NOT_DEPLOYED_NOTE: &str = "Nothing was uploaded or deployed. Never ask for the values in chat: deploy_project asks for `privateEnv` on its own card.";
+
+/// How a card's values are used, which clients word their privacy note by.
+const FILE_DELIVERY: &str = "file";
+const CLOUD_DELIVERY: &str = "cloud";
 
 /// What the user did with a card.
 pub enum SecretAnswer {
@@ -265,6 +275,7 @@ struct SecretRequestSpec {
     reason: String,
     url: Option<String>,
     placeholder: Option<String>,
+    delivery: &'static str,
     fields: Option<Vec<Field>>,
 }
 
@@ -282,7 +293,7 @@ impl SecretRequestSpec {
         let mut card = Map::new();
         card.insert("label".to_string(), json!(self.label));
         card.insert("reason".to_string(), json!(self.reason));
-        card.insert("delivery".to_string(), json!("file"));
+        card.insert("delivery".to_string(), json!(self.delivery));
         if let Some(url) = &self.url {
             card.insert("url".to_string(), json!(url));
         }
@@ -392,7 +403,7 @@ fn parse_request(args: &Value) -> Result<SecretRequestSpec, String> {
     };
     match args.get("delivery") {
         None | Some(Value::Null) => {}
-        Some(Value::String(delivery)) if delivery == "file" => {}
+        Some(Value::String(delivery)) if delivery == FILE_DELIVERY => {}
         Some(_) => return Err("`delivery` must be \"file\"".to_string()),
     }
     let fields = match parse_fields(args) {
@@ -404,6 +415,7 @@ fn parse_request(args: &Value) -> Result<SecretRequestSpec, String> {
         reason,
         url,
         placeholder,
+        delivery: FILE_DELIVERY,
         fields,
     })
 }
@@ -427,6 +439,90 @@ async fn wait_for_outcome(
         _ = ended.wait_for(|ended| *ended) => Outcome::Ended,
         _ = tokio::time::sleep(REQUEST_TIMEOUT) => Outcome::TimedOut,
     }
+}
+
+/// Shows the card `spec` describes in `thread` and waits until the user answers it, the turn ends
+/// or it times out. The caller finishes the card.
+///
+/// # Errors
+/// When the card could not be shown.
+async fn ask_on_card(
+    ctx: &ToolContext,
+    thread: &Thread,
+    spec: &SecretRequestSpec,
+) -> Result<(RequestCard, Outcome), String> {
+    let schema = json!({
+        "type": "object",
+        "properties": {},
+        SECRET_SCHEMA_MARKER: spec.card_json(),
+    });
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let shown = RequestCard::show(&ctx.state, thread, &spec.label, schema, |request_id| {
+        ctx.state.mcp.secrets.register(
+            request_id,
+            PendingSecret {
+                thread_id: thread.id.clone(),
+                input_keys: spec.input_keys(),
+                reply: reply_tx,
+            },
+        );
+    })
+    .await;
+    match shown {
+        Ok(card) => Ok((card, wait_for_outcome(reply_rx, ctx.ended.clone()).await)),
+        Err(message) => Err(message),
+    }
+}
+
+/// The card that asks for the values of the variables `names` of a KingsCode Cloud app.
+fn private_variables_request(app_name: &str, names: &[String]) -> SecretRequestSpec {
+    SecretRequestSpec {
+        label: format!("Private variables for {app_name}"),
+        reason: format!(
+            "KingsCode sends what you enter straight to KingsCode Cloud for the app \"{app_name}\". It is not saved to a file or shown to the agent."
+        ),
+        url: None,
+        placeholder: None,
+        delivery: CLOUD_DELIVERY,
+        fields: Some(
+            names
+                .iter()
+                .map(|name| Field {
+                    name: name.clone(),
+                    label: name.clone(),
+                    placeholder: None,
+                    secret: true,
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// Asks the user for the values of the variables `names` of a KingsCode Cloud app, and returns
+/// them by name. They are kept only in memory, and must not reach the agent, a log or a file.
+///
+/// # Errors
+/// When the user declined, the turn ended, the card timed out or could not be shown, in words for
+/// the agent.
+pub(super) async fn ask_for_private_variables(
+    ctx: &ToolContext,
+    thread: &Thread,
+    app_name: &str,
+    names: &[String],
+) -> Result<HashMap<String, String>, String> {
+    let spec = private_variables_request(app_name, names);
+    let (card, outcome) = match ask_on_card(ctx, thread, &spec).await {
+        Ok(asked) => asked,
+        Err(message) => return Err(message),
+    };
+    let (status, answer) = match outcome {
+        Outcome::Answer(SecretAnswer::Save(values)) => (UserInputStatus::Answered, Ok(values)),
+        Outcome::Answer(SecretAnswer::Decline) => (UserInputStatus::Declined, Err(DECLINED_NOTE)),
+        Outcome::Ended => (UserInputStatus::Cancelled, Err(ENDED_NOTE)),
+        Outcome::TimedOut => (UserInputStatus::Cancelled, Err(TIMED_OUT_NOTE)),
+    };
+    card.finish(status, None).await;
+    answer.map_err(|note| format!("{note} {NOT_DEPLOYED_NOTE}"))
 }
 
 /// Writes one owner-only file per value under `<root>/<request id>/` and returns
@@ -492,29 +588,12 @@ pub(super) async fn request_secret(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err("This thread no longer exists".to_string()),
     };
-    let schema = json!({
-        "type": "object",
-        "properties": {},
-        SECRET_SCHEMA_MARKER: spec.card_json(),
-    });
-    let (reply_tx, reply_rx) = oneshot::channel();
-    let shown = RequestCard::show(state, &thread, &spec.label, schema, |request_id| {
-        state.mcp.secrets.register(
-            request_id,
-            PendingSecret {
-                thread_id: thread_id.to_string(),
-                input_keys: spec.input_keys(),
-                reply: reply_tx,
-            },
-        );
-    })
-    .await;
-    let card = match shown {
-        Ok(card) => card,
+    let (card, outcome) = match ask_on_card(ctx, &thread, &spec).await {
+        Ok(asked) => asked,
         Err(message) => return ToolResult::Err(message),
     };
 
-    match wait_for_outcome(reply_rx, ctx.ended.clone()).await {
+    match outcome {
         Outcome::Answer(SecretAnswer::Save(values)) => {
             match write_secret_files(&state.mcp.secrets.root, card.request_id(), &values) {
                 Ok((dir, files)) => {
@@ -611,6 +690,22 @@ mod tests {
         assert_eq!(card.pointer("/fields/0/secret"), Some(&json!(false)));
         assert_eq!(card.pointer("/fields/1/secret"), Some(&json!(true)));
         assert_eq!(card.get("delivery"), Some(&json!("file")));
+    }
+
+    #[test]
+    fn the_private_variables_card_names_the_app_and_promises_no_file() {
+        let names = ["API_KEY".to_string()];
+        let card = private_variables_request("shop", &names).card_json();
+        assert_eq!(card.get("delivery"), Some(&json!("cloud")));
+        assert_eq!(
+            card.get("fields"),
+            Some(&json!([{ "name": "API_KEY", "label": "API_KEY", "secret": true }]))
+        );
+        assert!(
+            card.get("reason")
+                .and_then(Value::as_str)
+                .is_some_and(|reason| reason.contains("KingsCode Cloud for the app \"shop\""))
+        );
     }
 
     #[test]
