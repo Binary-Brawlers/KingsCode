@@ -136,6 +136,9 @@ pub fn render_systemd_unit(
     let _ = writeln!(unit);
     let _ = writeln!(unit, "[Service]");
     let _ = writeln!(unit, "Type=simple");
+    // Agents and their commands run inside this service. By default systemd stops the whole service
+    // when the kernel kills any one of them for using too much memory.
+    let _ = writeln!(unit, "OOMPolicy=continue");
     let _ = writeln!(unit, "ExecStart={exec_start}");
     let _ = writeln!(unit, "Restart=on-failure");
     let _ = writeln!(unit, "RestartSec=3");
@@ -730,6 +733,7 @@ mod tests {
         assert!(unit.contains("Restart=on-failure"));
         assert!(unit.contains("RestartSec=3"));
         assert!(unit.contains("Environment=\"PATH=/usr/local/bin:/opt/My Tools/bin\""));
+        assert!(unit.contains("\nOOMPolicy=continue\n"));
         assert!(unit.contains("WantedBy=default.target"));
         assert_eq!(escape_systemd_arg("100%"), "100%%");
         assert_eq!(escape_systemd_arg("a$b"), "\"a$$b\"");
