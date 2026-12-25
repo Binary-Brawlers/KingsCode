@@ -117,6 +117,7 @@ import type {
   ThreadLimitRecoveryResult,
   ThreadOrganizeAction,
   ThreadOrganizeResult,
+  ThreadUpdateModelParams,
   ThreadUpdateWorkspaceParams,
   ThreadUpdateWorkspaceResult,
   TurnForceStopResult,
@@ -9906,7 +9907,10 @@ export function createKingsCodeRpcSessionLayer(
                 threadId: cmd.threadId,
                 model: cmd.modelSelection.model,
                 providerAgentId: agentIdForInstanceId(cmd.modelSelection.instanceId),
-              });
+                ...(cmd.type === "thread.model-selection.set" && cmd.moveQueuedMessages === true
+                  ? { queuedConfigValues: configValuesFromSelections(cmd.modelSelection.options) }
+                  : {}),
+              } satisfies ThreadUpdateModelParams);
               return { sequence: 0 };
             }
             case "thread.archive":

@@ -282,7 +282,7 @@ impl CoreStore {
             message: reason.to_string(),
             requested_schema: schema,
         };
-        self.append_peer_request_event(
+        self.commit_with_thread_event(
             tx,
             thread_id.to_string(),
             turn_id.map(str::to_string),
@@ -390,7 +390,7 @@ impl CoreStore {
             status: input_status,
             content: Some(content),
         };
-        self.append_peer_request_event(tx, thread_id, turn_id, event)
+        self.commit_with_thread_event(tx, thread_id, turn_id, event)
             .await
             .map(|()| true)
     }

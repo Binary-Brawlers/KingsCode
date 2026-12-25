@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@kingscode/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId, RuntimeMode } from "@kingscode/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -17,7 +17,8 @@ const testState = vi.hoisted(() => {
   let targetSettings = {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
     newWorktreesStartFromOrigin: false,
-    defaultModelSelection: null,
+    defaultModelSelection: null as ModelSelection | null,
+    fallbackModelSelection: null as ModelSelection | null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
   };
   let storedDraft: {
@@ -117,6 +118,7 @@ const testState = vi.hoisted(() => {
         defaultThreadEnvMode: workspaceDefaults.envMode,
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
         defaultModelSelection: null,
+        fallbackModelSelection: null,
         defaultRuntimeMode: "full-access",
       };
       router.state.location.href = "/";
@@ -218,7 +220,6 @@ vi.mock("../composerDraftStore", () => {
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
   hasExplicitComposerModelSelection: () => false,
-  resolveNewThreadModelSelectionOverride: () => null,
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/kingsCodeProjectFileDefaults", () => ({
@@ -365,6 +366,25 @@ describe.each([
     await pendingDefault;
 
     expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+  });
+
+  it("starts on the default model, never the fallback", async () => {
+    testState.reset(draft);
+    const defaultSelection = { instanceId: "claude", model: "opus" } as ModelSelection;
+    testState.targetSettings.defaultModelSelection = defaultSelection;
+    testState.targetSettings.fallbackModelSelection = {
+      instanceId: "codex",
+      model: "gpt",
+    } as ModelSelection;
+    testState.draftStore.setModelSelection.mockClear();
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.draftStore.setModelSelection.mock.calls).toEqual([
+      [opened?.draftId, defaultSelection, { replaceOptions: true }],
+    ]);
   });
 
   it("sets the prompt before the draft shows", async () => {

@@ -10,7 +10,8 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@kingscode/shared/usageLimits";
+import { resolveProviderInstanceDisplayName } from "@kingscode/client-runtime/state/provider-instance-display";
+import { resolveNewThreadFallbackOffer } from "@kingscode/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@kingscode/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -47,6 +48,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { useUsageLimitFallback } from "./chat/UsageLimitFallbackDialog";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -432,6 +434,7 @@ import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
   makeThreadErrorSetter,
+  resolveThreadFallbackOffer,
 } from "./ChatView.logic";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
@@ -861,8 +864,8 @@ export default function ChatView(props: ChatViewProps) {
         fallbackDraftProject ?? undefined,
       ).settings.defaultModelSelection
     : null;
-  const draftModelResolution = draftThread
-    ? resolveNewThreadModelSelection({
+  const draftFallbackOffer = draftThread
+    ? resolveNewThreadFallbackOffer({
         defaultSelection:
           draftDefaultModelSelection ??
           resolveProjectDefaultProviderModelSelection(
@@ -877,13 +880,11 @@ export default function ChatView(props: ChatViewProps) {
         now: Date.parse(`${nowMinute}:00Z`),
       })
     : null;
-  const draftFallback = draftModelResolution?.fallback ? draftModelResolution : null;
   const localDraftThread = draftThread
     ? buildLocalDraftThread(
         threadId,
         draftThread,
-        (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
-          NO_PROVIDER_MODEL_SELECTION,
+        draftDefaultModelSelection ?? NO_PROVIDER_MODEL_SELECTION,
         messages,
       )
     : undefined;
@@ -1248,10 +1249,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
-  const activeProjectDefaultModelSelection =
-    !isServerThread && draftFallback
-      ? draftFallback.selection
-      : activeProjectSettings.settings.defaultModelSelection;
+  const activeProjectDefaultModelSelection = activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(activeProjectRef, handleNewThread);
   };
@@ -2861,6 +2859,68 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const threadFallbackOffer =
+    limitRecoveryRun !== null &&
+    activeThreadShell !== null &&
+    canOperateThread &&
+    !isProviderSubagent &&
+    activeThreadShell.archivedAt === null
+      ? resolveThreadFallbackOffer({
+          limitedSelection: activeThreadShell.modelSelection,
+          fallbackSelection: settings.fallbackModelSelection,
+          providers: providerStatuses,
+          settings,
+          projectId: activeThreadShell.projectId,
+          now: Date.parse(`${nowMinute}:00Z`),
+          errorCode: serverRuntime?.lastErrorCode ?? null,
+          resetAt: serverRuntime?.usageLimitResetAt ?? null,
+          stoppedAt: limitRecoveryRun.completedAt ?? activeThreadShell.updatedAt,
+          supportsProviderSwitchingViaHandoff,
+        })
+      : null;
+  const { notice: limitFallbackNotice, dialog: limitFallbackDialog } = useUsageLimitFallback({
+    threadRef: routeThreadRef,
+    threadKey: routeThreadKey,
+    limit:
+      limitRecoveryRun !== null && threadFallbackOffer !== null
+        ? {
+            runId: limitRecoveryRun.runId,
+            resetAt: serverRuntime?.usageLimitResetAt ?? null,
+            recovery: activeThreadShell?.limitRecovery ?? null,
+            limitedProvider: providerStatuses.find(
+              (provider) => provider.instanceId === activeThreadShell?.modelSelection.instanceId,
+            ),
+            offer: threadFallbackOffer,
+          }
+        : null,
+    // Someone who already picked another model here, or settled the thread, has made a choice.
+    canAsk:
+      !backgroundThread &&
+      activeThreadShell?.settledOverride !== "settled" &&
+      !(
+        composerModelSelectionApplies &&
+        composerSelectedModelSelection !== null &&
+        (composerSelectedModelSelection.instanceId !==
+          activeThreadShell?.modelSelection.instanceId ||
+          composerSelectedModelSelection.model !== activeThreadShell.modelSelection.model)
+      ),
+    canContinue:
+      !isSendBusy &&
+      !isRevertingCheckpoint &&
+      !threadDetailLoading &&
+      !activeEnvironmentUnavailable &&
+      pendingApprovals.length === 0 &&
+      pendingUserInputs.length === 0,
+    runtimeMode,
+    checkoutBranch: localCheckoutBranchMismatch?.currentBranch ?? null,
+    persistThreadSettingsForNextTurn,
+    setThreadError,
+    onContinued: () => {
+      clearUsageLimitsFor(routeThreadKey);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) scrollToEnd();
+    },
+    onChooseFallback: () => void navigate({ to: "/settings/threads", hash: "fallback-model" }),
+  });
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -2873,6 +2933,7 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          fallback: limitFallbackNotice,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -2885,54 +2946,49 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const composerBannerItems = (() => {
-    const fallbackSelection = draftFallback?.selection;
-    const defaultSelection =
-      draftDefaultModelSelection ??
-      resolveProjectDefaultProviderModelSelection(
-        providerStatuses,
-        settings,
-        draftThread?.projectId ?? null,
-      );
-    const fallback =
+    // A model the user picked, or carried over from another thread, is never questioned.
+    const fallbackOffer =
       !isServerThread &&
       multipleModelSelections === null &&
       !composerModelSelectionExplicit &&
-      draftFallback?.fallback &&
+      draftFallbackOffer !== null &&
       (!composerSelectedModelSelection ||
-        (composerSelectedModelSelection.instanceId === fallbackSelection?.instanceId &&
-          composerSelectedModelSelection.model === fallbackSelection?.model))
-        ? draftFallback.fallback
+        (composerSelectedModelSelection.instanceId ===
+          draftFallbackOffer.limitedSelection.instanceId &&
+          composerSelectedModelSelection.model === draftFallbackOffer.limitedSelection.model)) &&
+      draftFallbackOffer.limitWindow !== dismissedFallbackWindow
+        ? draftFallbackOffer
         : null;
-    const fallbackWindow = fallback
-      ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
-      : null;
-    const fallbackItems: ComposerBannerStackItem[] =
-      fallback &&
-      fallbackSelection &&
-      defaultSelection &&
-      fallbackWindow !== dismissedFallbackWindow
-        ? [
-            modelFallbackBannerItem(
-              {
-                fallbackModelName:
-                  providerStatuses
-                    .find((provider) => provider.instanceId === fallbackSelection.instanceId)
-                    ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
-                  fallbackSelection.model,
-                defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
-                defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
-                    ?.name ?? defaultSelection.model,
-                resetsAt: fallback.resetsAt,
-                timestampFormat,
-                onUseDefault: () =>
-                  onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model),
-                onDismiss: () => setDismissedFallbackWindow(fallbackWindow),
+    const fallbackItems: ComposerBannerStackItem[] = fallbackOffer
+      ? [
+          modelFallbackBannerItem(
+            {
+              fallbackModelName:
+                fallbackOffer.provider.models.find(
+                  (model) => model.slug === fallbackOffer.selection.model,
+                )?.name ?? fallbackOffer.selection.model,
+              fallbackProviderName: resolveProviderInstanceDisplayName(fallbackOffer.provider),
+              defaultProviderName: resolveProviderInstanceDisplayName(
+                fallbackOffer.limitedProvider,
+              ),
+              resetsAt: fallbackOffer.resetsAt,
+              timestampFormat,
+              // Set on this draft only; the picker would also make it the model for later drafts.
+              onUseFallback: () => {
+                cancelHeldComposerSend(composerDraftTargetKey);
+                useComposerDraftStore
+                  .getState()
+                  .setModelSelection(composerDraftTarget, fallbackOffer.selection, {
+                    explicit: true,
+                    replaceOptions: true,
+                  });
               },
-              messages,
-            ),
-          ]
-        : [];
+              onDecline: () => setDismissedFallbackWindow(fallbackOffer.limitWindow),
+            },
+            messages,
+          ),
+        ]
+      : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
@@ -4441,6 +4497,7 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
+      {limitFallbackDialog}
       <RollbackForceConfirmHost threadKey={routeThreadKey} onConfirm={onConfirmForceRevert} />
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />

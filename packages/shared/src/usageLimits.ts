@@ -69,42 +69,89 @@ export function exhaustedUsageWindow(
   }
 }
 
-export function resolveNewThreadModelSelection(input: {
-  readonly defaultSelection: ModelSelection | null;
-  readonly explicitSelection?: ModelSelection | null;
+/** Why the fallback model cannot be offered in place of a model that is out of usage. */
+export type FallbackRefusal =
+  | "notSet"
+  | "inUse"
+  | "otherAccount"
+  | "signedOut"
+  | "atLimit"
+  | "unavailable";
+
+interface FallbackOfferInput {
+  readonly limitedSelection: ModelSelection;
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
   readonly now: number;
-  readonly settings?: ServerSettings;
-  readonly projectId?: ProjectId | null;
-}) {
-  const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
-  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
+}
+
+/**
+ * Whether the user can be offered the fallback model in place of `limitedSelection`. Another
+ * account of the limited provider is always refused: switching accounts to get around a usage
+ * limit breaks provider terms. Another model on the same instance is fine.
+ */
+export function resolveFallbackOffer(
+  input: FallbackOfferInput,
+):
+  | {
+      readonly refusal: null;
+      readonly selection: ModelSelection;
+      readonly provider: ServerProvider;
+    }
+  | { readonly refusal: FallbackRefusal } {
+  const { limitedSelection, fallbackSelection, providers, settings, projectId, now } = input;
+  if (!fallbackSelection) return { refusal: "notSet" };
+  const sameInstance = fallbackSelection.instanceId === limitedSelection.instanceId;
+  if (sameInstance && fallbackSelection.model === limitedSelection.model) {
+    return { refusal: "inUse" };
+  }
+  const limited = providers.find((entry) => entry.instanceId === limitedSelection.instanceId);
+  const provider = providers.find((entry) => entry.instanceId === fallbackSelection.instanceId);
+  // Without the limited provider's driver, another account of it cannot be ruled out.
+  if (!limited || !provider) return { refusal: "unavailable" };
+  if (!sameInstance && provider.driver === limited.driver) return { refusal: "otherAccount" };
   if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
-    return unchanged;
+    !provider.enabled ||
+    !provider.installed ||
+    !isProviderAvailable(provider) ||
+    !resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
+  ) {
+    return { refusal: "unavailable" };
+  }
+  if (provider.auth.status === "unauthenticated") return { refusal: "signedOut" };
+  if (exhaustedUsageWindow(provider, now, fallbackSelection.model)) return { refusal: "atLimit" };
+  return { refusal: null, selection: fallbackSelection, provider };
+}
+
+/**
+ * The fallback model to ask about when a new thread's default model is out of usage, or null when
+ * there is nothing to ask. `limitWindow` identifies the limit, so a "no" can be remembered for it.
+ */
+export function resolveNewThreadFallbackOffer({
+  defaultSelection,
+  ...input
+}: Omit<FallbackOfferInput, "limitedSelection"> & {
+  readonly defaultSelection: ModelSelection | null;
+}) {
+  if (!defaultSelection) return null;
+  const limitedProvider = input.providers.find(
+    (entry) => entry.instanceId === defaultSelection.instanceId,
+  );
+  const window = exhaustedUsageWindow(limitedProvider, input.now, defaultSelection.model);
+  // A shared ChatGPT plan has its own limit guidance, as in a thread it stopped.
+  if (!limitedProvider || !window || usesChatGptSharing(limitedProvider)) return null;
+  const offer = resolveFallbackOffer({ ...input, limitedSelection: defaultSelection });
+  if (offer.refusal !== null) return null;
+  const resetsAt = window.resetsAt ?? null;
   return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
+    selection: offer.selection,
+    provider: offer.provider,
+    limitedSelection: defaultSelection,
+    limitedProvider,
+    resetsAt,
+    limitWindow: `${limitedProvider.instanceId}:${resetsAt ?? ""}`,
   };
 }
 

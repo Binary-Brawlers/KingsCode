@@ -6,7 +6,7 @@ use std::time::Duration;
 use kingscode_agents::AgentManager;
 use kingscode_agents::network_retry::NetworkRetryPolicy;
 use kingscode_agents::text_generation::{CommitStyle, commit_message_prompt};
-use kingscode_core::queue::NewQueuedMessage;
+use kingscode_core::queue::{NewQueuedMessage, QueuedMessagesMove};
 use kingscode_core::{CoreDb, CoreStore, ThreadBroadcastItem};
 use kingscode_env::EnvResolver;
 use kingscode_protocol::{
@@ -2985,6 +2985,130 @@ async fn a_message_for_another_agent_hands_the_thread_over() {
     .await;
     let back = ok_or_panic(store.get_thread(&thread.id).await, "get thread");
     assert_eq!(back.provider_agent_id, "opencode");
+
+    manager.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_continuation_on_the_fallback_agent_finishes_before_the_moved_queue_runs_there() {
+    let (_data_dir, proj_dir, store, manager) = setup_manager().await;
+    let fake_bin = ok_or_panic(fake_acp_agent_bin_path(), "build fake-acp-agent");
+    manager.set_agent_override("codex", fake_bin.to_string_lossy().into_owned(), Vec::new());
+    let thread_id = create_thread_in(&store, &proj_dir).await;
+    let mut sub = ok_or_panic(store.subscribe_thread(&thread_id, 0).await, "subscribe");
+
+    ok_or_panic(
+        manager
+            .send_turn(
+                &thread_id,
+                "build it".to_string(),
+                Vec::new(),
+                Some("default".to_string()),
+                Vec::new(),
+                None,
+                // Kept out of the displayed text, which the hand-off repeats to the next agent.
+                Some("trigger_usage_limit".to_string()),
+                None,
+            )
+            .await,
+        "limited turn",
+    );
+    wait_for_event(&mut sub.live_rx, |ev| {
+        matches!(ev, DurableEvent::TurnFailed { .. })
+    })
+    .await;
+    for text in ["report_config", "last follow-up"] {
+        ok_or_panic(
+            store
+                .enqueue_message(
+                    &thread_id,
+                    NewQueuedMessage {
+                        model: Some("default".to_string()),
+                        provider_agent_id: Some("opencode".to_string()),
+                        config_values: vec![config_value("effort", "medium")],
+                        ..follow_up(text)
+                    },
+                    false,
+                )
+                .await,
+            "enqueue",
+        );
+    }
+
+    let fallback_options = vec![config_value("effort", "high")];
+    ok_or_panic(
+        store
+            .update_thread_model_selection(
+                &thread_id,
+                Some("opus"),
+                Some("codex"),
+                Some(QueuedMessagesMove {
+                    config_values: &fallback_options,
+                    can_operate_computer: true,
+                }),
+            )
+            .await,
+        "switch to the fallback",
+    );
+    ok_or_panic(
+        manager.hand_off_conversation(&thread_id).await,
+        "hand off the conversation",
+    );
+    ok_or_panic(
+        manager
+            .send_turn_on_agent(
+                &thread_id,
+                "trigger_slow".to_string(),
+                Vec::new(),
+                Some("opus".to_string()),
+                fallback_options.clone(),
+                None,
+                None,
+                None,
+                Some("codex".to_string()),
+            )
+            .await,
+        "continuation",
+    );
+
+    // Every turn completes in order: nothing is interrupted or handed back.
+    let mut order = Vec::new();
+    while order.len() < 6 {
+        let event = wait_for_event(&mut sub.live_rx, |ev| {
+            matches!(
+                ev,
+                DurableEvent::UserMessage { .. }
+                    | DurableEvent::TurnCompleted { .. }
+                    | DurableEvent::TurnInterrupted { .. }
+                    | DurableEvent::TurnFailed { .. }
+                    | DurableEvent::AgentHandedOff { .. }
+            ) || matches!(ev, DurableEvent::MessageCompleted { text, .. } if text.starts_with("applied:"))
+        })
+        .await;
+        match event {
+            DurableEvent::UserMessage { text, .. } => order.push(text),
+            DurableEvent::TurnCompleted { .. } => order.push("completed".to_string()),
+            // The limited model's effort would show up here as a change to medium.
+            DurableEvent::MessageCompleted { text, .. } => {
+                assert_eq!(text, "applied: model=opus,effort=high");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(
+        order,
+        [
+            "trigger_slow",
+            "completed",
+            "report_config",
+            "completed",
+            "last follow-up",
+            "completed"
+        ]
+    );
+    let thread = ok_or_panic(store.get_thread(&thread_id).await, "get thread");
+    assert_eq!(thread.provider_agent_id, "codex");
+    assert_eq!(thread.model.as_deref(), Some("opus"));
 
     manager.shutdown_all().await;
 }
