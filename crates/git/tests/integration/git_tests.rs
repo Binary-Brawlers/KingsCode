@@ -404,6 +404,46 @@ async fn workspace_watcher_settles_after_gitignore_changes() {
     watcher.unwatch(&watch_key);
 }
 
+/// pnpm workspaces link packages to each other in circles. Following those links kept the watcher
+/// scanning for minutes while the daemon could not answer.
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_watcher_does_not_follow_symlinks() {
+    let repo = init_test_repo();
+    let outside = ok_or_panic(tempfile::tempdir(), "create linked folder");
+    ok_or_panic(
+        std::os::unix::fs::symlink(outside.path(), repo.path().join("linked")),
+        "link folder",
+    );
+    let runner = GitRunner::new();
+    let watcher = WorkspaceWatcher::new();
+    let mut rx = watcher.subscribe();
+    let watch_key = ok_or_panic(
+        watcher
+            .watch(&runner, &repo.path().to_string_lossy(), &BTreeMap::new())
+            .await,
+        "watch repo",
+    );
+    // macOS can still deliver events from before the watch started.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    while rx.try_recv().is_ok() {}
+
+    ok_or_panic(
+        fs::write(outside.path().join("file.txt"), "changed"),
+        "write through linked folder",
+    );
+    let linked_change = tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await;
+    assert!(linked_change.is_err(), "the watcher followed a symlink");
+
+    ok_or_panic(
+        fs::write(repo.path().join("README.md"), "changed"),
+        "change README",
+    );
+    let own_change = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await;
+    assert!(matches!(own_change, Ok(Ok(ref key)) if key == &watch_key));
+    watcher.unwatch(&watch_key);
+}
+
 #[tokio::test]
 async fn setup_script_runner_and_workspace_watcher_work() {
     let repo = init_test_repo();
