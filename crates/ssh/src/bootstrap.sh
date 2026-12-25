@@ -25,6 +25,47 @@ start_detached() {
         </dev/null >/dev/null 2>>"$log" &
 }
 
+matches_executable() {
+    [ ! -d /proc ] || [ "/proc/$1/exe" -ef "$bin" ]
+}
+
+# Accept an interpreter prefix only for the same managed PID. On reconnect
+# require the exact CLI invocation and executable identity.
+verified_detached() {
+    expected="$bin serve --host 127.0.0.1 --port 0 --no-web"
+    actual=$(ps -ww -p "$1" -o args= 2>/dev/null || :)
+    if [ "$2" = yes ]; then
+        case "$actual" in
+            "$expected" | *" $expected") return 0 ;;
+        esac
+        return 1
+    fi
+    [ "$actual" = "$expected" ] && matches_executable "$1"
+}
+
+detached_alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    # A zombie has already released the data directory lock.
+    case $(ps -p "$1" -o stat= 2>/dev/null || :) in Z*) return 1 ;; esac
+}
+
+stop_detached() {
+    kill -TERM "$1" || return 1
+    remaining=150
+    while detached_alive "$1"; do
+        [ "$remaining" -gt 0 ] || return 1
+        sleep 0.2
+        remaining=$((remaining - 1))
+    done
+}
+
+service_definition_exists() {
+    unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service"
+    plist="$HOME/Library/LaunchAgents/com.kingscode.daemon.plist"
+    [ -e "$unit" ] || [ -L "$unit" ] || [ -e "$plist" ] || [ -L "$plist" ]
+}
+
+# Dispatch the requested bootstrap action.
 case "$1" in
     inspect)
         printf '%s\n' 'KINGSCODE_SSH_RESULT'
@@ -56,7 +97,18 @@ case "$1" in
         printf '%s\n%s\n' 'KINGSCODE_SSH_RESULT' "$label"
         ;;
     install)
+        if [ "${KINGSCODE_STAGE_ONLY:-}" = 1 ]; then
+            lock_update
+        fi
         install_kingscode >&2
+        ;;
+    staged-service-status)
+        bin="${KINGSCODE_INSTALL_DIR:-$HOME/.local/lib/kingscode}/versions/$KINGSCODE_VERSION/bin/kingscode"
+        printf '%s\n' 'KINGSCODE_SSH_RESULT'
+        "$bin" service status --json
+        ;;
+    update)
+        update_daemon
         ;;
     service-status)
         find_binary
@@ -78,7 +130,11 @@ case "$1" in
         printf '%s\n' 'KINGSCODE_SSH_RESULT'
         if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service" ]; then
             export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-            systemctl --user start kingscode.service >&2
+            case $(systemctl --user is-enabled kingscode.service || :) in
+                enabled|enabled-runtime) systemctl --user start kingscode.service >&2 ;;
+                disabled|masked|masked-runtime|static|indirect) printf 'disabled\n'; exit 0 ;;
+                *) echo "Cannot verify that the KingsCode user service is enabled." >&2; exit 1 ;;
+            esac
         elif [ -f "$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ]; then
             launchctl kickstart "gui/$(id -u)/com.kingscode.daemon" >&2
         else
@@ -98,13 +154,16 @@ case "$1" in
         data_dir=${KINGSCODE_SSH_DATA_DIR:?}
         runtime="$data_dir/runtime.json"
         pid=$KINGSCODE_SSH_PID
-        if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service" ] ||
-            [ -e "$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ]; then
+        if service_definition_exists; then
             printf 'already-installed\nA KingsCode service definition already exists.\n'
             exit 0
         fi
         if [ "$(uname -s)" = Linux ]; then
             export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+        fi
+        if [ "$("$bin" service status --json)" != "$KINGSCODE_SSH_SERVICE_STATUS" ]; then
+            printf 'daemon-conflict\nThe KingsCode service state changed. Reconnect before installing.\n'
+            exit 0
         fi
         if [ -n "$pid" ]; then
             # info --json checked this daemon via runtime.json. Recheck immediately
@@ -113,46 +172,24 @@ case "$1" in
                 printf 'daemon-conflict\nThe running daemon changed. Reconnect before installing.\n'
                 exit 0
             fi
-            expected="$bin serve --host 127.0.0.1 --port 0 --no-web"
-            actual=$(ps -ww -p "$pid" -o args= 2>/dev/null || :)
-            # Accept an interpreter prefix only for the same managed PID. On
-            # reconnect require the exact CLI invocation and executable identity.
-            if [ "$KINGSCODE_SSH_MANAGED" = yes ]; then
-                case "$actual" in
-                    "$expected" | *" $expected") verified=yes ;;
-                    *) verified=no ;;
-                esac
-            elif [ "$actual" = "$expected" ] &&
-                { [ ! -d /proc ] || [ "/proc/$pid/exe" -ef "$bin" ]; }; then
-                verified=yes
-            else
-                verified=no
-            fi
-            if [ "$verified" != yes ]; then
+            if ! verified_detached "$pid" "$KINGSCODE_SSH_MANAGED"; then
                 printf 'daemon-conflict\nRefusing to stop a daemon that was not launched by SSH bootstrap.\n'
                 exit 0
             fi
-            if ! kill -TERM "$pid"; then
-                printf 'stop-failed\nCould not stop the detached KingsCode daemon.\n'
+            if ! stop_detached "$pid"; then
+                printf 'stop-failed\nCould not stop the detached KingsCode daemon within 30 seconds.\n'
                 exit 0
             fi
-            remaining=50
-            while kill -0 "$pid" 2>/dev/null; do
-                # A zombie has already released the data directory lock.
-                case $(ps -p "$pid" -o stat= 2>/dev/null || :) in Z*) break ;; esac
-                if [ "$remaining" -eq 0 ]; then
-                    printf 'stop-failed\nTimed out waiting for the detached KingsCode daemon to exit.\n'
-                    exit 0
-                fi
-                sleep 0.2
-                remaining=$((remaining - 1))
-            done
         elif [ -e "$runtime" ]; then
             printf 'daemon-conflict\nCannot verify the daemon using this data directory.\n'
             exit 0
         fi
         if message=$("$bin" service install --data-dir "$data_dir" 2>&1); then
             printf 'installed\n%s\n' "$message"
+        elif service_definition_exists ||
+            [ "$("$bin" service status --json)" != "$KINGSCODE_SSH_SERVICE_STATUS" ]; then
+            # The manager may already be retrying the new service.
+            printf 'install-incomplete\n%s\nCheck kingscode service status and logs before retrying.\n' "$message"
         else
             if [ -n "$pid" ]; then
                 start_detached

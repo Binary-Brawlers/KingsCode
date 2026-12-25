@@ -386,8 +386,12 @@ mod openssh {
         let mut request = 0;
         while let Ok((stream, _)) = listener.accept().await {
             request += 1;
+            let version = match fs::read_to_string(starts.with_file_name("server-version")) {
+                Ok(version) => version,
+                Err(_) => VERSION.to_owned(),
+            };
             let body = json!({ "environmentId": ENVIRONMENT_ID, "label": ALIAS,
-                "serverVersion": VERSION, "request": request });
+                "serverVersion": version, "request": request });
             let _ = timeout(Duration::from_secs(6), async {
                 let mut stream = BufReader::new(stream);
                 let mut line = String::new();
@@ -785,7 +789,21 @@ mod openssh {
         );
         wait_for_forward_to_close(first_address).await;
         wait_for_forward_to_close(SocketAddr::from(([127, 0, 0, 1], old_preview))).await;
-        let reconnected = ensure_ready(&manager, &fixture.target, true).await;
+        // Exercise an opt-in compressed master, including its preview forward.
+        let EnsureOutcome::Ready(reconnected) = require_ok(
+            manager
+                .ensure(
+                    &fixture.target,
+                    EnsureOptions {
+                        issue_pairing_token: true,
+                        compression: Some(true),
+                    },
+                )
+                .await,
+            "reconnect with SSH compression",
+        ) else {
+            panic!("unexpected password prompt")
+        };
         assert_eq!(reconnected.remote_port, remote_port);
         assert_eq!(reconnected.remote_server_kind, RemoteServerKind::External);
         assert_eq!(reconnected.pairing_token.as_deref(), Some(PAIR_CODE));
@@ -856,6 +874,10 @@ mod openssh {
             );
             require_ok(fs::write(&cli, script), "stage existing CLI");
             require_ok(
+                fs::write(data.join("server-version"), version),
+                "set daemon version",
+            );
+            require_ok(
                 fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)),
                 "make CLI executable",
             );
@@ -911,13 +933,21 @@ mod openssh {
             .any(|call| call == "serve")
         );
 
+        // A restart on the same port must not reuse the CLI version cached at setup.
+        stage("10.0.1");
+        let restarted = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(restarted.remote_version.as_deref(), Some("10.0.1"));
+
         // Simulate a stopped service and an older executable on the same master.
         require_ok(fs::remove_file(&starts), "stop fixture service");
         stage("9.9.9-rc.1");
-        let upgraded = ensure_ready(&manager, &fixture.target, false).await;
-        assert_eq!(upgraded.remote_version.as_deref(), Some(VERSION));
-        assert_eq!(upgraded.remote_server_kind, RemoteServerKind::External);
-        assert!(root.join("install/current/bin/kingscode").is_file());
+        let older = ensure_ready(&manager, &fixture.target, false).await;
+        assert_eq!(older.remote_version.as_deref(), Some("9.9.9-rc.1"));
+        assert_eq!(older.remote_server_kind, RemoteServerKind::External);
+        assert!(
+            !root.join("install").exists(),
+            "updates require confirmation"
+        );
 
         require_ok(fs::remove_file(&starts), "stop fixture service");
         require_ok(fs::write(&service, "legacy"), "simulate old service CLI");
@@ -937,7 +967,9 @@ mod openssh {
             "simulate changed runtime identity",
         );
         let refused = require_ok(
-            manager.install_ssh_service(&fixture.target).await,
+            manager
+                .install_ssh_service(&fixture.target, ENVIRONMENT_ID)
+                .await,
             "check daemon identity",
         );
         assert_eq!(refused.code, "daemon-conflict");
@@ -949,7 +981,9 @@ mod openssh {
         let fail = data.join("fail-install");
         require_ok(fs::write(&fail, ""), "fail fixture installation");
         let failed = require_ok(
-            manager.install_ssh_service(&fixture.target).await,
+            manager
+                .install_ssh_service(&fixture.target, ENVIRONMENT_ID)
+                .await,
             "roll back installation",
         );
         assert_eq!(failed.code, "install-failed", "{failed:?}");
@@ -958,7 +992,9 @@ mod openssh {
 
         require_ok(fs::remove_file(fail), "restore fixture installation");
         let installed = require_ok(
-            manager.install_ssh_service(&fixture.target).await,
+            manager
+                .install_ssh_service(&fixture.target, ENVIRONMENT_ID)
+                .await,
             "install fixture service",
         );
         assert!(installed.ok, "{installed:?}");
@@ -966,7 +1002,9 @@ mod openssh {
         let running = ensure_ready(&manager, &fixture.target, false).await;
         assert_eq!(running.remote_server_kind, RemoteServerKind::External);
         let repeated = require_ok(
-            manager.install_ssh_service(&fixture.target).await,
+            manager
+                .install_ssh_service(&fixture.target, ENVIRONMENT_ID)
+                .await,
             "protect existing service",
         );
         assert_eq!(repeated.code, "already-installed");

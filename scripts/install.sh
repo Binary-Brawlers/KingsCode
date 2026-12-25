@@ -9,6 +9,7 @@
 #                            https://github.com/Binary-Brawlers/KingsCode/releases/download/v<version>
 #                            file:///abs/dir is supported for tests (KINGSCODE_VERSION is then required).
 #   KINGSCODE_INSTALL_DIR    Where versions are installed; default: $HOME/.local/lib/kingscode
+#   KINGSCODE_STAGE_ONLY     Set to 1 to unpack a verified release without activating it.
 #   KINGSCODE_BIN_DIR        Where the `kingscode` symlink is created; default: $HOME/.local/bin
 #
 # Never uses sudo. Older versions are kept; `current` points at the installed one.
@@ -113,6 +114,9 @@ if [ -z "$version" ]; then
   [ -n "$version" ] || error "could not read the latest version from ${API_LATEST}."
 fi
 version=${version#v}
+case "$version" in
+  "" | .* | *[!a-zA-Z0-9.+-]*) error "invalid KingsCode release version." ;;
+esac
 if [ -z "$base" ]; then
   base="https://github.com/${REPO}/releases/download/v${version}"
 fi
@@ -143,6 +147,10 @@ chmod +x "${staging}/bin/kingscode"
 [ -f "${staging}/share/kingscode/web/index.html" ] ||
   error "the archive is missing share/kingscode/web/index.html."
 
+if [ "${KINGSCODE_STAGE_ONLY:-}" = 1 ] && [ "$install_dir/current" -ef "$version_dir" ]; then
+  error "refusing to stage over the active KingsCode release."
+fi
+
 backup=""
 if [ -e "$version_dir" ]; then
   backup="${install_dir}/versions/.${version}.old.$$"
@@ -158,6 +166,11 @@ fi
 staging=""
 if [ -n "$backup" ]; then
   rm -rf "$backup"
+fi
+
+if [ "${KINGSCODE_STAGE_ONLY:-}" = 1 ]; then
+  echo "Staged kingscode ${version} (${label}) in ${version_dir}"
+  exit 0
 fi
 
 # Stage each link on the destination filesystem. Without -T (GNU) or -h

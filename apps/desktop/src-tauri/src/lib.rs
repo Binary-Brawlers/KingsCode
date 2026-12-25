@@ -1498,6 +1498,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         ssh::ensure_ssh_environment,
         ssh::get_ssh_service_status,
         ssh::install_ssh_service,
+        ssh::update_ssh_environment,
         ssh::disconnect_ssh_environment,
         ssh::open_ssh_preview_forward,
         ssh::close_ssh_preview_forward,

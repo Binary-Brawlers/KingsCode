@@ -263,11 +263,62 @@ impl SshManager {
             .await
     }
 
+    /// Explicitly update only the connected environment, serialized with reconnect and service work.
+    pub async fn update_ssh_environment(
+        &self,
+        target: &SshTarget,
+        expected_environment_id: &str,
+    ) -> Result<String, SshError> {
+        let _lifecycle = self.lifecycle.read().await;
+        let mut connection = match self.service_connection(target).await {
+            Ok(connection) => connection,
+            Err(error) => return Err(error),
+        };
+        let Some((forward, _)) = &connection.daemon_forward else {
+            return Err(SshError::Bootstrap(
+                "Reconnect before updating this SSH environment.".into(),
+            ));
+        };
+        let remote = Remote::new(self, target, &connection.socket);
+        let daemon = match remote
+            .update(expected_environment_id, forward.remote_addr.port())
+            .await
+        {
+            Ok(daemon) => daemon,
+            Err(error) => return Err(error),
+        };
+        let forward = match self.forward_daemon(&mut connection, &daemon).await {
+            Ok(forward) => forward,
+            Err(error) => {
+                return Err(SshError::ForwardFailed(format!(
+                    "KingsCode updated. Reconnect to refresh the SSH tunnel. {error}"
+                )));
+            }
+        };
+        let version = self.config.app_version.trim_start_matches('v');
+        let descriptor = self.descriptor(forward, Duration::from_secs(10)).await;
+        if !descriptor.is_some_and(|json| {
+            json.get("environmentId")
+                .and_then(serde_json::Value::as_str)
+                == Some(expected_environment_id)
+                && json
+                    .get("serverVersion")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(version)
+        }) {
+            return Err(SshError::ForwardFailed(
+                "KingsCode updated but the SSH tunnel could not verify the new daemon. Reconnect to refresh it.".into(),
+            ));
+        }
+        Ok(version.to_owned())
+    }
+
     /// Only call on explicit user request. Agents working on this host are
     /// interrupted during the daemon restart and resume after reconnecting.
     pub async fn install_ssh_service(
         &self,
         target: &SshTarget,
+        expected_environment_id: &str,
     ) -> Result<SshServiceInstallResult, SshError> {
         let _lifecycle = self.lifecycle.read().await;
         let mut connection = match self.service_connection(target).await {
@@ -280,7 +331,10 @@ impl SshManager {
             .filter(|(_, daemon)| daemon.kind == RemoteServerKind::Managed)
             .and_then(|(_, daemon)| daemon.pid);
         let remote = Remote::new(self, target, &connection.socket);
-        let (mut result, restart) = match remote.install_service(managed_pid).await {
+        let (mut result, restart) = match remote
+            .install_service(managed_pid, expected_environment_id)
+            .await
+        {
             Ok(result) => result,
             Err(error) => return Err(error),
         };
@@ -734,12 +788,13 @@ impl SshManager {
             pairing_token,
             remote_port: forward.remote_addr.port(),
             remote_server_kind: daemon.kind,
-            remote_version: daemon.version.clone().or_else(|| {
-                descriptor
-                    .get("serverVersion")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            }),
+            // A service can restart on the same port while the master stays open.
+            remote_version: descriptor
+                .get("serverVersion")
+                .and_then(serde_json::Value::as_str)
+                .filter(|version| !version.trim().is_empty())
+                .map(str::to_owned)
+                .or_else(|| daemon.version.clone()),
             environment_descriptor: Some(descriptor),
         }))
     }

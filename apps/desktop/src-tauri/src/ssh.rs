@@ -280,10 +280,24 @@ pub async fn get_ssh_service_status(
 pub async fn install_ssh_service(
     state: tauri::State<'_, SshState>,
     target: SshTarget,
+    expected_environment_id: String,
 ) -> Result<SshServiceInstallResult, String> {
     state
         .manager
-        .install_ssh_service(&target)
+        .install_ssh_service(&target, &expected_environment_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn update_ssh_environment(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+    expected_environment_id: String,
+) -> Result<String, String> {
+    state
+        .manager
+        .update_ssh_environment(&target, &expected_environment_id)
         .await
         .map_err(|error| error.to_string())
 }

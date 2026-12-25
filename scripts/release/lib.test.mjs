@@ -457,6 +457,7 @@ describe("install.sh", () => {
         XDG_CONFIG_HOME: path.join(fixture.root, ".config"),
         KINGSCODE_DATA_DIR: path.join(fixture.root, "data"),
         KINGSCODE_VERSION: fixture.version,
+        KINGSCODE_STAGE_ONLY: fixture.stageOnly ? "1" : "0",
         KINGSCODE_DOWNLOAD_BASE: `file://${fixture.assets}`,
         KINGSCODE_INSTALL_DIR: fixture.installDir,
         KINGSCODE_BIN_DIR: fixture.binDir,
@@ -545,7 +546,22 @@ exit 1
       );
       fs.mkdirSync(path.dirname(definition), { recursive: true });
       fs.writeFileSync(definition, "user definition");
-      const result = runInstall({ ...fixture, assets: upgrade.assets, version: upgrade.version });
+      const active = path.join(fixture.installDir, "current");
+      const original = fs.realpathSync(active);
+      const next = { ...fixture, assets: upgrade.assets, version: upgrade.version };
+      const staged = runInstall({ ...next, stageOnly: true });
+      assert.equal(staged.status, 0, staged.stderr);
+      assert.ok(
+        fs.existsSync(
+          path.join(fixture.installDir, "versions", upgrade.version, "bin", "kingscode"),
+        ),
+      );
+      assert.equal(fs.realpathSync(active), original);
+      assert.equal(fs.existsSync(path.join(fixture.root, "calls")), false);
+      const conflict = runInstall({ ...fixture, stageOnly: true });
+      assert.notEqual(conflict.status, 0);
+      assert.match(conflict.stderr, /active KingsCode release/);
+      const result = runInstall(next);
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stderr, /service repair failed/);
       assert.match(result.stdout, /Restart when ready/);
@@ -558,7 +574,10 @@ exit 1
         fs.realpathSync(path.join(fixture.installDir, "current")),
         fs.realpathSync(path.join(versions, upgrade.version)),
       );
-      assert.deepEqual(fs.readdirSync(path.join(versions, fixture.version)).sort(), ["bin", "share"]);
+      assert.deepEqual(fs.readdirSync(path.join(versions, fixture.version)).sort(), [
+        "bin",
+        "share",
+      ]);
       assert.ok(fs.existsSync(path.join(versions, fixture.version, "bin", "kingscode")));
     } finally {
       fs.rmSync(fixture.root, { recursive: true, force: true });

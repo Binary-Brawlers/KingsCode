@@ -311,9 +311,18 @@ impl SshManager {
         Err(SshError::Unsupported(UNSUPPORTED))
     }
 
+    pub async fn update_ssh_environment(
+        &self,
+        _target: &SshTarget,
+        _expected_environment_id: &str,
+    ) -> Result<String, SshError> {
+        Err(SshError::Unsupported(UNSUPPORTED))
+    }
+
     pub async fn install_ssh_service(
         &self,
         _target: &SshTarget,
+        _expected_environment_id: &str,
     ) -> Result<SshServiceInstallResult, SshError> {
         Err(SshError::Unsupported(UNSUPPORTED))
     }
