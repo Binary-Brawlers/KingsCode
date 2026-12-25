@@ -43,8 +43,10 @@ pub mod preview_rpc;
 pub mod preview_stream;
 pub mod project_folders;
 pub mod pty_rpc;
+mod request_locks;
 pub mod scheduler;
 mod scratch;
+mod settings_sync;
 pub mod spawn_group;
 pub mod storage_cleanup;
 pub mod subagent_completion;
@@ -113,6 +115,9 @@ pub struct DaemonConfig {
     pub app_version: String,
     pub extra_allowed_origins: Vec<String>,
     pub ws_auth_timeout_ms: u64,
+    /// How often each WebSocket is pinged. One that stays silent for six of these is
+    /// closed.
+    pub ws_ping_interval_ms: u64,
     pub active_turns_hook: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     /// How ACP agents without HTTP MCP start the MCP stdio bridge. `None` leaves those agents
     /// without KingsCode's tools.
@@ -145,6 +150,7 @@ impl DaemonConfig {
             app_version: app_version.into(),
             extra_allowed_origins: Vec::new(),
             ws_auth_timeout_ms: 5_000,
+            ws_ping_interval_ms: 15_000,
             active_turns_hook: None,
             mcp_stdio_bridge: None,
             machine_kind: MachineKind::Desktop,
@@ -178,6 +184,7 @@ pub struct DaemonState {
     pub environment_label: String,
     pub machine_kind: String,
     pub ws_auth_timeout_ms: u64,
+    pub ws_ping_interval_ms: u64,
     pub store: CoreStore,
     pub env_resolver: Arc<EnvResolver>,
     pub agent_manager: Arc<AgentManager>,
@@ -222,6 +229,9 @@ pub struct DaemonState {
     /// `delegate_task(mode = "wait")`. While present, `subagent_completion` defers automatic wake
     /// delivery because the blocking tool call returns the child's result directly.
     pub(crate) waited_subagents: Mutex<HashSet<String>>,
+    /// Holds back a resent thread or message until the first copy of it is recorded.
+    pub(crate) request_locks: request_locks::RequestLocks,
+    pub(crate) settings_sync: settings_sync::SettingsSync,
     /// Coordinates concurrent auto-grouping when a thread launches child threads.
     pub(crate) spawn_groups: spawn_group::SpawnGroupRegistry,
     /// Scheduled tasks and workflows, installed just after the state is built, since they hold
@@ -701,6 +711,7 @@ impl DaemonHandle {
             environment_label: env_meta.label,
             machine_kind: env_meta.machine_kind,
             ws_auth_timeout_ms: config.ws_auth_timeout_ms,
+            ws_ping_interval_ms: config.ws_ping_interval_ms,
             store,
             env_resolver,
             agent_manager,
@@ -716,6 +727,8 @@ impl DaemonHandle {
             asset_tokens: Mutex::new(HashMap::new()),
             browser,
             shutting_down: AtomicBool::new(false),
+            request_locks: request_locks::RequestLocks::default(),
+            settings_sync: settings_sync::SettingsSync::default(),
             sleep_inhibitor,
             background: background::BackgroundState::default(),
             mcp,
