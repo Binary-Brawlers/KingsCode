@@ -353,7 +353,10 @@ describe("kingsCodeAdapter", () => {
             request.mockClear();
             target.dispatchEvent(new Event("focus"));
             expect(invoke).toHaveBeenCalledWith("list_available_editors", {}, undefined);
-            expect(request).toHaveBeenCalledWith("system.keybindings_get", {});
+            // Waits its turn behind other settings reads and saves.
+            yield* Effect.promise(() =>
+              vi.waitFor(() => expect(request).toHaveBeenCalledWith("system.keybindings_get", {})),
+            );
           }),
         ).pipe(Effect.provide(createWebKingsCodeRpcSessionLayer(client))),
       );
