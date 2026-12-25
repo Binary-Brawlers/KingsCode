@@ -809,7 +809,7 @@ pub(crate) async fn prepare_worktree_for_thread(
 
 /// Launches `project.setup_script` asynchronously for a newly created worktree thread.
 /// Returns whether there was setup to run (a worktree with a script or submodules).
-pub(crate) fn maybe_start_worktree_setup(
+pub(crate) async fn maybe_start_worktree_setup(
     state: &Arc<DaemonState>,
     project: Project,
     thread_id: String,
@@ -845,10 +845,11 @@ pub(crate) fn maybe_start_worktree_setup(
     let runner = Arc::clone(&state.setup_runner);
     let git_runner = Arc::clone(&state.git_runner);
     let agent_manager = Arc::clone(&state.agent_manager);
+    // Before returning, so a message sent right away waits for the setup.
+    let _ = store
+        .update_thread_status(&tid, ThreadStatus::SetupRunning, None)
+        .await;
     tokio::spawn(async move {
-        let _ = store
-            .update_thread_status(&tid, ThreadStatus::SetupRunning, None)
-            .await;
         if let Some(args) = submodule_args {
             let outcome = git_runner
                 .run(

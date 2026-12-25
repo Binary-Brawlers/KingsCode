@@ -43,6 +43,8 @@ pub mod preview_rpc;
 pub mod preview_stream;
 pub mod project_folders;
 pub mod pty_rpc;
+pub mod scheduled_message_rpc;
+pub mod scheduled_messages;
 pub mod scheduler;
 mod scratch;
 pub mod spawn_group;
@@ -227,6 +229,8 @@ pub struct DaemonState {
     /// Scheduled tasks and workflows, installed just after the state is built, since they hold
     /// it only weakly.
     pub services: ServiceHooks,
+    /// Scheduled messages being sent right now.
+    pub(crate) scheduled_deliveries: scheduled_messages::DeliveryLanes,
 }
 
 /// The scheduling/automation services, installed after the state exists.
@@ -574,6 +578,14 @@ impl DaemonHandle {
             Ok(stranded) => warn!(stranded, "marked interrupted scheduled runs as failed"),
             Err(err) => warn!(error = %err, "could not reconcile scheduled runs"),
         }
+        match store.reconcile_scheduled_deliveries().await {
+            Ok(ids) if ids.is_empty() => {}
+            Ok(changed) => info!(
+                changed = changed.len(),
+                "reconciled scheduled message deliveries"
+            ),
+            Err(err) => warn!(error = %err, "could not reconcile scheduled messages"),
+        }
         match store.reconcile_automation_runs().await {
             Ok(0) => {}
             Ok(stranded) => info!(stranded, "marked interrupted automation runs as failed"),
@@ -729,6 +741,7 @@ impl DaemonHandle {
             waited_subagents: Mutex::new(HashSet::new()),
             spawn_groups: spawn_group::SpawnGroupRegistry::new(),
             services: ServiceHooks::default(),
+            scheduled_deliveries: scheduled_messages::DeliveryLanes::default(),
         });
         // The services act on the daemon through a weak reference, so the daemon can own them.
         let services = Services {
@@ -753,6 +766,7 @@ impl DaemonHandle {
         }
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
+        scheduled_messages::spawn_dispatch_loop(Arc::clone(&state));
         workflows::spawn_workflow_loop(Arc::clone(&state));
         automation_events::spawn_automation_event_loops(Arc::clone(&state));
         local_servers::spawn_local_server_poller(Arc::clone(&state));

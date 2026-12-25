@@ -773,7 +773,7 @@ async fn append_durable_events_batches_atomically_and_updates_read_tool_output()
             .await,
         "create thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create turn");
 
     let mut sub = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "subscribe");
 
@@ -1650,7 +1650,7 @@ async fn bounded_thread_window_and_history_match_legacy_queries() {
 
     let mut turns = Vec::new();
     for index in 0..6_i64 {
-        let turn = ok_or_panic(store.create_turn(&thread.id).await, "create turn");
+        let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create turn");
         ok_or_panic(
             store
                 .append_durable_event(
@@ -1709,7 +1709,7 @@ async fn bounded_thread_window_and_history_match_legacy_queries() {
 
     // Add noise on another thread and a cross-thread turn_id reference to verify `+te.thread_id = ?1`.
     let other_turn = ok_or_panic(
-        store.create_turn(&other_thread.id).await,
+        store.create_turn(&other_thread.id, None).await,
         "create other turn",
     );
     ok_or_panic(

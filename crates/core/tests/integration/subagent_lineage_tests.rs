@@ -123,7 +123,7 @@ async fn persists_subagent_lineage_and_claims_completion_once() {
         Some(child.id.as_str())
     );
 
-    let turn = ok(store.create_turn(&child.id).await, "create turn");
+    let turn = ok(store.create_turn(&child.id, None).await, "create turn");
     ok(
         store
             .append_durable_event(

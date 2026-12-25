@@ -1329,7 +1329,7 @@ async fn thread_read_pages_recent_messages() {
     let project = h.add_project("p").await;
     let me = h.add_thread(&project, None).await;
     let other = h.add_thread(&project, None).await;
-    let turn = ok_or_panic(h.state().store.create_turn(&other.id).await, "turn");
+    let turn = ok_or_panic(h.state().store.create_turn(&other.id, None).await, "turn");
     for index in 0..4 {
         ok_or_panic(
             h.state()
@@ -2099,7 +2099,7 @@ async fn computer_use_discovery_survives_a_session_start_without_turn_authority(
     );
     kingscode_daemon::background::apply_ui_settings(h.state()).await;
     let turn = ok_or_panic(
-        h.state().store.create_turn(&thread.id).await,
+        h.state().store.create_turn(&thread.id, None).await,
         "restart turn",
     );
     let (_, initial) = h.rpc(&token, "tools/list", json!({})).await;

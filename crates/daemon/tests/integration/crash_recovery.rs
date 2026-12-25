@@ -289,6 +289,7 @@ async fn three_parallel_worktrees_crash_recovery_reaps_orphans_and_preserves_sta
                                 provider_text: None,
                                 context_json: None,
                                 provider_agent_id: None,
+                                scheduled_delivery_id: None,
                                 can_operate_computer: false,
                             },
                             false,
@@ -609,7 +610,7 @@ async fn stress_10k_line_diff_and_50k_line_blob_spill() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
 
     let post_sha = match ok_or_panic(
         capture_checkpoint(&runner, None, repo_dir.path(), &thread.id, "post").await,
@@ -806,7 +807,7 @@ async fn reconcile_expires_unanswered_user_inputs_and_appends_resolved_event() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     let pending = ok_or_panic(
         store
             .insert_pending_user_input(

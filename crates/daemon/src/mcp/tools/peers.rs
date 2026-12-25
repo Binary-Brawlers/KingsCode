@@ -453,6 +453,7 @@ fn prompt_message(text: String) -> NewQueuedMessage {
         provider_text: None,
         context_json: None,
         provider_agent_id: None,
+        scheduled_delivery_id: None,
         can_operate_computer: false,
     }
 }

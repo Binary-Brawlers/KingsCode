@@ -276,7 +276,8 @@ pub(crate) fn runtime_mode_str(mode: RuntimeMode) -> &'static str {
     }
 }
 
-fn runtime_mode_rank(mode: RuntimeMode) -> i64 {
+/// Orders runtime modes by how much the agent may do without asking.
+pub fn runtime_mode_rank(mode: RuntimeMode) -> i64 {
     match mode {
         RuntimeMode::ApprovalRequired => 1,
         RuntimeMode::AutoAcceptEdits => 2,
@@ -521,7 +522,7 @@ fn sanitize_project_env_vars(raw: BTreeMap<String, String>) -> BTreeMap<String, 
 /// via its maintained `latest_turn_id` summary column. `tail` continues the statement and
 /// refers to the thread as `t`.
 macro_rules! select_threads {
-    ($tail:literal) => {
+    ($($tail:tt)+) => {
         concat!(
             "SELECT t.id, t.project_id, t.title, t.provider, t.provider_agent_id, t.model, t.config_values_json, \
              t.provider_session_id, t.workspace_mode, t.runtime_mode, t.interaction_mode, t.branch, t.base_ref, t.worktree_path, \
@@ -544,7 +545,7 @@ macro_rules! select_threads {
                ELSE NULL \
              END AS pending_request_kind \
              FROM threads AS t LEFT JOIN turns AS turn ON turn.id = t.latest_turn_id ",
-            $tail
+            $($tail)+
         )
     };
 }
@@ -1759,7 +1760,9 @@ impl CoreStore {
     ) -> Result<Vec<Thread>, CoreError> {
         let rows = match sqlx::query(select_threads!(
             "WHERE t.archived = 0 AND (t.usage_limit_turn_id IS NOT NULL \
-             OR t.id IN (SELECT value FROM json_each(?))) ORDER BY t.updated_at_ms DESC"
+             OR t.id IN (SELECT value FROM json_each(?))) AND NOT ",
+            crate::usage_limit::scheduled_for_limit!("t"),
+            " ORDER BY t.updated_at_ms DESC"
         ))
         .bind(sqlx::types::Json(held_thread_ids))
         .fetch_all(self.db.reader())
@@ -3032,6 +3035,17 @@ impl CoreStore {
             Ok(tx) => tx,
             Err(err) => return Err(db_err("begin delete_thread tx", err)),
         };
+        // In the same transaction, so no crash can leave a scheduled message that would bring
+        // the thread back.
+        if let Err(err) = crate::scheduled_messages::settle_scheduled_messages_for_deleted_thread(
+            &mut tx,
+            thread_id,
+            now_epoch_ms(),
+        )
+        .await
+        {
+            return Err(err);
+        }
 
         let blob_paths = match self
             .collect_and_delete_thread_blob_rows(&mut tx, thread_id)
@@ -3361,7 +3375,11 @@ impl CoreStore {
         Ok(turns)
     }
 
-    pub async fn create_turn(&self, thread_id: &str) -> Result<Turn, CoreError> {
+    pub async fn create_turn(
+        &self,
+        thread_id: &str,
+        scheduled_delivery_id: Option<&str>,
+    ) -> Result<Turn, CoreError> {
         let now_ms = now_epoch_ms();
         let turn_id = Uuid::new_v4().to_string();
 
@@ -3387,16 +3405,40 @@ impl CoreStore {
         let turn_index = max_idx + 1;
 
         if let Err(err) = sqlx::query(
-            "INSERT INTO turns (id, thread_id, turn_index, status, started_at_ms) \
-             VALUES (?, ?, ?, 'running', ?)",
+            "INSERT INTO turns (id, thread_id, turn_index, status, started_at_ms, \
+             scheduled_delivery_id) VALUES (?, ?, ?, 'running', ?, ?)",
         )
         .bind(&turn_id)
         .bind(thread_id)
         .bind(turn_index)
         .bind(now_ms)
+        .bind(scheduled_delivery_id)
         .execute(&mut *tx)
         .await
         {
+            if let Some(delivery_id) = scheduled_delivery_id {
+                let unique = match &err {
+                    sqlx::Error::Database(db_error) => db_error.is_unique_violation(),
+                    _ => false,
+                };
+                if unique {
+                    match sqlx::query_scalar::<_, String>(
+                        "SELECT id FROM turns WHERE scheduled_delivery_id = ?",
+                    )
+                    .bind(delivery_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    {
+                        Ok(Some(_)) => {
+                            return Err(CoreError::ScheduledDeliveryAlreadyStarted(
+                                delivery_id.to_string(),
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(_) => {}
+                    }
+                }
+            }
             return Err(db_err("insert turn", err));
         }
 
@@ -3461,6 +3503,30 @@ impl CoreStore {
         {
             Ok(row) => row,
             Err(err) => return Err(db_err("get_turn", err)),
+        };
+        match row {
+            Some(row) => match row_to_turn(&row) {
+                Ok(turn) => Ok(Some(turn)),
+                Err(err) => Err(err),
+            },
+            None => Ok(None),
+        }
+    }
+
+    /// The turn inserted with `scheduled_delivery_id`, if one already exists.
+    pub async fn turn_for_scheduled_delivery(
+        &self,
+        scheduled_delivery_id: &str,
+    ) -> Result<Option<Turn>, CoreError> {
+        let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {TURN_COLUMNS} FROM turns WHERE scheduled_delivery_id = ? LIMIT 1"
+        )))
+        .bind(scheduled_delivery_id)
+        .fetch_optional(self.db.reader())
+        .await
+        {
+            Ok(row) => row,
+            Err(err) => return Err(db_err("turn_for_scheduled_delivery", err)),
         };
         match row {
             Some(row) => match row_to_turn(&row) {
@@ -6210,7 +6276,7 @@ mod timeout_tests {
             Ok(thread) => thread,
             Err(err) => panic!("create thread: {err}"),
         };
-        let turn = match store.create_turn(&thread.id).await {
+        let turn = match store.create_turn(&thread.id, None).await {
             Ok(turn) => turn,
             Err(err) => panic!("create turn: {err}"),
         };

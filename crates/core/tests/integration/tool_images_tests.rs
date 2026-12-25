@@ -72,7 +72,7 @@ async fn tool_output_images_replay_fork_survive_gc_and_die_with_their_thread() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&source.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&source.id, None).await, "create_turn");
 
     // The image is written first, then the event that references it commits.
     let blob = ok_or_panic(

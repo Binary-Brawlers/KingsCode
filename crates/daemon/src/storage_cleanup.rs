@@ -594,6 +594,13 @@ pub fn spawn_daily_cleanup(state: Arc<DaemonState>) {
             {
                 warn!(error = %err, "could not prune old run history");
             }
+            if let Err(err) = state
+                .store
+                .prune_scheduled_message_history(history_cutoff_ms)
+                .await
+            {
+                warn!(error = %err, "could not prune old scheduled messages");
+            }
             if let Err(err) = state.store.db().passive_checkpoint_and_optimize().await {
                 warn!(error = %err, "could not checkpoint and optimize the database");
             }

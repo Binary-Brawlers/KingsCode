@@ -81,7 +81,7 @@ async fn durable_events_keep_monotonic_seq_and_after_seq_replay() {
         "create_thread",
     );
 
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     assert_eq!(turn.turn_index, 1);
 
     let r1 = ok_or_panic(
@@ -198,7 +198,7 @@ async fn idempotent_approval_and_startup_reconciliation() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     ok_or_panic(
         store
             .update_thread_status(&thread.id, ThreadStatus::WaitingApproval, None)
@@ -332,7 +332,7 @@ async fn thread_records_follow_the_latest_turn() {
     };
 
     for expected_turn_count in 1..=2 {
-        let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+        let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
         assert_eq!(turn.turn_index, expected_turn_count);
         ok_or_panic(
             store
@@ -939,7 +939,7 @@ async fn append_durable_event_spills_large_tool_payloads_to_blobs() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
 
     let big_input = "a".repeat(70 * 1024);
     let started = ok_or_panic(
@@ -1675,7 +1675,7 @@ async fn checkpoints_supersede_and_rollback_state_round_trip() {
     let mut turns = Vec::new();
     for _ in 0..3 {
         turns.push(ok_or_panic(
-            store.create_turn(&thread.id).await,
+            store.create_turn(&thread.id, None).await,
             "create_turn",
         ));
     }
@@ -2153,9 +2153,12 @@ async fn search_thread_messages_matches_snippets_filters_and_short_queries() {
         "create thread_b1",
     );
 
-    let turn_a1 = ok_or_panic(store.create_turn(&thread_a1.id).await, "turn_a1");
-    let turn_a2 = ok_or_panic(store.create_turn(&thread_a2_archived.id).await, "turn_a2");
-    let turn_b1 = ok_or_panic(store.create_turn(&thread_b1.id).await, "turn_b1");
+    let turn_a1 = ok_or_panic(store.create_turn(&thread_a1.id, None).await, "turn_a1");
+    let turn_a2 = ok_or_panic(
+        store.create_turn(&thread_a2_archived.id, None).await,
+        "turn_a2",
+    );
+    let turn_b1 = ok_or_panic(store.create_turn(&thread_b1.id, None).await, "turn_b1");
 
     // Long UTF-8 message > 240 chars to verify safe snippet windowing.
     let prefix = "é".repeat(160);
@@ -2387,12 +2390,15 @@ async fn search_thread_messages_requires_all_tokens_and_excludes_non_matching_th
     );
 
     let matching_turn = ok_or_panic(
-        store.create_turn(&matching_thread.id).await,
+        store.create_turn(&matching_thread.id, None).await,
         "matching_turn",
     );
-    let partial_turn = ok_or_panic(store.create_turn(&partial_thread.id).await, "partial_turn");
+    let partial_turn = ok_or_panic(
+        store.create_turn(&partial_thread.id, None).await,
+        "partial_turn",
+    );
     let unrelated_turn = ok_or_panic(
-        store.create_turn(&unrelated_thread.id).await,
+        store.create_turn(&unrelated_thread.id, None).await,
         "unrelated_turn",
     );
 
@@ -3143,7 +3149,7 @@ async fn fork_thread_copies_history_through_a_turn_with_its_blobs() {
     // Two finished turns; the first one has a tool output large enough to spill to a blob.
     let mut turn_ids = Vec::new();
     for (index, prompt) in ["first question", "second question"].iter().enumerate() {
-        let turn = ok_or_panic(store.create_turn(&source.id).await, "create_turn");
+        let turn = ok_or_panic(store.create_turn(&source.id, None).await, "create_turn");
         let events = vec![
             DurableEvent::UserMessage {
                 thread_id: source.id.clone(),
@@ -3311,7 +3317,7 @@ async fn conversation_transcript_lists_user_and_assistant_messages_in_order() {
         ok_or_panic(store.conversation_transcript(&thread.id).await, "empty"),
         ""
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     for event in [
         DurableEvent::UserMessage {
             thread_id: thread.id.clone(),
@@ -3475,7 +3481,7 @@ async fn windowed_subscribe_replays_newest_turns_and_pages_older_ones() {
     // Five turns, each with one user message; the first also records thread state (a mode).
     let mut turns = Vec::new();
     for index in 0..5 {
-        let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+        let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
         ok_or_panic(
             store
                 .append_durable_event(
@@ -3726,7 +3732,7 @@ async fn reconcile_closes_open_tool_calls_and_is_idempotent() {
         "create_thread",
     );
 
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create turn 1");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create turn 1");
     ok_or_panic(
         store
             .finish_turn(&turn.id, TurnStatus::Completed, None, None, None)
@@ -3871,7 +3877,7 @@ async fn reconcile_closes_open_tool_calls_and_is_idempotent() {
     );
 
     // 5. Open call in a superseded (rolled-back) turn -> skipped.
-    let rolled_back_turn = ok_or_panic(store.create_turn(&thread.id).await, "create turn 2");
+    let rolled_back_turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create turn 2");
     ok_or_panic(
         store
             .append_durable_event(

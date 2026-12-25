@@ -218,6 +218,9 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "scheduledTasks.subscribe" => AuthScope::OrchestrationRead,
         "scheduledTasks.listWebhookDeliveries" => AuthScope::OrchestrationRead,
         "scheduledTasks.getWebhookDelivery" => AuthScope::OrchestrationRead,
+        "scheduledMessages.get" | "scheduledMessages.list" | "scheduledMessages.subscribe" => {
+            AuthScope::OrchestrationRead
+        }
         "automations.subscribe" => AuthScope::OrchestrationRead,
         "automations.listRuns" => AuthScope::OrchestrationRead,
         "workflows.subscribe" => AuthScope::OrchestrationRead,
@@ -282,6 +285,11 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "scheduledTasks.delete" => AuthScope::OrchestrationOperate,
         "scheduledTasks.runNow" => AuthScope::OrchestrationOperate,
         "scheduledTasks.rotateWebhookToken" => AuthScope::OrchestrationOperate,
+        "scheduledMessages.create"
+        | "scheduledMessages.update"
+        | "scheduledMessages.cancel"
+        | "scheduledMessages.sendNow"
+        | "scheduledMessages.delete" => AuthScope::OrchestrationOperate,
         "automations.upsert" => AuthScope::OrchestrationOperate,
         "automations.setEnabled" => AuthScope::OrchestrationOperate,
         "automations.delete" => AuthScope::OrchestrationOperate,
@@ -536,6 +544,14 @@ mod tests {
             ("pty.attach", AuthScope::TerminalOperate),
             ("pty.detach", AuthScope::TerminalOperate),
             ("pty.write", AuthScope::TerminalOperate),
+            ("scheduledMessages.get", AuthScope::OrchestrationRead),
+            ("scheduledMessages.list", AuthScope::OrchestrationRead),
+            ("scheduledMessages.subscribe", AuthScope::OrchestrationRead),
+            ("scheduledMessages.create", AuthScope::OrchestrationOperate),
+            ("scheduledMessages.update", AuthScope::OrchestrationOperate),
+            ("scheduledMessages.cancel", AuthScope::OrchestrationOperate),
+            ("scheduledMessages.sendNow", AuthScope::OrchestrationOperate),
+            ("scheduledMessages.delete", AuthScope::OrchestrationOperate),
             ("cloud.status", AuthScope::OrchestrationRead),
             ("cloud.account", AuthScope::OrchestrationRead),
             ("cloud.ai_credits", AuthScope::OrchestrationRead),

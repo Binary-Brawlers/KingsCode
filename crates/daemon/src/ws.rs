@@ -215,6 +215,11 @@ pub(crate) fn map_core_error(err: CoreError) -> RpcError {
         CoreError::NotFound(_) => "not_found",
         CoreError::InvalidInput(_) => "invalid_params",
         CoreError::InvalidState(_) => "invalid_state",
+        CoreError::RequestIdReused(_) => "request_id_reused",
+        CoreError::RevisionConflict(_) => "revision_conflict",
+        CoreError::AlreadyClaimed(_) | CoreError::ScheduledDeliveryAlreadyStarted(_) => {
+            "already_claimed"
+        }
         CoreError::Database(_) | CoreError::Io(_) | CoreError::Serialization(_) => "internal_error",
     };
     RpcError {
@@ -1408,6 +1413,12 @@ async fn dispatch_rpc_inner(
         other if crate::automation_rpc::handles(other) => serialize_value_result(
             crate::automation_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
         ),
+        other if crate::scheduled_message_rpc::handles(other) => serialize_value_result(
+            crate::scheduled_message_rpc::dispatch(
+                state, auth, other, params, reply_tx, req_seq, subs,
+            )
+            .await,
+        ),
         other if crate::notifications::handles(other) => serialize_value_result(
             crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await,
         ),
@@ -2002,6 +2013,11 @@ async fn dispatch_rpc_inner(
                 Ok(r) => r,
                 Err(err) => return Err(map_core_error(err)),
             };
+            if removed {
+                state
+                    .automation_hub
+                    .publish(crate::automation_hub::HubEvent::ScheduledMessagesChanged);
+            }
             serialize_result(ProjectRemoveResult { removed })
         }
         "thread.list" => {
@@ -2153,7 +2169,8 @@ async fn dispatch_rpc_inner(
                 thread.branch.clone(),
                 thread.base_ref.clone(),
                 parsed.worktree_submodules,
-            );
+            )
+            .await;
             // The script may have been removed since it failed; then there is nothing left to
             // run and the thread is ready.
             if !started
@@ -2687,6 +2704,7 @@ async fn dispatch_rpc_inner(
                 provider_text: parsed.provider_text,
                 context_json: parsed.context_json,
                 provider_agent_id: parsed.provider_agent_id,
+                scheduled_delivery_id: None,
                 can_operate_computer,
             };
             let result = if method == "turn.steer" {
@@ -2769,7 +2787,13 @@ async fn dispatch_rpc_inner(
                 .remove_queued_message(&parsed.thread_id, &parsed.queued_message_id)
                 .await
             {
-                Ok(cancelled) => serialize_result(TurnQueueCancelResult { cancelled }),
+                Ok(cancelled) => {
+                    // The message may have been a scheduled one, which is now over.
+                    state
+                        .automation_hub
+                        .publish(crate::automation_hub::HubEvent::ScheduledMessagesChanged);
+                    serialize_result(TurnQueueCancelResult { cancelled })
+                }
                 Err(err) => Err(map_core_error(err)),
             }
         }
@@ -4606,7 +4630,8 @@ async fn create_thread_with_origin(
             thread.branch.clone(),
             thread.base_ref.clone(),
             submodules,
-        );
+        )
+        .await;
     }
     let _ = state
         .telemetry
@@ -4646,6 +4671,7 @@ pub(crate) fn merge_back_message(title: &str, transcript: &str) -> Option<NewQue
         )),
         context_json: None,
         provider_agent_id: None,
+        scheduled_delivery_id: None,
         // Most of it is what an agent wrote, whoever asked for the merge.
         can_operate_computer: false,
     })
