@@ -285,6 +285,7 @@ describe("multi-environment KingsCode sessions", () => {
 
     const healthA = makeEnvHealth("/bin/zsh");
     const healthB = makeEnvHealth("/bin/bash");
+    let beforeFirstReply: string[] | undefined;
 
     MultiDaemonWebSocket.handlersByWsPrefix.set("ws://127.0.0.1:43123/ws", {
       environmentId: ENV_A,
@@ -301,6 +302,12 @@ describe("multi-environment KingsCode sessions", () => {
       projects: [makeProject("proj-b", "Beta", "/srv/beta")],
       threads: [],
       envHealth: healthB,
+      onRequest(method, _, socket) {
+        beforeFirstReply ??= socket.rpcMethods.map((call) => call.method);
+        if (method === "system.keybindings_get") {
+          return { __rpcError: { code: "unsupported", message: "No keybindings" } };
+        }
+      },
     });
 
     const connA: PreparedConnection = {
@@ -413,6 +420,13 @@ describe("multi-environment KingsCode sessions", () => {
     expect(wsB!.url).toBe("ws://127.0.0.1:43124/ws?orchestrationProtocol=2");
     expect(wsA!.sentFrames[0]).toEqual({ type: "auth", token: "token-local" });
     expect(wsB!.sentFrames[0]).toEqual({ type: "auth", token: "token-remote-b" });
+    expect(beforeFirstReply).toEqual([
+      "system.info",
+      "system.env_health",
+      "system.settings_get",
+      "system.ui_settings_get",
+      "system.keybindings_get",
+    ]);
     expect(wsB!.closeCalls).toBeGreaterThanOrEqual(1);
 
     // Each server config & lifecycle stream carries its own environmentId and metadata.
@@ -791,7 +805,14 @@ describe("multi-environment KingsCode sessions", () => {
       ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(platform))),
     );
     expect(handshakeError).toBeInstanceOf(ConnectionBlockedError);
-    expect(handshakeError.reason).toBe("authentication");
+    expect(handshakeError).toMatchObject({
+      reason: "authentication",
+      hop: "server",
+      via: "direct",
+    });
+    expect(MultiDaemonWebSocket.instances[0]?.sentFrames).toEqual([
+      { type: "auth", token: "revoked" },
+    ]);
 
     const liveRevocationError = await Effect.runPromise(
       Effect.scoped(

@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import type { BearerSocketAuth } from "../connection/model.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   executeEnvironmentHttpRequest,
@@ -362,6 +363,7 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
+  readonly bearerAuth?: BearerSocketAuth;
   readonly wsBaseUrl: string;
   readonly httpBaseUrl: string;
   readonly bearerToken: string;
@@ -369,15 +371,16 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly connectionMethod?: ClientConnectionMethod;
   readonly timeoutMs?: number;
 }) {
-  const issued = yield* issueRemoteWebSocketTicket({
-    httpBaseUrl: input.httpBaseUrl,
-    bearerToken: input.bearerToken,
-    use: "rpc",
-    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-  });
-
   const url = rpcSocketUrl(input.wsBaseUrl);
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
+  if (input.bearerAuth !== "first-frame") {
+    const issued = yield* issueRemoteWebSocketTicket({
+      httpBaseUrl: input.httpBaseUrl,
+      bearerToken: input.bearerToken,
+      use: "rpc",
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    });
+    url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
+  }
   appendClientConnectionParams(
     url,
     input.clientMetadata,

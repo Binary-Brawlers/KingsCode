@@ -144,6 +144,8 @@ export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlocke
 
 export const DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
 
+export type BearerSocketAuth = "first-frame" | "ticket";
+
 export type PreparedHttpAuthorization =
   | {
       readonly _tag: "Bearer";

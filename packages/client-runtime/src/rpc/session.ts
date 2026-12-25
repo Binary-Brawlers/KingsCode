@@ -35,6 +35,7 @@ import * as Socket from "effect/socket/Socket";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
+  BearerSocketAuth,
   ConnectionAttemptError,
   ConnectionTransientError,
   PreparedConnection,
@@ -78,6 +79,8 @@ export interface RpcSessionOptions {
 export class RpcSessionFactory extends Context.Service<
   RpcSessionFactory,
   {
+    /** Only transports authenticating the first frame can skip the upgrade ticket. */
+    readonly bearerAuth?: BearerSocketAuth;
     readonly connect: (
       connection: PreparedConnection,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
