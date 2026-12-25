@@ -226,6 +226,8 @@ export type CloudRunAppActionInput = typeof CloudRunAppActionInput.Type;
 export const CloudLinkAppInput = Schema.Struct({
   projectId: ProjectId,
   directory: Schema.String,
+  /** The app the user saw the folder linked to. Another one is refused, not replaced. */
+  replacedAppId: Schema.NullOr(Schema.String),
   appId: Schema.String,
   appName: Schema.String,
 });
@@ -234,6 +236,7 @@ export type CloudLinkAppInput = typeof CloudLinkAppInput.Type;
 export const CloudUnlinkAppInput = Schema.Struct({
   projectId: ProjectId,
   directory: Schema.String,
+  appId: Schema.String,
 });
 export type CloudUnlinkAppInput = typeof CloudUnlinkAppInput.Type;
 

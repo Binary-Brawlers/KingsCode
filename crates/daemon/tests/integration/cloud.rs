@@ -843,8 +843,26 @@ async fn cloud_apps_show_addresses_and_linked_folders_but_never_environment_valu
     assert_eq!(url(2), Some(Value::Null));
     assert_eq!(url(3), Some(Value::Null));
 
-    let unlink = json!({ "projectId": project.id, "directory": "web" });
-    let unlinked = call(&mut socket, "cloud.unlink_app", unlink).await;
+    // A link the user did not see is neither replaced nor removed.
+    let mut other = link(&project.id, "./web/../web");
+    if let Some(other) = other.as_object_mut() {
+        other.insert("appId".to_string(), json!("app-2"));
+    }
+    let refused = call(&mut socket, "cloud.link_app", other.clone()).await;
+    assert!(
+        matches!(refused, Err((_, ref message)) if message.contains("Enter the folder as `web`")),
+        "{refused:?}"
+    );
+    let unlink =
+        |app_id: &str| json!({ "projectId": project.id, "directory": "web", "appId": app_id });
+    let refused = call(&mut socket, "cloud.unlink_app", unlink("app-1x")).await;
+    assert!(refused.is_err());
+    if let Some(other) = other.as_object_mut() {
+        other.insert("replacedAppId".to_string(), json!("app-1"));
+    }
+    let replaced = call(&mut socket, "cloud.link_app", other).await;
+    assert_eq!(replaced, Ok(json!({})));
+    let unlinked = call(&mut socket, "cloud.unlink_app", unlink("app-2")).await;
     assert_eq!(unlinked, Ok(json!({})));
     let apps = ok(call(&mut socket, "cloud.apps", json!({})).await, "apps");
     assert_eq!(apps.pointer("/0/linkedFolders"), Some(&json!([])));

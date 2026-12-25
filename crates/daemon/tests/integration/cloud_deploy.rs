@@ -66,6 +66,8 @@ struct FakeCloud {
     /// States `watch_deployment` answers in turn; the last one repeats.
     watch_states: parking_lot::Mutex<Vec<&'static str>>,
     watch_delay_ms: parking_lot::Mutex<u64>,
+    /// How long Cloud takes to create or update an app.
+    change_delay_ms: parking_lot::Mutex<u64>,
     /// Whether the tool list has `set_site_address`, as a newer Cloud's does.
     can_rename_sites: parking_lot::Mutex<bool>,
     /// Lists no custom-domain tools, like a Cloud from before it had them.
@@ -182,6 +184,10 @@ async fn fake_mcp(
         arguments: arguments.clone(),
         meta: request.pointer("/params/_meta").cloned(),
     });
+    if matches!(tool.as_str(), "deploy_from_zip" | "update_app") {
+        let delay_ms = *fake.change_delay_ms.lock();
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
     match tool.as_str() {
         "list_regions" => answer(
             json!({ "regions": [
@@ -1455,7 +1461,7 @@ async fn an_app_another_chat_created_meanwhile_is_not_duplicated() {
     let project_id = &h.thread.project_id;
     ok(
         store
-            .save_cloud_app_link(project_id, ".", "a9", "api")
+            .save_cloud_app_link(project_id, ".", None, "a9", "api")
             .await,
         "link",
     );
@@ -1463,6 +1469,65 @@ async fn an_app_another_chat_created_meanwhile_is_not_duplicated() {
     let (failed, text) = ok(running.await, "deploy");
     assert!(failed && text.contains("Another chat deployed"), "{text}");
     assert!(h.fake.calls_to("deploy_from_zip").is_empty());
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a9"));
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn overlapping_changes_create_one_app_and_keep_each_others_variables() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    *h.fake.change_delay_ms.lock() = 500;
+    let site = |name: &str| json!({ "name": name, "region": "eu-1", "isStatic": true });
+    let (one, two) = tokio::join!(
+        h.call_now("deploy_project", site("one")),
+        h.call_now("deploy_project", site("two")),
+    );
+    assert_ne!(one.0, two.0, "{one:?} {two:?}");
+    assert_eq!(h.fake.calls_to("deploy_from_zip").len(), 1);
+    assert_eq!(h.linked_app_id().await.as_deref(), Some("a1"));
+
+    *h.fake.apps.lock() = vec![listed_app("a1", "one", json!([]))];
+    let set = |name: &str| {
+        json!({ "tool": "update_app", "reason": "new key", "arguments": { "app_id": "a1",
+            "payload": { "custom_envs": [{ "key": name, "value": "1" }] } } })
+    };
+    // The second is approved while Cloud still works on the first.
+    let first = tokio::spawn(h.call("cloud_call", set("FIRST")));
+    h.answer_card("allow").await;
+    let (_, second) = h.call_with_card("cloud_call", set("SECOND"), "allow").await;
+    assert!(!ok(first.await, "first").0 && !second.0);
+    assert_eq!(
+        h.sent_custom_envs(),
+        Some(json!([{ "key": "FIRST", "value": "1" }, { "key": "SECOND", "value": "1" }]))
+    );
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_link_the_user_changes_during_a_deployment_stays() {
+    let h = Harness::start().await;
+    h.sign_in_as(SESSION);
+    *h.fake.change_delay_ms.lock() = 500;
+    let site = json!({ "name": "site", "region": "eu-1", "isStatic": true });
+    let running = tokio::spawn(h.call("deploy_project", site));
+    for _ in 0..400 {
+        if !h.fake.calls_to("deploy_from_zip").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let store = &h.handle.state().store;
+    let project_id = &h.thread.project_id;
+    let linked = store
+        .save_cloud_app_link(project_id, ".", None, "a9", "chosen")
+        .await;
+    assert!(ok(linked, "link"));
+    let (failed, text) = ok(running.await, "deploy");
+    assert!(
+        !failed && text.contains("left it as it is now") && text.contains("a1"),
+        "{text}"
+    );
     assert_eq!(h.linked_app_id().await.as_deref(), Some("a9"));
     h.handle.shutdown().await;
 }

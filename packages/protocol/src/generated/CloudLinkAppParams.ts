@@ -3,4 +3,4 @@
 /**
  * `cloud.link_app` params: the app a project folder deploys to from now on.
  */
-export type CloudLinkAppParams = { projectId: string, directory: string, appId: string, appName: string, };
+export type CloudLinkAppParams = { projectId: string, directory: string, replacedAppId: string | null, appId: string, appName: string, };

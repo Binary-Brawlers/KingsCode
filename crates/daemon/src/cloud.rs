@@ -142,6 +142,7 @@ struct SessionState {
 pub struct Cloud {
     token_path: PathBuf,
     ai_key_lock: tokio::sync::Mutex<()>,
+    app_change_lock: tokio::sync::Mutex<()>,
     region_path: PathBuf,
     origin: String,
     device_label: String,
@@ -165,6 +166,7 @@ impl Cloud {
         Self {
             token_path: data_dir.join(TOKEN_FILE),
             ai_key_lock: tokio::sync::Mutex::new(()),
+            app_change_lock: tokio::sync::Mutex::new(()),
             region_path: data_dir.join(REGION_FILE),
             origin: origin.trim_end_matches('/').to_string(),
             device_label,
@@ -181,6 +183,13 @@ impl Cloud {
                 ..SessionState::default()
             }),
         }
+    }
+
+    /// Held from the last look at an app or a folder's link until Cloud answered the change that
+    /// relies on it. Without it, two chats can each create an app for one folder, or undo each
+    /// other's variables, which Cloud only takes as a whole list. Never held while a card is open.
+    pub async fn lock_app_changes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.app_change_lock.lock().await
     }
 
     /// Whether a session is saved, and the default region. Does not ask Cloud.

@@ -41,6 +41,7 @@ import { serverEnvironment } from "../../state/server";
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { cloudFixTarget } from "../settings/cloudSettings.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
@@ -184,12 +185,8 @@ export function DesktopWebLinkCoordinator() {
       reportFixFailure(thrownErrorMessage(error, m) ?? gt("Your Cloud apps could not be loaded."));
       return;
     }
-    const app = apps.value.find(
-      (candidate) =>
-        candidate.appId === service ||
-        candidate.services.some(({ serviceTag }) => serviceTag === service),
-    );
-    if (app === undefined) {
+    const target = cloudFixTarget(apps.value, service);
+    if (target === null) {
       reportFixFailure(
         gt(
           "Sign in to the KingsCode Cloud account that owns this app in Settings, then try again.",
@@ -197,8 +194,8 @@ export function DesktopWebLinkCoordinator() {
       );
       return;
     }
-    const folder = app.linkedFolders[0];
-    if (folder === undefined) {
+    const { app, project } = target;
+    if (project === null) {
       reportFixFailure(
         gt("Link {app} to its project in the Deployments settings, then try again.", {
           app: app.name,
@@ -207,11 +204,17 @@ export function DesktopWebLinkCoordinator() {
       return;
     }
     await projectsSettled();
-    const opened = await openThread(scopeProjectRef(environmentId, folder.projectId), {
-      prompt: gt(
-        "Deployment {deploymentId} of my KingsCode Cloud app {service} failed. Read its log with get_deployment_logs, find out why it failed and fix the cause in this project. Show me the fix, and ask me before you deploy again.",
-        { deploymentId, service },
-      ),
+    // Nothing here proves the deployment belongs to this app or failed, so the agent checks it.
+    const request = gt(
+      "Deployment {deploymentId} of my KingsCode Cloud app {app} ({appId}) failed. Check with list_deployments that it belongs to this app and failed. Then read its log with get_deployment_logs, find out why it failed and fix the cause in this project. Show me the fix, and ask me before you deploy again.",
+      { deploymentId, app: app.name, appId: app.appId },
+    );
+    const folders = project.directories.join(", ");
+    const opened = await openThread(scopeProjectRef(environmentId, project.id), {
+      prompt:
+        folders === "."
+          ? request
+          : `${request} ${gt("The app deploys from this folder of the project: {folders}.", { folders })}`,
     });
     if (!opened) reportFixFailure(gt("Its project could not be opened."));
   };

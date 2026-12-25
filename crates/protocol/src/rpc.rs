@@ -3135,6 +3135,8 @@ pub struct CloudRunAppActionParams {
 pub struct CloudLinkAppParams {
     pub project_id: String,
     pub directory: String,
+    // The app the user saw the folder linked to; another one is not replaced without them knowing.
+    pub replaced_app_id: Option<String>,
     pub app_id: String,
     pub app_name: String,
 }
@@ -3145,6 +3147,7 @@ pub struct CloudLinkAppParams {
 pub struct CloudUnlinkAppParams {
     pub project_id: String,
     pub directory: String,
+    pub app_id: String,
 }
 
 /// `system.host_resources`: how busy the machine running the daemon is.

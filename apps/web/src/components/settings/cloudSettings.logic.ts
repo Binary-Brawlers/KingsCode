@@ -243,18 +243,68 @@ export function linkedAppForFolder(
   );
 }
 
-/** The deploy button's rows: one for each folder of the project that has an app. */
+/**
+ * The folder a scratch chat works in, relative to the project all scratch chats share, or `null`
+ * when it has none of its own yet.
+ */
+export function scratchChatFolder(
+  workspaceRoot: string,
+  worktreePath: string | null,
+): string | null {
+  const withSlashes = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "");
+  const root = `${withSlashes(workspaceRoot)}/`;
+  const folder = withSlashes(worktreePath ?? "");
+  return folder.startsWith(root) ? folder.slice(root.length) : null;
+}
+
+/**
+ * The deploy button's rows: one for each folder of the project that has an app. `chatFolder` limits
+ * them to a scratch chat's own folder, and `directory` is then relative to it, as its agent sees it.
+ */
 export function linkedDeployTargets(
   apps: ReadonlyArray<CloudApp>,
   projectId: ProjectId,
+  chatFolder = ".",
 ): Array<{ readonly app: CloudApp; readonly directory: string; readonly url: string | null }> {
+  const directoryInChat = (directory: string) => {
+    if (chatFolder === ".") return directory;
+    if (directory === chatFolder) return ".";
+    return directory.startsWith(`${chatFolder}/`) ? directory.slice(chatFolder.length + 1) : null;
+  };
   return apps.flatMap((app) =>
-    app.linkedFolders
-      .filter((folder) => folder.projectId === projectId)
-      .map(({ directory }) => ({
-        app,
-        directory,
-        url: app.services.find((service) => service.url !== null)?.url ?? null,
-      })),
+    app.linkedFolders.flatMap((folder) => {
+      const directory = folder.projectId === projectId ? directoryInChat(folder.directory) : null;
+      if (directory === null) return [];
+      const url = app.services.find((service) => service.url !== null)?.url ?? null;
+      return [{ app, directory, url }];
+    }),
   );
+}
+
+/**
+ * The app a dashboard link names by app ID or service tag, and the project to fix it in.
+ * `directories` are the project's folders that deploy to it.
+ */
+export function cloudFixTarget(
+  apps: ReadonlyArray<CloudApp>,
+  service: string,
+): {
+  readonly app: CloudApp;
+  readonly project: {
+    readonly id: ProjectId;
+    readonly directories: ReadonlyArray<string>;
+  } | null;
+} | null {
+  const app = apps.find(
+    (candidate) =>
+      candidate.appId === service ||
+      candidate.services.some(({ serviceTag }) => serviceTag === service),
+  );
+  if (app === undefined) return null;
+  const id = app.linkedFolders[0]?.projectId;
+  if (id === undefined) return { app, project: null };
+  const directories = app.linkedFolders
+    .filter((folder) => folder.projectId === id)
+    .map((folder) => folder.directory);
+  return { app, project: { id, directories } };
 }

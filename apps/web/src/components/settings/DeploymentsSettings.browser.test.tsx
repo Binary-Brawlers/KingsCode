@@ -675,8 +675,38 @@ it("warns that linking a folder replaces its current app", async () => {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   expect(cloud.commands.linkApp).toHaveBeenCalledWith({
     environmentId,
-    input: { projectId, directory: ".", appId: "app-docs", appName: "docs" },
+    input: {
+      projectId,
+      directory: ".",
+      replacedAppId: shop.appId,
+      appId: "app-docs",
+      appName: "docs",
+    },
   });
+});
+
+it("keeps a newer dialog open when an earlier link save ends", async () => {
+  cloud.signedIn = true;
+  cloud.apps = [shop, { ...docs, linkedFolders: [] }];
+  let finishSave = (_result: unknown) => {};
+  cloud.commands.linkApp.mockReturnValue(
+    new Promise((resolve) => {
+      finishSave = resolve;
+    }),
+  );
+  await using _screen = await render(<DeploymentsSettingsPanel />);
+  await page.getByRole("button", { name: "Link to project: docs" }).click();
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "Store" }).click();
+  await clickInDialog("Save link");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Link to project: shop" }).click();
+  await expect.element(page.getByText("Link shop to a project")).toBeVisible();
+  finishSave(AsyncResult.success({}));
+  // Long enough for a wrongly closed dialog to be gone.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await expect.element(page.getByText("Link shop to a project")).toBeVisible();
 });
 
 it("offers an update for each linked folder, and a new deploy when none can be shown", async () => {

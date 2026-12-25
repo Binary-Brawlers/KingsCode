@@ -4219,47 +4219,51 @@ async fn cloud_app_links_are_kept_per_folder_and_deleted_with_their_project() {
     );
     let id = project.id.as_str();
 
-    let root = store.save_cloud_app_link(id, "", "app-1", "shop").await;
-    let root = ok_or_panic(root, "link root");
-    assert_eq!(root.directory, ".");
-    for app in ["app-2", "app-3"] {
-        ok_or_panic(
-            store
-                .save_cloud_app_link(id, "./apps/web/", app, "web")
-                .await,
-            "link folder",
-        );
+    let root = store
+        .save_cloud_app_link(id, "", None, "app-1", "shop")
+        .await;
+    assert!(ok_or_panic(root, "link root"));
+    // Only the app the caller knows of is replaced; saving the same app again is fine.
+    for (replaced, app, is_saved) in [
+        (Some("app-9"), "app-2", false),
+        (None, "app-2", true),
+        (None, "app-3", false),
+        (Some("app-9"), "app-3", false),
+        (None, "app-2", true),
+        (Some("app-2"), "app-3", true),
+    ] {
+        let saved = store
+            .save_cloud_app_link(id, "./apps/web/", replaced, app, "web")
+            .await;
+        assert_eq!(ok_or_panic(saved, "link folder"), is_saved);
     }
     let folder = store.get_cloud_app_link(id, "apps/web").await;
     let folder = ok_or_panic(folder, "get folder");
     assert_eq!(folder.map(|link| link.app_id).as_deref(), Some("app-3"));
     assert_eq!(
-        ok_or_panic(store.get_cloud_app_link(id, ".").await, "get root"),
-        Some(root)
+        ok_or_panic(store.get_cloud_app_link(id, ".").await, "get root")
+            .map(|link| (link.directory, link.app_id)),
+        Some((".".to_string(), "app-1".to_string()))
     );
     for directory in ["../other", "web/../..", "/etc"] {
         assert!(matches!(
             store
-                .save_cloud_app_link(id, directory, "app-1", "shop")
+                .save_cloud_app_link(id, directory, None, "app-1", "shop")
                 .await,
             Err(CoreError::InvalidInput(_))
         ));
     }
     assert!(matches!(
         store
-            .save_cloud_app_link("missing", ".", "app-1", "shop")
+            .save_cloud_app_link("missing", ".", None, "app-1", "shop")
             .await,
         Err(CoreError::NotFound(_))
     ));
 
-    assert!(ok_or_panic(
-        store.delete_cloud_app_link(id, ".").await,
-        "unlink"
-    ));
-    assert!(!ok_or_panic(
-        store.delete_cloud_app_link(id, ".").await,
-        "unlink again"
-    ));
+    for (app, is_removed) in [("app-9", false), ("app-1", true), ("app-1", false)] {
+        let removed = store.delete_cloud_app_link(id, ".", app).await;
+        assert_eq!(ok_or_panic(removed, "unlink"), is_removed);
+    }
     let left = ok_or_panic(store.list_cloud_app_links().await, "list");
     assert_eq!(left.len(), 1);
     ok_or_panic(store.remove_project(id).await, "remove project");

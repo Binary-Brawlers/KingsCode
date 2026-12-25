@@ -1652,12 +1652,27 @@ async fn dispatch_rpc_inner(
                 .save_cloud_app_link(
                     &parsed.project_id,
                     &directory,
+                    parsed.replaced_app_id.as_deref(),
                     &parsed.app_id,
                     &parsed.app_name,
                 )
                 .await
             {
-                Ok(_) => serialize_result(serde_json::json!({})),
+                Ok(true) => serialize_result(serde_json::json!({})),
+                // The user may have typed the folder in a way the list of links does not show.
+                Ok(false) => {
+                    let folder = if directory.is_empty() {
+                        "."
+                    } else {
+                        &directory
+                    };
+                    Err(rpc_error(
+                        "invalid_state",
+                        format!(
+                            "The link of this folder is not the one shown here, so nothing was changed. Enter the folder as `{folder}` to see its app, then save again."
+                        ),
+                    ))
+                }
                 Err(err) => Err(map_core_error(err)),
             }
         }
@@ -1671,10 +1686,15 @@ async fn dispatch_rpc_inner(
             }
             match state
                 .store
-                .delete_cloud_app_link(&parsed.project_id, &parsed.directory)
+                .delete_cloud_app_link(&parsed.project_id, &parsed.directory, &parsed.app_id)
                 .await
             {
-                Ok(_) => serialize_result(serde_json::json!({})),
+                Ok(true) => serialize_result(serde_json::json!({})),
+                Ok(false) => Err(rpc_error(
+                    "invalid_state",
+                    "This folder is no longer linked to this app, so nothing was changed."
+                        .to_string(),
+                )),
                 Err(err) => Err(map_core_error(err)),
             }
         }

@@ -93,8 +93,11 @@ impl CoreStore {
         }
     }
 
-    /// Links `directory` of the project to a Cloud app, replacing the app it was linked to. One
-    /// app may be linked from several folders.
+    /// Links `directory` of the project to a Cloud app and returns whether it did. One app may be
+    /// linked from several folders.
+    ///
+    /// `replaced_app_id` is the app the caller knows the folder to be linked to, `None` for none.
+    /// When someone changed or removed that link since, theirs stays and nothing is saved.
     ///
     /// # Errors
     /// `NotFound` when the project does not exist, `InvalidInput` when `directory` is absolute or
@@ -103,9 +106,10 @@ impl CoreStore {
         &self,
         project_id: &str,
         directory: &str,
+        replaced_app_id: Option<&str>,
         app_id: &str,
         app_name: &str,
-    ) -> Result<CloudAppLink, CoreError> {
+    ) -> Result<bool, CoreError> {
         let directory = match normalize_directory(directory) {
             Ok(directory) => directory,
             Err(err) => return Err(err),
@@ -118,36 +122,32 @@ impl CoreStore {
         if let Err(err) = self.get_project(project_id).await {
             return Err(err);
         }
-        let link = CloudAppLink {
-            project_id: project_id.to_string(),
-            directory,
-            app_id: app_id.to_string(),
-            app_name: app_name.to_string(),
-            updated_at_ms: now_epoch_ms(),
-        };
         match sqlx::query(
             "INSERT INTO cloud_app_links (project_id, directory, app_id, app_name, updated_at_ms)
-             VALUES (?, ?, ?, ?, ?)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE (SELECT app_id FROM cloud_app_links WHERE project_id = ?1 AND directory = ?2) IS ?6
+                OR (SELECT app_id FROM cloud_app_links WHERE project_id = ?1 AND directory = ?2) = ?3
              ON CONFLICT (project_id, directory) DO UPDATE SET
                  app_id = excluded.app_id,
                  app_name = excluded.app_name,
                  updated_at_ms = excluded.updated_at_ms",
         )
-        .bind(&link.project_id)
-        .bind(&link.directory)
-        .bind(&link.app_id)
-        .bind(&link.app_name)
-        .bind(link.updated_at_ms)
+        .bind(project_id)
+        .bind(directory)
+        .bind(app_id)
+        .bind(app_name)
+        .bind(now_epoch_ms())
+        .bind(replaced_app_id)
         .execute(self.db().writer())
         .await
         {
-            Ok(_) => Ok(link),
+            Ok(result) => Ok(result.rows_affected() > 0),
             Err(err) => Err(db_err("save_cloud_app_link", err)),
         }
     }
 
-    /// Forgets which app `directory` deployed to and returns whether it was linked. The app itself
-    /// keeps running.
+    /// Forgets that `directory` deploys to `app_id` and returns whether it was linked to it. A link
+    /// to another app stays. The app itself keeps running.
     ///
     /// # Errors
     /// `InvalidInput` when `directory` is absolute or has a `..`, or a database error.
@@ -155,16 +155,20 @@ impl CoreStore {
         &self,
         project_id: &str,
         directory: &str,
+        app_id: &str,
     ) -> Result<bool, CoreError> {
         let directory = match normalize_directory(directory) {
             Ok(directory) => directory,
             Err(err) => return Err(err),
         };
-        match sqlx::query("DELETE FROM cloud_app_links WHERE project_id = ? AND directory = ?")
-            .bind(project_id)
-            .bind(directory)
-            .execute(self.db().writer())
-            .await
+        match sqlx::query(
+            "DELETE FROM cloud_app_links WHERE project_id = ? AND directory = ? AND app_id = ?",
+        )
+        .bind(project_id)
+        .bind(directory)
+        .bind(app_id)
+        .execute(self.db().writer())
+        .await
         {
             Ok(result) => Ok(result.rows_affected() > 0),
             Err(err) => Err(db_err("delete_cloud_app_link", err)),

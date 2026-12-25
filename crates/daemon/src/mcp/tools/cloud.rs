@@ -451,7 +451,9 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
         }
     }
     let mut sent_variables = Vec::new();
+    let mut _app_changes = None;
     if !variable_changes.is_empty() {
+        _app_changes = Some(ctx.state.cloud.lock_app_changes().await);
         let app_id = match required_text(&arguments, "app_id", MAX_ID_CHARS) {
             Ok(app_id) => app_id,
             Err(message) => return ToolResult::Err(message),
@@ -1702,12 +1704,14 @@ fn missing_linked_app(link: &CloudAppLink) -> String {
     )
 }
 
-/// Links `folder` to the app Cloud accepted a deployment for, and says so for the agent. It never
-/// fails: the deployment is already running.
+/// Links `folder` to the app Cloud accepted a deployment for, and says so for the agent. A link
+/// the user changed since `app_id_before` was read stays. It never fails: the deployment is
+/// already running.
 async fn link_deployed_app(
     ctx: &ToolContext,
     project_id: &str,
     folder: Option<&str>,
+    app_id_before: Option<&str>,
     app_id: Option<&str>,
     app_name: &str,
 ) -> String {
@@ -1715,11 +1719,14 @@ async fn link_deployed_app(
     match (folder, app_id) {
         (Some(folder), Some(app_id)) => {
             match store
-                .save_cloud_app_link(project_id, folder, app_id, app_name)
+                .save_cloud_app_link(project_id, folder, app_id_before, app_id, app_name)
                 .await
             {
-                Ok(_) => format!(
+                Ok(true) => format!(
                     "This folder is now linked to \"{app_name}\" ({app_id}). Deploying it again updates that app."
+                ),
+                Ok(false) => format!(
+                    "This folder's link was changed in the meantime, so KingsCode left it as it is now. To update \"{app_name}\" later, pass its `appId`: {app_id}."
                 ),
                 Err(err) => {
                     warn!(error = %err, "failed to link a folder to its KingsCode Cloud app");
@@ -1732,8 +1739,10 @@ async fn link_deployed_app(
         (folder, None) => {
             warn!("KingsCode Cloud did not name the app it created");
             // The folder now belongs to an app nobody can name, no longer to the one before.
-            if let Some(folder) = folder
-                && let Err(err) = store.delete_cloud_app_link(project_id, folder).await
+            if let (Some(folder), Some(app_id_before)) = (folder, app_id_before)
+                && let Err(err) = store
+                    .delete_cloud_app_link(project_id, folder, app_id_before)
+                    .await
             {
                 warn!(error = %err, "failed to unlink a folder from its earlier KingsCode Cloud app");
             }
@@ -1865,6 +1874,7 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(zip_url) => zip_url,
         Err(message) => return ToolResult::Err(message),
     };
+    let _app_changes = ctx.state.cloud.lock_app_changes().await;
     let sent_variables = if changes_variables {
         // Read again only now: the cards may have been open for minutes.
         let merged = match &deployment.target {
@@ -1915,6 +1925,7 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
                 ctx,
                 &thread.project_id,
                 linked_folder.as_deref(),
+                link_before.as_ref().map(|link| link.app_id.as_str()),
                 app_id.as_deref(),
                 app_name,
             )

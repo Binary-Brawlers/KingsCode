@@ -160,7 +160,7 @@ export function CloudAppsSection({
   const unlink = async (appId: string, projectId: ProjectId, directory: string) => {
     setIsUnlinking(true);
     setFailure(null);
-    const result = await unlinkApp({ environmentId, input: { projectId, directory } });
+    const result = await unlinkApp({ environmentId, input: { projectId, directory, appId } });
     setIsUnlinking(false);
     if (result._tag !== "Success") showFailure(appId, result);
   };
@@ -252,7 +252,8 @@ export function CloudAppsSection({
               app={dialog.app}
               apps={apps.data ?? []}
               canChange={canChange}
-              onClose={() => setDialog(null)}
+              // A save can end after its dialog closed; it must not close the one open now.
+              onClose={() => setDialog((open) => (open === dialog ? null : open))}
             />
           ) : null}
         </DialogPopup>
@@ -660,6 +661,7 @@ function LinkApp({
       input: {
         projectId,
         directory: directory.trim() || ".",
+        replacedAppId: linkedApp?.appId ?? null,
         appId: app.appId,
         appName: app.name,
       },

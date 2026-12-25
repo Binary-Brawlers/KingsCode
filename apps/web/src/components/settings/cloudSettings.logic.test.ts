@@ -9,6 +9,7 @@ import {
   appActionPriceText,
   canTopUp,
   claimCheckoutTab,
+  cloudFixTarget,
   formatKobo,
   formatRenewalDate,
   formatUsdMicros,
@@ -17,6 +18,7 @@ import {
   linkedAppForFolder,
   linkedDeployTargets,
   liveDeploymentId,
+  scratchChatFolder,
   topUpKobo,
   uncoveredRenewals,
 } from "./cloudSettings.logic";
@@ -276,5 +278,41 @@ describe("Cloud apps", () => {
       ["docs", "docs", "https://docs.example.com"],
     ]);
     expect(linkedDeployTargets(apps, ProjectId.make("other"))).toEqual([]);
+  });
+
+  it("shows a scratch chat only the apps of its own folder", () => {
+    const linked = (appId: string, directory: string): CloudApp => ({
+      appId,
+      name: appId,
+      isStatic: true,
+      linkedFolders: [{ projectId: store, directory }],
+      services: [],
+    });
+    const chats = [linked("one", "one"), linked("api", "one/api"), linked("other", "one-more")];
+    const folder = scratchChatFolder("/home/ada/scratch/", "/home/ada/scratch/one");
+    expect(folder).toBe("one");
+    expect(
+      linkedDeployTargets(chats, store, folder ?? "").map(({ app, directory }) => [
+        app.appId,
+        directory,
+      ]),
+    ).toEqual([
+      ["one", "."],
+      ["api", "api"],
+    ]);
+    expect(scratchChatFolder("C:\\scratch", "C:\\scratch\\one")).toBe("one");
+    expect(scratchChatFolder("/home/ada/scratch", "/home/ada/scratch-2/one")).toBe(null);
+    expect(scratchChatFolder("/home/ada/scratch", null)).toBe(null);
+  });
+
+  it("finds the project to fix a failed deployment in", () => {
+    expect(cloudFixTarget(apps, "shop")?.project).toEqual({
+      id: store,
+      directories: [".", "web"],
+    });
+    expect(cloudFixTarget(apps, service.serviceTag)?.app.appId).toBe("shop");
+    const unlinked = apps.map((app) => ({ ...app, linkedFolders: [] }));
+    expect(cloudFixTarget(unlinked, "docs")?.project).toBe(null);
+    expect(cloudFixTarget(apps, "someone-elses")).toBe(null);
   });
 });

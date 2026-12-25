@@ -3,4 +3,4 @@
 /**
  * `cloud.unlink_app` params: the project folder to forget the app of. The app keeps running.
  */
-export type CloudUnlinkAppParams = { projectId: string, directory: string, };
+export type CloudUnlinkAppParams = { projectId: string, directory: string, appId: string, };

@@ -30,12 +30,15 @@ export function ThreadDeployButton({
   environmentId,
   projectId,
   threadId,
+  chatFolder,
   composerTarget,
   onComposerFocusRequest,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
+  /** A scratch chat's own folder in the project it shares, `null` before it has one. */
+  readonly chatFolder?: string | null | undefined;
   readonly composerTarget: ComposerThreadTarget;
   readonly onComposerFocusRequest: () => void;
 }) {
@@ -68,7 +71,9 @@ export function ThreadDeployButton({
   };
 
   const targets =
-    isSignedIn && apps.error === null ? linkedDeployTargets(apps.data ?? [], projectId) : [];
+    isSignedIn && apps.error === null && chatFolder !== null
+      ? linkedDeployTargets(apps.data ?? [], projectId, chatFolder)
+      : [];
   if (targets.length > 0) {
     return targets.map(({ app, directory, url }) => {
       const name = directory === "." ? app.name : `${app.name} (${directory})`;
