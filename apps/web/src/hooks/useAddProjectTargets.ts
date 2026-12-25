@@ -1,6 +1,10 @@
 import { canCreateProjectInEnvironment } from "@kingscode/client-runtime/operations/projects";
 import type { EnvironmentProject } from "@kingscode/client-runtime/state/shell";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@kingscode/contracts";
+import {
+  AuthFilesystemWriteScope,
+  AuthSourceControlWriteScope,
+  resolveEnvironmentMachineKind,
+} from "@kingscode/contracts";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";
@@ -8,18 +12,17 @@ import { useEnvironmentsWithScope } from "../state/session";
 
 export type AddProjectTarget = Pick<EnvironmentOption, "environmentId" | "label" | "machine">;
 
-/**
- * Connected machines that do not have the project yet and can clone it.
- * `projectEnvironments` is the project's current machine list, from
- * `useLogicalProjectEnvironments`. Projects without a git remote get none.
- */
+/** Other connected machines that can receive a folder or clone this repository. */
 export function useAddProjectTargets(
   project: EnvironmentProject | null,
   projectEnvironments: readonly Pick<EnvironmentOption, "environmentId">[] | undefined,
 ): readonly AddProjectTarget[] {
   const { environments } = useEnvironments();
   const canClone = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
-  if (!project?.repositoryIdentity?.locator.remoteUrl) return [];
+  const canWrite = useEnvironmentsWithScope(environments, AuthFilesystemWriteScope);
+  if (!project) return [];
+  const remote =
+    project.repositoryIdentity?.origin?.remoteUrl || project.repositoryIdentity?.locator.remoteUrl;
   const hasProject = new Set([
     project.environmentId,
     ...(projectEnvironments ?? []).map((env) => env.environmentId),
@@ -28,7 +31,8 @@ export function useAddProjectTargets(
     .filter(
       (environment) =>
         !hasProject.has(environment.environmentId) &&
-        canClone.has(environment.environmentId) &&
+        (canWrite.has(environment.environmentId) ||
+          (remote && canClone.has(environment.environmentId))) &&
         canCreateProjectInEnvironment(environment.connection.phase) &&
         environment.serverConfig !== null,
     )

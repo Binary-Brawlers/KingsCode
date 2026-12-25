@@ -3,7 +3,11 @@
 /**
  * Daemon metadata returned by `system.info`.
  */
-export type SystemInfo = { environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
+export type SystemInfo = { 
+/**
+ * Supports verified, chunked project transfers.
+ */
+projectTransfer?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
 /**
  * Folder that "New project" creates projects in (`~/KingsCode Projects`).
  */

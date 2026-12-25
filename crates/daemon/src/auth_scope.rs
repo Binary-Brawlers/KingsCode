@@ -384,7 +384,11 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "workspace.scan_folders" => AuthScope::FilesystemRead,
         "workspace.app_icon" => AuthScope::FilesystemRead,
         "workspace.find_favicon" => AuthScope::FilesystemRead,
-        "filesystem.browse" => AuthScope::FilesystemRead,
+        "filesystem.transfer.scan"
+        | "filesystem.transfer.read"
+        | "filesystem.transfer.check"
+        | "filesystem.transfer.release"
+        | "filesystem.browse" => AuthScope::FilesystemRead,
 
         "git.create_ref" => AuthScope::SourceControlWrite,
         "git.switch_ref" => AuthScope::SourceControlWrite,
@@ -413,7 +417,13 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "pty.close" => AuthScope::TerminalOperate,
         "pty.credit" => AuthScope::TerminalOperate,
 
-        "workspace.write_file" => AuthScope::FilesystemWrite,
+        "filesystem.transfer.begin"
+        | "filesystem.transfer.write"
+        | "filesystem.transfer.commit"
+        | "filesystem.transfer.cancel"
+        | "filesystem.transfer.trash"
+        | "filesystem.mkdir"
+        | "workspace.write_file" => AuthScope::FilesystemWrite,
 
         "peerLinks.names"
         | "peerLinks.subscribeThread"
@@ -526,6 +536,16 @@ mod tests {
             ("system.settings_set", AuthScope::SettingsWrite),
             ("system.keybindings_get", AuthScope::OrchestrationRead),
             ("filesystem.browse", AuthScope::FilesystemRead),
+            ("filesystem.transfer.scan", AuthScope::FilesystemRead),
+            ("filesystem.transfer.read", AuthScope::FilesystemRead),
+            ("filesystem.transfer.check", AuthScope::FilesystemRead),
+            ("filesystem.transfer.release", AuthScope::FilesystemRead),
+            ("filesystem.transfer.begin", AuthScope::FilesystemWrite),
+            ("filesystem.transfer.write", AuthScope::FilesystemWrite),
+            ("filesystem.transfer.cancel", AuthScope::FilesystemWrite),
+            ("filesystem.transfer.commit", AuthScope::FilesystemWrite),
+            ("filesystem.transfer.trash", AuthScope::FilesystemWrite),
+            ("filesystem.mkdir", AuthScope::FilesystemWrite),
             ("workspace.app_icon", AuthScope::FilesystemRead),
             ("auth.access_subscribe", AuthScope::AccessRead),
             ("exposure.set_mode", AuthScope::AccessWrite),

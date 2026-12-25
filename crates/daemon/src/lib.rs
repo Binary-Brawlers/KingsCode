@@ -42,6 +42,7 @@ mod preview;
 pub mod preview_rpc;
 pub mod preview_stream;
 pub mod project_folders;
+mod project_transfer;
 pub mod pty_rpc;
 pub mod scheduler;
 mod scratch;
@@ -279,6 +280,7 @@ impl DaemonState {
 
     pub fn system_info(&self) -> SystemInfo {
         SystemInfo {
+            project_transfer: Some(true),
             environment_id: self.environment_id.clone(),
             app_name: "KingsCode".to_string(),
             version: self.app_version.clone(),
