@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CalendarClockIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -37,6 +43,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { NotificationsInbox } from "../notifications/NotificationsInbox";
+import { useScheduledMessageCounts } from "../scheduled/useScheduledMessages";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarResourceMeters, SidebarResourceMetersRestoreItem } from "./SidebarResourceMeters";
@@ -228,6 +235,46 @@ function SidebarUtilityItem({
   );
 }
 
+/** Shown while something is scheduled; the count turns to a warning when some need the user. */
+function SidebarScheduledRow() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const active = useLocation({ select: (location) => location.pathname === "/scheduled" });
+  const { upcoming, attention } = useScheduledMessageCounts();
+  if (upcoming + attention === 0) return null;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          isActive={active}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            void navigate({
+              to: "/scheduled",
+              search: attention > 0 ? { view: "attention" } : {},
+            });
+          }}
+        >
+          <CalendarClockIcon />
+          <span className="min-w-0 flex-1 truncate">
+            <T context="sidebar link to scheduled messages">Scheduled</T>
+          </span>
+          {attention > 0 ? (
+            <span className="shrink-0 text-xs text-warning-foreground">
+              {gt("{count, plural, one {{count} needs} other {{count} need}} attention", {
+                count: attention,
+              })}
+            </span>
+          ) : (
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{upcoming}</span>
+          )}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -331,6 +378,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
       {showBots && KINGSCODE_SUPPORTS.bots ? <SidebarBotList /> : null}
+      <SidebarScheduledRow />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarResourceMeters />

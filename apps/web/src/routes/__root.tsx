@@ -19,6 +19,7 @@ import { BotDirectoryProvider } from "../components/bots/BotDirectory";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { SendLaterDialogHost } from "../components/scheduled/SendLaterDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
@@ -213,6 +214,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
+      <SendLaterDialogHost />
       <ThreadGroupDialogHost />
       {KINGSCODE_SUPPORTS.guestLinks ? <GuestShareDialogHost /> : null}
       <ProjectCloneToastCoordinator />

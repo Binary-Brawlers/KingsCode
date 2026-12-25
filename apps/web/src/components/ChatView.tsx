@@ -4,6 +4,8 @@ import { deriveThreadKingsBotState, threadPetTextItemId } from "./bots/threadPet
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ThreadScheduledMessages } from "./scheduled/ThreadScheduledMessages";
+import { useScheduleMessage } from "./scheduled/useScheduleMessage";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -91,6 +93,7 @@ import {
   type ServerProvider,
   type ScopedThreadRef,
   type ThreadId,
+  TurnId,
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
@@ -3388,7 +3391,62 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  const scheduling = useScheduleMessage({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    activeThreadBranch,
+    activeProject,
+    activeProjectIsScratch,
+    activeMessageCount,
+    isServerThread,
+    isLocalDraftThread,
+    isGitRepo,
+    runtimeMode,
+    sendEnvMode,
+    startFromOrigin,
+    composerRef,
+    composerDraftTarget,
+    promptRef,
+    isEditingQueuedMessage: queuedRunEdit.isEditing,
+    answeringQuestion: activePendingUserInput !== null,
+    multipleModels: multipleModelSelections !== null,
+    freshSession: freshSessionPending,
+    settling:
+      isSendBusy ||
+      isPreparingWorktree ||
+      isRevertingCheckpoint ||
+      threadDetailLoading ||
+      needsLoadBalancing,
+    environmentUnavailable: activeEnvironmentUnavailable,
+    readPendingEnvironmentChange,
+    stoppedByLimit:
+      limitRecoveryRun !== null && serverRuntime?.usageLimitResetAt
+        ? {
+            turnId: TurnId.make(limitRecoveryRun.runId),
+            resetsAtMs: Date.parse(serverRuntime.usageLimitResetAt),
+          }
+        : null,
+    setThreadError,
+    persistThreadSettingsForNextTurn,
+  });
+  const sendOrSchedule = (...args: Parameters<typeof onSend>) => {
+    // An annotation sent from the browser preview goes out whatever the draft says.
+    if (args[3] === undefined && scheduling.takeScheduleCommand(promptRef.current)) {
+      args[0]?.preventDefault();
+      return;
+    }
+    return onSend(...args);
+  };
+  const onComposerSendStable = useStableCallback(sendOrSchedule);
+  const captureDetachedSendOrSchedule = useStableCallback(() => {
+    const send = captureDetachedSend();
+    return (...args: Parameters<typeof send>) => {
+      if (args[4] !== undefined && scheduling.keepScheduleCommand(args[4].prompt)) return;
+      return send(...args);
+    };
+  });
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3998,6 +4056,12 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isServerThread && activeThread ? (
+                      <ThreadScheduledMessages
+                        environmentId={activeThread.environmentId}
+                        threadId={activeThread.id}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4110,6 +4174,17 @@ export default function ChatView(props: ChatViewProps) {
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
+                                sendLater={
+                                  scheduling.available
+                                    ? {
+                                        triggers: scheduling.triggers,
+                                        blockedReason: scheduling.blockedReason,
+                                        scheduling: scheduling.scheduling,
+                                        onPreset: scheduling.schedulePreset,
+                                        onChoose: scheduling.scheduleWith,
+                                      }
+                                    : undefined
+                                }
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
@@ -4170,7 +4245,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onPageScrollRelease={onComposerPageScrollReleaseStable}
                                 onCompactContext={onComposerCompactContextStable}
                                 onSend={onComposerSendStable}
-                                captureDetachedSend={captureDetachedSend}
+                                captureDetachedSend={captureDetachedSendOrSchedule}
                                 onResume={onComposerResumeStable}
                                 onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={

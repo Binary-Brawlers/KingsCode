@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   type ModelSelection,
+  type ResponseContextRecord,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -20,8 +21,20 @@ import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
+  readAttachmentUpload,
   refreshExpiredAttachmentUploads,
+  retryAttachmentUpload,
+  startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { responseContextReference } from "../../lib/composerContextRecords";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentPresentations } from "../../state/presentation";
+import { environmentServerConfigsAtom } from "../../state/server";
+import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -34,7 +47,10 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  threadContextsOutsideEnvironment,
+} from "@kingscode/shared/composerContextReferences";
 import { createModelSelection } from "@kingscode/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -372,6 +388,83 @@ export function restoreComposerDraft(
     ),
   );
   return images;
+}
+
+export function readEnvironmentPresentation(environmentId: EnvironmentId) {
+  return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
+}
+
+export function liveAttachmentCapabilities(
+  environmentId: EnvironmentId,
+  files: ReadonlyArray<ComposerFileAttachment>,
+) {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
+  const supportsAttachmentUploads = config !== null;
+  return {
+    supportsAttachmentUploads,
+    fileBlockReason: fileAttachmentCapabilityBlockReason({
+      files,
+      attachmentUploadsCapabilityKnown: config !== null,
+      supportsAttachmentUploads,
+      maxFileAttachmentBytes:
+        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    }),
+  };
+}
+
+// The reply leads the message, so its card sits above the text it is about. Text that
+// already points at that response, from a pasted card, keeps its one reference.
+export function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null) {
+  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
+    ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
+    : prompt;
+}
+
+/** Uploads a draft's attachments, trying failed ones again. */
+export function startDraftAttachmentUploads(input: {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>;
+  readonly draftTarget: ComposerThreadTarget;
+}): void {
+  const { environmentId, draftTarget } = input;
+  for (const attachment of input.attachments) {
+    const upload =
+      readAttachmentUpload(attachment.id)?.status === "failed"
+        ? retryAttachmentUpload
+        : startAttachmentUpload;
+    upload({ environmentId, image: attachment, draftTarget });
+  }
+}
+
+/** Warns, and returns true, when the text points at a thread this machine's agent can't read. */
+export function warnStrandedThreadContext(
+  input: Parameters<typeof threadContextsOutsideEnvironment>[0],
+): boolean {
+  const strandedThread = threadContextsOutsideEnvironment(input)[0];
+  if (!strandedThread) return false;
+  const owner =
+    readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null;
+  toastManager.add(
+    stackedThreadToast({
+      type: "warning",
+      title: m(msg("Attached thread is on another machine")),
+      description:
+        owner === null
+          ? m(
+              msg(
+                "This machine's agent can't read \"{title}\". Remove it, or switch back to its machine to send.",
+                { title: strandedThread.title },
+              ),
+            )
+          : m(
+              msg(
+                "This machine's agent can't read \"{title}\". Remove it, or switch back to {owner} to send.",
+                { title: strandedThread.title, owner },
+              ),
+            ),
+    }),
+  );
+  return true;
 }
 
 export interface MultipleModelTarget {
