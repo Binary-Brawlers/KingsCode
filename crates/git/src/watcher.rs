@@ -364,7 +364,11 @@ impl WorkspaceWatcher {
         let watch_root_for_cb = canon.clone();
         let mut watcher =
             match notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-                if let Ok(event) = res {
+                // Linux reports opening and closing a file as events too. Reads never change
+                // `git status`, and reacting to them would loop: reloading `.gitignore` opens it.
+                if let Ok(event) = res
+                    && !event.kind.is_access()
+                {
                     if let Some(rules) = ignore_rules.as_deref()
                         && event
                             .paths

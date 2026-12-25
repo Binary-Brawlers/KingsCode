@@ -366,6 +366,44 @@ async fn worktree_create_lock_diff_branch_merge_and_remove_cleanup() {
     assert!(cp_check.stdout_lossy().trim().is_empty());
 }
 
+/// Reloading `.gitignore` opens it, which Linux reports as another event. Reacting to that
+/// kept the watcher thread busy forever and froze the daemon.
+#[tokio::test]
+async fn workspace_watcher_settles_after_gitignore_changes() {
+    let repo = init_test_repo();
+    let gitignore = repo.path().join(".gitignore");
+    ok_or_panic(fs::write(&gitignore, "target/\n"), "write .gitignore");
+    let runner = GitRunner::new();
+    let watcher = WorkspaceWatcher::new();
+    let mut rx = watcher.subscribe();
+    let watch_key = ok_or_panic(
+        watcher
+            .watch(&runner, &repo.path().to_string_lossy(), &BTreeMap::new())
+            .await,
+        "watch repo",
+    );
+    // macOS can still deliver events from before the watch started.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    while rx.try_recv().is_ok() {}
+
+    ok_or_panic(
+        fs::write(&gitignore, "target/\n*.log\n"),
+        "change .gitignore",
+    );
+    let changed = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await;
+    assert!(matches!(changed, Ok(Ok(ref key)) if key == &watch_key));
+
+    // One write can span two notifications, so let the change settle first.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    while rx.try_recv().is_ok() {}
+    let after_settling = tokio::time::timeout(Duration::from_millis(2500), rx.recv()).await;
+    assert!(
+        after_settling.is_err(),
+        "the watcher kept reporting changes"
+    );
+    watcher.unwatch(&watch_key);
+}
+
 #[tokio::test]
 async fn setup_script_runner_and_workspace_watcher_work() {
     let repo = init_test_repo();
