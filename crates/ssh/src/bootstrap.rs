@@ -1234,6 +1234,8 @@ mod tests {
             ("unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
             ("detached-failure", "0.3.7", "0.4.0\n0.3.7\n"),
             ("wrong-version", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("dropped-success", "0.4.0", "0.4.0\n"),
+            ("dropped-unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
             ("wrong-owner", "0.3.7", ""),
             ("custom-bin", "0.3.7", ""),
         ] {
@@ -1242,11 +1244,8 @@ mod tests {
             };
             let output = run_service_fixture(home.path(), "update", mode).await;
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(
-                output.status.success(),
-                mode == "success",
-                "{mode}: {stderr}"
-            );
+            let succeeds = matches!(mode, "success" | "dropped-success");
+            assert_eq!(output.status.success(), succeeds, "{mode}: {stderr}");
             let root = home.path().join("custom install");
             assert_eq!(
                 fs::read_link(root.join("current")).ok(),
@@ -1257,7 +1256,7 @@ mod tests {
             let service =
                 fs::read_to_string(home.path().join(".config/systemd/user/kingscode.service"));
             let expected_unit = match mode {
-                "success" => Some("stable --label custom\n"),
+                "success" | "dropped-success" => Some("stable --label custom\n"),
                 "detached-failure" => None,
                 _ => Some("pinned --label custom\n"),
             };
@@ -1269,7 +1268,7 @@ mod tests {
                 assert_eq!(calls.as_deref().ok(), Some(restarts), "{mode}: {stderr}");
                 assert_eq!(
                     stderr.contains("Restored KingsCode 0.3.7"),
-                    mode != "success"
+                    !succeeds && !mode.starts_with("dropped-")
                 );
             }
         }

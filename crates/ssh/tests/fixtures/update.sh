@@ -65,7 +65,7 @@ case "$1" in
         healthy=true
         if [ "$version" = 0.4.0 ]; then
             case "$MODE" in
-                unhealthy | detached-failure) healthy=false ;;
+                unhealthy | dropped-unhealthy | detached-failure) healthy=false ;;
                 wrong-version) version=0.3.7 ;;
             esac
         fi
@@ -90,6 +90,13 @@ ln -s "$KINGSCODE_INSTALL_DIR/current/bin/kingscode" "$HOME/.local/bin/kingscode
 case "$MODE" in
     wrong-owner) matches_executable() { return 1; } ;;
     custom-bin) export KINGSCODE_SSH_BIN="$HOME/other" ;;
+    dropped-*)
+        # The SSH client went away: every later write raises SIGPIPE.
+        mkfifo "$HOME/closed"
+        : < "$HOME/closed" &
+        exec > "$HOME/closed" 2>&1
+        wait
+        ;;
     detached-failure)
         rm "$UNIT"
         KINGSCODE_SSH_SERVICE_BIN=
