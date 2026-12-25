@@ -274,6 +274,117 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.restoreAllMocks();
   });
 
+  async function createEchoHarness(prompt = "\x1b[?2004h$ ") {
+    const harness = createHarness();
+    const surface = await harness.create({
+      beforeKey: () => true,
+      onData(data, source) {
+        harness.onData(data);
+        if (source === "typing") surface.previewInput(data);
+        else surface.clearPrediction();
+      },
+    });
+    surface.focus();
+    surface.write(prompt);
+    harness.flushFrame();
+    const paintText = () => {
+      harness.paint.mockClear();
+      harness.flushFrame();
+      return harness.paint.mock.calls
+        .filter(([method]) => method === "fillText")
+        .map(([, args]) => args[0])
+        .join("");
+    };
+    return { harness, surface, paintText };
+  }
+
+  it("previews only after visible echo and consumes split output without changing the PTY or selection", async () => {
+    const { surface, harness, paintText } = await createEchoHarness();
+    key(surface, "g", "KeyG");
+    key(surface, "i", "KeyI");
+    expect(paintText()).toBe("$ ");
+    surface.write("g");
+    expect(paintText()).toBe("$ gi");
+    expect(harness.renderedSnapshot.rowData[0]?.text).toBe("$ g");
+    key(surface, "t", "KeyT");
+    expect(paintText()).toBe("$ git");
+    surface.write("i");
+    expect(paintText()).toBe("$ git");
+    surface.write("t");
+    expect(paintText()).toBe("$ git");
+    key(surface, "x", "KeyX");
+    expect(paintText()).toBe("$ gitx");
+    surface.selectAll();
+    expect(surface.getSelection().trim()).toBe("$ git");
+    expect(harness.onData.mock.calls.flat()).toEqual(["g", "i", "t", "x"]);
+  });
+
+  it.each([
+    ["bracketed paste off", "$ "],
+    ["password", "\x1b[?2004hPassword: "],
+    ["passphrase with prompt marker", "\x1b[?2004hPassphrase $ "],
+    ["alternate screen", "\x1b[?1049h\x1b[?2004h$ "],
+    ["hidden echo", "\x1b[?2004h$ \x1b[8m"],
+    ["mouse reporting", "\x1b[?1000h\x1b[?2004h$ "],
+  ])("never predicts for %s even if one output byte matches", async (_, prompt) => {
+    const { surface, paintText } = await createEchoHarness(prompt);
+    key(surface, "g", "KeyG");
+    surface.write("g");
+    key(surface, "x", "KeyX");
+    expect(paintText()).not.toContain("x");
+  });
+
+  it("ignores late echoes from a submitted command until the next prompt", async () => {
+    const { surface, paintText } = await createEchoHarness();
+    key(surface, "g", "KeyG");
+    key(surface, "Enter", "Enter");
+    key(surface, "g", "KeyG");
+    surface.write("g");
+    key(surface, "x", "KeyX");
+    expect(paintText()).toBe("$ g");
+    surface.write("\r\n\x1b[?2004l\r\x1b[?2004h$ ");
+    paintText();
+    key(surface, "g", "KeyG");
+    surface.write("g");
+    key(surface, "x", "KeyX");
+    expect(paintText()).toContain("$ gx");
+  });
+
+  it.each(["mismatch", "timeout", "blur", "reset", "enter", "backspace", "paste"])(
+    "drops unconfirmed text on %s",
+    async (reason) => {
+      const { surface, paintText } = await createEchoHarness();
+      key(surface, "g", "KeyG");
+      surface.write("g");
+      key(surface, "x", "KeyX");
+      expect(paintText()).toBe("$ gx");
+      switch (reason) {
+        case "mismatch":
+          surface.write("y");
+          break;
+        case "timeout":
+          vi.advanceTimersByTime(1100);
+          break;
+        case "blur":
+          surface.input.dispatchEvent(new Event("blur"));
+          break;
+        case "reset":
+          surface.resetAndWrite("$ g");
+          break;
+        case "enter":
+          key(surface, "Enter", "Enter");
+          break;
+        case "backspace":
+          key(surface, "Backspace", "Backspace");
+          break;
+        case "paste":
+          paste(surface, "test");
+          break;
+      }
+      expect(paintText()).toBe(reason === "mismatch" ? "$ gy" : "$ g");
+    },
+  );
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

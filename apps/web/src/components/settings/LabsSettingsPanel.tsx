@@ -12,6 +12,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useKingsCodeConnectAuthPrompt } from "../clerk/useKingsCodeConnectAuthPrompt";
 import { Button } from "../ui/button";
+import { usePredictiveEcho } from "../terminal/usePredictiveEcho";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -42,6 +43,7 @@ export function LabsSettingsPanel() {
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
+        <PredictiveEchoRow />
         {KINGSCODE_SUPPORTS.guestLinks ? (
           /* Clerk is only mounted when this build has KingsCode Connect. */
           KINGSCODE_SUPPORTS.cloudRelay && hasCloudPublicConfig() ? (
@@ -63,6 +65,28 @@ export function LabsSettingsPanel() {
         <AgentFeedbackRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function PredictiveEchoRow() {
+  const searchableSetting = useSearchableSetting();
+  const [enabled, setEnabled] = usePredictiveEcho();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("terminal-predictive-echo")}
+      devicePreference
+      description={gt(
+        "Preview typing on slow remote connections after the shell echoes the first character. Works with simple shell prompts. Leave this off when entering sensitive text.",
+      )}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={setEnabled}
+          aria-label={gt("Predictive typing in remote terminals")}
+        />
+      }
+    />
   );
 }
 
