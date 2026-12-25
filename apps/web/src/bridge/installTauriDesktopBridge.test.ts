@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@kingscode/contracts";
+import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -193,13 +194,14 @@ describe("createTauriSshBridge", () => {
         sessionCookieName: "kingscode_session",
       },
       permissions: AuthStandardClientScopes,
+      expiresAt: "2026-12-25T14:41:58.955Z",
     };
     const fetchMock = vi.fn().mockResolvedValue(Response.json(session));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(
       createTauriSshBridge().fetchSshSessionState(httpBaseUrl, "bearer-token"),
-    ).resolves.toEqual(session);
+    ).resolves.toEqual({ ...session, expiresAt: DateTime.makeUnsafe(session.expiresAt) });
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:3201/api/auth/session", {
       ...httpOptions,
       method: "GET",

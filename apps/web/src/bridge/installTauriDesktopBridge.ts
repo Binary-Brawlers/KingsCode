@@ -232,10 +232,15 @@ export function createTauriSshBridge(): Pick<
         }),
       }),
     fetchSshSessionState: (httpBaseUrl, bearerToken) =>
-      fetchSshJson(httpBaseUrl, "/api/auth/session", Schema.decodeUnknownSync(AuthSessionState), {
-        method: "GET",
-        headers: { Authorization: `Bearer ${bearerToken}` },
-      }),
+      fetchSshJson(
+        httpBaseUrl,
+        "/api/auth/session",
+        Schema.decodeUnknownSync(Schema.toCodecJson(AuthSessionState)),
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${bearerToken}` },
+        },
+      ),
     onSshPasswordPrompt: (listener) =>
       subscribe<DesktopSshPasswordPromptRequest>("kingscode://ssh-password-prompt", listener),
     onSshPasswordPromptSettled: (listener) =>
