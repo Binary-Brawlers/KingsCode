@@ -1819,9 +1819,11 @@ function ConnectionsSettingsContent({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
-                    ? gt(
+                    ? `${gt(
                         "Let your other devices connect to KingsCode over the network. Pair devices to give them access. KingsCode will restart.",
-                      )
+                      )} ${gt(
+                        "Local network connections are not encrypted, so someone on the same network could capture a device's login. Turn this on only on networks you trust, or use Tailscale HTTPS.",
+                      )}`
                     : gt(
                         "Devices connected over your local network will disconnect. Existing tunnels, such as KingsCode Connect or Tailscale HTTPS, keep working. KingsCode will restart.",
                       )}

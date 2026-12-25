@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,10 +60,18 @@ async fn bind_loopback() -> (TcpListener, u16) {
     (listener, port)
 }
 
+const DEV_SERVER_PID: u32 = 4242;
+
 fn attribute_test_listeners(
     addresses: impl IntoIterator<Item = SocketAddr>,
 ) -> Vec<DiscoveredLocalServerInfo> {
-    let pid = 4242;
+    attribute_test_listeners_to(DEV_SERVER_PID, addresses)
+}
+
+fn attribute_test_listeners_to(
+    pid: u32,
+    addresses: impl IntoIterator<Item = SocketAddr>,
+) -> Vec<DiscoveredLocalServerInfo> {
     let roots = AttributionRoots {
         pty_by_pid: HashMap::from([(pid, ("preview-thread".to_string(), "terminal".to_string()))]),
         ..AttributionRoots::default()
@@ -455,7 +463,15 @@ async fn start_proxy_upstream() -> (u16, tokio::task::JoinHandle<()>) {
     .fold(app, |app, (path, location)| {
         app.route(
             path,
-            get(move || async move { (StatusCode::FOUND, [(header::LOCATION, location)]) }),
+            get(move || async move {
+                (
+                    StatusCode::FOUND,
+                    [
+                        (header::REFRESH, format!("0;url={location}")),
+                        (header::LOCATION, location),
+                    ],
+                )
+            }),
         )
     });
     let task = tokio::spawn(async move {
@@ -732,6 +748,18 @@ async fn tcp_tunnel_uses_the_discovered_address_family() {
 
 #[tokio::test]
 async fn listening_port_removed_from_discovery_is_rejected_by_both_transports() {
+    // Discovery can still contain that port on the other address family.
+    assert_preview_rejected_after_rediscovery(DEV_SERVER_PID, Ipv6Addr::LOCALHOST.into()).await;
+}
+
+#[tokio::test]
+async fn discovered_server_that_took_over_the_port_is_rejected_by_both_transports() {
+    assert_preview_rejected_after_rediscovery(DEV_SERVER_PID + 1, Ipv4Addr::LOCALHOST.into()).await;
+}
+
+/// Opens an IPv4 preview, replaces discovery with `pid` listening on `ip` at the same port, and
+/// checks neither transport connects to the socket that is still bound there.
+async fn assert_preview_rejected_after_rediscovery(pid: u32, ip: IpAddr) {
     let (_data_dir, handle) = start_test_daemon().await;
     let app = build_router(Arc::clone(handle.state()));
     let (listener, port) = bind_loopback().await;
@@ -740,14 +768,12 @@ async fn listening_port_removed_from_discovery_is_rejected_by_both_transports() 
     let mut rpc = connect_rpc(&handle, owner).await;
     let preview = open_preview(&mut rpc, port).await;
 
-    // Leave the socket bound to model an undiscovered service occupying the port.
-    // Discovery can still contain that port on the other address family.
     handle
         .state()
-        .set_preview_servers_for_tests(attribute_test_listeners([SocketAddr::from((
-            Ipv6Addr::LOCALHOST,
-            port,
-        ))]));
+        .set_preview_servers_for_tests(attribute_test_listeners_to(
+            pid,
+            [SocketAddr::new(ip, port)],
+        ));
     let response = send_http_request(
         &app,
         &handle,
@@ -958,6 +984,7 @@ async fn proxy_sandboxes_http_strips_credentials_and_rewrites_redirects() {
         )
         .await;
         assert_eq!(redirect.status(), StatusCode::FOUND);
+        assert!(!redirect.headers().contains_key(header::REFRESH), "{path}");
         let expected_location =
             destination.map(|destination| format!("{}{destination}", preview.proxy_path));
         assert_eq!(
