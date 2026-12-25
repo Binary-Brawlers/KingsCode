@@ -6,6 +6,8 @@
  */
 import * as Schema from "effect/Schema";
 
+import { ProjectId } from "./baseSchemas.ts";
+
 export const CloudStatus = Schema.Struct({
   signedIn: Schema.Boolean,
   /** Where new apps go when the agent names no region; `null` means the agent asks. */
@@ -136,6 +138,107 @@ export type CloudTopUp = typeof CloudTopUp.Type;
 
 export const CloudSetDefaultRegionInput = Schema.Struct({ region: Schema.NullOr(Schema.String) });
 export type CloudSetDefaultRegionInput = typeof CloudSetDefaultRegionInput.Type;
+
+/** One running part of a Cloud app, such as its server or its database. */
+export const CloudAppService = Schema.Struct({
+  serviceTag: Schema.String,
+  name: Schema.String,
+  serviceType: Schema.String,
+  isRunning: Schema.Boolean,
+  region: Schema.String,
+  /** The public HTTPS address, the user's chosen one when there is one; `null` for a database. */
+  url: Schema.NullOr(Schema.String),
+  /** When the paid period ends, as an RFC 3339 time. */
+  periodEnd: Schema.NullOr(Schema.String),
+});
+export type CloudAppService = typeof CloudAppService.Type;
+
+/** An app of the signed-in account, with the project folders here that deploy to it. */
+export const CloudApp = Schema.Struct({
+  appId: Schema.String,
+  name: Schema.String,
+  isStatic: Schema.Boolean,
+  /** `directory` is relative to the project root, `.` for the root itself. */
+  linkedFolders: Schema.Array(Schema.Struct({ projectId: ProjectId, directory: Schema.String })),
+  services: Schema.Array(CloudAppService),
+});
+export type CloudApp = typeof CloudApp.Type;
+
+/** Empty when signed out. */
+export const CloudAppsResult = Schema.Array(CloudApp);
+export type CloudAppsResult = typeof CloudAppsResult.Type;
+
+export const CloudAppLogsInput = Schema.Struct({ serviceTag: Schema.String });
+export type CloudAppLogsInput = typeof CloudAppLogsInput.Type;
+
+/** The newest log lines, oldest of them first. */
+export const CloudAppLogs = Schema.Struct({ text: Schema.String });
+export type CloudAppLogs = typeof CloudAppLogs.Type;
+
+export const CloudAppDeploymentsInput = Schema.Struct({ appId: Schema.String });
+export type CloudAppDeploymentsInput = typeof CloudAppDeploymentsInput.Type;
+
+export const CloudAppDeployment = Schema.Struct({
+  id: Schema.String,
+  /** Cloud's own word: `DEPLOYED`, `DEPLOYING`, `FAILED` or `CANCELLED`. */
+  status: Schema.String,
+  startedAt: Schema.String,
+  endedAt: Schema.NullOr(Schema.String),
+  isRollback: Schema.Boolean,
+});
+export type CloudAppDeployment = typeof CloudAppDeployment.Type;
+
+/** The first page, newest first. */
+export const CloudAppDeploymentsResult = Schema.Array(CloudAppDeployment);
+export type CloudAppDeploymentsResult = typeof CloudAppDeploymentsResult.Type;
+
+/** Something the user can do to a deployed app. Cloud may charge for either. */
+export const CloudAppAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("restart"), serviceTag: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("rollback"), deploymentId: Schema.String }),
+]);
+export type CloudAppAction = typeof CloudAppAction.Type;
+
+export const CloudQuoteAppActionInput = Schema.Struct({ action: CloudAppAction });
+export type CloudQuoteAppActionInput = typeof CloudQuoteAppActionInput.Type;
+
+/** What an action would cost, to show before running it. */
+export const CloudAppActionQuote = Schema.Struct({
+  /** Names the sign-in the price is for; send it back unchanged to run the action. */
+  sessionId: Schema.Number,
+  priceMicros: Schema.Number,
+  /** `per_30_days`, `per_deploy`, `once` or `free`. */
+  unit: Schema.String,
+  balanceMicros: Schema.Number,
+  description: Schema.NullOr(Schema.String),
+});
+export type CloudAppActionQuote = typeof CloudAppActionQuote.Type;
+
+/** An action with the `sessionId` and `priceMicros` of the quote the user accepted for it. */
+export const CloudRunAppActionInput = Schema.Struct({
+  action: CloudAppAction,
+  sessionId: Schema.Int,
+  maxChargeMicros: Schema.Int,
+});
+export type CloudRunAppActionInput = typeof CloudRunAppActionInput.Type;
+
+/** The app a project folder deploys to from now on. */
+export const CloudLinkAppInput = Schema.Struct({
+  projectId: ProjectId,
+  directory: Schema.String,
+  /** The app the user saw the folder linked to. Another one is refused, not replaced. */
+  replacedAppId: Schema.NullOr(Schema.String),
+  appId: Schema.String,
+  appName: Schema.String,
+});
+export type CloudLinkAppInput = typeof CloudLinkAppInput.Type;
+
+export const CloudUnlinkAppInput = Schema.Struct({
+  projectId: ProjectId,
+  directory: Schema.String,
+  appId: Schema.String,
+});
+export type CloudUnlinkAppInput = typeof CloudUnlinkAppInput.Type;
 
 /** KingsCode Cloud refused, could not be reached, or the session could not be saved or deleted. */
 export class CloudError extends Schema.TaggedError<CloudError>()("CloudError", {

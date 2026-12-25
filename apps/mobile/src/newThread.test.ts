@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationProjectShell,
   type ServerProvider,
 } from "@kingscode/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
@@ -14,6 +17,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerCont
 import {
   buildLaunchThreadInput,
   findReasoningOption,
+  resolveThreadDefaults,
   selectedOptionValue,
   withSelectedOption,
 } from "./newThread.ts";
@@ -128,4 +132,53 @@ test("reads and changes a model's reasoning effort", () => {
     { id: "fast", value: true },
     { id: "reasoningEffort", value: "low" },
   ]);
+});
+
+test("keeps the default model and offers the fallback when the default is out of usage", () => {
+  const nowMs = Date.parse("2026-12-24T12:00:00.000Z");
+  const resetsAt = "2026-12-24T14:00:00.000Z";
+  const provider = (instanceId: string, driver: string, usedPercent: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-24T11:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-12-24T11:00:00.000Z",
+      windows: [{ id: "session", kind: "session", label: "Session", usedPercent, resetsAt }],
+    },
+  });
+  const defaultSelection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" };
+  const fallbackSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6" };
+  const project = { id: ProjectId.make("project") } as OrchestrationProjectShell;
+  const resolve = (usedPercent: number, fallbackDriver = "codex") =>
+    resolveThreadDefaults(
+      {
+        providers: [
+          provider("claudeAgent", "claudeAgent", usedPercent),
+          provider("codex", fallbackDriver, 0),
+        ],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection: defaultSelection,
+          fallbackModelSelection: fallbackSelection,
+        },
+      },
+      project,
+      nowMs,
+    );
+
+  const limited = resolve(100);
+  assert.deepEqual(limited.selection, defaultSelection);
+  assert.deepEqual(limited.fallbackOffer?.selection, fallbackSelection);
+  assert.equal(limited.fallbackOffer?.limitWindow, `claudeAgent:${resetsAt}`);
+  assert.equal(resolve(50).fallbackOffer, null);
+  // Another account of the limited provider is never offered.
+  assert.equal(resolve(100, "claudeAgent").fallbackOffer, null);
 });

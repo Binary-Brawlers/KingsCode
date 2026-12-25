@@ -1558,16 +1558,17 @@ export function createServerEnvironmentAtoms<R, E>(
           `${get(cloudSessionChangesAtom(environmentId))}:${get(cloudAccountSignedOutAtom(environmentId))}`,
       ),
   });
+  // Also changes when the status shows another client signed in or out.
+  const cloudAccountTrigger = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+    Atom.make((get) => {
+      const status = get(cloudStatus({ environmentId, input: {} }));
+      const signedIn = AsyncResult.isSuccess(status) ? status.value.signedIn : null;
+      return `${get(cloudSessionChangesAtom(environmentId))}:${signedIn}`;
+    });
   const cloudAccount = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:cloud-account",
     tag: WS_METHODS.serverGetCloudAccount,
-    // Also read again when the status shows another client signed in or out.
-    refreshTrigger: ({ environmentId }) =>
-      Atom.make((get) => {
-        const status = get(cloudStatus({ environmentId, input: {} }));
-        const signedIn = AsyncResult.isSuccess(status) ? status.value.signedIn : null;
-        return `${get(cloudSessionChangesAtom(environmentId))}:${signedIn}`;
-      }),
+    refreshTrigger: cloudAccountTrigger,
     onAnswer: ({ environmentId }, account, registry) =>
       account === null
         ? Effect.sync(() => registry.update(cloudAccountSignedOutAtom(environmentId), (n) => n + 1))
@@ -1777,6 +1778,46 @@ export function createServerEnvironmentAtoms<R, E>(
     cloudSetDefaultRegion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:cloud-set-default-region",
       tag: WS_METHODS.serverCloudSetDefaultRegion,
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudApps: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-apps",
+      tag: WS_METHODS.serverGetCloudApps,
+      refreshTrigger: cloudAccountTrigger,
+    }),
+    cloudAppLogs: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-app-logs",
+      tag: WS_METHODS.serverGetCloudAppLogs,
+      refreshTrigger: cloudAccountTrigger,
+    }),
+    cloudAppDeployments: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:cloud-app-deployments",
+      tag: WS_METHODS.serverGetCloudAppDeployments,
+      refreshTrigger: cloudAccountTrigger,
+    }),
+    // A command, so each time the user asks they get a fresh price for the current sign-in.
+    cloudQuoteAppAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-quote-app-action",
+      tag: WS_METHODS.serverCloudQuoteAppAction,
+    }),
+    // A double click must not pay twice.
+    cloudRunAppAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-run-app-action",
+      tag: WS_METHODS.serverCloudRunAppAction,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.action]),
+      },
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudLinkApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-link-app",
+      tag: WS_METHODS.serverCloudLinkApp,
+      onSettled: noteCloudSessionChange,
+    }),
+    cloudUnlinkApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cloud-unlink-app",
+      tag: WS_METHODS.serverCloudUnlinkApp,
       onSettled: noteCloudSessionChange,
     }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {

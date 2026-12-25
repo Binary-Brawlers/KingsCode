@@ -604,6 +604,11 @@ pub struct ThreadUpdateModelParams {
     #[serde(default)]
     #[ts(optional)]
     pub provider_agent_id: Option<String>,
+    /// When set (even to an empty list), messages queued for the thread's current agent and model
+    /// move with the thread and run with these options. Left out, the queue does not change.
+    #[serde(default)]
+    #[ts(optional)]
+    pub queued_config_values: Option<Vec<AgentConfigValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3010,6 +3015,144 @@ pub struct CloudSetAiDailyLimitParams {
 #[serde(rename_all = "camelCase")]
 pub struct CloudSetDefaultRegionParams {
     pub region: Option<String>,
+}
+
+/// `cloud.apps`: one app of the signed-in KingsCode Cloud account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudApp {
+    pub app_id: String,
+    pub name: String,
+    pub is_static: bool,
+    // The project folders here that deploy to this app.
+    pub linked_folders: Vec<CloudAppFolder>,
+    pub services: Vec<CloudAppService>,
+}
+
+/// A project folder linked to a Cloud app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppFolder {
+    pub project_id: String,
+    // Relative to the project root, `.` for the root itself.
+    pub directory: String,
+}
+
+/// One running part of a Cloud app, such as its server or its database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppService {
+    pub service_tag: String,
+    pub name: String,
+    pub service_type: String,
+    pub is_running: bool,
+    pub region: String,
+    // The public HTTPS address, the user's chosen one when there is one; `None` for a database.
+    pub url: Option<String>,
+    // When the paid period ends, as an RFC 3339 time.
+    pub period_end: Option<String>,
+}
+
+/// `cloud.app_logs` params: the service to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppLogsParams {
+    pub service_tag: String,
+}
+
+/// `cloud.app_logs`: the newest log lines, oldest of them first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppLogs {
+    pub text: String,
+}
+
+/// `cloud.app_deployments` params: the app to list deployments of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppDeploymentsParams {
+    pub app_id: String,
+}
+
+/// `cloud.app_deployments`: one deployment of an app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppDeployment {
+    pub id: String,
+    // Cloud's own word: `DEPLOYED`, `DEPLOYING`, `FAILED` or `CANCELLED`.
+    pub status: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub is_rollback: bool,
+}
+
+/// Something the user can do to a deployed app. Cloud may charge for either.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum CloudAppAction {
+    Restart { service_tag: String },
+    Rollback { deployment_id: String },
+}
+
+/// `cloud.quote_app_action` params: the action to price. Nothing runs or is charged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudQuoteAppActionParams {
+    pub action: CloudAppAction,
+}
+
+/// `cloud.quote_app_action`: what the action would cost, to show before running it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAppActionQuote {
+    // Names the sign-in the price is for. Sent back to run the action, so it is refused when
+    // another account signed in since. It says nothing about the session and grants nothing.
+    #[ts(type = "number")]
+    pub session_id: u64,
+    #[ts(type = "number")]
+    pub price_micros: i64,
+    // `per_30_days`, `per_deploy`, `once` or `free`.
+    pub unit: String,
+    #[ts(type = "number")]
+    pub balance_micros: i64,
+    pub description: Option<String>,
+}
+
+/// `cloud.run_app_action` params: an action and the quote the user accepted for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudRunAppActionParams {
+    pub action: CloudAppAction,
+    #[ts(type = "number")]
+    pub session_id: u64,
+    // The price the user saw. Cloud refuses, uncharged, to charge more.
+    #[ts(type = "number")]
+    pub max_charge_micros: i64,
+}
+
+/// `cloud.link_app` params: the app a project folder deploys to from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudLinkAppParams {
+    pub project_id: String,
+    pub directory: String,
+    // The app the user saw the folder linked to; another one is not replaced without them knowing.
+    pub replaced_app_id: Option<String>,
+    pub app_id: String,
+    pub app_name: String,
+}
+
+/// `cloud.unlink_app` params: the project folder to forget the app of. The app keeps running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudUnlinkAppParams {
+    pub project_id: String,
+    pub directory: String,
+    pub app_id: String,
 }
 
 /// `system.host_resources`: how busy the machine running the daemon is.

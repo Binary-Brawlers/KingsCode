@@ -110,6 +110,8 @@ overrides:
   "remark-math>micromark-extension-math": npm:micromark-extension-llm-math@3.1.0
   "micromark-extension-directive>micromark-util-types": "catalog:"
   micromark-extension-gfm-table: 2.1.1
+  # @expo/fingerprint asks for ^10.2.6, which has two open advisories; 11.0.8 fixes both.
+  "@expo/fingerprint>minimatch": ^11.0.8
   "@tailwindcss/node": "catalog:"
   "@tailwindcss/oxide": "catalog:"
   "@tailwindcss/vite": "catalog:"

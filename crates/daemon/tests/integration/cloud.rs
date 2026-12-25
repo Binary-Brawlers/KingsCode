@@ -1,6 +1,7 @@
 //! Signing in to KingsCode Cloud and the account calls, against a stand-in for Cloud that records
 //! what reaches it.
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -36,6 +37,9 @@ struct FakeCloud {
     key_requested: tokio::sync::Notify,
     release_key: tokio::sync::Notify,
     write_status: parking_lot::Mutex<Option<StatusCode>>,
+    /// What each `tools/call` answers, by tool name.
+    tool_answers: parking_lot::Mutex<HashMap<String, Value>>,
+    refusal: parking_lot::Mutex<Option<String>>,
     /// Every request, as `(path, Authorization header, body)`.
     requests: parking_lot::Mutex<Vec<(String, Option<String>, Value)>>,
 }
@@ -214,6 +218,8 @@ impl Harness {
             .route("/v1/ai/credits", get(ai_credits).post(ai_write))
             .route("/v1/ai/limit", post(ai_write))
             .route("/v1/wallet/topups", post(top_up))
+            .route("/v1/mcp", post(mcp))
+            .route("/v1/mcp/quote", post(quote))
             .with_state(Arc::clone(&fake));
         tokio::spawn(async move { axum::serve(listener, app).await });
         let data_dir = ok(tempfile::tempdir(), "data dir");
@@ -664,18 +670,10 @@ async fn cloud_ai_limit_accepts_zero_and_funds_match_credits() {
 #[tokio::test]
 async fn cloud_ai_rpcs_never_return_the_device_key() {
     use super::phase3_rpcs::{call, connect};
-    use kingscode_daemon::{DaemonConfig, DaemonHandle};
 
     let harness = Harness::start().await;
     harness.save_session(GITHUB_TOKEN);
-    let mut config = DaemonConfig::new(harness.data_dir.path().to_path_buf(), "0.1.0-test");
-    let base = harness.cloud.base_url();
-    let Some(origin) = base.strip_suffix("/v1/ai/v1") else {
-        panic!("invalid AI root")
-    };
-    config.cloud_origin = origin.to_string();
-    let listener = ok(TcpListener::bind("127.0.0.1:0").await, "bind");
-    let handle = ok(DaemonHandle::start(listener, config).await, "daemon");
+    let handle = start_daemon(&harness).await;
     assert!(handle.state().cloud.key(None).await.is_ok());
     let mut socket = connect(&handle).await;
     for (method, params) in [
@@ -705,6 +703,288 @@ async fn cloud_ai_rpcs_never_return_the_device_key() {
             _ => {}
         }
     }
+    drop(socket);
+    handle.shutdown().await;
+}
+
+async fn mcp(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap, body: String) -> Response {
+    fake.record("/v1/mcp", &headers, &body);
+    let request: Value = ok(serde_json::from_str(&body), "mcp body");
+    let answer = request
+        .pointer("/params/name")
+        .and_then(Value::as_str)
+        .and_then(|tool| fake.tool_answers.lock().get(tool).cloned());
+    // Cloud wraps anything that is not an object as `{"result": ...}`.
+    let content = match answer {
+        Some(answer) if answer.is_object() => answer,
+        answer => json!({ "result": answer }),
+    };
+    json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": content } })
+        .to_string()
+        .into_response()
+}
+
+async fn quote(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap, body: String) -> Response {
+    fake.record("/v1/mcp/quote", &headers, &body);
+    json!({
+        "price_micros": 150_000, "unit": "once", "balance_micros": 12_400_000,
+        "refusal": *fake.refusal.lock(),
+    })
+    .to_string()
+    .into_response()
+}
+
+/// A daemon whose Cloud is the harness's stand-in, sharing its data folder and session.
+async fn start_daemon(harness: &Harness) -> Arc<kingscode_daemon::DaemonHandle> {
+    use kingscode_daemon::{DaemonConfig, DaemonHandle};
+    let mut config = DaemonConfig::new(harness.data_dir.path().to_path_buf(), "0.1.0-test");
+    let base = harness.cloud.base_url();
+    let Some(origin) = base.strip_suffix("/v1/ai/v1") else {
+        panic!("invalid AI root")
+    };
+    config.cloud_origin = origin.to_string();
+    let listener = ok(TcpListener::bind("127.0.0.1:0").await, "bind");
+    ok(DaemonHandle::start(listener, config).await, "daemon")
+}
+
+#[tokio::test]
+async fn cloud_apps_show_addresses_and_linked_folders_but_never_environment_values() {
+    use super::phase3_rpcs::{call, connect};
+    let harness = Harness::start().await;
+    let handle = start_daemon(&harness).await;
+    let mut socket = connect(&handle).await;
+    let signed_out = call(&mut socket, "cloud.apps", json!({})).await;
+    assert_eq!(signed_out, Ok(json!([])));
+    harness.save_session(GITHUB_TOKEN);
+    // A new account's empty list comes in an object.
+    let no_apps = ("list_apps".to_string(), json!({ "apps": [] }));
+    harness.fake.tool_answers.lock().extend([no_apps]);
+    assert_eq!(
+        call(&mut socket, "cloud.apps", json!({})).await,
+        Ok(json!([]))
+    );
+
+    let service = |tag: &str, domains: Value, public: &str| {
+        json!({
+            "service_tag": tag, "service_name": "usage-stats", "service_type": "app",
+            "running": true, "region": "weur", "expiration_date": "2027-01-23T08:05:45.327+00:00",
+            "custom_domains": domains, "service_url": { "private": "", "public": public },
+            "envs": [{ "key": "KEY", "value": "hunter2" }],
+        })
+    };
+    let generated = "weur-1.kingscode.site";
+    harness.fake.tool_answers.lock().insert(
+        "list_apps".to_string(),
+        json!([{
+            "id": "app-1", "name": "usage-stats", "is_static": true,
+            "custom_envs": [{ "key": "API_KEY", "value": "hunter2" }],
+            "system_envs": [{ "key": "DB_URL", "value": "hunter2" }],
+            "app_services": [
+                service("weur-1", json!([generated, "ada.kingscode.site"]), "https://weur-1.kingscode.site"),
+                service("weur-2", json!([]), "https://weur-2.kingscode.site"),
+                service("weur-3", json!(["x@evil.example/"]), "http://weur-3.kingscode.site"),
+                { "service_tag": "weur-db", "service_name": "db", "service_type": "database",
+                  "running": false, "region": "weur", "expiration_date": null,
+                  "custom_domains": null, "service_url": null },
+            ],
+        }]),
+    );
+
+    let folder = ok(tempfile::tempdir(), "project folder");
+    let project = kingscode_protocol::ProjectAddParams {
+        id: None,
+        root_path: folder.path().to_string_lossy().into_owned(),
+        name: None,
+        setup_script: None,
+    };
+    let project = ok(handle.state().store.add_project(project).await, "project");
+    let link = |project_id: &str, directory: &str| {
+        json!({ "projectId": project_id, "directory": directory,
+                "appId": "app-1", "appName": "usage-stats" })
+    };
+    ok(std::fs::create_dir(folder.path().join("web")), "web");
+    for (params, code) in [
+        (link("missing", "."), "not_found"),
+        (link(&project.id, "../other"), "invalid_params"),
+        (link(&project.id, "/etc"), "invalid_params"),
+        (link(&project.id, "not-there"), "invalid_params"),
+    ] {
+        let refused = call(&mut socket, "cloud.link_app", params).await;
+        assert!(matches!(refused, Err((ref got, _)) if got == code));
+    }
+    // Another way to name the folder is saved the way deployments look it up.
+    #[cfg(unix)]
+    let typed = {
+        let alias = folder.path().join("site");
+        ok(std::os::unix::fs::symlink("web", alias), "symlink");
+        "./site/"
+    };
+    #[cfg(not(unix))]
+    let typed = "web/";
+    let linked = call(&mut socket, "cloud.link_app", link(&project.id, typed)).await;
+    assert_eq!(linked, Ok(json!({})));
+
+    let apps = ok(call(&mut socket, "cloud.apps", json!({})).await, "apps");
+    assert!(!apps.to_string().contains("hunter2"));
+    assert_eq!(
+        apps.pointer("/0/linkedFolders"),
+        Some(&json!([{ "projectId": project.id, "directory": "web" }]))
+    );
+    assert_eq!(
+        apps.pointer("/0/services/0"),
+        Some(&json!({
+            "serviceTag": "weur-1", "name": "usage-stats", "serviceType": "app",
+            "isRunning": true, "region": "weur", "url": "https://ada.kingscode.site",
+            "periodEnd": "2027-01-23T08:05:45.327+00:00",
+        }))
+    );
+    let url = |index: usize| apps.pointer(&format!("/0/services/{index}/url")).cloned();
+    assert_eq!(url(1), Some(json!("https://weur-2.kingscode.site")));
+    assert_eq!(url(2), Some(Value::Null));
+    assert_eq!(url(3), Some(Value::Null));
+
+    // A link the user did not see is neither replaced nor removed.
+    let mut other = link(&project.id, "./web/../web");
+    if let Some(other) = other.as_object_mut() {
+        other.insert("appId".to_string(), json!("app-2"));
+    }
+    let refused = call(&mut socket, "cloud.link_app", other.clone()).await;
+    assert!(
+        matches!(refused, Err((_, ref message)) if message.contains("Enter the folder as `web`")),
+        "{refused:?}"
+    );
+    let unlink =
+        |app_id: &str| json!({ "projectId": project.id, "directory": "web", "appId": app_id });
+    let refused = call(&mut socket, "cloud.unlink_app", unlink("app-1x")).await;
+    assert!(refused.is_err());
+    if let Some(other) = other.as_object_mut() {
+        other.insert("replacedAppId".to_string(), json!("app-1"));
+    }
+    let replaced = call(&mut socket, "cloud.link_app", other).await;
+    assert_eq!(replaced, Ok(json!({})));
+    let unlinked = call(&mut socket, "cloud.unlink_app", unlink("app-2")).await;
+    assert_eq!(unlinked, Ok(json!({})));
+    let apps = ok(call(&mut socket, "cloud.apps", json!({})).await, "apps");
+    assert_eq!(apps.pointer("/0/linkedFolders"), Some(&json!([])));
+    drop(socket);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn app_logs_read_every_known_shape_and_keep_the_newest_lines() {
+    let harness = Harness::start().await;
+    harness.save_session(GITHUB_TOKEN);
+    let read = async |answer: Value| {
+        let tool = "get_service_logs".to_string();
+        harness.fake.tool_answers.lock().insert(tool, answer);
+        harness.cloud.app_logs("weur-1").await.map(|logs| logs.text)
+    };
+    for answer in [
+        json!("one\ntwo"),
+        json!({ "logs": "one\ntwo" }),
+        json!({ "lines": ["one", "two"] }),
+        json!({ "logs": [{ "message": "one" }, { "line": "two" }] }),
+        json!({ "logs": ["one", { "text": "two" }] }),
+    ] {
+        assert_eq!(read(answer).await, Ok("one\ntwo".to_string()));
+    }
+    for answer in [json!({ "status": "ok" }), json!({ "logs": [{ "at": 1 }] })] {
+        assert!(read(answer).await.is_err());
+    }
+    let long = format!("{}\nnewest", "é".repeat(200_000));
+    assert_eq!(read(json!(long)).await, Ok("newest".to_string()));
+}
+
+#[tokio::test]
+async fn app_deployments_are_newest_first_without_download_addresses() {
+    let harness = Harness::start().await;
+    harness.save_session(GITHUB_TOKEN);
+    harness.fake.tool_answers.lock().insert(
+        "list_deployments".to_string(),
+        json!({ "page_number": 1, "per_page": 20, "total_pages": 1, "result": [
+            { "id": "d1", "app_id": "app-1", "status": "DEPLOYED",
+              "started": "2026-12-01T08:00:00Z", "ended": "2026-12-01T08:01:00Z",
+              "revert_of": null, "log_url": "https://storage.example/secret" },
+            { "id": "d2", "app_id": "app-1", "status": "DEPLOYING",
+              "started": "2026-12-02T08:00:00Z", "ended": null, "revert_of": "d1" },
+        ] }),
+    );
+    let listed = ok(harness.cloud.app_deployments("app-1").await, "deployments");
+    assert_eq!(
+        ok(serde_json::to_value(&listed), "json"),
+        json!([
+            { "id": "d2", "status": "DEPLOYING", "startedAt": "2026-12-02T08:00:00Z",
+              "endedAt": null, "isRollback": true },
+            { "id": "d1", "status": "DEPLOYED", "startedAt": "2026-12-01T08:00:00Z",
+              "endedAt": "2026-12-01T08:01:00Z", "isRollback": false },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_app_action_runs_with_the_quoted_cap_and_only_in_the_quoted_session() {
+    use super::phase3_rpcs::{call, connect};
+    let harness = Harness::start().await;
+    harness.save_session(GITHUB_TOKEN);
+    let handle = start_daemon(&harness).await;
+    let mut socket = connect(&handle).await;
+    let restart = json!({ "type": "restart", "serviceTag": "weur-1" });
+    let rollback = json!({ "type": "rollback", "deploymentId": "d1" });
+    let mut runs = Vec::new();
+    for action in [&restart, &rollback] {
+        let params = json!({ "action": action });
+        let quote = ok(
+            call(&mut socket, "cloud.quote_app_action", params).await,
+            "quote",
+        );
+        assert_eq!(quote.get("priceMicros"), Some(&json!(150_000)));
+        runs.push(json!({
+            "action": action,
+            "sessionId": quote.get("sessionId"),
+            "maxChargeMicros": quote.get("priceMicros"),
+        }));
+    }
+    // Pricing runs nothing.
+    assert!(harness.fake.requests_to("/v1/mcp").is_empty());
+    for run in &runs {
+        let ran = call(&mut socket, "cloud.run_app_action", run.clone()).await;
+        assert_eq!(ran, Ok(json!({})));
+    }
+    let sent: Vec<Value> = harness
+        .fake
+        .requests_to("/v1/mcp")
+        .into_iter()
+        .filter_map(|(_, body)| body.get("params").cloned())
+        .collect();
+    let cap = json!({ "kingscode.cloud/maxChargeMicros": 150_000 });
+    assert_eq!(
+        sent,
+        [
+            json!({ "name": "restart_service", "_meta": cap,
+                    "arguments": { "service_tags": ["weur-1"] } }),
+            json!({ "name": "revert_deployment", "_meta": cap,
+                    "arguments": { "deployment_id": "d1" } }),
+        ]
+    );
+
+    *harness.fake.refusal.lock() = Some("Your balance is too low.".to_string());
+    let params = json!({ "action": restart });
+    let refused = call(&mut socket, "cloud.quote_app_action", params).await;
+    assert!(matches!(refused, Err((_, ref message)) if message == "Your balance is too low."));
+
+    // Another account signs in: the price the user accepted no longer runs anything.
+    *harness.fake.polls.lock() = 2;
+    let cloud = &handle.state().cloud;
+    let started = ok(cloud.sign_in_github().await, "start");
+    assert_eq!(
+        cloud.poll(&started.attempt_id).await,
+        CloudSignInResult::SignedIn
+    );
+    for run in runs {
+        let refused = call(&mut socket, "cloud.run_app_action", run).await;
+        assert!(refused.is_err());
+    }
+    assert_eq!(harness.fake.requests_to("/v1/mcp").len(), 2);
     drop(socket);
     handle.shutdown().await;
 }

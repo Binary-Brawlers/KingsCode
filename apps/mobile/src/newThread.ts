@@ -20,7 +20,7 @@ import {
 } from "@kingscode/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 import { resolveProjectSettings } from "@kingscode/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@kingscode/shared/usageLimits";
+import { resolveNewThreadFallbackOffer } from "@kingscode/shared/usageLimits";
 
 import { composerAttachmentContext, type ComposerMessageAttachment } from "./threadComposer.ts";
 
@@ -52,6 +52,7 @@ export function selectableProviders(
 /**
  * The model, runtime mode and workspace mode a new thread in `project` starts with. Follows the
  * default model order in web's providerInstances.ts. `selection` is null when no provider is usable.
+ * `fallbackOffer` is set when that model is out of usage: ask before using its model instead.
  */
 export function resolveThreadDefaults(
   config: Pick<ServerConfig, "providers" | "settings">,
@@ -59,6 +60,7 @@ export function resolveThreadDefaults(
   nowMs: number,
 ): {
   readonly selection: ModelSelection | null;
+  readonly fallbackOffer: ReturnType<typeof resolveNewThreadFallbackOffer>;
   readonly runtimeMode: RuntimeMode;
   readonly envMode: ThreadEnvMode;
 } {
@@ -74,10 +76,11 @@ export function resolveThreadDefaults(
     provider?.models.find((candidate) => !candidate.isCustom)?.slug ??
     provider?.models[0]?.slug ??
     (provider && DEFAULT_MODEL_BY_PROVIDER[provider.driver]);
-  const { selection } = resolveNewThreadModelSelection({
-    defaultSelection:
-      projectSettings.defaultModelSelection ??
-      (provider && model ? { instanceId: provider.instanceId, model } : null),
+  const selection =
+    projectSettings.defaultModelSelection ??
+    (provider && model ? { instanceId: provider.instanceId, model } : null);
+  const fallbackOffer = resolveNewThreadFallbackOffer({
+    defaultSelection: selection,
     fallbackSelection: projectSettings.fallbackModelSelection,
     providers: config.providers,
     settings: config.settings,
@@ -86,6 +89,7 @@ export function resolveThreadDefaults(
   });
   return {
     selection,
+    fallbackOffer,
     runtimeMode: projectSettings.defaultRuntimeMode,
     envMode: projectSettings.defaultThreadEnvMode ?? "local",
   };

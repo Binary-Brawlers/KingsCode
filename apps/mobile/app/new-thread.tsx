@@ -9,7 +9,9 @@ import {
   type ThreadEnvMode,
   type VcsListRefsResult,
 } from "@kingscode/contracts";
+import { resolveProviderInstanceDisplayName } from "@kingscode/client-runtime/state/provider-instance-display";
 import { resolveSendEnvMode } from "@kingscode/shared/projectSettings";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
@@ -17,6 +19,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -110,6 +113,55 @@ export default function NewThreadScreen() {
   const selection = current.selection ?? defaults?.selection ?? null;
   const choose = (next: Omit<typeof overrides, "scope">) =>
     setOverrides({ ...current, ...next, scope: choiceScope });
+
+  // The default model stays selected until the user agrees to the fallback. A "no" is kept for
+  // this limit, and a model picked here is never questioned.
+  const fallbackOffer = current.selection ? null : defaults?.fallbackOffer;
+  const askedFallback = useRef<string>(undefined);
+  useEffect(() => {
+    if (!fallbackOffer || !environmentId) return;
+    const { selection: fallbackSelection, provider, limitedProvider, limitWindow } = fallbackOffer;
+    const question = `${choiceScope}:${limitWindow}`;
+    const dismissalKey = `kingscode:fallback-notice-dismissed:${environmentId}`;
+    let isCurrent = true;
+    void AsyncStorage.getItem(dismissalKey)
+      .catch(() => null)
+      .then((dismissedWindow) => {
+        if (!isCurrent || dismissedWindow === limitWindow || askedFallback.current === question) {
+          return;
+        }
+        askedFallback.current = question;
+        const modelName =
+          provider.models.find(({ slug }) => slug === fallbackSelection.model)?.name ??
+          fallbackSelection.model;
+        Alert.alert(
+          `${resolveProviderInstanceDisplayName(limitedProvider)} is out of usage`,
+          `Use ${modelName} on ${resolveProviderInstanceDisplayName(provider)} for this chat?`,
+          [
+            {
+              text: "Not now",
+              style: "cancel",
+              onPress: () => {
+                // If this is not saved, the next new thread asks again.
+                void AsyncStorage.setItem(dismissalKey, limitWindow).catch(() => undefined);
+              },
+            },
+            {
+              text: `Use ${modelName}`,
+              onPress: () =>
+                setOverrides((previous) => ({
+                  ...(previous.scope === choiceScope ? previous : {}),
+                  scope: choiceScope,
+                  selection: fallbackSelection,
+                })),
+            },
+          ],
+        );
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [fallbackOffer, environmentId, choiceScope]);
 
   const [refs, setRefs] = useState<{ readonly cwd: string; readonly result?: VcsListRefsResult }>();
   const cwd = project?.workspaceRoot;

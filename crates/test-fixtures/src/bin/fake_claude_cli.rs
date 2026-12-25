@@ -125,8 +125,23 @@ fn parse_cli_options() -> CliOptions {
     opts
 }
 
-fn is_signed_out() -> bool {
-    std::env::var("FAKE_CLAUDE_SIGNED_OUT").ok().as_deref() == Some("1")
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignedOutMode {
+    SignedIn,
+    /// Matches Claude Code 2.1.347+ where `initialize` returns an `account`
+    /// object with `"tokenSource": "none"`.
+    TokenSourceNone,
+    /// Matches older CLIs where `initialize` omits `"account"` and sign-in
+    /// state comes from `claude auth status --json`.
+    OmitAccount,
+}
+
+fn signed_out_mode() -> SignedOutMode {
+    match std::env::var("FAKE_CLAUDE_SIGNED_OUT").ok().as_deref() {
+        Some("1") => SignedOutMode::TokenSourceNone,
+        Some("omit_account") => SignedOutMode::OmitAccount,
+        _ => SignedOutMode::SignedIn,
+    }
 }
 
 fn write_frame(frame: &Value) {
@@ -351,7 +366,7 @@ struct SessionState {
     /// Path given with `--mcp-config` (KingsCode's MCP server config file).
     mcp_config: Option<String>,
     emitted_init: bool,
-    signed_out: bool,
+    signed_out: SignedOutMode,
     transient_result_failed: bool,
     /// `supportedDialogKinds` from `initialize`: the CLI asks only with declared dialogs.
     dialog_kinds: Vec<String>,
@@ -402,18 +417,30 @@ impl SessionState {
                         }
                     ]
                 });
-                if !self.signed_out
-                    && let Some(map) = payload.as_object_mut()
-                {
-                    map.insert(
-                        "account".to_string(),
-                        json!({
-                            "email": "dev@kingscode.test",
-                            "organization": "KingsCode Test",
-                            "subscriptionType": "max",
-                            "apiProvider": "firstParty"
-                        }),
-                    );
+                if let Some(map) = payload.as_object_mut() {
+                    match self.signed_out {
+                        SignedOutMode::SignedIn => {
+                            map.insert(
+                                "account".to_string(),
+                                json!({
+                                    "email": "dev@kingscode.test",
+                                    "organization": "KingsCode Test",
+                                    "subscriptionType": "max",
+                                    "apiProvider": "firstParty"
+                                }),
+                            );
+                        }
+                        SignedOutMode::TokenSourceNone => {
+                            map.insert(
+                                "account".to_string(),
+                                json!({
+                                    "tokenSource": "none",
+                                    "apiProvider": "firstParty"
+                                }),
+                            );
+                        }
+                        SignedOutMode::OmitAccount => {}
+                    }
                 }
                 send_control_success(request_id, payload);
             }
@@ -1445,7 +1472,7 @@ fn main() {
         std::process::exit(1);
     }
     let opts = parse_cli_options();
-    let signed_out = is_signed_out();
+    let signed_out = signed_out_mode();
 
     if opts.show_version {
         let version = match std::env::var("FAKE_CLAUDE_VERSION") {
@@ -1459,15 +1486,23 @@ fn main() {
     if let Some(ref auth_cmd) = opts.auth_subcommand {
         match auth_cmd.as_str() {
             "status" => {
-                let logged_in = !signed_out;
-                let payload = json!({
-                    "loggedIn": logged_in,
-                    "authMethod": "claude.ai",
-                    "apiProvider": "firstParty",
-                    "email": "dev@kingscode.test",
-                    "subscriptionType": "max",
-                    "planTier": "default_claude_max_20x"
-                });
+                let logged_in = signed_out == SignedOutMode::SignedIn;
+                let payload = if logged_in {
+                    json!({
+                        "loggedIn": true,
+                        "authMethod": "claude.ai",
+                        "apiProvider": "firstParty",
+                        "email": "dev@kingscode.test",
+                        "subscriptionType": "max",
+                        "planTier": "default_claude_max_20x"
+                    })
+                } else {
+                    json!({
+                        "loggedIn": false,
+                        "authMethod": "none",
+                        "apiProvider": "firstParty"
+                    })
+                };
                 println!("{payload}");
                 if !logged_in {
                     process::exit(1);

@@ -21,6 +21,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { CloudAiCreditsSection } from "./CloudAiCreditsSection";
+import { CloudAppsSection } from "./CloudAppsSection";
 import { type CloudSignInMethod, CloudSignInDialog } from "./CloudSignInDialog";
 import {
   ASK_FOR_REGION,
@@ -123,135 +124,138 @@ function CloudConnection({ environmentId }: { readonly environmentId: Environmen
             : gt("Signed in as {who}", { who }));
 
   return (
-    <SettingsSection id="deployments" title={gt("Where projects are deployed")}>
-      <SettingsRow
-        {...searchableSetting("kingscode-cloud")}
-        description={gt(
-          "Ask any agent to deploy a project and get a public kingscode.site link. Agents never see your sign-in, and anything that costs money shows you the price and asks first.",
-        )}
-        status={rowStatus}
-        control={
-          isSignedIn ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void ensureLocalApi().shell.openExternal(CLOUD_DASHBOARD_URL)}
-              >
-                {gt("Open dashboard")}
-              </Button>
-              <Button
-                size="xs"
-                variant="destructive-outline"
-                disabled={pending || !canChange}
-                onClick={() => void signOutHere()}
-              >
-                {gt("Sign out")}
-              </Button>
-            </div>
-          ) : status.data === null ? null : (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="xs" disabled={!canChange} onClick={() => setSignInMethod("github")}>
-                {gt("Sign in with GitHub")}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canChange}
-                onClick={() => setSignInMethod("email")}
-              >
-                {gt("Sign in with email")}
-              </Button>
-            </div>
-          )
-        }
-      />
-      {isSignedIn ? (
+    <>
+      <SettingsSection id="deployments" title={gt("Where projects are deployed")}>
         <SettingsRow
-          title={gt("Balance")}
-          description={
-            signedInAccount?.isSuspended
-              ? gt("This account is suspended. Contact KingsCode Cloud support.")
-              : gt(
-                  "Apps with a server are charged from this balance, 30 days at a time. Top-ups are paid in naira and kept in dollars.",
-                )
-          }
-          status={
-            account.error ??
-            (signedInAccount === null ? null : formatUsdMicros(signedInAccount.balanceMicros))
-          }
+          {...searchableSetting("kingscode-cloud")}
+          description={gt(
+            "Ask any agent to deploy a project and get a public kingscode.site link. Agents never see your sign-in, and anything that costs money shows you the price and asks first.",
+          )}
+          status={rowStatus}
           control={
-            toppingUp ? null : (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!isTopUpAllowed}
-                onClick={() => setToppingUp(true)}
-              >
-                {gt("Top up")}
-              </Button>
+            isSignedIn ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void ensureLocalApi().shell.openExternal(CLOUD_DASHBOARD_URL)}
+                >
+                  {gt("Open dashboard")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  disabled={pending || !canChange}
+                  onClick={() => void signOutHere()}
+                >
+                  {gt("Sign out")}
+                </Button>
+              </div>
+            ) : status.data === null ? null : (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="xs" disabled={!canChange} onClick={() => setSignInMethod("github")}>
+                  {gt("Sign in with GitHub")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canChange}
+                  onClick={() => setSignInMethod("email")}
+                >
+                  {gt("Sign in with email")}
+                </Button>
+              </div>
             )
           }
         />
-      ) : null}
-      {isSignedIn && toppingUp ? (
-        <TopUpRow
+        {isSignedIn ? (
+          <SettingsRow
+            title={gt("Balance")}
+            description={
+              signedInAccount?.isSuspended
+                ? gt("This account is suspended. Contact KingsCode Cloud support.")
+                : gt(
+                    "Apps with a server are charged from this balance, 30 days at a time. Top-ups are paid in naira and kept in dollars.",
+                  )
+            }
+            status={
+              account.error ??
+              (signedInAccount === null ? null : formatUsdMicros(signedInAccount.balanceMicros))
+            }
+            control={
+              toppingUp ? null : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!isTopUpAllowed}
+                  onClick={() => setToppingUp(true)}
+                >
+                  {gt("Top up")}
+                </Button>
+              )
+            }
+          />
+        ) : null}
+        {isSignedIn && toppingUp ? (
+          <TopUpRow
+            environmentId={environmentId}
+            canChange={isTopUpAllowed}
+            onDone={() => setToppingUp(false)}
+          />
+        ) : null}
+        {signedInAccount !== null && uncoveredRenewals(signedInAccount).length > 0 ? (
+          <SettingsRow
+            title={gt("Renewals")}
+            description={
+              <>
+                {uncoveredRenewals(signedInAccount).map((renewal) => (
+                  <span key={`${renewal.label}-${renewal.periodEnd}`} className="block">
+                    {gt("Top up by {date} to keep {app} running ({price}).", {
+                      date: formatRenewalDate(renewal.periodEnd),
+                      app: renewal.label,
+                      price: formatUsdMicros(renewal.priceMicros),
+                    })}
+                  </span>
+                ))}
+              </>
+            }
+          />
+        ) : null}
+        {signedInAccount !== null && signedInAccount.deployLimit > 0 ? (
+          <SettingsRow
+            title={gt("Static sites")}
+            description={gt("Static sites deploy free up to the monthly limit.")}
+            status={gt("{used} of {limit} free static deploys this month", {
+              used: signedInAccount.staticDeploys,
+              limit: signedInAccount.deployLimit,
+            })}
+          />
+        ) : null}
+        {isSignedIn && status.data ? (
+          <DefaultRegionRow
+            environmentId={environmentId}
+            canChange={canChange}
+            defaultRegion={status.data.defaultRegion}
+            onChanged={() => status.refresh()}
+          />
+        ) : null}
+        {signedInAccount?.features?.includes("ai") ? (
+          <CloudAiCreditsSection environmentId={environmentId} onTopUp={() => setToppingUp(true)} />
+        ) : null}
+        <CloudSignInDialog
           environmentId={environmentId}
-          canChange={isTopUpAllowed}
-          onDone={() => setToppingUp(false)}
+          method={signInMethod}
+          onClose={() => setSignInMethod(null)}
+          onSignedIn={() => {
+            setSignInMethod(null);
+            refreshSession();
+            toastManager.add({ type: "success", title: gt("Signed in to KingsCode Cloud") });
+          }}
+          onLateSignIn={refreshSession}
         />
-      ) : null}
-      {signedInAccount !== null && uncoveredRenewals(signedInAccount).length > 0 ? (
-        <SettingsRow
-          title={gt("Renewals")}
-          description={
-            <>
-              {uncoveredRenewals(signedInAccount).map((renewal) => (
-                <span key={`${renewal.label}-${renewal.periodEnd}`} className="block">
-                  {gt("Top up by {date} to keep {app} running ({price}).", {
-                    date: formatRenewalDate(renewal.periodEnd),
-                    app: renewal.label,
-                    price: formatUsdMicros(renewal.priceMicros),
-                  })}
-                </span>
-              ))}
-            </>
-          }
-        />
-      ) : null}
-      {signedInAccount !== null && signedInAccount.deployLimit > 0 ? (
-        <SettingsRow
-          title={gt("Static sites")}
-          description={gt("Static sites deploy free up to the monthly limit.")}
-          status={gt("{used} of {limit} free static deploys this month", {
-            used: signedInAccount.staticDeploys,
-            limit: signedInAccount.deployLimit,
-          })}
-        />
-      ) : null}
-      {isSignedIn && status.data ? (
-        <DefaultRegionRow
-          environmentId={environmentId}
-          canChange={canChange}
-          defaultRegion={status.data.defaultRegion}
-          onChanged={() => status.refresh()}
-        />
-      ) : null}
-      {signedInAccount?.features?.includes("ai") ? (
-        <CloudAiCreditsSection environmentId={environmentId} onTopUp={() => setToppingUp(true)} />
-      ) : null}
-      <CloudSignInDialog
-        environmentId={environmentId}
-        method={signInMethod}
-        onClose={() => setSignInMethod(null)}
-        onSignedIn={() => {
-          setSignInMethod(null);
-          refreshSession();
-          toastManager.add({ type: "success", title: gt("Signed in to KingsCode Cloud") });
-        }}
-        onLateSignIn={refreshSession}
-      />
-    </SettingsSection>
+      </SettingsSection>
+      {isSignedIn ? <CloudAppsSection environmentId={environmentId} canChange={canChange} /> : null}
+    </>
   );
 }
 

@@ -427,7 +427,7 @@ pub fn webview_label_for_tab(tab_id: &str) -> String {
 const PREVIEW_PROFILES_DIR: &str = "preview-profiles";
 
 /// Browser data folder for a non-incognito profile on Windows and Linux, where
-/// `data_store_identifier` has no effect. Without a folder of its own a preview uses the main app
+/// `profile_identifier` is not set. Without a folder of its own a preview uses the main app
 /// webview's, and clearing the preview's data then erases the app's local storage and IndexedDB.
 ///
 /// The name comes from the profile's id hash, so an arbitrary profile id is always a safe path.
@@ -912,7 +912,7 @@ fn spawn_child_webview(
     #[cfg(target_os = "macos")]
     {
         builder = match data_store_id_for_profile(&spec.profile_id) {
-            Some(store_id) => builder.data_store_identifier(store_id),
+            Some(store_id) => builder.profile_identifier(store_id),
             None => builder.incognito(true),
         };
     }

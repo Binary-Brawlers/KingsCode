@@ -16,7 +16,7 @@ use kingscode_agents::text_generation::{
     BranchNamingMode, branch_name_prompt, prompt_suggestion_prompt, thread_title_prompt,
 };
 use kingscode_agents::{AgentError, TurnStartSignal};
-use kingscode_core::queue::NewQueuedMessage;
+use kingscode_core::queue::{NewQueuedMessage, QueuedMessagesMove};
 use kingscode_core::{CoreError, ThreadBroadcastItem};
 use kingscode_protocol::{
     AgentInstallParams, AgentInstallResult, AgentLoginIdParams, AgentLoginInputParams,
@@ -1582,6 +1582,122 @@ async fn dispatch_rpc_inner(
             Ok(regions) => serialize_result(regions),
             Err(message) => Err(rpc_error("invalid_state", message)),
         },
+        "cloud.apps" => {
+            let links = match state.store.list_cloud_app_links().await {
+                Ok(links) => links,
+                Err(err) => return Err(map_core_error(err)),
+            };
+            match state.cloud.apps(&links).await {
+                Ok(apps) => serialize_result(apps),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.app_logs" => {
+            let parsed: kingscode_protocol::CloudAppLogsParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            match state.cloud.app_logs(&parsed.service_tag).await {
+                Ok(logs) => serialize_result(logs),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.app_deployments" => {
+            let parsed: kingscode_protocol::CloudAppDeploymentsParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            match state.cloud.app_deployments(&parsed.app_id).await {
+                Ok(deployments) => serialize_result(deployments),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.quote_app_action" => {
+            let parsed: kingscode_protocol::CloudQuoteAppActionParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            match state.cloud.quote_app_action(&parsed.action).await {
+                Ok(quote) => serialize_result(quote),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.run_app_action" => {
+            let parsed: kingscode_protocol::CloudRunAppActionParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            match state.cloud.run_app_action(&parsed).await {
+                Ok(()) => serialize_result(serde_json::json!({})),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
+        "cloud.link_app" => {
+            let parsed: kingscode_protocol::CloudLinkAppParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            let project = match state.store.get_project(&parsed.project_id).await {
+                Ok(project) => project,
+                Err(err) => return Err(map_core_error(err)),
+            };
+            // Saved as deployments spell it, or the next one would not find it and create an app.
+            let root = std::path::Path::new(&project.root_path);
+            let directory = match crate::cloud::folder_in_project(root, &parsed.directory).await {
+                Ok((_, relative)) => relative,
+                Err(message) => return Err(rpc_error("invalid_params", message)),
+            };
+            match state
+                .store
+                .save_cloud_app_link(
+                    &parsed.project_id,
+                    &directory,
+                    parsed.replaced_app_id.as_deref(),
+                    &parsed.app_id,
+                    &parsed.app_name,
+                )
+                .await
+            {
+                Ok(true) => serialize_result(serde_json::json!({})),
+                // The user may have typed the folder in a way the list of links does not show.
+                Ok(false) => {
+                    let folder = if directory.is_empty() {
+                        "."
+                    } else {
+                        &directory
+                    };
+                    Err(rpc_error(
+                        "invalid_state",
+                        format!(
+                            "The link of this folder is not the one shown here, so nothing was changed. Enter the folder as `{folder}` to see its app, then save again."
+                        ),
+                    ))
+                }
+                Err(err) => Err(map_core_error(err)),
+            }
+        }
+        "cloud.unlink_app" => {
+            let parsed: kingscode_protocol::CloudUnlinkAppParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            if let Err(err) = state.store.get_project(&parsed.project_id).await {
+                return Err(map_core_error(err));
+            }
+            match state
+                .store
+                .delete_cloud_app_link(&parsed.project_id, &parsed.directory, &parsed.app_id)
+                .await
+            {
+                Ok(true) => serialize_result(serde_json::json!({})),
+                Ok(false) => Err(rpc_error(
+                    "invalid_state",
+                    "This folder is no longer linked to this app, so nothing was changed."
+                        .to_string(),
+                )),
+                Err(err) => Err(map_core_error(err)),
+            }
+        }
         "cloud.sign_in_github" => match state.cloud.sign_in_github().await {
             Ok(started) => serialize_result(started),
             Err(message) => Err(rpc_error("invalid_state", message)),
@@ -2279,6 +2395,12 @@ async fn dispatch_rpc_inner(
                     &parsed.thread_id,
                     parsed.model.as_deref(),
                     parsed.provider_agent_id.as_deref(),
+                    parsed.queued_config_values.as_deref().map(|config_values| {
+                        QueuedMessagesMove {
+                            config_values,
+                            can_operate_computer,
+                        }
+                    }),
                 )
                 .await
             {

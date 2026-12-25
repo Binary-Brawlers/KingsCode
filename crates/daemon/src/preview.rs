@@ -24,7 +24,7 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use crate::DaemonState;
 use crate::auth::{AuthContext, SessionMethod, auth_invalid_response, sha256_hex};
-use crate::local_servers::KINGSCODE_DEV_UI_PORT;
+use crate::local_servers::{KINGSCODE_DEV_UI_PORT, LocalServerMonitor};
 
 const TUNNEL_PREFIX: &str = "/api/preview-tunnel/";
 const PROXY_PREFIX: &str = "/api/preview-proxy/";
@@ -63,6 +63,8 @@ struct PreviewToken {
 struct PreviewTarget {
     client_id: Option<String>,
     addr: SocketAddr,
+    /// Process that owned the listener at minting. Another server taking the port is refused.
+    listener_pid: u32,
     absolute_deadline: Instant,
     last_used_at: Mutex<Instant>,
 }
@@ -187,7 +189,7 @@ async fn discover_target(
     state: &DaemonState,
     port: u16,
     host: Option<IpAddr>,
-) -> Option<SocketAddr> {
+) -> Option<(SocketAddr, u32)> {
     if let Some(servers) = state
         .auth
         .previews
@@ -202,25 +204,25 @@ async fn discover_target(
     select_target(&snapshot.servers, port, host)
 }
 
+/// Picks the loopback address to preview and the process listening on it, preferring IPv4.
 fn select_target(
     servers: &[DiscoveredLocalServerInfo],
     port: u16,
     host: Option<IpAddr>,
-) -> Option<SocketAddr> {
-    let discovered = |host| {
+) -> Option<(SocketAddr, u32)> {
+    [
+        (IpAddr::V4(Ipv4Addr::LOCALHOST), "127.0.0.1"),
+        (IpAddr::V6(Ipv6Addr::LOCALHOST), "[::1]"),
+    ]
+    .into_iter()
+    .filter(|(ip, _)| host.is_none_or(|host| host == *ip))
+    .find_map(|(ip, name)| {
         servers
             .iter()
-            .any(|server| server.port == port && server.host == host)
-    };
-    let ipv4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let ipv6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
-    match host {
-        None if discovered("127.0.0.1") => Some(SocketAddr::new(ipv4, port)),
-        None if discovered("[::1]") => Some(SocketAddr::new(ipv6, port)),
-        Some(addr) if addr == ipv4 && discovered("127.0.0.1") => Some(SocketAddr::new(addr, port)),
-        Some(addr) if addr == ipv6 && discovered("[::1]") => Some(SocketAddr::new(addr, port)),
-        _ => None,
-    }
+            .find(|server| server.port == port && server.host == name)
+            .and_then(|server| server.pid)
+            .map(|pid| (SocketAddr::new(ip, port), pid))
+    })
 }
 
 fn target_not_allowed() -> RpcError {
@@ -246,7 +248,7 @@ pub(crate) async fn open(
         Some("[::1]" | "::1") => Some(Ipv6Addr::LOCALHOST.into()),
         Some(_) => return Err(target_not_allowed()),
     };
-    let Some(addr) = discover_target(state, port, host).await else {
+    let Some((addr, listener_pid)) = discover_target(state, port, host).await else {
         return Err(target_not_allowed());
     };
     if is_reserved_port(state, port) {
@@ -276,6 +278,7 @@ pub(crate) async fn open(
     let target = Arc::new(PreviewTarget {
         client_id: auth.client_id().map(str::to_owned),
         addr,
+        listener_pid,
         absolute_deadline: now + remaining,
         last_used_at: Mutex::new(now),
     });
@@ -356,17 +359,18 @@ pub(crate) async fn tunnel_handler(
         .on_upgrade(move |socket| run_tunnel(socket, state, lease))
 }
 
-async fn connect_target(state: &DaemonState, addr: SocketAddr) -> std::io::Result<TcpStream> {
+async fn connect_target(state: &DaemonState, target: &PreviewTarget) -> std::io::Result<TcpStream> {
+    let (addr, pid) = (target.addr, target.listener_pid);
     let test_discovery = state
         .auth
         .previews
         .discovered_servers_for_tests
         .lock()
         .as_deref()
-        .map(|servers| select_target(servers, addr.port(), Some(addr.ip())).is_some());
+        .map(|servers| select_target(servers, addr.port(), Some(addr.ip())) == Some((addr, pid)));
     let discovered = match test_discovery {
         Some(discovered) => discovered,
-        None => state.local_servers.confirm_listener(addr).await,
+        None => LocalServerMonitor::confirm_listener(addr, pid).await,
     };
     // The port can become the LAN listener after minting, also when binding an ephemeral port.
     let _transition = state.exposure.transition_lock.lock().await;
@@ -384,7 +388,7 @@ async fn run_tunnel(socket: WebSocket, state: Arc<DaemonState>, lease: PreviewLe
     let upstream = tokio::select! {
         biased;
         () = lease.ended() => return,
-        result = timeout(UPSTREAM_TIMEOUT, connect_target(&state, lease.target.addr)) => result,
+        result = timeout(UPSTREAM_TIMEOUT, connect_target(&state, &lease.target)) => result,
     };
     let Ok(Ok(upstream)) = upstream else {
         let _ = timeout(
@@ -480,6 +484,8 @@ fn sanitize_response(response: &mut Response) {
     // These headers can affect the daemon origin outside the sandboxed document.
     for name in [
         header::SET_COOKIE,
+        // Like an external `Location`, this can navigate the preview to another site.
+        header::REFRESH,
         HeaderName::from_static("clear-site-data"),
         header::STRICT_TRANSPORT_SECURITY,
         header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
@@ -630,7 +636,7 @@ async fn send_proxy(
     parts.uri = uri;
 
     // A direct HTTP/1 connection pins the destination and avoids redirects, DNS, and system proxies.
-    let Ok(stream) = connect_target(state, addr).await else {
+    let Ok(stream) = connect_target(state, &lease.target).await else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
     let Ok((mut sender, connection)) = http1::handshake(TokioIo::new(stream)).await else {
@@ -741,6 +747,7 @@ mod tests {
         let target = PreviewTarget {
             client_id: None,
             addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 1)),
+            listener_pid: 1,
             absolute_deadline: created_at + ABSOLUTE_TTL,
             last_used_at: Mutex::new(created_at),
         };

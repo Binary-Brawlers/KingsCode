@@ -1334,7 +1334,7 @@ impl AgentManager {
             let from = (thread.provider_agent_id.clone(), thread.model.clone());
             thread = match self
                 .store
-                .update_thread_model_selection(thread_id, model.as_deref(), Some(&target))
+                .update_thread_model_selection(thread_id, model.as_deref(), Some(&target), None)
                 .await
             {
                 Ok(t) => t,

@@ -56,6 +56,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@kingscode/client-runtime/state/runtime";
+import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+  resolveFallbackOffer,
+  usesChatGptSharing,
+} from "@kingscode/shared/usageLimits";
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { videoMimeType } from "@kingscode/shared/video";
 import {
@@ -476,6 +482,46 @@ export function resolveThreadMetadataUpdateForNextTurn(input: {
     ...(modelSelectionChanged ? { modelSelection: nextModelSelection } : {}),
     ...(branchChanged ? { branch: input.nextBranch, worktreePath: null } : {}),
   };
+}
+
+/**
+ * What a thread stopped by a usage limit can do with the fallback model. Null once the limit has
+ * reset, and for ChatGPT's own limit notice, whose wording and actions OpenAI fixes.
+ */
+export function resolveThreadFallbackOffer({
+  errorCode,
+  resetAt,
+  stoppedAt,
+  supportsProviderSwitchingViaHandoff,
+  ...input
+}: Parameters<typeof resolveFallbackOffer>[0] & {
+  readonly errorCode: string | null;
+  readonly resetAt: string | null;
+  readonly stoppedAt: string;
+  readonly supportsProviderSwitchingViaHandoff: boolean;
+}): ReturnType<typeof resolveFallbackOffer> | null {
+  const limitedProvider = input.providers.find(
+    (provider) => provider.instanceId === input.limitedSelection.instanceId,
+  );
+  // The daemon reports limits without their code, so a shared ChatGPT plan is checked as well.
+  if (
+    errorCode === CHATGPT_USAGE_LIMIT_CODE ||
+    errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE ||
+    usesChatGptSharing(limitedProvider)
+  ) {
+    return null;
+  }
+  // A reset before the thread stopped says nothing about this limit.
+  const resetAtMs = resetAt === null ? null : Date.parse(resetAt);
+  if (resetAtMs !== null && resetAtMs <= input.now && resetAtMs > Date.parse(stoppedAt)) {
+    return null;
+  }
+  const offer = resolveFallbackOffer(input);
+  return offer.refusal === null &&
+    !supportsProviderSwitchingViaHandoff &&
+    offer.selection.instanceId !== input.limitedSelection.instanceId
+    ? { refusal: "unavailable" }
+    : offer;
 }
 
 export function buildLocalDraftThread(

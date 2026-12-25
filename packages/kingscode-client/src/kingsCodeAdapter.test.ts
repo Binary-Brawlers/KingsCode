@@ -1156,10 +1156,49 @@ describe("kingsCodeAdapter", () => {
   });
 
   it("reports signed-out, failed, and missing probes without claiming a sign-in", () => {
+    const mapNativeClaude = (probe: AgentProbe) =>
+      mapSystemToServerConfig(
+        sampleSystemInfo(),
+        sampleEnvHealth(),
+        sampleAppSettings(),
+        undefined,
+        new Map([[probe.agentId, probe]]),
+      ).providers.find((provider) => provider.instanceId === "claudeAgent");
+
+    const authenticated = mapNativeClaude(sampleClaudeProbe({ agentId: "claude-code" }));
+    expect(authenticated?.status).toBe("ready");
+
+    const installedSignedOut = mapNativeClaude(
+      sampleClaudeProbe({
+        agentId: "claude-code",
+        authState: "unauthenticated",
+        account: null,
+        canLogout: false,
+      }),
+    );
+    expect(installedSignedOut?.auth).toEqual({ status: "unauthenticated", canLogout: false });
+    expect(installedSignedOut?.status).toBe("error");
+
+    const installedSignedOutWithError = mapNativeClaude(
+      sampleClaudeProbe({
+        agentId: "claude-code",
+        authState: "unauthenticated",
+        account: null,
+        canLogout: false,
+        error: "Authentication required",
+      }),
+    );
+    expect(installedSignedOutWithError?.auth).toEqual({
+      status: "unauthenticated",
+      canLogout: false,
+    });
+    expect(installedSignedOutWithError?.status).toBe("error");
+
     const signedOut = mapClaudeProvider(
       sampleClaudeProbe({ authState: "unauthenticated", account: null, canLogout: false }),
     );
     expect(signedOut?.auth).toEqual({ status: "unauthenticated", canLogout: false });
+    expect(signedOut?.status).toBe("warning");
 
     const withOpencodeProbe = mapClaudeProvider(
       sampleClaudeProbe({ agentId: "opencode", configOptions: [] }),
@@ -4127,6 +4166,16 @@ describe("kingsCodeAdapter", () => {
             },
           } as unknown as OrchestrationV2Command);
           yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.model-selection.set",
+            threadId: "thread-1",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5",
+              options: [{ id: "effort", value: "high" }],
+            },
+            moveQueuedMessages: true,
+          } as unknown as OrchestrationV2Command);
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
             type: "thread.visit",
             threadId: "thread-1",
           } as unknown as OrchestrationV2Command);
@@ -4154,6 +4203,12 @@ describe("kingsCodeAdapter", () => {
         threadId: "thread-1",
         model: "gpt-5",
         providerAgentId: "codex-acp",
+      },
+      {
+        threadId: "thread-1",
+        model: "gpt-5",
+        providerAgentId: "codex-acp",
+        queuedConfigValues: [{ configId: "effort", value: "high" }],
       },
     ]);
   });

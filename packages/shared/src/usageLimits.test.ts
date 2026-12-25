@@ -24,7 +24,8 @@ import {
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
-  resolveNewThreadModelSelection,
+  resolveFallbackOffer,
+  resolveNewThreadFallbackOffer,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
 
@@ -58,7 +59,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
-  const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const fallback = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-fable-5-1" };
   const limited = provider({
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
@@ -74,16 +75,60 @@ describe("new thread model fallback", () => {
     defaultSelection: selection,
     fallbackSelection: fallback,
     providers: [limited, available],
+    settings: DEFAULT_SERVER_SETTINGS,
+    projectId: null,
+    now,
+  };
+  it("offers the fallback for a new thread without replacing the default", () => {
+    expect(resolveNewThreadFallbackOffer(defaults)).toMatchObject({
+      selection: fallback,
+      limitedSelection: selection,
+      limitWindow: `codex:${window.resetsAt}`,
+    });
+  });
+  it.each([
+    ["missing default", { defaultSelection: null }],
+    ["no fallback", { fallbackSelection: null }],
+    ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }],
+    [
+      "a shared ChatGPT plan",
+      {
+        providers: [
+          { ...limited, auth: { status: "authenticated", subscriptionSharing: true } },
+          available,
+        ],
+      },
+    ],
+  ] as const)("has nothing to ask for a new thread with %s", (_name, overrides) => {
+    expect(resolveNewThreadFallbackOffer({ ...defaults, ...overrides })).toBeNull();
+  });
+
+  const offerInput = {
+    limitedSelection: selection,
+    fallbackSelection: fallback,
+    providers: [limited, available],
+    settings: DEFAULT_SERVER_SETTINGS,
+    projectId: null,
     now,
   };
   it.each([
-    ["exhausted default", {}, fallback],
-    ["explicit selection", { explicitSelection: selection }, selection],
-    ["missing default", { defaultSelection: null }, null],
-    ["no fallback", { fallbackSelection: null }, selection],
-    ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }, selection],
+    ["unavailable", { enabled: false }],
+    ["unavailable", { installed: false }],
+    ["unavailable", { availability: "unavailable" }],
+    ["signedOut", { auth: { status: "unauthenticated" } }],
+    ["atLimit", { usageLimits: limited.usageLimits }],
+    ["otherAccount", { driver: limited.driver }],
+  ] as const)("refuses a fallback as %s: %j", (refusal, overrides) => {
+    expect(
+      resolveFallbackOffer({ ...offerInput, providers: [limited, { ...available, ...overrides }] }),
+    ).toEqual({ refusal });
+  });
+  it.each([
+    ["notSet", { fallbackSelection: null }],
+    ["inUse", { fallbackSelection: selection }],
+    ["unavailable", { providers: [available] }],
     [
-      "environment disabled",
+      "unavailable",
       {
         settings: {
           ...DEFAULT_SERVER_SETTINGS,
@@ -92,26 +137,25 @@ describe("new thread model fallback", () => {
           },
         },
       },
-      selection,
     ],
-  ] as const)("resolves %s", (_name, overrides, expected) => {
-    expect(resolveNewThreadModelSelection({ ...defaults, ...overrides }).selection).toEqual(
-      expected,
-    );
+  ] as const)("refuses as %s", (refusal, overrides) => {
+    expect(resolveFallbackOffer({ ...offerInput, ...overrides })).toEqual({ refusal });
   });
-  it.each([
-    { enabled: false },
-    { installed: false },
-    { auth: { status: "unauthenticated" as const } },
-    { availability: "unavailable" as const },
-    { usageLimits: limited.usageLimits },
-  ])("rejects an unusable fallback: %j", (overrides) => {
+  it("allows another model on the same instance when the limit does not cover it", () => {
+    const modelLimited = provider({
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, usedPercent: 100, modelIds: [selection.model] }],
+      },
+    });
+    const otherModel = { ...selection, model: "gpt-6.1-luna" };
     expect(
-      resolveNewThreadModelSelection({
-        ...defaults,
-        providers: [limited, { ...available, ...overrides }],
-      }).selection,
-    ).toEqual(selection);
+      resolveFallbackOffer({
+        ...offerInput,
+        fallbackSelection: otherModel,
+        providers: [modelLimited],
+      }),
+    ).toMatchObject({ refusal: null, selection: otherModel });
   });
   it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
@@ -188,7 +232,7 @@ describe("new thread model fallback", () => {
     (driver, ids, model, usesFallback, modelIds, providerIds) => {
       const defaultSelection = { ...selection, model };
       expect(
-        resolveNewThreadModelSelection({
+        resolveNewThreadFallbackOffer({
           ...defaults,
           defaultSelection,
           providers: [
@@ -207,8 +251,8 @@ describe("new thread model fallback", () => {
             }),
             available,
           ],
-        }).selection,
-      ).toEqual(usesFallback ? fallback : defaultSelection);
+        })?.selection,
+      ).toEqual(usesFallback ? fallback : undefined);
     },
   );
 });

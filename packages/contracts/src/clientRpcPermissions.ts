@@ -45,6 +45,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCloudSetAiDailyLimit]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudTopUp]: AuthSettingsWriteScope,
   [WS_METHODS.serverCloudSetDefaultRegion]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudRunAppAction]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudLinkApp]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCloudUnlinkApp]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
