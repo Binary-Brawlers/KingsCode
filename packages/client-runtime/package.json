@@ -147,6 +147,14 @@
       "types": "./src/scheduledTaskPresentation.ts",
       "default": "./src/scheduledTaskPresentation.ts"
     },
+    "./send-later-time": {
+      "types": "./src/sendLaterTime.ts",
+      "default": "./src/sendLaterTime.ts"
+    },
+    "./send-later-command": {
+      "types": "./src/sendLaterCommand.ts",
+      "default": "./src/sendLaterCommand.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

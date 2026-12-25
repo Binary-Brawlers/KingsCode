@@ -493,6 +493,23 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  ScheduledMessageCancelInput,
+  ScheduledMessageCreateInput,
+  ScheduledMessageCreateResult,
+  ScheduledMessageDeleteInput,
+  ScheduledMessageDeleteResult,
+  ScheduledMessageGetInput,
+  ScheduledMessageGetResult,
+  ScheduledMessageListInput,
+  ScheduledMessageListResult,
+  ScheduledMessageMutationResult,
+  ScheduledMessageRpcError,
+  ScheduledMessageSendNowInput,
+  ScheduledMessageSubscribeInput,
+  ScheduledMessageSubscribeResult,
+  ScheduledMessageUpdateInput,
+} from "./scheduledMessage.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -723,6 +740,15 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  scheduledMessagesCreate: "scheduledMessages.create",
+  scheduledMessagesGet: "scheduledMessages.get",
+  scheduledMessagesList: "scheduledMessages.list",
+  scheduledMessagesSubscribe: "scheduledMessages.subscribe",
+  scheduledMessagesUpdate: "scheduledMessages.update",
+  scheduledMessagesCancel: "scheduledMessages.cancel",
+  scheduledMessagesSendNow: "scheduledMessages.sendNow",
+  scheduledMessagesDelete: "scheduledMessages.delete",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2688,6 +2714,55 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsScheduledMessagesCreateRpc = Rpc.make(WS_METHODS.scheduledMessagesCreate, {
+  payload: ScheduledMessageCreateInput,
+  success: ScheduledMessageCreateResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesGetRpc = Rpc.make(WS_METHODS.scheduledMessagesGet, {
+  payload: ScheduledMessageGetInput,
+  success: ScheduledMessageGetResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesListRpc = Rpc.make(WS_METHODS.scheduledMessagesList, {
+  payload: ScheduledMessageListInput,
+  success: ScheduledMessageListResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesSubscribeRpc = Rpc.make(WS_METHODS.scheduledMessagesSubscribe, {
+  payload: ScheduledMessageSubscribeInput,
+  success: ScheduledMessageSubscribeResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsScheduledMessagesUpdateRpc = Rpc.make(WS_METHODS.scheduledMessagesUpdate, {
+  payload: ScheduledMessageUpdateInput,
+  success: ScheduledMessageMutationResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesCancelRpc = Rpc.make(WS_METHODS.scheduledMessagesCancel, {
+  payload: ScheduledMessageCancelInput,
+  success: ScheduledMessageMutationResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesSendNowRpc = Rpc.make(WS_METHODS.scheduledMessagesSendNow, {
+  payload: ScheduledMessageSendNowInput,
+  success: ScheduledMessageMutationResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledMessagesDeleteRpc = Rpc.make(WS_METHODS.scheduledMessagesDelete, {
+  payload: ScheduledMessageDeleteInput,
+  success: ScheduledMessageDeleteResult,
+  error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2835,6 +2910,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsScheduledMessagesCreateRpc,
+  WsScheduledMessagesGetRpc,
+  WsScheduledMessagesListRpc,
+  WsScheduledMessagesSubscribeRpc,
+  WsScheduledMessagesUpdateRpc,
+  WsScheduledMessagesCancelRpc,
+  WsScheduledMessagesSendNowRpc,
+  WsScheduledMessagesDeleteRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

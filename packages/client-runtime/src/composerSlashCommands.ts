@@ -12,7 +12,7 @@ import {
 
 import { dedupeProviderSkillsByName, isProviderSkillUserInvocable } from "./providerSkills.ts";
 
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "schedule";
 
 export type ComposerSlashMenuItem = {
   readonly id: string;
@@ -48,7 +48,7 @@ export function extendReplacementRangeForTrailingSpace(
   return replacement.endsWith(" ") && text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
 }
 
-/** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
+/** Provider commands, `/side`, `/btw`, `/clear` and `/schedule` work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<ComposerSlashMenuItem>,
   isAtPromptStart: boolean,
@@ -62,7 +62,8 @@ export function slashCommandItemsForPromptPosition(
       (item.type === "slash-command" &&
         item.command !== "side" &&
         item.command !== "btw" &&
-        item.command !== "clear"),
+        item.command !== "clear" &&
+        item.command !== "schedule"),
   );
 }
 
