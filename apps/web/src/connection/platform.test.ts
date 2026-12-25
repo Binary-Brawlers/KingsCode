@@ -378,6 +378,7 @@ describe("desktop SSH pairing", () => {
         bearerToken: "saved-token",
       });
       const prepared = yield* reconnect;
+      expect(prepared.maintenanceGranted).toBe(true);
       expect(prepared.checkedDescriptor.descriptor).toEqual(SSH_DESCRIPTOR);
       expect(calls).toEqual(["ensure", "session"]);
       options.environmentDescriptor = {

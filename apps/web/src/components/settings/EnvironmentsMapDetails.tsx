@@ -12,12 +12,10 @@ import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } fr
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
-import { environmentCatalog } from "~/connection/catalog";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { peerLinkEnvironment } from "~/state/peerLinks";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -561,27 +559,6 @@ function LinkAnother({
   );
 }
 
-function Reconnect({ environment }: { readonly environment: EnvironmentPresentation }) {
-  const gt = useGT();
-  const m = useMessages();
-  const retryNow = useAtomCommand(environmentCatalog.retryNow);
-  const { phase } = environment.connection;
-  if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={phase === "connecting"}
-        onClick={() => void retryNow(environment.environmentId)}
-      >
-        {gt("Reconnect")}
-      </Button>
-    </div>
-  );
-}
-
 function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt("Not connected, so its links are not shown.");
@@ -733,12 +710,6 @@ function NodeDetails({
   const saved = environment ? renderSavedEnvironment(environment) : null;
   const note = KINGSCODE_SUPPORTS.peerLinks ? linksNote(node, gt) : null;
   const loaded = KINGSCODE_SUPPORTS.peerLinks && node.outgoing === "loaded";
-  const showReconnect =
-    environment !== undefined &&
-    saved !== null &&
-    environment.entry.enabled &&
-    environment.connection.phase !== "connected" &&
-    environment.connection.phase !== "unsupported";
   return (
     <>
       {saved ??
@@ -758,29 +729,24 @@ function NodeDetails({
             }
           />
         ) : null)}
-      {showReconnect || KINGSCODE_SUPPORTS.peerLinks ? (
+      {KINGSCODE_SUPPORTS.peerLinks ? (
         <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
-          {environment && saved !== null ? <Reconnect environment={environment} /> : null}
-          {KINGSCODE_SUPPORTS.peerLinks ? (
-            <>
-              {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
-              <LinkList
-                title={
-                  loaded
-                    ? gt(
-                        "{count, plural, =0 {Links to no one} one {Links to # machine} other {Links to # machines}}",
-                        { count: out.length },
-                      )
-                    : null
-                }
-                action={<LinkAnother node={node} onLinkFrom={onLinkFrom} />}
-                edges={out}
-                labelOf={(edge) => labelOf(edge.to)}
-                onSelect={onSelect}
-              />
-              {linkedFrom}
-            </>
-          ) : null}
+          {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
+          <LinkList
+            title={
+              loaded
+                ? gt(
+                    "{count, plural, =0 {Links to no one} one {Links to # machine} other {Links to # machines}}",
+                    { count: out.length },
+                  )
+                : null
+            }
+            action={<LinkAnother node={node} onLinkFrom={onLinkFrom} />}
+            edges={out}
+            labelOf={(edge) => labelOf(edge.to)}
+            onSelect={onSelect}
+          />
+          {linkedFrom}
         </div>
       ) : null}
     </>

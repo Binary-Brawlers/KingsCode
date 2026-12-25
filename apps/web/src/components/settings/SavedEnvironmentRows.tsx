@@ -16,6 +16,10 @@ import {
   resolveEnvironmentMachineKind,
 } from "@kingscode/contracts";
 import {
+  connectionRouteId,
+  connectionRouteLabelText,
+  connectionRouteKind,
+  connectionRouteAddress,
   connectionRoutes,
   hasSavedBearerRoute,
   connectionErrorText,
@@ -28,6 +32,9 @@ import { m, type MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { useEnvironmentLatency } from "~/connection/useEnvironmentLatency";
+import { activeSshTarget } from "./ConnectionsSettings.logic";
+import { SshEnvironmentSettings } from "./SshEnvironmentSettings";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -38,7 +45,11 @@ import {
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import {
+  EnvironmentRow,
+  environmentTransportLabel,
+  formatDesktopSshTarget,
+} from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -48,6 +59,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
   resolveServerConfigVersionMismatch,
+  resolveVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
@@ -126,6 +138,18 @@ export function savedBackendStatus(
   }
 }
 
+function ConnectionLatency({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const latency = useEnvironmentLatency(environmentId);
+  return (
+    <span className="tabular-nums">
+      {latency === null
+        ? gt("Latency pending")
+        : gt("{ms} ms round trip", { ms: Math.round(latency) })}
+    </span>
+  );
+}
+
 export function SavedBackendListRow({
   environment,
   removingEnvironmentId,
@@ -141,7 +165,8 @@ export function SavedBackendListRow({
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
-  const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
+  const recovery = unsupported ? environment.entry.sshUpdate : undefined;
+  const blocked = unsupported && !hasSavedBearerRoute(environment.entry) && !recovery;
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
@@ -236,12 +261,38 @@ export function SavedBackendListRow({
     environment.serverConfig ??
       (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
   );
-  const routeCount = connectionRoutes(environment.entry).length;
+  const routes = connectionRoutes(environment.entry);
+  const routeCount = routes.length;
+  const activeRoute =
+    connectedTarget &&
+    routes.find((route) => connectionRouteId(route.target) === connectionRouteId(connectedTarget));
+  const sshTarget = activeSshTarget(routes, connectedTarget);
+  const recoveryRoute =
+    recovery &&
+    routes.find(
+      ({ target }) =>
+        target._tag === "SshConnectionTarget" && target.connectionId === recovery.connectionId,
+    );
+  const recoveryTarget = activeSshTarget(routes, recoveryRoute?.target ?? null);
+  const recoveryVersion = resolveVersionMismatch(recovery?.serverVersion, APP_VERSION, messages);
+  const routeLabel = activeRoute
+    ? connectionRouteLabelText(activeRoute, messages)
+    : gt("Route pending");
+  const routeAddress = activeRoute ? connectionRouteAddress(activeRoute) : null;
+  const activeTransport = sshTarget
+    ? `SSH ${formatDesktopSshTarget(sshTarget)}`
+    : activeRoute && routeAddress && activeRoute.target._tag === "BearerConnectionTarget"
+      ? connectionRouteKind(activeRoute) === "public"
+        ? routeAddress
+        : `${routeLabel} ${routeAddress}`
+      : routeLabel;
+  const canUpdateViaSsh = sshTarget !== null && !!window.desktopBridge?.updateSshEnvironment;
+  const hasSsh = routes.some(({ target }) => target._tag === "SshConnectionTarget");
   const subtitleText = [
-    environmentTransportLabel(environment, connectedTarget, messages),
+    isConnected ? null : environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt("Restarting") : status.text,
-    enabled && versionMismatch ? serverVersion : null,
+    enabled && !isConnected && versionMismatch ? serverVersion : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
@@ -274,7 +325,7 @@ export function SavedBackendListRow({
       label={environment.label}
       dimmed={!enabled}
       subtitle={
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
           <Tooltip>
             {/* The status can change while the tooltip is open, and base-ui only
                 re-measures the popup when the trigger's payload changes. */}
@@ -362,6 +413,48 @@ export function SavedBackendListRow({
       }
       detail={
         <>
+          {enabled && isConnected ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span className="min-w-0 break-all">{activeTransport}</span>
+              <span aria-hidden>·</span>
+              <ConnectionLatency environmentId={environmentId} />
+              {serverVersion ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>{gt("Daemon {version}", { version: serverVersion })}</span>
+                </>
+              ) : null}
+              {sshTarget && connectedTarget ? (
+                <SshEnvironmentSettings
+                  key={connectionRouteId(connectedTarget)}
+                  target={sshTarget}
+                  environmentId={environmentId}
+                  updateVersion={versionMismatch?.clientVersion ?? null}
+                  disabled={isRemoving || serverUpdateState.status === "running"}
+                  reconnect={() => void retryNow(environmentId)}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          {!unsupported && !isConnected && (enabled || hasSsh) && !(diagnosis && diagnosisOpen) ? (
+            <Button
+              className="mt-1"
+              size="xs"
+              variant="outline"
+              disabled={
+                isRemoving ||
+                connectionState.phase === "connecting" ||
+                serverUpdateState.status === "running"
+              }
+              onClick={() =>
+                enabled ? void retryNow(environmentId) : onSetEnabled(environmentId, true)
+              }
+            >
+              {!enabled || environment.connection.phase === "available"
+                ? gt("Start")
+                : gt("Retry now")}
+            </Button>
+          ) : null}
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.label}
@@ -391,9 +484,18 @@ export function SavedBackendListRow({
         </>
       }
     >
-      {unsupported &&
-      environment.entry.serverUpdateRequired === true &&
-      serverUpdateState.status !== "running" ? (
+      {recoveryTarget && recoveryVersion && window.desktopBridge?.updateSshEnvironment ? (
+        <SshEnvironmentSettings
+          recoveryOnly
+          target={recoveryTarget}
+          environmentId={environmentId}
+          updateVersion={recoveryVersion.clientVersion}
+          disabled={isRemoving || serverUpdateState.status === "running"}
+          reconnect={() => onSetEnabled(environmentId, true)}
+        />
+      ) : unsupported &&
+        environment.entry.serverUpdateRequired === true &&
+        serverUpdateState.status !== "running" ? (
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt("{label} server", {
@@ -405,7 +507,7 @@ export function SavedBackendListRow({
           label={serverUpdateState.status === "failed" ? gt("Retry update") : gt("Update")}
         />
       ) : null}
-      {showUpdateAction ? (
+      {showUpdateAction && !canUpdateViaSsh ? (
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt("{label} server", {
@@ -790,7 +892,9 @@ function ConfiguredCloudLinkRow({
       ) : (
         <SettingsRow
           title={setting("kingscode-connect").title}
-          description={gt("Run `kingscode connect link` on the host, then restart KingsCode there.")}
+          description={gt(
+            "Run `kingscode connect link` on the host, then restart KingsCode there.",
+          )}
         />
       )}
       {signedOut && showSwitch ? null : (

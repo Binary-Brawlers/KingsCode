@@ -447,6 +447,29 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   remoteVersion: Schema.optionalKey(Schema.String),
 });
 
+export interface DesktopSshServiceStatus {
+  readonly schema: number;
+  readonly supported: boolean;
+  readonly manager: string | null;
+  readonly installed: boolean;
+  readonly enabled: boolean | null;
+  readonly state: string;
+  readonly dataDir: string | null;
+  readonly dataDirMatches: boolean | null;
+  readonly executable: string | null;
+  readonly executableStable: boolean | null;
+  readonly definitionPath: string | null;
+  readonly linger: boolean | null;
+  readonly detail: string | null;
+}
+
+export interface DesktopSshServiceInstallResult {
+  readonly ok: boolean;
+  readonly code: string;
+  readonly message: string;
+  readonly lingerEnabled: boolean | null;
+}
+
 export interface DesktopSshPasswordPromptRequest {
   requestId: string;
   destination: string;
@@ -1184,6 +1207,15 @@ export interface DesktopBridge {
     target: DesktopSshEnvironmentTarget,
     options?: typeof DesktopSshEnvironmentEnsureOptionsSchema.Type,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
+  getSshServiceStatus?: (target: DesktopSshEnvironmentTarget) => Promise<DesktopSshServiceStatus>;
+  installSshService?: (
+    target: DesktopSshEnvironmentTarget,
+    expectedEnvironmentId: string,
+  ) => Promise<DesktopSshServiceInstallResult>;
+  updateSshEnvironment?: (
+    target: DesktopSshEnvironmentTarget,
+    expectedEnvironmentId: string,
+  ) => Promise<string>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   openSshPreviewForward: (
     target: DesktopSshEnvironmentTarget,
@@ -1289,7 +1321,8 @@ export interface DesktopBridge {
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER = "__kingsCodeDesktopPreviewRecordingCapture";
+export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER =
+  "__kingsCodeDesktopPreviewRecordingCapture";
 
 /**
  * Dictation for the annotation editor drawn inside a preview guest. The guest only shows

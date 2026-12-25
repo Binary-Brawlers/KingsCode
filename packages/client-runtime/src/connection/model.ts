@@ -134,6 +134,13 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** The SSH route whose identity and grant were checked before protocol negotiation failed. */
+    sshUpdate: Schema.optionalKey(
+      Schema.Struct({
+        connectionId: Schema.String,
+        serverVersion: Schema.String,
+      }),
+    ),
   },
 ) {
   override get message(): string {
@@ -167,6 +174,7 @@ export interface DirectDpopConnection {
 }
 
 export interface PreparedConnection {
+  readonly sshMaintenanceGranted?: true;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;

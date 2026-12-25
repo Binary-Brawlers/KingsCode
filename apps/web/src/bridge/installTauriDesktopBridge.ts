@@ -13,10 +13,7 @@ import {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type AdvertisedEndpoint,
   type DesktopBridge,
-  type DesktopServerExposureMode,
-  type DesktopServerExposureState,
   type DesktopSshEnvironmentEnsureResultSchema,
   type DesktopSshPasswordPromptRequest,
   type DesktopUpdateActionResult,
@@ -32,6 +29,8 @@ import {
   loadTestBootstrapIfConfigured,
   setKingsCodeDaemonBootstrap,
 } from "@kingscode/client/daemonBootstrap";
+import { createDaemonExposureBridge } from "./daemonExposure";
+import { getSshCompression } from "../connection/sshPreferences";
 import { getKingsCodeDaemonClient } from "../client/webDaemonClient";
 import {
   detectKingsCodeBrowserDaemonMode,
@@ -175,6 +174,9 @@ export function createTauriSshBridge(): Pick<
   | "discoverSshHosts"
   | "resolveSshHost"
   | "ensureSshEnvironment"
+  | "getSshServiceStatus"
+  | "installSshService"
+  | "updateSshEnvironment"
   | "disconnectSshEnvironment"
   | "fetchSshEnvironmentDescriptor"
   | "bootstrapSshBearerSession"
@@ -207,7 +209,13 @@ export function createTauriSshBridge(): Pick<
       await Promise.all(promptSubscriptions);
       const result = await invokeSsh<typeof DesktopSshEnvironmentEnsureResultSchema.Type>(
         "ensure_ssh_environment",
-        { target, options },
+        {
+          target,
+          options:
+            options?.compression === undefined && getSshCompression()
+              ? { ...options, compression: true }
+              : options,
+        },
       );
       if ("type" in result) {
         if (result.type === "ssh-environment-failed") {
@@ -217,6 +225,11 @@ export function createTauriSshBridge(): Pick<
       }
       return result;
     },
+    getSshServiceStatus: (target) => invokeSsh("get_ssh_service_status", { target }),
+    installSshService: (target, expectedEnvironmentId) =>
+      invokeSsh("install_ssh_service", { target, expectedEnvironmentId }),
+    updateSshEnvironment: (target, expectedEnvironmentId) =>
+      invokeSsh("update_ssh_environment", { target, expectedEnvironmentId }),
     disconnectSshEnvironment: (target) => invokeSsh("disconnect_ssh_environment", { target }),
     fetchSshEnvironmentDescriptor: (httpBaseUrl, signal) =>
       fetchSshJson(
@@ -256,37 +269,6 @@ export function createTauriSshBridge(): Pick<
       subscribe<string>("kingscode://ssh-password-prompt-settled", listener),
     resolveSshPasswordPrompt: (requestId, password) =>
       invokeSsh("resolve_ssh_password_prompt", { requestId, password }),
-  };
-}
-
-/**
- * Bridges desktop network-exposure controls to the local KingsCode daemon's `exposure.*` RPCs.
- */
-export function createDaemonExposureBridge(
-  request: <TResult>(method: string, params?: unknown) => Promise<TResult> = (method, params) =>
-    getKingsCodeDaemonClient().request(method, params),
-): Pick<
-  DesktopBridge,
-  | "getServerExposureState"
-  | "setServerExposureMode"
-  | "setTailscaleServeEnabled"
-  | "getAdvertisedEndpoints"
-> {
-  return {
-    getServerExposureState: () => request<DesktopServerExposureState>("exposure.get_state", {}),
-    setServerExposureMode: (mode: DesktopServerExposureMode) =>
-      request<DesktopServerExposureState>("exposure.set_mode", { mode }),
-    setTailscaleServeEnabled: (input) =>
-      request<DesktopServerExposureState>("exposure.set_tailscale_serve", {
-        enabled: input.enabled,
-        ...(input.port !== undefined ? { port: input.port } : {}),
-      }),
-    getAdvertisedEndpoints: async () => {
-      const result = await request<
-        readonly AdvertisedEndpoint[] | { readonly endpoints: readonly AdvertisedEndpoint[] }
-      >("exposure.advertised_endpoints", {});
-      return "endpoints" in result ? result.endpoints : result;
-    },
   };
 }
 
@@ -771,7 +753,9 @@ export async function installTauriDesktopBridge(): Promise<void> {
     setSnapShotAnimationDestination: noopAsync,
     dismissSnapShotAnimation: noopAsync,
     acknowledgeSnapShot: noopAsync,
-    ...createDaemonExposureBridge(),
+    ...createDaemonExposureBridge((method, params) =>
+      getKingsCodeDaemonClient().request(method, params),
+    ),
     getWslState: async () => ({
       enabled: false,
       distro: null,

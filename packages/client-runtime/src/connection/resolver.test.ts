@@ -64,6 +64,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly authorizeBearer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeBearer"];
   readonly authorizeDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDpop"];
   readonly primaryBearerToken?: string;
+  readonly maintenanceGranted?: boolean;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
 }) => {
@@ -130,6 +131,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
             pairingToken: null,
           },
           bearerToken: "ssh-bearer",
+          maintenanceGranted: options?.maintenanceGranted ?? false,
         })),
     disconnect: () => Effect.void,
   });
@@ -308,6 +310,40 @@ describe("ConnectionResolver", () => {
           "session",
           "/.well-known/t3/environment",
         ]);
+      }),
+  );
+
+  it.effect.each([
+    { descriptorProtocolVersion: 1, maintenanceGranted: true },
+    { descriptorProtocolVersion: 1, maintenanceGranted: false },
+    { descriptorProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1, maintenanceGranted: true },
+  ])(
+    "restricts SSH recovery to older hosts with maintenance access (%j)",
+    ({ descriptorProtocolVersion, maintenanceGranted }) =>
+      Effect.gen(function* () {
+        const target = new SshConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "SSH",
+          connectionId: "ssh-1",
+        });
+        const profile = new SshConnectionProfile({
+          connectionId: target.connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: "SSH",
+          target: SSH_TARGET,
+        });
+        const layer = yield* makeDependencies({ descriptorProtocolVersion, maintenanceGranted });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layer));
+        const failure = yield* Effect.flip(
+          broker.prepare(catalogEntry(target, Option.some(profile)), "first-frame"),
+        );
+        if (failure._tag !== "ConnectionBlockedError") throw failure;
+        expect(failure.reason).toBe("unsupported");
+        expect(failure.sshUpdate).toEqual(
+          maintenanceGranted && descriptorProtocolVersion === 1
+            ? { connectionId: "ssh-1", serverVersion: "0.0.0-test" }
+            : undefined,
+        );
       }),
   );
 

@@ -22,7 +22,10 @@ import {
 } from "@kingscode/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@kingscode/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@kingscode/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@kingscode/client-runtime/relay";
+import {
+  managedRelayAccountChanges,
+  managedRelaySessionAtom,
+} from "@kingscode/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@kingscode/client-runtime/rpc";
 import {
   getKingsCodeBrowserDaemonMode,
@@ -31,6 +34,7 @@ import {
 } from "@kingscode/client/daemonBootstrap";
 import { resolveKingsCodeLocalEnvironment } from "../client/localEnvironmentIdentity";
 import {
+  AuthEnvironmentMaintainScope,
   AuthStandardClientScopes,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
@@ -344,6 +348,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
     bootstrap,
     checkedDescriptor,
     bearerToken: access.access_token,
+    maintenanceGranted: access.scope.split(/\s+/u).includes(AuthEnvironmentMaintainScope),
   };
 });
 
@@ -394,7 +399,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
       ) {
-        return { bootstrap, checkedDescriptor, bearerToken };
+        return { bootstrap, checkedDescriptor, bearerToken, maintenanceGranted: true };
       }
     }
     return yield* provisionDesktopSshEnvironment(bridge, input.target, input.expectedEnvironmentId);

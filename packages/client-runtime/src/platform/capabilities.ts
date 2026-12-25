@@ -17,6 +17,8 @@ export interface CheckedDescriptor {
 }
 
 export interface PreparedSshEnvironment {
+  /** Checked over SSH before the WebSocket protocol gate. */
+  readonly maintenanceGranted?: boolean;
   /** Scoped to this preparation and its exact forward, never persisted. */
   readonly checkedDescriptor?: CheckedDescriptor;
   readonly bootstrap: DesktopSshEnvironmentBootstrap;

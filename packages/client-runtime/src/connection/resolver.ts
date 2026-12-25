@@ -1,8 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type {
-  AuthClientPresentationMetadata,
-  ExecutionEnvironmentDescriptor,
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type AuthClientPresentationMetadata,
+  type ExecutionEnvironmentDescriptor,
 } from "@kingscode/contracts";
 import { withRelayClientTracing } from "@kingscode/shared/relayTracing";
 import * as Context from "effect/Context";
@@ -285,6 +286,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
     return {
       ...authorized,
       target,
+      ...(prepared.maintenanceGranted ? { sshMaintenanceGranted: true as const } : {}),
     } satisfies PreparedConnection;
   });
 });
@@ -345,6 +347,21 @@ export const make = Effect.gen(function* () {
     const { prepared, descriptor } = yield* authorize(entry, bearerAuth);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
+      // The manager can update a verified SSH host without opening an incompatible
+      // WebSocket. Remember only this route and version, never the credential.
+      if (
+        prepared.target._tag === "SshConnectionTarget" &&
+        prepared.sshMaintenanceGranted &&
+        (descriptor.orchestrationProtocolVersion ?? 1) < ORCHESTRATION_PROTOCOL_VERSION
+      ) {
+        return yield* new ConnectionBlockedError({
+          ...compatibilityError,
+          sshUpdate: {
+            connectionId: prepared.target.connectionId,
+            serverVersion: descriptor.serverVersion,
+          },
+        });
+      }
       return yield* compatibilityError;
     }
     return {
