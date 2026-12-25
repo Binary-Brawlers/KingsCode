@@ -20,6 +20,8 @@ mod discovery;
 mod manager;
 #[cfg(unix)]
 mod process;
+#[cfg(unix)]
+mod version;
 
 #[cfg(unix)]
 pub use discovery::{discover_hosts, resolve_host};
@@ -70,6 +72,8 @@ pub struct SshBootstrap {
     pub pairing_token: Option<String>,
     pub remote_port: u16,
     pub remote_server_kind: RemoteServerKind,
+    pub remote_version: Option<String>,
+    pub environment_descriptor: Option<serde_json::Value>,
 }
 
 impl std::fmt::Debug for SshBootstrap {
@@ -83,6 +87,25 @@ impl std::fmt::Debug for SshBootstrap {
             .field("remote_server_kind", &self.remote_server_kind)
             .finish_non_exhaustive()
     }
+}
+
+/// Remote CLI service status, schema 1.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshServiceStatus {
+    pub schema: u32,
+    pub supported: bool,
+    pub manager: Option<String>,
+    pub installed: bool,
+    pub enabled: Option<bool>,
+    pub state: String,
+    pub data_dir: Option<String>,
+    pub data_dir_matches: Option<bool>,
+    pub executable: Option<String>,
+    pub executable_stable: Option<bool>,
+    pub definition_path: Option<String>,
+    pub linger: Option<bool>,
+    pub detail: Option<String>,
 }
 
 /// Indicates whether the caller needs a fresh pairing code.

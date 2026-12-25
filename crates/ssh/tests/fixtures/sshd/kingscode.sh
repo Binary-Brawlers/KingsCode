@@ -8,7 +8,15 @@ port=${KINGSCODE_TEST_PORT:?}
 version=${KINGSCODE_TEST_VERSION:?}
 environment_id=${KINGSCODE_TEST_ENVIRONMENT_ID:?}
 
+[ ! -f "$state/port" ] || port=$(cat "$state/port")
+service=absent
+[ ! -f "$state/service" ] || service=$(cat "$state/service")
+
 read_running_pid() {
+    if [ -f "$starts" ] && [ ! -s "$starts" ]; then
+        pid=$$
+        return 0
+    fi
     [ -s "$starts" ] && pid=$(tail -n 1 "$starts") && kill -0 "$pid" 2>/dev/null
 }
 
@@ -20,11 +28,37 @@ case "$1" in
     info)
         case " $* " in *' --json '*) ;; *) exit 2 ;; esac
         if read_running_pid; then
-            printf '{"running":true,"pid":%s,"port":%s,"version":"%s","environmentId":"%s"}\n' \
-                "$pid" "$port" "$version" "$environment_id"
+            printf '{"running":true,"pid":%s,"port":%s,"version":"%s","environmentId":"%s","dataDir":"%s"}\n' \
+                "$pid" "$port" "$version" "$environment_id" "$state"
         else
             printf '{"running":false,"pid":null,"port":null,"version":"%s"}\n' "$version"
         fi
+        ;;
+    service)
+        case "$2" in
+            status)
+                [ "$3" = --json ] || exit 2
+                [ "$service" != legacy ] || exit 2
+                installed=true enabled=true matches=true
+                case "$service" in
+                    absent) installed=false matches=null enabled=null ;;
+                    disabled) enabled=false ;;
+                    mismatch) matches=false ;;
+                esac
+                printf '{"schema":1,"manager":"systemd","supported":true,"installed":%s,"enabled":%s,"dataDirMatches":%s,"state":"inactive","linger":true}\n' \
+                    "$installed" "$enabled" "$matches"
+                ;;
+            start)
+                [ "$3" = --json ] || exit 2
+                if [ "$service" != enabled ]; then
+                    printf '{"ok":false,"code":"%s","message":"fixture start failed"}\n' "$service"
+                    exit 1
+                fi
+                : > "$starts"
+                printf '%s\n' '{"ok":true,"code":"started","message":"started"}'
+                ;;
+            *) exit 2 ;;
+        esac
         ;;
     serve)
         case " $* " in *' --no-web '*) ;; *) exit 2 ;; esac

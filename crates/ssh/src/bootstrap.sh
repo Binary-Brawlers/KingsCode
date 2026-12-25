@@ -14,10 +14,11 @@ case "$1" in
     inspect)
         printf '%s\n' 'KINGSCODE_SSH_RESULT'
         if find_binary; then
-            "$bin" --version || printf '\n'
+            version=$("$bin" --version) || version=
+            printf 'installed %s\n' "$version"
             "$bin" info --json
         else
-            printf '\n{"running":false,"port":null}\n'
+            printf 'missing\n{"running":false,"port":null}\n'
         fi
         ;;
     platform)
@@ -41,6 +42,35 @@ case "$1" in
         ;;
     install)
         install_kingscode >&2
+        ;;
+    service-status)
+        find_binary
+        printf '%s\n' 'KINGSCODE_SSH_RESULT'
+        # Older CLIs reject --json with a usage error.
+        "$bin" service status --json || :
+        ;;
+    service-start)
+        find_binary
+        printf '%s\n' 'KINGSCODE_SSH_RESULT'
+        # A negative result is also JSON. Preserve it for the Rust caller.
+        if result=$("$bin" service start --json); then
+            printf 'success\n%s\n' "$result"
+        else
+            printf 'failure\n%s\n' "$result"
+        fi
+        ;;
+    legacy-service-start)
+        printf '%s\n' 'KINGSCODE_SSH_RESULT'
+        if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service" ]; then
+            export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+            systemctl --user start kingscode.service >&2
+        elif [ -f "$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ]; then
+            launchctl kickstart "gui/$(id -u)/com.kingscode.daemon" >&2
+        else
+            printf 'absent\n'
+            exit 0
+        fi
+        printf 'started\n'
         ;;
     start)
         find_binary

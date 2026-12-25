@@ -16,14 +16,14 @@ use tokio::sync::{Mutex, OnceCell, RwLock};
 use tokio::time::{sleep, timeout};
 
 use crate::askpass::Askpass;
-use crate::bootstrap;
+use crate::bootstrap::{self, Daemon, Remote};
 use crate::discovery::{
     parse_resolved_host, resolve_config, should_accept_new_host_key, validate_alias,
 };
 use crate::process::{COMMAND_TIMEOUT, checked, io_error, run};
 use crate::{
-    EnsureOptions, EnsureOutcome, PasswordPrompter, RemoteServerKind, SshBootstrap, SshError,
-    SshManagerConfig, SshTarget, target_key,
+    EnsureOptions, EnsureOutcome, PasswordPrompter, SshBootstrap, SshError, SshManagerConfig,
+    SshTarget, target_key,
 };
 
 #[derive(Clone, Copy)]
@@ -47,7 +47,7 @@ struct PreviewForward {
 struct Connection {
     target: SshTarget,
     socket: PathBuf,
-    daemon_forward: Option<(Forward, RemoteServerKind)>,
+    daemon_forward: Option<(Forward, Daemon)>,
     preview_forwards: HashMap<SocketAddr, PreviewForward>,
 }
 
@@ -119,16 +119,28 @@ impl SshManager {
         }
 
         let mut master_alive = self.control(&connection, "check", None).await.is_ok();
-        if master_alive && let Some((forward, kind)) = connection.daemon_forward {
-            if self.forward_healthy(forward).await {
-                return self.ready(&connection, forward, kind, options).await;
+        let mut inspected = None;
+        if master_alive {
+            if let Some((forward, daemon)) = &connection.daemon_forward
+                && let Some(descriptor) = self.descriptor(*forward, Duration::from_secs(3)).await
+            {
+                return self
+                    .ready(&connection, *forward, daemon, descriptor, options)
+                    .await;
             }
-            // An idle master can answer -O check before TCP notices a lost connection.
-            // Replace it once a previously established forward stops answering.
-            if let Err(error) = self.close(&mut connection).await {
-                return Err(error);
+            // An idle master can answer -O check locally after losing TCP. Only
+            // discard preview listeners if a real round trip also fails.
+            let remote = Remote::new(self, target, &connection.socket);
+            match timeout(Duration::from_secs(5), remote.inspect()).await {
+                Ok(Ok(inspection)) => inspected = Some(inspection),
+                Ok(Err(error @ SshError::InvalidResponse(_))) => return Err(error),
+                _ => {
+                    if let Err(error) = self.close(&mut connection).await {
+                        return Err(error);
+                    }
+                    master_alive = false;
+                }
             }
-            master_alive = false;
         }
         if !master_alive {
             if let Err(error) = prune_stale_socket(&connection.socket).await {
@@ -151,8 +163,10 @@ impl SshManager {
             }
         }
 
-        let result = self.provision_forward(&mut connection, options).await;
-        if result.is_err() {
+        let result = self
+            .provision_forward(&mut connection, inspected, options)
+            .await;
+        if !master_alive && result.is_err() {
             // A failed first connection has no caller to disconnect its persistent master.
             let _ = self.close(&mut connection).await;
         }
@@ -162,24 +176,54 @@ impl SshManager {
     async fn provision_forward(
         &self,
         connection: &mut Connection,
+        inspected: Option<bootstrap::Inspection>,
         options: EnsureOptions,
     ) -> Result<EnsureOutcome, SshError> {
-        let (remote_port, kind) =
-            match bootstrap::ensure_daemon(self, &connection.target, &connection.socket).await {
-                Ok(server) => server,
+        let remote = Remote::new(self, &connection.target, &connection.socket);
+        let inspection = match inspected {
+            Some(inspection) => inspection,
+            None => match remote.inspect().await {
+                Ok(inspection) => inspection,
                 Err(error) => return Err(error),
-            };
-        let remote_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, remote_port));
-        let forward = match self.open_forward(connection, remote_addr, Some(kind)).await {
-            Ok(forward) => forward,
+            },
+        };
+        let mut daemon = match remote.ensure_daemon(inspection).await {
+            Ok(daemon) => daemon,
             Err(error) => return Err(error),
         };
-        if !self.forward_healthy(forward).await {
-            return Err(SshError::Bootstrap(
+        let remote_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, daemon.port));
+        let forward = match &connection.daemon_forward {
+            Some((forward, previous)) if forward.remote_addr == remote_addr => {
+                if daemon.pid.is_some() && previous.pid == daemon.pid {
+                    daemon.kind = previous.kind;
+                }
+                let forward = *forward;
+                connection.daemon_forward = Some((forward, daemon.clone()));
+                forward
+            }
+            previous => {
+                if let Some((forward, _)) = previous {
+                    if let Err(error) = self.control(connection, "cancel", Some(*forward)).await {
+                        return Err(SshError::ForwardFailed(error.to_string()));
+                    }
+                    connection.daemon_forward = None;
+                }
+                match self
+                    .open_forward(connection, remote_addr, Some(&daemon))
+                    .await
+                {
+                    Ok(forward) => forward,
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        let Some(descriptor) = self.descriptor(forward, Duration::from_secs(10)).await else {
+            return Err(SshError::DaemonUnresponsive(
                 "The SSH tunnel could not reach the KingsCode environment endpoint.".into(),
             ));
-        }
-        self.ready(connection, forward, kind, options).await
+        };
+        self.ready(connection, forward, &daemon, descriptor, options)
+            .await
     }
 
     /// Opens or reuses a preview forward on the target's existing control master.
@@ -488,7 +532,7 @@ impl SshManager {
         &self,
         connection: &mut Connection,
         remote_addr: SocketAddr,
-        daemon_kind: Option<RemoteServerKind>,
+        daemon: Option<&Daemon>,
     ) -> Result<Forward, SshError> {
         const ACTION: &str = "select a local loopback port";
         // The bind and OpenSSH forward cannot reserve the same descriptor. Retry if
@@ -510,8 +554,8 @@ impl SshManager {
             drop(listener);
             // Track the attempt before sending it so teardown can cancel it even
             // if the caller drops the future while the master processes it.
-            if let Some(kind) = daemon_kind {
-                connection.daemon_forward = Some((forward, kind));
+            if let Some(daemon) = daemon {
+                connection.daemon_forward = Some((forward, daemon.clone()));
             } else {
                 connection.preview_forwards.insert(
                     remote_addr,
@@ -524,7 +568,7 @@ impl SshManager {
             match self.control(connection, "forward", Some(forward)).await {
                 Ok(()) => {
                     if let Some(preview) = connection.preview_forwards.get_mut(&remote_addr)
-                        && daemon_kind.is_none()
+                        && daemon.is_none()
                     {
                         preview.confirmed = true;
                     }
@@ -533,7 +577,7 @@ impl SshManager {
                 Err(error) => {
                     last_error = error;
                     let _ = self.control(connection, "cancel", Some(forward)).await;
-                    if daemon_kind.is_some() {
+                    if daemon.is_some() {
                         connection.daemon_forward = None;
                     } else {
                         connection.preview_forwards.remove(&remote_addr);
@@ -544,7 +588,7 @@ impl SshManager {
         Err(SshError::ForwardFailed(last_error.to_string()))
     }
 
-    async fn forward_healthy(&self, forward: Forward) -> bool {
+    async fn descriptor(&self, forward: Forward, limit: Duration) -> Option<serde_json::Value> {
         let Ok(client) = self
             .health_client
             .get_or_try_init(|| async {
@@ -552,38 +596,41 @@ impl SshManager {
                 reqwest::Client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(3))
+                    .pool_max_idle_per_host(0)
                     .build()
             })
             .await
         else {
-            return false;
+            return None;
         };
         let url = format!(
             "http://127.0.0.1:{}/.well-known/t3/environment",
             forward.local_port
         );
-        let Ok(response) = client.get(url).send().await else {
-            return false;
+        let Ok(response) = client.get(url).timeout(limit).send().await else {
+            return None;
         };
         if !response.status().is_success() {
-            return false;
+            return None;
         }
         let Ok(body) = response.bytes().await else {
-            return false;
+            return None;
         };
-        serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|json| {
-            json.get("environmentId")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| !id.is_empty())
-        })
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .filter(|json| {
+                json.get("environmentId")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+            })
     }
 
     async fn ready(
         &self,
         connection: &Connection,
         forward: Forward,
-        kind: RemoteServerKind,
+        daemon: &Daemon,
+        descriptor: serde_json::Value,
         options: EnsureOptions,
     ) -> Result<EnsureOutcome, SshError> {
         let pairing_token = if options.issue_pairing_token {
@@ -607,7 +654,14 @@ impl SshManager {
             ws_base_url: format!("ws://127.0.0.1:{}/ws", forward.local_port),
             pairing_token,
             remote_port: forward.remote_addr.port(),
-            remote_server_kind: kind,
+            remote_server_kind: daemon.kind,
+            remote_version: daemon.version.clone().or_else(|| {
+                descriptor
+                    .get("serverVersion")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            }),
+            environment_descriptor: Some(descriptor),
         }))
     }
 
