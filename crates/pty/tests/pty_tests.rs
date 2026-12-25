@@ -236,6 +236,62 @@ async fn credit_backpressure_stalls_without_dropping_bytes_until_replenished() {
     store.db().close().await;
 }
 
+/// A client that lost its network stays attached until it is noticed, having used up the credit.
+/// The client that replaces it grants credit only for output it has received.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_client_gets_output_while_a_vanished_one_is_still_attached() {
+    let (_dir, _store, mgr) = setup_manager(256).await;
+    let work_dir = ok_or_panic(tempdir(), "work dir");
+    let config = || PtySessionConfig {
+        thread_id: "thread-pty-vanished".to_string(),
+        terminal_id: "term-1".to_string(),
+        cwd: work_dir.path().to_string_lossy().into_owned(),
+        worktree_path: None,
+        cols: 80,
+        rows: 24,
+        env: BTreeMap::new(),
+        label: None,
+    };
+    let mut vanished = ok_or_panic(mgr.attach(config(), true, None).await, "attach first");
+    ok_or_panic(
+        mgr.write_bytes(
+            &vanished.pty_id,
+            b"i=0; while [ $i -lt 6000 ]; do printf 'LINE_%04d_END\\n' $i; i=$((i+1)); done\n"
+                .to_vec(),
+        ),
+        "write generator",
+    );
+    // Read until the credit is gone and output stops, without granting any back.
+    let mut received = 0usize;
+    while let Ok(Some(chunk)) = tokio::time::timeout(
+        Duration::from_secs(if received == 0 { 10 } else { 1 }),
+        vanished.output_rx.recv(),
+    )
+    .await
+    {
+        received = received.saturating_add(chunk.len());
+    }
+    assert!(received > 0, "the generator produced nothing");
+
+    let mut replacement = ok_or_panic(mgr.attach(config(), true, None).await, "attach second");
+    assert_eq!(replacement.pty_id, vanished.pty_id);
+    let mut total = String::new();
+    while !total.contains("LINE_5999_END") {
+        match tokio::time::timeout(Duration::from_secs(10), replacement.output_rx.recv()).await {
+            Ok(Some(chunk)) => {
+                total.push_str(&String::from_utf8_lossy(&chunk));
+                ok_or_panic(mgr.credit(&replacement.pty_id, chunk.len()), "credit");
+            }
+            _ => panic!(
+                "the new client's terminal is frozen after {} bytes",
+                total.len()
+            ),
+        }
+    }
+    mgr.shutdown_all().await;
+}
+
 #[tokio::test]
 async fn rejects_missing_cwd() {
     let (_dir, store, mgr) = setup_manager(256 * 1024).await;
