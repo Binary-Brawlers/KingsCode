@@ -289,10 +289,11 @@ impl<'a> Remote<'a> {
                     return Ok(false);
                 }
                 if status.enabled == Some(false) {
-                    return Err(SshError::ServiceDisabled(status.detail.map_or_else(
-                        || "The remote KingsCode service is disabled.".into(),
-                        |message| message,
-                    )));
+                    let message = match status.detail {
+                        Some(detail) if !detail.trim().is_empty() => detail,
+                        _ => "The remote KingsCode service is disabled.".into(),
+                    };
+                    return Err(SshError::ServiceDisabled(message));
                 }
                 if status.data_dir_matches.is_none() {
                     return Err(SshError::ServiceFailed(
