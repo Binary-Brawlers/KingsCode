@@ -1818,7 +1818,7 @@ mod tests {
         }
         assert!(
             matches!(parse_args(vec_args(&["service", "--data-dir", "/d", "status"])),
-            Ok(CliAction::Service(ServiceCommand::Status(args))) if !args.json && args.data_dir == PathBuf::from("/d"))
+            Ok(CliAction::Service(ServiceCommand::Status(args))) if !args.json && args.data_dir == std::path::Path::new("/d"))
         );
         assert_eq!(
             parse_args(vec_args(&["service", "repair"])),
