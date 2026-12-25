@@ -2776,6 +2776,10 @@ impl AgentManager {
             |(thread_id, handle)| async move {
                 if !Self::stop_session(&thread_id, handle, limit).await {
                     // A blocked actor cannot perform its normal process-group escalation.
+                    eprintln!(
+                        "KingsCode shutdown: agent session timed out after {} ms, stopping tracked processes",
+                        limit.as_millis()
+                    );
                     let _ = tokio::time::timeout(
                         Duration::from_secs(1),
                         kill_thread_agent_processes(&self.store, &thread_id),
