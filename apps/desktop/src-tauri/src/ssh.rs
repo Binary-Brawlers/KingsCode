@@ -8,7 +8,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use kingscode_ssh::{
     DiscoveredHost, EnsureOptions, EnsureOutcome, PasswordPromptRequest, PasswordPrompter,
-    SshBootstrap, SshManager, SshManagerConfig, SshTarget,
+    PeerForwardDirection, SshBootstrap, SshManager, SshManagerConfig, SshTarget,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,8 @@ impl PasswordPrompter for TauriPasswordPrompter {
 
 pub struct SshState {
     manager: SshManager,
+    #[cfg(unix)]
+    peer_listener: tokio::sync::OnceCell<tokio::task::JoinHandle<()>>,
     prompts: Arc<PasswordPrompts>,
 }
 
@@ -181,7 +183,12 @@ impl SshState {
                 prompts: Arc::clone(&prompts),
             }),
         );
-        Self { manager, prompts }
+        Self {
+            manager,
+            prompts,
+            #[cfg(unix)]
+            peer_listener: tokio::sync::OnceCell::new(),
+        }
     }
 }
 
@@ -189,6 +196,10 @@ pub async fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<SshState>() {
         state.prompts.close();
         state.manager.shutdown().await;
+        #[cfg(unix)]
+        if let Some(listener) = state.peer_listener.get() {
+            listener.abort();
+        }
     }
 }
 
@@ -295,6 +306,57 @@ pub(crate) async fn close_ssh_preview_forward(
     state
         .manager
         .close_preview_forward(&target, local_port)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// A reverse forward can reach only the embedded daemon's private peer socket. Never use
+/// a server-supplied port as a destination on this computer.
+#[tauri::command]
+pub(crate) async fn open_ssh_peer_route(
+    state: tauri::State<'_, SshState>,
+    daemon: tauri::State<'_, crate::DesktopDaemonState>,
+    source: Option<SshTarget>,
+    target: Option<SshTarget>,
+    target_port: u16,
+) -> Result<(), String> {
+    use kingscode_daemon::peer_listener;
+    let (server, direction) = match (source, target) {
+        (None, Some(server)) if peer_listener::PEER_PORTS.contains(&target_port) => {
+            (server, PeerForwardDirection::FromServer)
+        }
+        (Some(server), None) => {
+            let daemon = match daemon.daemon().await {
+                Ok(daemon) => daemon,
+                Err(error) => return Err(error),
+            };
+            let local = daemon.state();
+            if target_port != peer_listener::peer_port(&local.environment_id) {
+                return Err("The peer port does not match this computer.".to_owned());
+            }
+            #[cfg(unix)]
+            if let Err(error) = state
+                .peer_listener
+                .get_or_try_init(|| async {
+                    state
+                        .manager
+                        .bind_peer_socket(target_port)
+                        .await
+                        .map(|listener| {
+                            tokio::spawn(peer_listener::serve_desktop(Arc::clone(local), listener))
+                        })
+                })
+                .await
+            {
+                return Err(error.to_string());
+            }
+            (server, PeerForwardDirection::ToServer)
+        }
+        _ => return Err("Unsupported SSH peer route.".to_owned()),
+    };
+    state
+        .manager
+        .open_peer_forward(&server, target_port, direction)
         .await
         .map_err(|error| error.to_string())
 }

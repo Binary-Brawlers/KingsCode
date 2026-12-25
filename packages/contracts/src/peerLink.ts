@@ -15,6 +15,8 @@ export const PeerLink = Schema.Struct({
   /** Addresses the peer was linked at, tried in order. */
   urls: Schema.Array(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
+  /** The projects the peer shares, null for all. Absent on daemons that do not report it. */
+  projectIds: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
   linkedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
   lastReachedAt: Schema.NullOr(Schema.DateTimeUtc),

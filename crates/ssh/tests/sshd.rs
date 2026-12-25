@@ -22,8 +22,9 @@ mod openssh {
     use std::time::Duration;
 
     use kingscode_ssh::{
-        EnsureOptions, EnsureOutcome, PasswordPromptRequest, PasswordPrompter, RemoteServerKind,
-        SshBootstrap, SshError, SshManager, SshManagerConfig, SshTarget, target_key,
+        EnsureOptions, EnsureOutcome, PasswordPromptRequest, PasswordPrompter,
+        PeerForwardDirection, RemoteServerKind, SshBootstrap, SshError, SshManager,
+        SshManagerConfig, SshTarget, target_key,
     };
     use nix::errno::Errno;
     use nix::sys::signal::kill;
@@ -719,6 +720,48 @@ mod openssh {
             "reopen SSH preview forward",
         );
 
+        // sshd shares this host's loopback. The remote port leads to a private Unix socket.
+        let peer_port = {
+            let reserved = require_ok(TcpListener::bind((HOST, 0)).await, "reserve peer port");
+            require_ok(reserved.local_addr(), "read peer port").port()
+        };
+        let peer_listener = require_ok(
+            manager.bind_peer_socket(peer_port).await,
+            "bind peer socket",
+        );
+        for _ in 0..2 {
+            require_ok(
+                manager
+                    .open_peer_forward(&fixture.target, peer_port, PeerForwardDirection::ToServer)
+                    .await,
+                "open or reuse a reverse peer forward",
+            );
+        }
+        let peer_address = SocketAddr::from(([127, 0, 0, 1], peer_port));
+        let mut peer = require_ok(
+            tokio::net::TcpStream::connect(peer_address).await,
+            "connect to reverse port",
+        );
+        require_ok(peer.write_all(b"peer").await, "send through reverse port");
+        require_ok(
+            timeout(Duration::from_secs(5), async {
+                let (mut client, _) =
+                    require_ok(peer_listener.accept().await, "accept reverse forward");
+                let mut data = [0; 4];
+                require_ok(client.read_exact(&mut data).await, "read forwarded bytes");
+                assert_eq!(&data, b"peer");
+            })
+            .await,
+            "reverse forward timed out",
+        );
+        drop(peer);
+        assert!(matches!(
+            manager
+                .open_peer_forward(&fixture.target, preview_port, PeerForwardDirection::ToServer)
+                .await,
+            Err(SshError::PeerPortUnavailable(port)) if port == preview_port
+        ));
+
         let socket = match fixture.control_socket() {
             Some(socket) => socket,
             None => panic!(
@@ -732,6 +775,13 @@ mod openssh {
         );
         wait_for_forward_to_close(first_address).await;
         wait_for_forward_to_close(SocketAddr::from(([127, 0, 0, 1], old_preview))).await;
+        wait_for_forward_to_close(peer_address).await;
+        assert!(matches!(
+            manager
+                .open_peer_forward(&fixture.target, peer_port, PeerForwardDirection::ToServer)
+                .await,
+            Err(SshError::PeerMasterUnavailable)
+        ));
         let reconnected = ensure_ready(&manager, &fixture.target, true).await;
         assert_eq!(reconnected.remote_port, remote_port);
         assert_eq!(reconnected.remote_server_kind, RemoteServerKind::External);

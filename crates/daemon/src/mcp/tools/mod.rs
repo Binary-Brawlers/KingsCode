@@ -109,9 +109,11 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
             ),
             Err(_) => (false, false, false),
         };
-    specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
+    // A bot's chat stays in its own project, so it never reaches another machine.
     if is_bot_chat {
         specs.extend(bots::specs());
+    } else {
+        specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
     }
     // Providers can cache this list for the whole session. Turn authority and Plan mode
     // can change mid-session, so enforce them on each call, including computer_apps.

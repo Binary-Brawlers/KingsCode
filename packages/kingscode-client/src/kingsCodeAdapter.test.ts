@@ -286,6 +286,7 @@ describe("KingsCode peer link RPCs", () => {
         kind: "kingscode.peer-link",
         reason: "Read the build logs",
         requestedAccess: "read-only",
+        wantedThreadId: "wanted-thread",
       },
     }),
     record(4, {
@@ -428,6 +429,7 @@ describe("KingsCode peer link RPCs", () => {
           expect((yield* client[WS_METHODS.peerLinksThreadItem](requestInput)).item).toMatchObject({
             type: "link_request",
             reason: "Read the build logs",
+            wantedThreadId: "wanted-thread",
             linkStatus: "linked",
             linkedEnvironmentId: environmentId,
           });

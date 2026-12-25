@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
+  linkNeedsReplacement,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
   linkRequestDisplay,
@@ -31,6 +32,8 @@ import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import { useProjects, useThreadShells } from "../../state/entities";
+import { canOpenPeerRoute, openPeerRoute } from "../../state/peerRoutes";
 import { mintPairingCodeOn, peerOrigins, usePeerLinkEndpoints } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,6 +45,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { WorkLogRow } from "./WorkLog";
@@ -155,7 +159,9 @@ function PendingLinkRequest(props: {
             <T>Decline</T>
           </Button>
           <Button type="button" size="xs" disabled={declining} onClick={() => setOpen(true)}>
-            {picksMachine(item) ? gt("Choose machine…") : gt("Review link…")}
+            {picksMachine(item) && !item.wantedThreadId
+              ? gt("Choose machine…")
+              : gt("Review link…")}
           </Button>
         </div>
       ) : (
@@ -189,14 +195,30 @@ function LinkRequestDialog(props: {
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, props.open);
   const machines = rankMachinesByHint(listed, item.hint);
+  // The thread the agent named, on whichever connected machine has it.
+  const wantedId = item.wantedThreadId;
+  const matches = useThreadShells(props.open && wantedId !== undefined).filter(
+    (shell) =>
+      shell.id === wantedId &&
+      machines.some(
+        (machine) => machine.connected && machine.environmentId === shell.environmentId,
+      ),
+  );
+  // If machines share an ID (for example a restored backup), let the user disambiguate.
+  const wanted = matches.length === 1 ? matches[0] : undefined;
   // Null until the user picks; until then the hint's best match is picked.
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   const [pairingCode, setPairingCode] = useState("");
   const [useProvidedCode, setUseProvidedCode] = useState(false);
-  const [step, setStep] = useState<LinkStep>("machine");
+  const [step, setStep] = useState<LinkStep | null>(null);
   const [busy, setBusy] = useState(false);
+  // An empty string means the user explicitly chose all projects. Never infer a grant
+  // from the requesting machine's account of what it was allowed to access before.
+  const [project, setProject] = useState<string | null>(null);
+  // Machines this app could not open an SSH route to, so the dialog asks for an address instead.
+  const [routeFailed, setRouteFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [error, setError] = useState<string | null>(null);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -208,7 +230,9 @@ function LinkRequestDialog(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const selected = choice ?? linkRequestInitialMachine(item, machines);
+  const selected =
+    choice ??
+    (pickMachine && wanted ? wanted.environmentId : linkRequestInitialMachine(item, machines));
   const target = linkRequestTarget(item, machines, selected, messages);
   const targetName =
     target.kind === "machine" ? target.label : linkRequestTargetName(item, messages);
@@ -223,15 +247,29 @@ function LinkRequestDialog(props: {
   const connected = Option.getOrNull(usePreparedConnection(targetId));
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mayReadEndpoints = useEnvironmentScope(targetId, AuthAccessReadScope);
-  const useExisting = target.kind === "machine" && target.linked;
+  const source = Option.getOrNull(usePreparedConnection(props.environmentId));
+  const wantedProjectId =
+    matches.find((shell) => shell.environmentId === targetId)?.projectId ?? null;
+  const projects = useProjects().filter((entry) => entry.environmentId === targetId);
+  const selectedProject = project ?? wantedProjectId;
+  const projectTitle = projects.find((entry) => entry.id === selectedProject)?.title;
+  const existing = machines.find((machine) => machine.environmentId === targetId)?.link;
+  const replacesLink =
+    target.kind === "machine" &&
+    target.linked &&
+    linkNeedsReplacement(existing, wantedProjectId, item.requestedAccess);
+  const useExisting = target.kind === "machine" && target.linked && !replacesLink;
   const inventory = usePeerLinkEndpoints(connected, props.open && !useExisting && mayReadEndpoints);
   const knownUrls = peerOrigins(
     [...inventory.urls, ...(target.kind === "machine" ? target.urls : [])],
     false,
   );
   const [manualUrl] = peerOrigins([address], true);
+  // The desktop app can carry the link over the SSH connections it already has.
+  const canRoute =
+    targetId !== null && !routeFailed.has(targetId) && canOpenPeerRoute(source, connected);
   const needsAddress =
-    target.kind === "address" || (target.kind === "machine" && knownUrls.length === 0);
+    target.kind === "address" || (target.kind === "machine" && knownUrls.length === 0 && !canRoute);
   // This client mints a code there when it is connected with a session that may
   // create pairing links, and only for its own addresses: anything can answer
   // as that machine at one typed in, so that one gets a code the user fetched.
@@ -247,11 +285,17 @@ function LinkRequestDialog(props: {
   // A named machine with an address it answers at has nothing to choose before access.
   const steps: ReadonlyArray<LinkStep> =
     pickMachine || asksAddress ? ["machine", "access"] : ["access"];
-  const current: LinkStep = steps.includes(step) ? step : "access";
+  const initial = wantedProjectId !== null && canMint && !useExisting ? "access" : "machine";
+  const current: LinkStep = steps.includes(step ?? initial) ? (step ?? initial) : "access";
   const machineReady =
     target.kind !== "none" &&
     (useExisting || (!inventory.pending && (!needsAddress || manualUrl !== undefined)));
-  const ready = machineReady && (useExisting || autoMint || pairingCode.trim().length > 0);
+  const ready =
+    machineReady &&
+    (useExisting ||
+      (autoMint
+        ? selectedProject === "" || projectTitle !== undefined
+        : pairingCode.trim().length > 0));
 
   const reset = () => {
     setChoice(null);
@@ -259,7 +303,8 @@ function LinkRequestDialog(props: {
     setAccess(linkRequestDefaultAccess(item));
     setPairingCode("");
     setUseProvidedCode(false);
-    setStep("machine");
+    setProject(null);
+    setStep(null);
     setError(null);
   };
 
@@ -272,15 +317,33 @@ function LinkRequestDialog(props: {
   // Settles to the answer to send, an error to show, or nothing to do.
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
-    if (target.kind === "machine" && target.linked) {
+    if (useExisting) {
       return linkRequestAnswerInput(item, {
         type: "use-existing",
         environmentId: target.environmentId,
       });
     }
+    let routeUrl: string | null = null;
+    if (canRoute && source !== null && connected !== null && targetId !== null) {
+      routeUrl = await openPeerRoute(source, connected).catch(() => null);
+      if (routeUrl === null && knownUrls.length === 0) {
+        setRouteFailed((failed) => new Set(failed).add(targetId));
+        setStep("machine");
+        setError(
+          gt(
+            "Could not open the SSH route. Update both machines and check SSH forwarding, or enter a reachable address.",
+          ),
+        );
+        return null;
+      }
+    }
     let code = pairingCode;
     if (autoMint && targetId !== null) {
-      const minted = await mintPairingCodeOn(targetId, access);
+      if (selectedProject === null) return null;
+      const minted = await mintPairingCodeOn(targetId, access, {
+        projectIds: selectedProject === "" ? null : [selectedProject],
+        workspace: "worktree-only",
+      });
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure, messages));
@@ -288,7 +351,12 @@ function LinkRequestDialog(props: {
       }
       code = minted.success;
     }
-    const urls = needsAddress && manualUrl !== undefined ? [manualUrl] : knownUrls;
+    const urls =
+      needsAddress && manualUrl !== undefined
+        ? [manualUrl]
+        : routeUrl === null
+          ? knownUrls
+          : [routeUrl, ...knownUrls].slice(0, 8);
     const destination =
       target.kind === "machine" ? { ...target, urls } : manualUrl && { url: manualUrl };
     return destination
@@ -343,7 +411,7 @@ function LinkRequestDialog(props: {
             pickMachine || unnamed ? gt("Link a machine") : gt("Link {targetName}", { targetName })
           }
           description={gt(
-            "Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing & access.",
+            "Linking resumes this thread and gives agents here ongoing access to the projects you choose. Revoke access in Sharing & access on the other machine.",
           )}
         >
           {steps.length > 1 && !useExisting ? (
@@ -371,7 +439,10 @@ function LinkRequestDialog(props: {
             onSubmit={(event) => {
               event.preventDefault();
               if (finishesHere) void submit();
-              else if (machineReady) setStep("access");
+              else if (machineReady) {
+                setChoice(selected);
+                setStep("access");
+              }
             }}
           >
             {current === "machine" ? (
@@ -385,6 +456,8 @@ function LinkRequestDialog(props: {
                       if (next !== selected) {
                         setPairingCode("");
                         setUseProvidedCode(false);
+                        setProject(null);
+                        setAccess("read-only");
                       }
                       setChoice(next);
                       setError(null);
@@ -471,7 +544,52 @@ function LinkRequestDialog(props: {
                         </span>
                       </label>
                     )}
+                    {autoMint ? (
+                      <div className="space-y-1.5">
+                        <span className="block text-xs font-medium">
+                          <T>Share projects</T>
+                        </span>
+                        <Select
+                          value={selectedProject}
+                          disabled={busy}
+                          onValueChange={(next) => setProject(next)}
+                        >
+                          <SelectTrigger aria-label={gt("Share projects")}>
+                            <SelectValue>
+                              {selectedProject === ""
+                                ? gt("All projects")
+                                : (projectTitle ?? gt("Choose a project"))}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup alignItemWithTrigger={false}>
+                            {projects.map((entry) => (
+                              <SelectItem key={entry.id} value={entry.id}>
+                                {entry.title}
+                              </SelectItem>
+                            ))}
+                            <SelectItem value="">
+                              <T>All projects</T>
+                            </SelectItem>
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    ) : null}
+                    {item.requestedAccess && item.requestedAccess !== "read-only" ? (
+                      <p className="text-xs text-muted-foreground">
+                        {gt("The agent requested {level} to start or message threads.", {
+                          level: messages(accessConfig[item.requestedAccess].label),
+                        })}
+                      </p>
+                    ) : null}
                     <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+                    {replacesLink ? (
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          This replaces the existing link. Review the new project and access
+                          settings before continuing.
+                        </T>
+                      </p>
+                    ) : null}
                     {autoMint ? null : (
                       <p className="text-xs text-muted-foreground">
                         <T>Choose the access level used to create the pairing code.</T>

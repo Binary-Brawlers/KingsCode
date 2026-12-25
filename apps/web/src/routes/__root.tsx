@@ -30,6 +30,7 @@ import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { OnboardingModalHost } from "../components/onboarding/OnboardingModal";
 import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
+import { PeerRouteCoordinator } from "../components/desktop/PeerRouteCoordinator";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
@@ -208,6 +209,7 @@ function RootRouteBranch() {
       {KINGSCODE_SUPPORTS.cloudRelay ? <RelayClientInstallDialog /> : null}
       {KINGSCODE_SUPPORTS.cloudRelay ? <ConnectOnboardingDialog /> : null}
       {KINGSCODE_SUPPORTS.sshEnvironments ? <SshPasswordPromptDialog /> : null}
+      {KINGSCODE_SUPPORTS.sshEnvironments ? <PeerRouteCoordinator /> : null}
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />

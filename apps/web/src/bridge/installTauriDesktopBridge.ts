@@ -172,6 +172,7 @@ export function createTauriSshBridge(): Pick<
   | "resolveSshHost"
   | "ensureSshEnvironment"
   | "disconnectSshEnvironment"
+  | "openSshPeerRoute"
   | "fetchSshEnvironmentDescriptor"
   | "bootstrapSshBearerSession"
   | "fetchSshSessionState"
@@ -211,6 +212,7 @@ export function createTauriSshBridge(): Pick<
       return result;
     },
     disconnectSshEnvironment: (target) => invokeSsh("disconnect_ssh_environment", { target }),
+    openSshPeerRoute: (route) => invokeSsh("open_ssh_peer_route", { ...route }),
     fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
       fetchSshJson(
         httpBaseUrl,

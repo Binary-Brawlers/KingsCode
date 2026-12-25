@@ -343,6 +343,7 @@ pub(crate) struct EnvironmentDescriptorQuery {
 pub(crate) async fn environment_descriptor_handler(
     State(state): State<Arc<DaemonState>>,
     Query(query): Query<EnvironmentDescriptorQuery>,
+    peer_authority: Option<axum::Extension<crate::peer_listener::PeerAuthority>>,
     headers: HeaderMap,
 ) -> Response {
     let proof = if let Some(challenge) = query.peer_challenge {
@@ -352,10 +353,11 @@ pub(crate) async fn environment_descriptor_handler(
         ) else {
             return (StatusCode::BAD_REQUEST, "Invalid peer challenge").into_response();
         };
-        if !host
-            .to_str()
-            .is_ok_and(|value| state.exposure.policy().can_sign_peer_host(value))
-        {
+        let can_sign = host.to_str().is_ok_and(|value| match &peer_authority {
+            Some(axum::Extension(authority)) => value == authority.0,
+            None => state.exposure.policy().can_sign_peer_host(value),
+        });
+        if !can_sign {
             return (StatusCode::FORBIDDEN, "Unadvertised peer authority").into_response();
         }
         Some(

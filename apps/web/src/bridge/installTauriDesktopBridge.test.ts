@@ -102,6 +102,7 @@ describe("createTauriSshBridge", () => {
       bridge.ensureSshEnvironment(target, { issuePairingToken: false }),
     ).resolves.toEqual(reattached);
     await bridge.disconnectSshEnvironment(target);
+    await bridge.openSshPeerRoute?.({ source: target, target: null, targetPort: 20_001 });
     await bridge.resolveSshPasswordPrompt("prompt-1", "answer");
     await bridge.resolveSshPasswordPrompt("prompt-2", null);
 
@@ -112,6 +113,7 @@ describe("createTauriSshBridge", () => {
       ["ensure_ssh_environment", { target, options: { issuePairingToken: true } }],
       ["ensure_ssh_environment", { target, options: { issuePairingToken: false } }],
       ["disconnect_ssh_environment", { target }],
+      ["open_ssh_peer_route", { source: target, target: null, targetPort: 20_001 }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-1", password: "answer" }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-2", password: null }],
     ]);

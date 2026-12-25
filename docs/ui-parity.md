@@ -325,11 +325,33 @@ This table is per method, so it doesn't show these:
 | `cloud.getRelayClientStatus`  | query    | **unavailable** | Relay check while linking to the cloud. Fails as "Remote access through the cloud relay"  |
 | `cloud.installRelayClient`    | stream   | **unavailable** | Relay install. Fails as "Installing the cloud relay client"                               |
 
-Linked environments use the KingsCode peer-link protocol version 1 and appear when enabled in Labs. On the issuing environment, open **Sharing & access → Authorized clients → Pair peer** and choose the access level, project scope, and workspace policy. Paste its code into **Link environment** on the consuming environment. The automatic mint grants access to all registered projects with worktree-only execution and delegated pairing disabled. Delegated pairing requires explicit permission on a full-access, all-project link with local and worktree execution allowed.
+Linked environments use the KingsCode peer-link protocol version 1 and appear when enabled in Labs. On the issuing environment, open **Sharing & access → Authorized clients → Pair peer** and choose the access level, project scope, and workspace policy. Paste its code into **Link environment** on the consuming environment. Automatic pairing in Settings shares all registered projects. The link card in a thread lets you select a single project or explicitly share all projects. Both use worktrees for new threads and disable delegated pairing. Delegated pairing requires explicit permission on a full-access, all-project link with local and worktree execution allowed.
 
-Use a verified HTTPS endpoint or an explicitly entered loopback URL, such as an SSH forward on the consuming machine. Linked views support timeline text and tool text, with attachments and images outside this phase. The peer transport connects KingsCode daemons. Threads created with a worktree-only grant retain that workspace requirement for follow-up turns.
+Use a verified HTTPS endpoint or an explicitly entered loopback URL, such as an SSH forward on the consuming machine. The desktop app can also set up [links over SSH](#links-over-ssh). Linked views support timeline text and tool text, with attachments and images outside this phase. The peer transport connects KingsCode daemons. Threads created with a worktree-only grant retain that workspace requirement for follow-up turns.
 
 Each daemon persists its Ed25519 identity locally. Pairing pins the peer’s public key. Before sending a bearer token to any origin, the consuming daemon requires a fresh signed proof from that origin bound to the requested Host and environment ID. Reverse proxies must preserve the requested Host for peer links. Older links without a pinned key must be linked again.
+
+### Threads on another machine
+
+Give the agent a thread ID. When `thread_read` cannot find it locally, it suggests `peer_thread_read`. With just a `threadId`, the latter checks linked machines four at a time with a 15-second timeout per machine. It identifies the source by `environmentId` and `environmentLabel`. If multiple machines return a match, specify an `environmentId`. Missing threads and threads outside the grant look identical. Both lookup and `peer_list` report unavailable links separately.
+
+If the machines aren't linked, ask the agent to call `peer_link_request` with the `threadId`. The card preselects the machine and project when this client has one matching thread in its connected environments. Otherwise choose the machine and project yourself. With permission to manage access on both machines, confirm once on the card. The app handles the one-time code. The requesting agent resumes automatically if the approving session may run turns.
+
+The card starts **read-only** even when the agent requests more. To start threads on another machine, choose a level above read-only. The agent can use `peer_list` to find a project, `peer_thread_launch` to start work there and `peer_thread_send` to follow up on threads created by that same link. The originating thread's mode still caps permissions. Bot chats cannot use peer tools.
+
+![Link card with a single project selected and read-only access](./peer-link-card.png)
+
+A link applies to eligible agents on the requesting machine until expiry or revocation. Replacing a link replaces its project scope and credential, so it loses the ability to send to threads started under the previous credential. Revoke access on the sharing machine in **Sharing & access → Authorized clients**. To allow work in both directions, approve each direction independently. These links give agents live access to remote threads. They don't replicate project files or thread databases.
+
+### Links over SSH
+
+The desktop app can carry a link in either direction between this computer and an SSH environment. Use the agent's link card while the desktop is connected to both. On reconnect the app asks the sharing machine whether the other still has an active grant before restoring a route. The endpoint (`POST /api/peer-link/endpoint`) requires `access:write`.
+
+The SSH forward uses a stable loopback port between 20000 and 27999 derived from the sharing machine's environment ID. The shared daemon signs the exact authority used by the requesting daemon. For server-to-desktop access, the reverse forward ends at a private Unix socket on the desktop. Only the descriptor, peer code exchange, peer MCP, linked thread and peer logout routes are available. Other users on the SSH host may reach the port but need a valid credential for access.
+
+- Use current versions on both machines. Keep the desktop running and connected for SSH-only links.
+- The SSH server must permit forwarding and the port must be free. Windows desktops lack SSH environments.
+- For older versions, two SSH servers, or the Settings dialog, supply a reachable HTTPS or manually forwarded loopback address. An older requesting daemon needs an explicit `environmentId` to read a linked thread.
 
 ## Workflows, scheduled tasks and agent requests
 

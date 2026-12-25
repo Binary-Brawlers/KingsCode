@@ -1499,6 +1499,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         ssh::disconnect_ssh_environment,
         ssh::open_ssh_preview_forward,
         ssh::close_ssh_preview_forward,
+        ssh::open_ssh_peer_route,
         ssh::resolve_ssh_password_prompt,
         pick_theme_files,
         save_text_file,

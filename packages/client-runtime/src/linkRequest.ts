@@ -48,10 +48,10 @@ export function linkedEnvironmentNames(input: {
   );
 }
 
-/** The access a request opens with: the agent's suggestion, else supervised. */
+/** A suggestion from an agent must never preselect a write grant. */
 export const linkRequestDefaultAccess = (
-  item: Pick<LinkRequestItem, "requestedAccess">,
-): AuthMcpClientAccess => item.requestedAccess ?? "approval-required";
+  _item: Pick<LinkRequestItem, "requestedAccess">,
+): AuthMcpClientAccess => "read-only";
 
 const parsedUrl = (url: string) => {
   try {
@@ -76,6 +76,25 @@ export const linkRequestTargetName = (
   resolve: MFunctionType = mFallback,
 ): string => (item.url === undefined ? resolve(msg("a machine")) : linkDestination(item.url));
 
+/** A previous grant can be reused unless it is unreachable or lacks the requested access. */
+type LinkScope = Pick<PeerLinkSummary, "access" | "projectIds" | "status">;
+
+export function linkNeedsReplacement(
+  link: LinkScope | undefined,
+  wantedProjectId: string | null,
+  requestedAccess: AuthMcpClientAccess | undefined,
+): boolean {
+  if (link === undefined) return false;
+  if (link.status !== "reachable") return true;
+  if (link.access === "read-only" && requestedAccess && requestedAccess !== "read-only")
+    return true;
+  return (
+    wantedProjectId !== null &&
+    link.projectIds != null &&
+    !link.projectIds.includes(wantedProjectId)
+  );
+}
+
 /** A machine the user could link a thread's environment to. */
 export interface LinkableMachine {
   readonly environmentId: EnvironmentId;
@@ -86,6 +105,8 @@ export interface LinkableMachine {
   readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
+  /** What that link allows, when the thread's environment reports it. */
+  readonly link?: LinkScope | undefined;
   /**
    * Where the client knows it answers, most preferred first: the addresses it
    * reports, then its saved routes, then its KingsCode Connect address. The server
@@ -113,12 +134,30 @@ export function linkableMachines(input: {
   >;
   /** Null lists every machine, for a view that is not about one environment. */
   readonly threadEnvironmentId: EnvironmentId | null;
-  readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
+  readonly links: ReadonlyArray<
+    Pick<PeerLinkSummary, "environmentId" | "status"> & Partial<LinkScope>
+  >;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
 }): ReadonlyArray<LinkableMachine> {
-  const linkedIds = new Set(
-    input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
+  const linksById = new Map(
+    input.links.flatMap((link) =>
+      link.status === "expired" ? [] : [[link.environmentId, link] as const],
+    ),
   );
+  const linkedTo = (environmentId: EnvironmentId) => {
+    const link = linksById.get(environmentId);
+    return {
+      linked: link !== undefined,
+      link:
+        link?.access === undefined
+          ? undefined
+          : {
+              access: link.access,
+              status: link.status,
+              ...(link.projectIds === undefined ? {} : { projectIds: link.projectIds }),
+            },
+    };
+  };
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
@@ -136,7 +175,7 @@ export function linkableMachines(input: {
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         connected: environment.connection.phase === "connected",
         connectOnly: false,
-        linked: linkedIds.has(environment.environmentId),
+        ...linkedTo(environment.environmentId),
         urls: [
           ...new Set([
             ...reported,
@@ -163,7 +202,7 @@ export function linkableMachines(input: {
         ),
         connected: false,
         connectOnly: true,
-        linked: linkedIds.has(environment.environmentId),
+        ...linkedTo(environment.environmentId),
         urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };
     });

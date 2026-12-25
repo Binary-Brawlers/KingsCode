@@ -269,7 +269,14 @@ impl CoreStore {
         }
         let mut schema = json!({"kind": "kingscode.peer-link", "reason": reason});
         if let Some(fields) = schema.as_object_mut() {
-            for key in ["url", "environmentId", "label", "hint", "requestedAccess"] {
+            for key in [
+                "url",
+                "environmentId",
+                "label",
+                "hint",
+                "requestedAccess",
+                "wantedThreadId",
+            ] {
                 if let Some(value) = requested_schema.get(key).and_then(Value::as_str) {
                     fields.insert(key.to_string(), json!(value));
                 }
@@ -578,7 +585,7 @@ mod tests {
                     &thread.id,
                     None,
                     "Inspect the other project",
-                    json!({"hint": "remote", "pairingCode": "excluded"}),
+                    json!({"hint": "remote", "wantedThreadId": "wanted", "pairingCode": "excluded"}),
                 )
                 .await,
         );
@@ -595,7 +602,7 @@ mod tests {
         assert_eq!(
             requested_schema,
             json!({
-                "kind": "kingscode.peer-link", "reason": "Inspect the other project", "hint": "remote",
+                "kind": "kingscode.peer-link", "reason": "Inspect the other project", "hint": "remote", "wantedThreadId": "wanted",
             })
         );
         assert!(!checked(

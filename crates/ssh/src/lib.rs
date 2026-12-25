@@ -85,6 +85,15 @@ impl std::fmt::Debug for SshBootstrap {
     }
 }
 
+/// Which way a peer-link forward leads.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum PeerForwardDirection {
+    /// The server can reach this machine's peer listener.
+    ToServer,
+    /// This machine can reach the server's peer listener.
+    FromServer,
+}
+
 /// Indicates whether the caller needs a fresh pairing code.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EnsureOptions {
@@ -159,6 +168,14 @@ pub enum SshError {
     /// The target has no live control master.
     #[error("Connect to the SSH environment before opening a preview forward.")]
     PreviewMasterUnavailable,
+    /// The target has no live control master.
+    #[error("Connect to the SSH environment before linking through it.")]
+    PeerMasterUnavailable,
+    /// OpenSSH refused the forward.
+    #[error(
+        "Could not open the link over SSH: port {0} is in use, or the SSH server does not allow port forwarding."
+    )]
+    PeerPortUnavailable(u16),
     #[error("Cannot {action}: {source}")]
     Io {
         action: &'static str,
@@ -241,6 +258,16 @@ impl SshManager {
         &self,
         _target: &SshTarget,
         _local_port: u16,
+    ) -> Result<(), SshError> {
+        Err(SshError::Unsupported(UNSUPPORTED))
+    }
+
+    /// Reports that SSH peer forwards are unsupported on this platform.
+    pub async fn open_peer_forward(
+        &self,
+        _target: &SshTarget,
+        _port: u16,
+        _direction: PeerForwardDirection,
     ) -> Result<(), SshError> {
         Err(SshError::Unsupported(UNSUPPORTED))
     }

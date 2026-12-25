@@ -36,6 +36,7 @@ mod outbound_notifications;
 mod peer_access;
 mod peer_identity;
 mod peer_links;
+pub mod peer_listener;
 mod peer_thread_http;
 pub mod pr_rpc;
 mod preview;
@@ -209,6 +210,7 @@ pub struct DaemonState {
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
+    pub(crate) peer_listener: peer_listener::PeerListener,
     /// On-demand poller for local dev servers attributed to threads.
     pub local_servers: Arc<local_servers::LocalServerMonitor>,
     /// Anonymous opt-in telemetry service (strictly off until opted in).
@@ -356,6 +358,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
             "/auth/clients/revoke-others",
             post(auth_http::revoke_other_clients_handler),
         )
+        .route("/peer-link/endpoint", post(peer_listener::endpoint_handler))
         .route_layer(axum_middleware::from_fn_with_state(
             auth_scope::AuthScope::AccessWrite,
             auth::require_scope_middleware,
@@ -722,6 +725,7 @@ impl DaemonHandle {
             computer_use,
             peer_links: peer_links::PeerLinks::new(),
             peer_identity,
+            peer_listener: peer_listener::PeerListener::default(),
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),
             telemetry,
             automation_hub: hub,
@@ -751,6 +755,7 @@ impl DaemonHandle {
         {
             return Err(DaemonError::Internal(err));
         }
+        peer_listener::resume(&state).await;
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
         workflows::spawn_workflow_loop(Arc::clone(&state));
@@ -831,6 +836,7 @@ impl DaemonHandle {
         self.state.workspace_watcher.shutdown_all();
         self.state.telemetry.flush_and_shutdown().await;
         self.state.exposure.shutdown().await;
+        self.state.peer_listener.shutdown().await;
 
         let tx_opt = self.shutdown_tx.lock().take();
         if let Some(tx) = tx_opt {

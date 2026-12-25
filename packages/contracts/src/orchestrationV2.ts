@@ -1934,6 +1934,8 @@ const OrchestrationV2LinkRequestFields = {
   label: Schema.optional(Schema.String),
   /** A phrase from the user's words, such as "vps", that preselects a machine. */
   hint: Schema.optional(Schema.String),
+  /** The thread the agent wants to reach. The client finds which machine has it. */
+  wantedThreadId: Schema.optional(ThreadId),
   /** The access the agent suggested; the user's choice is final. */
   requestedAccess: Schema.optional(AuthMcpClientAccess),
   linkStatus: OrchestrationV2LinkRequestStatus,
