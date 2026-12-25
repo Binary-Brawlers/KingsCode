@@ -135,14 +135,43 @@ async fn until_cancelled<T>(
     }
 }
 
+/// How the strings below a field are treated when they look like a path on the source machine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScrubMode {
+    /// KingsCode's own fields: blanked, except those that hold written text.
+    Protocol,
+    /// What a person or an agent wrote: kept, even when it starts with a path.
+    Written,
+    /// Whatever a tool sent, where field names mean nothing: blanked throughout.
+    Tool,
+}
+
+/// Decides by field, never by content. Unknown fields stay protected.
+fn protocol_field_mode(key: &str, is_tool_call: bool) -> ScrubMode {
+    match key {
+        "raw_input" | "raw_output" | "payload" | "context_json" | "contextJson" => ScrubMode::Tool,
+        // A tool call's title can be the bare path it works on.
+        "title" if is_tool_call => ScrubMode::Protocol,
+        "title" | "text" | "providerText" | "markdown" | "message" | "content"
+        | "requested_schema" | "requestedSchema" | "reason" | "warning" | "stderr_tail"
+        | "prompt" | "resultSummary" | "description" | "name" | "chunk" => ScrubMode::Written,
+        _ => ScrubMode::Protocol,
+    }
+}
+
 // Preserve the Rust wire shapes while removing data that resolves only on the source daemon.
 fn scrub_peer_payload(value: &mut Value) {
+    scrub_peer_value(value, ScrubMode::Protocol);
+}
+
+fn scrub_peer_value(value: &mut Value, mode: ScrubMode) {
     match value {
         Value::Object(fields) => {
             if fields.get("type").and_then(Value::as_str) == Some("image") {
                 *value = Value::Null;
                 return;
             }
+            let is_tool_call = fields.contains_key("call_id");
             for (key, child) in fields {
                 match key.as_str() {
                     "providerSessionId"
@@ -158,26 +187,32 @@ fn scrub_peer_payload(value: &mut Value) {
                     "attachments" | "images" | "trackedFolders" | "tracked_folders" => {
                         *child = json!([])
                     }
-                    _ => scrub_peer_payload(child),
+                    _ => {
+                        let child_mode = match mode {
+                            ScrubMode::Protocol => protocol_field_mode(key, is_tool_call),
+                            other => other,
+                        };
+                        scrub_peer_value(child, child_mode);
+                    }
                 }
             }
         }
         Value::Array(items) => {
             items.retain(|item| !matches!(item.get("type").and_then(Value::as_str), Some("image")));
             for item in items {
-                scrub_peer_payload(item);
+                scrub_peer_value(item, mode);
             }
         }
         Value::String(text) => {
-            // Structured tool payloads frequently include absolute paths as standalone values.
-            if text.starts_with('/') && !text.starts_with("/api/")
+            let path_like = text.starts_with('/') && !text.starts_with("/api/")
                 || text.starts_with("file://")
                 || text.starts_with("\\\\")
                 || text
                     .as_bytes()
                     .get(1..3)
-                    .is_some_and(|prefix| matches!(prefix, b":/" | b":\\"))
-            {
+                    .is_some_and(|prefix| matches!(prefix, b":/" | b":\\"));
+            // Tool payloads often hold an absolute path as a whole value. Several lines are output.
+            if mode != ScrubMode::Written && path_like && !text.contains('\n') {
                 *text = "[local path]".to_string();
             } else {
                 for prefix in [
@@ -754,5 +789,227 @@ mod tests {
             pending,
             Some(Err(broadcast::error::RecvError::Lagged(_)))
         ));
+    }
+
+    #[test]
+    fn scrub_keeps_user_assistant_and_streamed_text() {
+        let user_record = ThreadEventRecord {
+            thread_id: "t1".to_string(),
+            seq: 1,
+            turn_id: Some("turn1".to_string()),
+            event: DurableEvent::UserMessage {
+                thread_id: "t1".to_string(),
+                turn_id: "turn1".to_string(),
+                message_id: "m1".to_string(),
+                text: "/review the change".to_string(),
+                attachments: Vec::new(),
+                context_json: None,
+            },
+            created_at_ms: 1,
+        };
+        match peer_payload(user_record) {
+            Ok(payload) => assert_eq!(
+                payload
+                    .get("event")
+                    .and_then(|event| event.get("text"))
+                    .and_then(Value::as_str),
+                Some("/review the change")
+            ),
+            Err(_) => panic!("user message payload failed"),
+        }
+
+        let assistant_record = ThreadEventRecord {
+            thread_id: "t1".to_string(),
+            seq: 2,
+            turn_id: Some("turn1".to_string()),
+            event: DurableEvent::MessageCompleted {
+                thread_id: "t1".to_string(),
+                turn_id: "turn1".to_string(),
+                message_id: "m2".to_string(),
+                content_index: 0,
+                text: "/etc/nginx/nginx.conf had a typo...".to_string(),
+            },
+            created_at_ms: 2,
+        };
+        match peer_payload(assistant_record) {
+            Ok(payload) => assert_eq!(
+                payload
+                    .get("event")
+                    .and_then(|event| event.get("text"))
+                    .and_then(Value::as_str),
+                Some("/etc/nginx/nginx.conf had a typo...")
+            ),
+            Err(_) => panic!("assistant message payload failed"),
+        }
+
+        match peer_payload(text_delta("m2", "/web/src")) {
+            Ok(payload) => assert_eq!(
+                payload.get("text").and_then(Value::as_str),
+                Some("/web/src")
+            ),
+            Err(_) => panic!("delta payload failed"),
+        }
+    }
+
+    #[test]
+    fn scrub_keeps_other_written_protocol_fields_and_still_scrubs_urls() {
+        let mut payload = serde_json::json!({
+            "kind": "proposed_plan",
+            "markdown": "/review the change /api/assets/plan.png"
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("markdown").and_then(Value::as_str),
+            Some("/review the change [local asset]")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "plan_updated",
+            "entries": [{ "content": "/etc/nginx/nginx.conf", "priority": null, "status": "pending" }]
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload
+                .get("entries")
+                .and_then(|entries| entries.get(0))
+                .and_then(|entry| entry.get("content"))
+                .and_then(Value::as_str),
+            Some("/etc/nginx/nginx.conf")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "user_input_requested",
+            "message": "/review the change?"
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("message").and_then(Value::as_str),
+            Some("/review the change?")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "queue_updated",
+            "queued": [{ "text": "/review the change", "providerText": "/review the change" }]
+        });
+        scrub_peer_payload(&mut payload);
+        let queued = payload.get("queued").and_then(|items| items.get(0));
+        assert_eq!(
+            queued
+                .and_then(|item| item.get("text"))
+                .and_then(Value::as_str),
+            Some("/review the change")
+        );
+        assert_eq!(
+            queued
+                .and_then(|item| item.get("providerText"))
+                .and_then(Value::as_str),
+            Some("/review the change")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "thread_updated",
+            "thread": { "title": "/etc/nginx/nginx.conf", "worktreePath": "/home/dev/worktree" }
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload
+                .get("thread")
+                .and_then(|thread| thread.get("title"))
+                .and_then(Value::as_str),
+            Some("/etc/nginx/nginx.conf")
+        );
+        assert_eq!(
+            payload
+                .get("thread")
+                .and_then(|thread| thread.get("worktreePath")),
+            Some(&Value::Null)
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "turn_failed",
+            "message": "/usr/bin/agent could not start"
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("message").and_then(Value::as_str),
+            Some("/usr/bin/agent could not start")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "tool_output_delta",
+            "chunk": "/web/src"
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("chunk").and_then(Value::as_str),
+            Some("/web/src")
+        );
+    }
+
+    #[test]
+    fn scrub_blanks_standalone_paths_in_tool_payloads_but_not_multiline_output() {
+        let mut payload = serde_json::json!({
+            "kind": "tool_call_started",
+            "raw_input": { "file_path": "/home/dev/project/src/main.rs" }
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload
+                .get("raw_input")
+                .and_then(|input| input.get("file_path"))
+                .and_then(Value::as_str),
+            Some("[local path]")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "tool_call_finished",
+            "output": "/home/dev/project/src/main.rs",
+            "raw_output": { "path": "/home/dev/project/src/main.rs" }
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("output").and_then(Value::as_str),
+            Some("[local path]")
+        );
+        assert_eq!(
+            payload
+                .get("raw_output")
+                .and_then(|output| output.get("path"))
+                .and_then(Value::as_str),
+            Some("[local path]")
+        );
+
+        let mut payload = serde_json::json!({
+            "kind": "tool_call_finished",
+            "output": "/home/dev/project/src/main.rs\nsecond line"
+        });
+        scrub_peer_payload(&mut payload);
+        assert_eq!(
+            payload.get("output").and_then(Value::as_str),
+            Some("/home/dev/project/src/main.rs\nsecond line")
+        );
+
+        // Tool data keeps its protection under names that hold written text elsewhere, and so
+        // does a field this filter has never heard of.
+        let mut payload = serde_json::json!({
+            "kind": "tool_call_started",
+            "call_id": "c1",
+            "title": "/home/dev/project/src/main.rs",
+            "raw_input": { "text": "/home/dev/a", "content": "/home/dev/b" },
+            "something_new": "/home/dev/c"
+        });
+        scrub_peer_payload(&mut payload);
+        for pointer in [
+            "/title",
+            "/raw_input/text",
+            "/raw_input/content",
+            "/something_new",
+        ] {
+            assert_eq!(
+                payload.pointer(pointer).and_then(Value::as_str),
+                Some("[local path]"),
+                "{pointer}"
+            );
+        }
     }
 }
