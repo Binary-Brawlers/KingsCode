@@ -114,6 +114,7 @@ Usage: kingscode service <subcommand> [options]
 Subcommands:
   install                      Install and start the user background service
   uninstall                    Stop and remove the user background service
+  repair                       Update an installed service without restarting it
   status                       Show background service status
   logs [-f|--follow]           Show background service logs
 
@@ -303,6 +304,7 @@ pub struct ServiceLogsArgs {
 pub enum ServiceCommand {
     Install(ServiceInstallArgs),
     Uninstall,
+    Repair,
     Status,
     Logs(ServiceLogsArgs),
 }
@@ -1180,19 +1182,20 @@ fn parse_service(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
     let Some(sub) = subcommand else {
         return Err(CliParseError::new(
             topic,
-            "Missing service subcommand (expected install, uninstall, status, or logs).",
+            "Missing service subcommand (expected install, uninstall, repair, status, or logs).",
         ));
     };
 
     match sub.as_str() {
         "install" => parse_service_install(stream, data_dir, topic),
         "uninstall" => parse_service_no_args(stream, ServiceCommand::Uninstall, topic),
+        "repair" => parse_service_no_args(stream, ServiceCommand::Repair, topic),
         "status" => parse_service_no_args(stream, ServiceCommand::Status, topic),
         "logs" => parse_service_logs(stream, data_dir, topic),
         other => Err(CliParseError::new(
             topic,
             format!(
-                "Unknown service subcommand '{other}' (expected install, uninstall, status, or logs)."
+                "Unknown service subcommand '{other}' (expected install, uninstall, repair, status, or logs)."
             ),
         )),
     }
