@@ -139,6 +139,7 @@ pub fn render_systemd_unit(
     let _ = writeln!(unit, "ExecStart={exec_start}");
     let _ = writeln!(unit, "Restart=on-failure");
     let _ = writeln!(unit, "RestartSec=3");
+    let _ = writeln!(unit, "TimeoutStopSec=30");
     if let Some(path_value) = path_env
         && !path_value.trim().is_empty()
     {
@@ -206,6 +207,8 @@ pub fn render_launchd_plist(
         let _ = writeln!(plist, "    <string>{}</string>", escape_xml(arg));
     }
     let _ = writeln!(plist, "  </array>");
+    let _ = writeln!(plist, "  <key>ExitTimeOut</key>");
+    let _ = writeln!(plist, "  <integer>30</integer>");
     let _ = writeln!(plist, "  <key>RunAtLoad</key>");
     let _ = writeln!(plist, "  <true/>");
     let _ = writeln!(plist, "  <key>KeepAlive</key>");
@@ -729,6 +732,7 @@ mod tests {
         ));
         assert!(unit.contains("Restart=on-failure"));
         assert!(unit.contains("RestartSec=3"));
+        assert!(unit.contains("TimeoutStopSec=30"));
         assert!(unit.contains("Environment=\"PATH=/usr/local/bin:/opt/My Tools/bin\""));
         assert!(unit.contains("WantedBy=default.target"));
         assert_eq!(escape_systemd_arg("100%"), "100%%");
@@ -758,6 +762,7 @@ mod tests {
         assert!(plist.contains("<string>com.kingscode.daemon</string>"));
         assert!(plist.contains("<string>/Applications/Kings&amp;Code/kingscode</string>"));
         assert!(plist.contains("<string>A&amp;B &quot;Box&quot; &apos;1&apos;</string>"));
+        assert!(plist.contains("<key>ExitTimeOut</key>\n  <integer>30</integer>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
         assert!(plist.contains("<key>KeepAlive</key>\n  <true/>"));
         assert!(plist.contains("<string>/Users/alice/Kings&lt;Code&gt;/logs/daemon.log</string>"));

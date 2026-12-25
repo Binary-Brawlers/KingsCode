@@ -64,6 +64,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -87,6 +88,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::auth::LaunchToken;
@@ -496,6 +498,27 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .with_state(state)
 }
 
+/// Cap each wait at both its own limit and the remaining phase budget. The standalone
+/// daemon has no default tracing subscriber, so send slow-stage diagnostics to stderr.
+async fn shutdown_stage(
+    name: &str,
+    deadline: Instant,
+    seconds: u64,
+    work: impl Future<Output = ()>,
+) {
+    let start = Instant::now();
+    let end = deadline.min(start + Duration::from_secs(seconds));
+    let timed_out = tokio::time::timeout_at(end, work).await.is_err();
+    let elapsed = start.elapsed();
+    if timed_out || elapsed >= Duration::from_millis(500) {
+        let outcome = if timed_out { "timed out" } else { "finished" };
+        eprintln!(
+            "KingsCode shutdown: {name} {outcome} after {} ms",
+            elapsed.as_millis()
+        );
+    }
+}
+
 /// Handle to a running KingsCode daemon supporting deterministic graceful shutdown.
 pub struct DaemonHandle {
     state: Arc<DaemonState>,
@@ -812,44 +835,96 @@ impl DaemonHandle {
         if self.state.shutting_down.swap(true, Ordering::SeqCst) {
             return;
         }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        // Leave three seconds each for the WAL checkpoint and closing both pools.
+        let cleanup = deadline - Duration::from_secs(6);
         let outbound_notifications_task = self.outbound_notifications_task.lock().take();
         if let Some(task) = outbound_notifications_task {
             task.abort();
-            let _ = task.await;
+            shutdown_stage("notifications", cleanup, 1, async {
+                let _ = task.await;
+            })
+            .await;
         }
         self.state.auth.previews.clear();
 
-        background::record_threads_to_continue(&self.state.store).await;
-        self.state.pty_manager.shutdown_all().await;
-        self.state.agent_manager.shutdown_all().await;
-        self.state.browser.shutdown().await;
-        self.state.mcp.secrets.purge_files();
-        self.state.sleep_inhibitor.set_active_turns(0);
-        self.state.setup_runner.shutdown_all().await;
-        self.state.clone_manager.shutdown_all().await;
-        self.state.git_status_hub.shutdown_all();
-        self.state.workspace_watcher.shutdown_all();
-        self.state.telemetry.flush_and_shutdown().await;
-        self.state.exposure.shutdown().await;
+        shutdown_stage(
+            "restart continuations",
+            cleanup,
+            2,
+            background::record_threads_to_continue(&self.state.store),
+        )
+        .await;
 
-        let tx_opt = self.shutdown_tx.lock().take();
-        if let Some(tx) = tx_opt {
+        // Start every child teardown before waiting on any one slow subsystem.
+        tokio::join!(
+            shutdown_stage("pty", cleanup, 9, self.state.pty_manager.shutdown_all()),
+            shutdown_stage(
+                "agents",
+                cleanup,
+                7,
+                self.state.agent_manager.shutdown_all()
+            ),
+            shutdown_stage("browser", cleanup, 7, self.state.browser.shutdown()),
+            shutdown_stage(
+                "setup scripts",
+                cleanup,
+                9,
+                self.state.setup_runner.shutdown_all()
+            ),
+            shutdown_stage(
+                "clones",
+                cleanup,
+                9,
+                self.state.clone_manager.shutdown_all()
+            ),
+            shutdown_stage(
+                "telemetry",
+                cleanup,
+                3,
+                self.state.telemetry.flush_and_shutdown()
+            ),
+            shutdown_stage("exposure", cleanup, 2, self.state.exposure.shutdown()),
+        );
+
+        let state = Arc::clone(&self.state);
+        shutdown_stage("secrets, sleep and watchers", cleanup, 1, async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                state.mcp.secrets.purge_files();
+                state.sleep_inhibitor.set_active_turns(0);
+                state.git_status_hub.shutdown_all();
+                state.workspace_watcher.shutdown_all();
+            })
+            .await;
+        })
+        .await;
+
+        if let Some(tx) = self.shutdown_tx.lock().take() {
             let _ = tx.send(());
         }
-
         let task_opt = self.server_task.lock().take();
-        if let Some(task) = task_opt {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+        if let Some(mut task) = task_opt {
+            shutdown_stage("HTTP server", cleanup, 1, async {
+                let _ = (&mut task).await;
+            })
+            .await;
+            task.abort();
         }
 
-        // A scheduled run still in flight is interrupted here; the next start's
-        // `reconcile_scheduled_runs` marks it failed ("interrupted by restart"), so nothing is
-        // lost and nothing double-runs.
-
-        if let Err(err) = self.state.store.db().checkpoint_and_optimize().await {
-            warn!(error = %err, "failed to checkpoint SQLite during shutdown");
-        }
-        self.state.store.db().close().await;
+        // In-flight scheduled runs are reconciled on the next start.
+        let db = self.state.store.db();
+        shutdown_stage(
+            "SQLite checkpoint",
+            deadline - Duration::from_secs(3),
+            3,
+            async {
+                if let Err(err) = db.checkpoint_and_optimize().await {
+                    warn!(error = %err, "failed to checkpoint SQLite during shutdown");
+                }
+            },
+        )
+        .await;
+        shutdown_stage("SQLite close", deadline, 3, db.close()).await;
 
         let lock_opt = self.lock.lock().take();
         if let Some(lock) = lock_opt {
@@ -1078,5 +1153,38 @@ mod environment_label_tests {
             Some(".local".to_string())
         );
         assert_eq!(normalize_hostname("   ", true), None);
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn shutdown_closes_both_pools_and_releases_lock_despite_held_reader() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir")
+        };
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+            panic!("bind listener")
+        };
+        let config = DaemonConfig::new(dir.path().to_path_buf(), "test");
+        let Ok(daemon) = DaemonHandle::start(listener, config).await else {
+            panic!("start daemon")
+        };
+        let db = daemon.state().store.db();
+        let Ok(_held) = db.reader().acquire().await else {
+            panic!("acquire reader")
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_secs(21), daemon.shutdown())
+                .await
+                .is_ok()
+        );
+        assert!(db.reader().is_closed() && db.writer().is_closed());
+        let Ok(_new_lock) = DaemonLock::acquire(dir.path()) else {
+            panic!("lock still held")
+        };
+        daemon.shutdown().await;
     }
 }
