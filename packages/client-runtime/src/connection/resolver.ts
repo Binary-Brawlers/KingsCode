@@ -278,6 +278,9 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      ...(prepared.checkedDescriptor === undefined
+        ? {}
+        : { checkedDescriptor: prepared.checkedDescriptor }),
     });
     return {
       ...authorized,

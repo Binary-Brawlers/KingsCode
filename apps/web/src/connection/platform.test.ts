@@ -9,10 +9,18 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { afterEach, vi } from "vite-plus/test";
 import { ClientCapabilities } from "@kingscode/client-runtime/platform";
 import {
   ConnectionBlockedError,
+  ConnectionOnboarding,
+  EnvironmentRegistry,
+  SshConnectionTarget,
+  type ConnectionCatalogEntry,
+  type NetworkStatus,
   ConnectionTransientError,
 } from "@kingscode/client-runtime/connection";
 
@@ -44,6 +52,19 @@ const SSH_BOOTSTRAP = {
   pairingToken: "abandoned-token",
 };
 
+const SSH_DESCRIPTOR = {
+  environmentId: EnvironmentId.make("environment-ssh"),
+  label: "SSH environment",
+  platform: {
+    os: "linux",
+    arch: "x64",
+  },
+  serverVersion: "0.0.0-test",
+  capabilities: {
+    repositoryIdentity: true,
+  },
+};
+
 function pendingSetup() {
   let resolve!: (bootstrap: DesktopSshEnvironmentBootstrap) => void;
   let reject!: (cause: unknown) => void;
@@ -63,6 +84,7 @@ function makeBridge(
   calls: string[],
   options?: {
     readonly failDescriptor?: boolean;
+    readonly environmentDescriptor?: unknown;
     readonly savedTokenRejected?: boolean;
     readonly savedTokenPermissions?: ReadonlyArray<string>;
   },
@@ -77,6 +99,7 @@ function makeBridge(
       calls.push("ensure");
       return {
         target,
+        environmentDescriptor: options?.environmentDescriptor,
         httpBaseUrl: "http://127.0.0.1:3201/",
         wsBaseUrl: "ws://127.0.0.1:3201/",
         pairingToken: ensureOptions?.issuePairingToken === true ? "pairing-token" : null,
@@ -97,18 +120,7 @@ function makeBridge(
       if (options?.failDescriptor === true) {
         throw new Error("descriptor unavailable");
       }
-      return {
-        environmentId: EnvironmentId.make("environment-ssh"),
-        label: "SSH environment",
-        platform: {
-          os: "linux",
-          arch: "x64",
-        },
-        serverVersion: "0.0.0-test",
-        capabilities: {
-          repositoryIdentity: true,
-        },
-      };
+      return SSH_DESCRIPTOR;
     },
     bootstrapSshBearerSession: async () => {
       calls.push("token");
@@ -315,6 +327,68 @@ describe("desktop SSH pairing", () => {
         hop: "server",
         via: "direct",
       });
+    }),
+  );
+
+  it.effect("rejects an already saved environment before exchanging its SSH pairing token", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const bridge = makeBridge(calls, { environmentDescriptor: SSH_DESCRIPTOR });
+      vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, desktopBridge: bridge });
+      const { environmentId, label } = SSH_DESCRIPTOR;
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(
+        new Map([
+          [
+            environmentId,
+            {
+              target: new SshConnectionTarget({ environmentId, label, connectionId: "saved" }),
+              profile: Option.none(),
+              enabled: true,
+            },
+          ],
+        ]),
+      );
+      const registry = Layer.mock(EnvironmentRegistry.EnvironmentRegistry, {
+        entries,
+        networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+      });
+      const prepare = (expectedEnvironmentId?: EnvironmentId) =>
+        ConnectionOnboarding.prepareSshRegistration({
+          target: TARGET,
+          ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+        }).pipe(Effect.provide(layer), Effect.provide(registry));
+      const error = yield* Effect.flip(prepare());
+      expect(error.message).toContain("Add route");
+      expect(calls).toEqual(["ensure"]);
+      yield* prepare(environmentId);
+      expect(calls).toEqual(["ensure", "ensure", "token"]);
+    }),
+  );
+
+  it.effect("checks each forward before sending saved credentials and falls back on bad JSON", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const options = { environmentDescriptor: { ...SSH_DESCRIPTOR } };
+      const bridge = makeBridge(calls, options);
+      const reconnect = prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: SSH_DESCRIPTOR.environmentId,
+        bearerToken: "saved-token",
+      });
+      const prepared = yield* reconnect;
+      expect(prepared.checkedDescriptor.descriptor).toEqual(SSH_DESCRIPTOR);
+      expect(calls).toEqual(["ensure", "session"]);
+      options.environmentDescriptor = {
+        ...SSH_DESCRIPTOR,
+        environmentId: EnvironmentId.make("different"),
+      };
+      expect(yield* Effect.flip(reconnect)).toMatchObject({ reason: "configuration" });
+      expect(calls).toEqual(["ensure", "session", "ensure"]);
+      options.environmentDescriptor = { ...SSH_DESCRIPTOR, label: "" };
+      yield* reconnect;
+      expect(calls).toEqual(["ensure", "session", "ensure", "ensure", "descriptor", "session"]);
     }),
   );
 

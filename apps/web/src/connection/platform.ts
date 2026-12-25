@@ -37,6 +37,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
+  ExecutionEnvironmentDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@kingscode/contracts";
 import * as Clock from "effect/Clock";
@@ -46,6 +47,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
@@ -258,25 +260,20 @@ const ensureDesktopSshEnvironment = (bridge: DesktopBridge, target: DesktopSshEn
     catch: sshPreparationError,
   });
 
-export const provisionDesktopSshEnvironment = Effect.fn(
-  "web.connectionPlatform.ssh.provisionDesktop",
-)(function* (
+const decodeSshDescriptor = Schema.decodeUnknownOption(ExecutionEnvironmentDescriptor);
+
+const checkSshDescriptor = Effect.fn("web.connectionPlatform.ssh.checkDescriptor")(function* (
   bridge: DesktopBridge,
-  target: DesktopSshEnvironmentTarget,
+  bootstrap: DesktopSshEnvironmentBootstrap,
   expectedEnvironmentId?: EnvironmentId,
 ) {
-  const bootstrap = yield* ensureDesktopSshEnvironment(bridge, target);
-  const pairingToken = bootstrap.pairingToken;
-  if (pairingToken === null) {
-    return yield* new ConnectionBlockedError({
-      reason: "authentication",
-      detail: m(msg("The SSH environment did not issue a pairing credential.")),
-    });
-  }
-  const descriptor = yield* Effect.tryPromise({
-    try: (signal) => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl, signal),
-    catch: sshPreparationError,
-  });
+  const forwarded = decodeSshDescriptor(bootstrap.environmentDescriptor);
+  const descriptor = Option.isSome(forwarded)
+    ? forwarded.value
+    : yield* Effect.tryPromise({
+        try: (signal) => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl, signal),
+        catch: sshPreparationError,
+      });
   if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
     return yield* new ConnectionBlockedError({
       reason: "configuration",
@@ -288,6 +285,28 @@ export const provisionDesktopSshEnvironment = Effect.fn(
       ),
     });
   }
+  return { descriptor, at: yield* Clock.monotonicTimeNanos };
+});
+
+export const provisionDesktopSshEnvironment = Effect.fn(
+  "web.connectionPlatform.ssh.provisionDesktop",
+)(function* (
+  bridge: DesktopBridge,
+  target: DesktopSshEnvironmentTarget,
+  expectedEnvironmentId?: EnvironmentId,
+  beforeExchange?: (environmentId: EnvironmentId) => Effect.Effect<void, ConnectionAttemptError>,
+) {
+  const bootstrap = yield* ensureDesktopSshEnvironment(bridge, target);
+  const pairingToken = bootstrap.pairingToken;
+  if (pairingToken === null) {
+    return yield* new ConnectionBlockedError({
+      reason: "authentication",
+      detail: m(msg("The SSH environment did not issue a pairing credential.")),
+    });
+  }
+  const checkedDescriptor = yield* checkSshDescriptor(bridge, bootstrap, expectedEnvironmentId);
+  const { descriptor } = checkedDescriptor;
+  if (beforeExchange !== undefined) yield* beforeExchange(descriptor.environmentId);
   const access = yield* Effect.tryPromise({
     try: (signal) => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken, signal),
     catch: (cause) => {
@@ -320,6 +339,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
     environmentId: descriptor.environmentId,
     label: descriptor.label,
     bootstrap,
+    checkedDescriptor,
     bearerToken: access.access_token,
   };
 });
@@ -341,21 +361,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         catch: sshPreparationError,
       });
       // Check identity before sending saved credentials or pairing.
-      const descriptor = yield* Effect.tryPromise({
-        try: (signal) => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl, signal),
-        catch: sshPreparationError,
-      });
-      if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        return yield* new ConnectionBlockedError({
-          reason: "configuration",
-          detail: m(
-            msg(
-              "That host reaches {label}, a different machine. Add it as its own environment instead.",
-              { label: descriptor.label },
-            ),
-          ),
-        });
-      }
+      const checkedDescriptor = yield* checkSshDescriptor(
+        bridge,
+        bootstrap,
+        input.expectedEnvironmentId,
+      );
       const session = yield* Effect.tryPromise({
         try: (signal) => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken, signal),
         catch: (cause) => {
@@ -381,15 +391,10 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
       ) {
-        return { bootstrap, bearerToken };
+        return { bootstrap, checkedDescriptor, bearerToken };
       }
     }
-    const provisioned = yield* provisionDesktopSshEnvironment(
-      bridge,
-      input.target,
-      input.expectedEnvironmentId,
-    );
-    return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
+    return yield* provisionDesktopSshEnvironment(bridge, input.target, input.expectedEnvironmentId);
   },
 );
 
@@ -477,7 +482,7 @@ const layerCapabilities = Layer.effectContext(
     });
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
       provision: Effect.fn("web.connectionPlatform.ssh.provision")(
-        function* (target, expectedEnvironmentId) {
+        function* (target, expectedEnvironmentId, beforeExchange) {
           const bridge = window.desktopBridge;
           if (bridge === undefined || !KINGSCODE_SUPPORTS.sshEnvironments) {
             return yield* new ConnectionBlockedError({
@@ -487,7 +492,12 @@ const layerCapabilities = Layer.effectContext(
               ),
             });
           }
-          return yield* provisionDesktopSshEnvironment(bridge, target, expectedEnvironmentId);
+          return yield* provisionDesktopSshEnvironment(
+            bridge,
+            target,
+            expectedEnvironmentId,
+            beforeExchange,
+          );
         },
       ),
       prepare: Effect.fn("web.connectionPlatform.ssh.prepare")(function* (input) {

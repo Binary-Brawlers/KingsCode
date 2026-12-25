@@ -4,11 +4,15 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@kingscode/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
+import * as ManagedRelay from "../relay/managedRelay.ts";
+import { RemoteDpopAccessTokenStore } from "../authorization/tokenStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -219,6 +223,94 @@ describe("ConnectionResolver", () => {
         },
       });
     }),
+  );
+
+  it.effect(
+    "opens a saved SSH route without another descriptor or ticket, but expires slow checks",
+    () =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const descriptor = {
+          environmentId: ENVIRONMENT_ID,
+          label: "SSH",
+          serverVersion: "0.0.0-test",
+          platform: { os: "linux", arch: "x64" },
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true },
+        };
+        const target = new SshConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "SSH",
+          connectionId: "ssh-1",
+        });
+        const entry = catalogEntry(
+          target,
+          Option.some(
+            new SshConnectionProfile({
+              environmentId: ENVIRONMENT_ID,
+              label: "SSH",
+              connectionId: "ssh-1",
+              target: SSH_TARGET,
+            }),
+          ),
+        );
+        const services = Layer.mergeAll(
+          RpcHttp.layerRemoteHttpClient(async (url) => {
+            calls.push(new URL(String(url)).pathname);
+            return Response.json(descriptor);
+          }),
+          Layer.mock(ConnectionProfileStore.ConnectionProfileStore, { put: () => Effect.void }),
+          Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore, {
+            get: () =>
+              Effect.succeed(Option.some(new BearerConnectionCredential({ token: "saved" }))),
+          }),
+          Layer.mock(ClientCapabilities.PrimaryEnvironmentAuth, {}),
+          Layer.mock(ClientCapabilities.ClientPresentation, {
+            metadata: { label: "Test", deviceType: "desktop", surface: "web" },
+          }),
+          Layer.mock(ClientCapabilities.SshEnvironmentGateway, {
+            prepare: Effect.fnUntraced(function* (input) {
+              expect(input.bearerToken).toBe("saved");
+              calls.push("ensure");
+              const checkedDescriptor = { descriptor, at: yield* Clock.monotonicTimeNanos };
+              calls.push("session");
+              if (calls.length > 2) yield* TestClock.adjust("6 seconds");
+              return {
+                bootstrap: {
+                  target: SSH_TARGET,
+                  httpBaseUrl: "http://127.0.0.1:4010",
+                  wsBaseUrl: "ws://127.0.0.1:4010",
+                  pairingToken: null,
+                },
+                bearerToken: "saved",
+                checkedDescriptor,
+              };
+            }),
+          }),
+          Layer.mock(ManagedRelay.ManagedRelayClient, { relayUrl: "" }),
+          Layer.mock(ManagedRelay.ManagedRelayDpopSigner, {}),
+          Layer.mock(ClientCapabilities.CloudSession, { identity: Effect.succeedNone }),
+          Layer.mock(ClientCapabilities.RelayDeviceIdentity, {}),
+          Layer.mock(RemoteDpopAccessTokenStore, {}),
+        );
+        const resolver = yield* ConnectionResolver.make.pipe(
+          Effect.provide(RemoteEnvironmentAuthorization.layer),
+          Effect.provide(services),
+        );
+        const prepared = yield* resolver.prepare(entry, "first-frame");
+        expect(calls).toEqual(["ensure", "session"]);
+        expect(prepared.httpAuthorization).toEqual({ _tag: "Bearer", token: "saved" });
+        expect(prepared.socketUrl).toContain("connectionMethod=ssh&orchestrationProtocol=");
+        expect(prepared.socketUrl).not.toContain("wsTicket");
+        yield* resolver.prepare(entry, "first-frame");
+        expect(calls).toEqual([
+          "ensure",
+          "session",
+          "ensure",
+          "session",
+          "/.well-known/t3/environment",
+        ]);
+      }),
   );
 
   it.effect("offers the saved SSH token on each connect and saves the one it gets back", () =>

@@ -75,6 +75,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   {
     readonly authorizeBearer: (input: {
       readonly bearerAuth: BearerSocketAuth;
+      readonly checkedDescriptor?: ClientCapabilities.CheckedDescriptor;
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
@@ -205,10 +206,7 @@ export const make = Effect.gen(function* () {
   // A route or host check hands its descriptor to the connect it leads to, once,
   // so the connect skips a round trip. Only over HTTPS or loopback: any other
   // plain http address can belong to another machine after a network change.
-  const checkedDescriptors = new Map<
-    string,
-    { readonly descriptor: ExecutionEnvironmentDescriptor; readonly at: bigint }
-  >();
+  const checkedDescriptors = new Map<string, ClientCapabilities.CheckedDescriptor>();
 
   /**
    * A saved LAN address can belong to another machine on a different network.
@@ -218,8 +216,14 @@ export const make = Effect.gen(function* () {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly checkedDescriptor?: ClientCapabilities.CheckedDescriptor;
     }) {
-      const checked = checkedDescriptors.get(input.httpBaseUrl);
+      // A forwarded port can be reused by another host. Only accept the check
+      // handed directly from this SSH preparation, with the same short TTL.
+      const checked =
+        input.connectionMethod === "ssh"
+          ? input.checkedDescriptor
+          : checkedDescriptors.get(input.httpBaseUrl);
       checkedDescriptors.delete(input.httpBaseUrl);
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
