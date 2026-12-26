@@ -4,6 +4,8 @@ A self-hosted relay that lets your devices reach your KingsCode machines when ne
 
 Each account is one SQLite-backed Durable Object that stores the device and machine lists. Its WebSockets hibernate, so idle connections do not keep the object running.
 
+**Optional [remote MCP plugins](plugins.md)** let assistants use selected projects. Unlike the device streams described here, plugin requests and responses are visible to the Worker. The gateway is disabled by default.
+
 ## 1. Create an account
 
 Use Node.js 22.18 or newer. Generate a separate 256-bit **account secret** for each user and keep it in a password manager. The daemon derives an admin token from the secret and uses the hash of that token as the public account ID. This prints only the ID and stores the secret in a new private file outside the checkout.

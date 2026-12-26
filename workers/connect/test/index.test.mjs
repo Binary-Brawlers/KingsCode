@@ -321,3 +321,140 @@ describe("abuse bounds", () => {
     }
   });
 });
+
+describe("remote MCP", () => {
+  it("pairs once, requires PKCE and sends authenticated calls only to the selected host", async (t) => {
+    // The OAuth library uses this base class only for WorkerEntrypoint handlers.
+    // Run its actual exported-handler implementation against a local KV.
+    const { registerHooks } = await import("node:module");
+    const hooks = registerHooks({
+      resolve(name, context, next) {
+        return name === "cloudflare:workers"
+          ? { url: "data:text/javascript,export class WorkerEntrypoint {}", shortCircuit: true }
+          : next(name, context);
+      },
+    });
+    const { default: gateway } = await import("../src/gateway.ts");
+    hooks.deregister();
+    const { createHash } = await import("node:crypto");
+    const records = new Map();
+    const origin = "https://connect.example.org";
+    const relay = deployment(t, {
+      MCP_ORIGIN: origin,
+      OAUTH_KV: {
+        async get(key, options) {
+          const value = records.get(key) ?? null;
+          return options === "json" || options?.type === "json" ? JSON.parse(value) : value;
+        },
+        async put(key, value) {
+          records.set(key, value);
+        },
+        async delete(key) {
+          records.delete(key);
+        },
+        async list({ prefix }) {
+          return {
+            keys: Array.from(records.keys())
+              .filter((k) => k.startsWith(prefix))
+              .map((name) => ({ name })),
+            list_complete: true,
+          };
+        },
+      },
+    });
+    const { ws } = await relay.host();
+    const other = await relay.host({ environmentId: "another" });
+    const secret = newToken();
+    const invite = { method: "POST", body: { environmentId, digest: sha256(secret) } };
+    assert.equal((await relay.call("mcp", { ...invite, token: newToken() })).status, 401);
+    for (const body of ["{", "null", { environmentId, digest: "short" }])
+      assert.equal((await relay.call("mcp", { method: "POST", body })).status, 400);
+    assert.equal((await relay.call("mcp", invite)).status, 204);
+    const call = (path, options = {}) =>
+      gateway.fetch(new Request(origin + path, options), relay.env, { waitUntil() {} });
+    const catalog = await (await call("/.well-known/ai-catalog.json")).json();
+    const card = await (await call(new URL(catalog.entries[0].url).pathname)).json();
+    assert.deepEqual(card.remotes, [{ type: "streamable-http", url: origin + "/mcp" }]);
+    assert.ok(!JSON.stringify(card).includes(relay.account));
+    assert.equal((await call("/.well-known/oauth-protected-resource/mcp")).status, 200);
+    assert.equal((await call("/invoke")).status, 404);
+    assert.equal((await call("/mcp", { method: "POST" })).status, 401);
+    const redirect_uri = "https://client.example.org/callback";
+    const registration = await call("/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Example",
+        redirect_uris: [redirect_uri],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    assert.equal(registration.status, 201);
+    const { client_id } = await registration.json();
+    const code_verifier = newToken();
+    const query = new URLSearchParams({
+      client_id,
+      redirect_uri,
+      state: "opaque",
+      response_type: "code",
+      resource: origin + "/mcp",
+    });
+    assert.equal((await call("/authorize?" + query)).status, 400);
+    query.set("code_challenge_method", "S256");
+    query.set("code_challenge", createHash("sha256").update(code_verifier).digest("base64url"));
+    async function approve() {
+      const form = await call("/authorize?" + query);
+      const html = await form.text();
+      assert.match(html, /client.example.org/);
+      const handle = /name="handle" value="([^"]+)"/.exec(html)[1];
+      const cookie = form.headers.get("set-cookie").split(";")[0];
+      const payload = {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: origin },
+        body: new URLSearchParams({ handle, code: relay.account + "." + secret }),
+      };
+      return call("/authorize", payload);
+    }
+    const redirect = await approve();
+    assert.equal(redirect.status, 303);
+    assert.equal((await approve()).status, 403);
+    const code = new URL(redirect.headers.get("location")).searchParams.get("code");
+    const token = await call("/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id,
+        code,
+        redirect_uri,
+        code_verifier,
+        grant_type: "authorization_code",
+      }),
+    });
+    assert.equal(token.status, 200);
+    const { access_token } = await token.json();
+    const message = { jsonrpc: "2.0", method: "tools/list", id: 1 };
+    const invoke = () =>
+      call("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + access_token },
+        body: JSON.stringify(message),
+      });
+    const pending = invoke();
+    for (let i = 0; i < 100 && !ws.sent.length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.equal(ws.sent.length, 1);
+    assert.equal(other.ws.sent.length, 0);
+    const frame = JSON.parse(ws.sent[0]);
+    assert.equal(frame.deviceId, secret);
+    assert.deepEqual(JSON.parse(frame.data), message);
+    const body = { jsonrpc: "2.0", id: 1, result: { tools: [] } };
+    const reply = JSON.stringify({
+      stream: frame.stream,
+      data: JSON.stringify({ status: 200, body }),
+    });
+    await relay.message(other.ws, JSON.stringify({ stream: frame.stream, data: "wrong host" }));
+    await relay.message(ws, reply);
+    assert.deepEqual(await (await pending).json(), body);
+    relay.disconnect(ws);
+    assert.equal((await invoke()).status, 503);
+  });
+});
