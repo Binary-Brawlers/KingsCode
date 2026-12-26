@@ -95,6 +95,8 @@ import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
+import { useRemoteOpenState } from "../remoteOpen";
+import { usePredictiveEcho } from "./terminal/usePredictiveEcho";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
@@ -518,6 +520,17 @@ export function TerminalViewport(props: TerminalViewportProps) {
   return <TerminalSessionViewport key={sessionKey} {...props} />;
 }
 
+function hasIdleShell(session: TerminalSessionState): boolean {
+  return (
+    session.status === "running" &&
+    session.error === null &&
+    session.pid !== null &&
+    session.summary?.pid === session.pid &&
+    session.summary.status === "running" &&
+    !session.hasRunningSubprocess
+  );
+}
+
 function TerminalSessionViewport({
   advancedTypography,
   threadRef,
@@ -540,6 +553,10 @@ function TerminalSessionViewport({
   const visibleRef = useRef(visible);
   const environmentId = threadRef.environmentId;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const [predictiveEcho] = usePredictiveEcho();
+  const remote = useRemoteOpenState(predictiveEcho ? environmentId : null);
+  const previewTyping = predictiveEcho && remote.mode !== "local-exec" && canOperateTerminal;
+  const canPreviewTyping = useEffectEvent(() => previewTyping);
   const hasTerminalWriteAccess = useEffectEvent(() =>
     readEnvironmentScope(environmentId, AuthTerminalOperateScope),
   );
@@ -707,9 +724,10 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- sets the terminal input's readOnly from the operate grant and consumes a pending focus request
   useLayoutEffect(() => {
     if (terminalRef.current) terminalRef.current.input.readOnly = !canOperateTerminal;
+    if (!previewTyping) terminalRef.current?.clearPrediction();
     if (canOperateTerminal && visibleRef.current)
       consumePendingTerminalFocus(threadRef, terminalId);
-  }, [canOperateTerminal, terminalId, threadRef]);
+  }, [canOperateTerminal, previewTyping, terminalId, threadRef]);
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
   useEffect(() => {
@@ -755,7 +773,8 @@ function TerminalSessionViewport({
       const terminalOptions = withLiveVisibility(visibleRef, {
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
-        onData: (data) => handleData(data),
+        onData: (data, source) =>
+          void sendTerminalInput(data, m(msg("Terminal write failed")), source),
         onBinary: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "binary"),
         onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
@@ -819,6 +838,9 @@ function TerminalSessionViewport({
           }
           const previous = previousSession;
           previousSession = session;
+          if (!hasIdleShell(session) || previous.lifecycleVersion !== session.lifecycleVersion) {
+            terminal.clearPrediction();
+          }
           terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(terminal, session.status, session.version);
           outputCursorRef.current = synchronizeTerminalSession(
@@ -1000,13 +1022,17 @@ function TerminalSessionViewport({
       const sendTerminalInput = (
         data: string,
         fallbackError: string,
-        kind?: "binary" | "reply",
+        source?: "binary" | "reply" | "typing",
       ) => {
+        const kind = source === "typing" ? undefined : source;
         // The server rejects input until the shell runs, and each rejection would print an error.
         // Input belongs to the shell and surface it was typed into; a restart the client has seen drops what is left.
         const session = readTerminalSession();
         const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
         const lifecycleVersion = session.lifecycleVersion;
+        const preview =
+          source === "typing" && generation !== null && canPreviewTyping() && hasIdleShell(session);
+        if (!preview) terminal.clearPrediction();
         if (generation === null) return;
         const writeInput = terminalInputWriter(
           JSON.stringify([environmentId, threadId, terminalId]),
@@ -1031,11 +1057,15 @@ function TerminalSessionViewport({
             const expectedPid =
               framing && session.supportsConditionalWrites ? session.pid : undefined;
             if (expectedPid === null) return "not-dispatched";
+            if (preview && canPreviewTyping() && hasIdleShell(currentSession) && !framing) {
+              terminal.previewInput(chunk);
+            }
             const result = await writeInputChunk(chunk, kind, {
               ...(kind ? {} : framing),
               ...(expectedPid === undefined ? {} : { expectedPid }),
             });
             if (result._tag === "Success") return true;
+            terminal.clearPrediction();
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return "not-dispatched";
             if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
@@ -1196,10 +1226,6 @@ function TerminalSessionViewport({
             thrownErrorMessage(error, m) ?? m(msg("Unable to open path")),
           );
         })();
-      }
-
-      function handleData(data: string): void {
-        void sendTerminalInput(data, m(msg("Terminal write failed")));
       }
 
       const themeObserver = new MutationObserver(() => {

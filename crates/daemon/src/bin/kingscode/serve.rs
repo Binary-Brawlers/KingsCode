@@ -323,8 +323,13 @@ pub async fn run(args: ServeArgs) -> i32 {
     wait_for_shutdown_signal().await;
 
     remove_runtime_file(&args.data_dir);
-    daemon.shutdown().await;
-    0
+    tokio::select! {
+        biased;
+        () = wait_for_shutdown_signal() => std::process::exit(1),
+        () = daemon.shutdown() => {}
+    }
+    // Runtime drop waits indefinitely for outstanding spawn_blocking work.
+    std::process::exit(0)
 }
 
 #[cfg(test)]

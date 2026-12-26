@@ -3,6 +3,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
 } from "@kingscode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,16 @@ import type * as Option from "effect/Option";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
+export interface CheckedDescriptor {
+  readonly descriptor: ExecutionEnvironmentDescriptor;
+  readonly at: bigint;
+}
+
 export interface PreparedSshEnvironment {
+  /** Checked over SSH before the WebSocket protocol gate. */
+  readonly maintenanceGranted?: boolean;
+  /** Scoped to this preparation and its exact forward, never persisted. */
+  readonly checkedDescriptor?: CheckedDescriptor;
   readonly bootstrap: DesktopSshEnvironmentBootstrap;
   readonly bearerToken: string;
 }
@@ -75,6 +85,9 @@ export class SshEnvironmentGateway extends Context.Service<
     readonly provision: (
       target: DesktopSshEnvironmentTarget,
       expectedEnvironmentId?: EnvironmentId,
+      beforeExchange?: (
+        environmentId: EnvironmentId,
+      ) => Effect.Effect<void, ConnectionAttemptError>,
     ) => Effect.Effect<ProvisionedSshEnvironment, ConnectionAttemptError>;
     /**
      * Starts or reuses the remote server for a saved connection. Returns

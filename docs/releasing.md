@@ -84,7 +84,12 @@ OS/arch, downloads the matching tarball plus `SHA256SUMS.txt`, verifies SHA-256,
 | `KINGSCODE_INSTALL_DIR`   | `$HOME/.local/lib/kingscode`                                                | Versioned install root                                                                                                  |
 | `KINGSCODE_BIN_DIR`       | `$HOME/.local/bin`                                                          | Where the `kingscode` symlink goes                                                                                      |
 
-After installing, run `kingscode service install` (systemd user unit on Linux, launchd agent on
+The SSH updater uses `KINGSCODE_STAGE_ONLY=1` to verify and unpack a release before switching
+`current`. In this mode the installer leaves the active release, command link and service alone.
+A normal upgrade attempts to repair a version-pinned service without restarting it.
+See [remote environments](remote-environments.md) for restart and rollback details.
+
+After a first install, run `kingscode service install` (systemd user unit on Linux, launchd agent on
 macOS) and then `kingscode pair`.
 
 ### Testing install.sh locally

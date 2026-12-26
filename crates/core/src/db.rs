@@ -201,8 +201,8 @@ impl CoreDb {
 
     /// Closes both pools cleanly.
     pub async fn close(&self) {
-        self.reader.close().await;
-        self.writer.close().await;
+        // Start closing both pools even if a checked-out connection outlives shutdown.
+        tokio::join!(self.reader.close(), self.writer.close());
     }
 
     /// Seeds a new desktop development instance with project data. Its identity, remote

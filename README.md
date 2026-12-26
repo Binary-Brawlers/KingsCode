@@ -31,6 +31,7 @@ Checksums for every file are in `SHA256SUMS.txt` on each release.
 
 ## What works today
 
+- [Remote environments over SSH](docs/remote-environments.md) on macOS and Linux, with reconnect diagnostics, service management and remote updates
 - Projects and threads stored locally in SQLite (with >64 KiB payload spilling & message attachments in an atomic blob store), live streaming replies, archived threads list, and reconnect replay
 - Agents: **Claude Code** (run natively over the `claude` CLI's stream-json protocol), and over ACP **Codex** (through `codex-acp`), **Antigravity** (through `agy acp`) and **OpenCode**, plus any local ACP command you add
 - Real model lists, slash commands (`available_commands_update`), effort and mode options read from each agent, and persisted/applied to your turns

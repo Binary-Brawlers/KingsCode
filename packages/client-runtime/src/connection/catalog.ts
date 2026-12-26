@@ -8,6 +8,7 @@ import {
   RelayConnectionTarget,
   SshConnectionTarget,
   type ConnectionTarget,
+  type ConnectionBlockedError,
 } from "./model.ts";
 
 const ConnectionProfileBase = {
@@ -56,6 +57,7 @@ export interface ConnectionCatalogEntry {
   readonly enabled: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
+  readonly sshUpdate?: NonNullable<ConnectionBlockedError["sshUpdate"]>;
 }
 
 export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnectionCredential>()(

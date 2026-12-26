@@ -1,3 +1,9 @@
+import { createDaemonExposureBridge, remoteExposure } from "./daemonExposure";
+import {
+  registerKingsCodeDaemonClient,
+  type KingsCodeDaemonClient,
+} from "@kingscode/client/daemonClient";
+import { setSshCompression } from "../connection/sshPreferences";
 import type { EventCallback } from "@tauri-apps/api/event";
 import {
   AuthStandardClientScopes,
@@ -11,7 +17,6 @@ import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  createDaemonExposureBridge,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
   installNotificationApiAdapter,
@@ -72,9 +77,15 @@ describe("createTauriSshBridge", () => {
     remotePort: 3200,
     remoteServerKind: "managed",
   };
-  const httpOptions = { credentials: "omit", redirect: "error", cache: "no-store" };
+  const httpOptions = {
+    signal: expect.any(AbortSignal),
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+  };
 
   afterEach(() => {
+    vi.restoreAllMocks();
     invokeMock.mockReset();
     listenMock.mockReset();
     vi.unstubAllGlobals();
@@ -99,7 +110,7 @@ describe("createTauriSshBridge", () => {
       bootstrap,
     );
     await expect(
-      bridge.ensureSshEnvironment(target, { issuePairingToken: false }),
+      bridge.ensureSshEnvironment(target, { issuePairingToken: false, compression: false }),
     ).resolves.toEqual(reattached);
     await bridge.disconnectSshEnvironment(target);
     await bridge.resolveSshPasswordPrompt("prompt-1", "answer");
@@ -110,11 +121,77 @@ describe("createTauriSshBridge", () => {
       ["resolve_ssh_host", { alias: "devbox" }],
       ["ensure_ssh_environment", { target, options: undefined }],
       ["ensure_ssh_environment", { target, options: { issuePairingToken: true } }],
-      ["ensure_ssh_environment", { target, options: { issuePairingToken: false } }],
+      [
+        "ensure_ssh_environment",
+        { target, options: { issuePairingToken: false, compression: false } },
+      ],
       ["disconnect_ssh_environment", { target }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-1", password: "answer" }],
       ["resolve_ssh_password_prompt", { requestId: "prompt-2", password: null }],
     ]);
+  });
+
+  it("binds remote mutations to the saved identity and opts in to compression on this device", async () => {
+    const bridge = createTauriSshBridge();
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        setItem: (key: string, value: string) => store.set(key, value),
+        removeItem: (key: string) => store.delete(key),
+        getItem: (key: string) => store.get(key),
+      },
+    });
+    invokeMock.mockResolvedValue(bootstrap);
+    setSshCompression(true);
+    await bridge.ensureSshEnvironment(target, { issuePairingToken: true });
+    await bridge.ensureSshEnvironment(target, { compression: false });
+    setSshCompression(false);
+    await bridge.ensureSshEnvironment(target);
+    await bridge.getSshServiceStatus!(target);
+    await bridge.installSshService!(target, "saved");
+    await bridge.updateSshEnvironment!(target, "saved");
+    expect(invokeMock.mock.calls).toEqual([
+      [
+        "ensure_ssh_environment",
+        { target, options: { issuePairingToken: true, compression: true } },
+      ],
+      ["ensure_ssh_environment", { target, options: { compression: false } }],
+      ["ensure_ssh_environment", { target, options: undefined }],
+      ["get_ssh_service_status", { target }],
+      ["install_ssh_service", { target, expectedEnvironmentId: "saved" }],
+      ["update_ssh_environment", { target, expectedEnvironmentId: "saved" }],
+    ]);
+  });
+
+  it("preserves new failure codes on the rejected bootstrap", async () => {
+    invokeMock.mockResolvedValue({
+      type: "ssh-environment-failed",
+      code: "future-code",
+      message: "Forward failed",
+    });
+    await expect(createTauriSshBridge().ensureSshEnvironment(target)).rejects.toMatchObject({
+      sshFailureCode: "future-code",
+      message: "Forward failed",
+    });
+  });
+
+  it("aborts stalled SSH requests on timeout or caller cancellation", async () => {
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    vi.stubGlobal(
+      "fetch",
+      (_url: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    );
+    const bridge = createTauriSshBridge();
+    const controller = new AbortController();
+    const session = bridge.fetchSshSessionState(httpBaseUrl, "token", controller.signal);
+    controller.abort();
+    await expect(session).rejects.toMatchObject({ name: "AbortError" });
+    const descriptor = bridge.fetchSshEnvironmentDescriptor(httpBaseUrl);
+    expect(deadline).toHaveBeenCalledWith(10_000);
+    timeout.abort(new DOMException("Deadline", "TimeoutError"));
+    await expect(descriptor).rejects.toMatchObject({ name: "TimeoutError" });
   });
 
   it("rejects the bootstrap promise with the prompt cancellation message", async () => {
@@ -434,6 +511,27 @@ describe("createDaemonExposureBridge", () => {
 
     expect(await bridge.getAdvertisedEndpoints()).toEqual(sampleEndpoints);
     expect(request).toHaveBeenCalledWith("exposure.advertised_endpoints", {});
+  });
+
+  it("never routes a remote Tailscale change to a different connected environment", async () => {
+    const id = EnvironmentId.make("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    const other = EnvironmentId.make("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+    const request = vi.fn().mockResolvedValue(sampleState);
+    const unregister = registerKingsCodeDaemonClient(id, {
+      request,
+    } as unknown as KingsCodeDaemonClient);
+    try {
+      await expect(
+        remoteExposure(other).setTailscaleServeEnabled({ enabled: true }),
+      ).rejects.toThrow("disconnected");
+      expect(request).not.toHaveBeenCalled();
+      await remoteExposure(id).setTailscaleServeEnabled({ enabled: true });
+      expect(request).toHaveBeenCalledExactlyOnceWith("exposure.set_tailscale_serve", {
+        enabled: true,
+      });
+    } finally {
+      unregister();
+    }
   });
 
   it("propagates daemon RPC errors from exposure mutations", async () => {
