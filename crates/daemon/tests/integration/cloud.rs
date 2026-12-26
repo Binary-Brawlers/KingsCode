@@ -34,6 +34,10 @@ struct FakeCloud {
     polls: parking_lot::Mutex<usize>,
     offers_ai: parking_lot::Mutex<bool>,
     hold_key: parking_lot::Mutex<bool>,
+    /// How long new AI tokens last, in seconds, instead of the usual 1800.
+    token_seconds: parking_lot::Mutex<Option<u64>>,
+    /// The client, version and device headers of each request for an AI token.
+    token_headers: parking_lot::Mutex<Vec<[Option<String>; 3]>>,
     key_requested: tokio::sync::Notify,
     release_key: tokio::sync::Notify,
     write_status: parking_lot::Mutex<Option<StatusCode>>,
@@ -213,7 +217,7 @@ impl Harness {
             .route("/v1/auth/2fa/verify", post(two_factor))
             .route("/v1/auth/logout", post(logout))
             .route("/v1/me", get(me))
-            .route("/v1/ai/key", post(ai_key))
+            .route("/v1/ai/token", post(ai_token))
             .route("/v1/ai/models", get(ai_models))
             .route("/v1/ai/credits", get(ai_credits).post(ai_write))
             .route("/v1/ai/limit", post(ai_write))
@@ -400,8 +404,26 @@ async fn a_session_revoked_on_the_dashboard_signs_this_kingscode_out() {
 const ACCOUNT: &str = "be2aa436-c567-47ab-b21b-a4bc446ad15a";
 const PURCHASE: &str = "a5cb4567-61d4-459d-a144-40e0bd6e87fa";
 
-async fn ai_key(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> Response {
-    fake.record("/v1/ai/key", &headers, "");
+/// The `number`th AI token the stand-in issues.
+fn token(number: usize) -> String {
+    format!("kcat_{number:064x}")
+}
+
+async fn ai_token(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> Response {
+    fake.record("/v1/ai/token", &headers, "");
+    fake.token_headers.lock().push(
+        [
+            "x-kingscode-client",
+            "x-kingscode-version",
+            "x-kingscode-device",
+        ]
+        .map(|name| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+        }),
+    );
     if headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -413,8 +435,12 @@ async fn ai_key(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> Respo
         fake.key_requested.notify_one();
         fake.release_key.notified().await;
     }
-    let number = fake.requests_to("/v1/ai/key").len();
-    axum::Json(json!({"key": format!("kcai_test_{number}")})).into_response()
+    let number = fake.requests_to("/v1/ai/token").len();
+    let seconds = match *fake.token_seconds.lock() {
+        Some(seconds) => seconds,
+        None => 1800,
+    };
+    axum::Json(json!({"token": token(number), "expires_in_seconds": seconds})).into_response()
 }
 
 async fn ai_models(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> axum::Json<Value> {
@@ -438,7 +464,7 @@ async fn ai_credits(State(fake): State<Arc<FakeCloud>>, headers: HeaderMap) -> a
         "account_id": ACCOUNT, "wallet_micros": 5000000, "balance_micros": 2000000,
         "spent_today_micros": 123, "daily_limit_micros": 100000, "pending_micros":23,
         "month_to_date":[{"model":"small","input_tokens":10,"output_tokens":20,"cost_micros":100}],
-        "purchase_id": PURCHASE, "key":"kcai_test_1"
+        "purchase_id": PURCHASE, "token": token(1)
     }))
 }
 
@@ -456,7 +482,7 @@ async fn ai_write(
 }
 
 #[tokio::test]
-async fn cloud_ai_key_is_private_and_rotates_once_for_concurrent_callers() {
+async fn cloud_ai_token_stays_in_memory_and_is_replaced_once_for_concurrent_callers() {
     let harness = Harness::start().await;
     let cloud = &harness.cloud;
     assert!(matches!(
@@ -464,45 +490,56 @@ async fn cloud_ai_key_is_private_and_rotates_once_for_concurrent_callers() {
         Err(CloudAiKeyError::SignedOut)
     ));
     harness.save_session(GITHUB_TOKEN);
+    // The key an earlier version saved is deleted, never sent.
+    let old_key = harness.data_dir.path().join("kingscode-cloud-ai-key");
+    let save_old_key = || ok(std::fs::write(&old_key, "kcai_old"), "old key");
+    save_old_key();
     let keys = futures_util::future::join_all((0..10).map(|_| cloud.key(None))).await;
     assert!(
         keys.iter()
-            .all(|key| matches!(key, Ok(key) if key == "kcai_test_1"))
+            .all(|key| matches!(key, Ok(key) if *key == token(1)))
     );
-    assert!(matches!(cloud.key(None).await, Ok(key) if key == "kcai_test_1"));
-    assert_eq!(harness.fake.requests_to("/v1/ai/key").len(), 1);
-    let path = harness.data_dir.path().join("kingscode-cloud-ai-key");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = ok(std::fs::metadata(&path), "key metadata")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
+    assert_eq!(cloud.key(None).await, Ok(token(1)));
+    assert_eq!(cloud.refresh_key(token(1)).await, Ok(token(1)));
+    assert!(!old_key.exists());
+    assert_eq!(harness.fake.requests_to("/v1/ai/token").len(), 1);
     for _ in 0..2 {
-        assert!(
-            matches!(cloud.key(Some("kcai_test_1".to_string())).await, Ok(key) if key == "kcai_test_2")
-        );
+        assert_eq!(cloud.key(Some(token(1))).await, Ok(token(2)));
     }
-    assert_eq!(harness.fake.requests_to("/v1/ai/key").len(), 2);
+    // A turn still holding the replaced token moves to the current one.
+    assert_eq!(cloud.refresh_key(token(1)).await, Ok(token(2)));
+    for entry in ok(std::fs::read_dir(harness.data_dir.path()), "data folder") {
+        let path = ok(entry, "entry").path();
+        if path.is_file() {
+            assert!(!ok(std::fs::read_to_string(&path), "saved file").contains("kcat_"));
+        }
+    }
+    assert_eq!(harness.fake.requests_to("/v1/ai/token").len(), 2);
 
     *harness.fake.polls.lock() = 2;
+    save_old_key();
     let started = ok(cloud.sign_in_github().await, "start");
     assert_eq!(
         cloud.poll(&started.attempt_id).await,
         CloudSignInResult::SignedIn
     );
-    assert!(!path.exists());
-    // A request from before the new sign-in must not get the new session's key.
-    assert!(matches!(
-        cloud.key(Some("kcai_test_2".to_string())).await,
-        Err(CloudAiKeyError::Failed(_))
-    ));
-    assert_eq!(harness.fake.requests_to("/v1/ai/key").len(), 2);
-    assert!(cloud.key(None).await.is_ok());
+    assert!(!old_key.exists());
+    // A request from before the new sign-in must not get the new session's token.
+    for result in [
+        cloud.key(Some(token(2))).await,
+        cloud.refresh_key(token(2)).await,
+    ] {
+        assert!(matches!(result, Err(CloudAiKeyError::Failed(_))));
+    }
+    assert_eq!(harness.fake.requests_to("/v1/ai/token").len(), 2);
+    assert_eq!(cloud.key(None).await, Ok(token(3)));
+    save_old_key();
     ok(cloud.sign_out().await, "sign out");
-    assert!(!path.exists());
+    assert!(!old_key.exists());
+    assert_eq!(
+        cloud.refresh_key(token(3)).await,
+        Err(CloudAiKeyError::SignedOut)
+    );
     harness.save_session(REVOKED_TOKEN);
     assert!(matches!(
         cloud.key(None).await,
@@ -535,13 +572,83 @@ async fn cloud_ai_late_key_is_discarded_after_sign_out() {
     };
     let (result, ()) = tokio::join!(harness.cloud.key(None), sign_out);
     assert!(result.is_err());
-    assert!(
-        !harness
-            .data_dir
-            .path()
-            .join("kingscode-cloud-ai-key")
-            .exists()
+    // Not kept for the next sign-in either.
+    *harness.fake.hold_key.lock() = false;
+    harness.save_session(TWO_FACTOR_TOKEN);
+    assert_eq!(harness.cloud.key(None).await, Ok(token(2)));
+}
+
+#[tokio::test]
+async fn cloud_ai_token_is_replaced_shortly_before_it_expires() {
+    let harness = Harness::start().await;
+    let cloud = &harness.cloud;
+    harness.save_session(GITHUB_TOKEN);
+    *harness.fake.token_seconds.lock() = Some(60);
+    assert_eq!(cloud.key(None).await, Ok(token(1)));
+    *harness.fake.token_seconds.lock() = None;
+    assert_eq!(cloud.refresh_key(token(1)).await, Ok(token(2)));
+    assert_eq!(cloud.key(None).await, Ok(token(2)));
+    assert_eq!(harness.fake.requests_to("/v1/ai/token").len(), 2);
+}
+
+#[tokio::test]
+async fn cloud_ai_device_id_survives_a_restart_and_a_sign_out() {
+    let harness = Harness::start().await;
+    harness.save_session(GITHUB_TOKEN);
+    assert!(harness.cloud.key(None).await.is_ok());
+    ok(harness.cloud.sign_out().await, "sign out");
+    harness.save_session(GITHUB_TOKEN);
+    assert!(harness.cloud.key(None).await.is_ok());
+    let base = harness.cloud.base_url();
+    let Some(origin) = base.strip_suffix("/v1/ai/v1") else {
+        panic!("invalid AI root")
+    };
+    let restarted = Cloud::new(
+        harness.data_dir.path(),
+        origin.to_string(),
+        DEVICE_LABEL.to_string(),
     );
+    assert!(restarted.key(None).await.is_ok());
+
+    let path = harness.data_dir.path().join("kingscode-cloud-device");
+    let device = ok(std::fs::read_to_string(&path), "device ID");
+    assert!(uuid::Uuid::parse_str(&device).is_ok());
+    let expected = [
+        Some("kingscode-app".to_string()),
+        Some(env!("CARGO_PKG_VERSION").to_string()),
+        Some(device.clone()),
+    ];
+    assert_eq!(
+        *harness.fake.token_headers.lock(),
+        vec![expected.clone(), expected.clone(), expected]
+    );
+    // Model requests carry the same ID, which debug output hides.
+    let headers = ok(restarted.client_headers(), "client headers");
+    assert_eq!(
+        headers
+            .get("x-kingscode-device")
+            .and_then(|value| value.to_str().ok()),
+        Some(device.as_str())
+    );
+    assert!(!format!("{headers:?}").contains(&device));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = ok(std::fs::metadata(&path), "device metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // An ID that can't be read is never swapped for a temporary one.
+    ok(std::fs::write(&path, "damaged"), "damage the ID");
+    ok(harness.cloud.sign_out().await, "sign out");
+    harness.save_session(GITHUB_TOKEN);
+    assert!(matches!(
+        harness.cloud.key(None).await,
+        Err(CloudAiKeyError::Failed(message)) if message.contains("damaged")
+    ));
+    assert_eq!(harness.fake.requests_to("/v1/ai/token").len(), 3);
 }
 
 #[tokio::test]
@@ -668,13 +775,17 @@ async fn cloud_ai_limit_accepts_zero_and_funds_match_credits() {
 }
 
 #[tokio::test]
-async fn cloud_ai_rpcs_never_return_the_device_key() {
+async fn cloud_ai_rpcs_never_return_the_token_or_device_id() {
     use super::phase3_rpcs::{call, connect};
 
     let harness = Harness::start().await;
     harness.save_session(GITHUB_TOKEN);
     let handle = start_daemon(&harness).await;
     assert!(handle.state().cloud.key(None).await.is_ok());
+    let device = ok(
+        std::fs::read_to_string(harness.data_dir.path().join("kingscode-cloud-device")),
+        "device ID",
+    );
     let mut socket = connect(&handle).await;
     for (method, params) in [
         ("cloud.status", json!({})),
@@ -690,7 +801,8 @@ async fn cloud_ai_rpcs_never_return_the_device_key() {
         ),
     ] {
         let response = ok(call(&mut socket, method, params).await, method);
-        assert!(!response.to_string().contains("kcai_"));
+        let answer = response.to_string();
+        assert!(!answer.contains("kcat_") && !answer.contains(&device));
         match method {
             "cloud.ai_credits" => {
                 assert_eq!(response.get("purchaseId"), Some(&json!(PURCHASE)));

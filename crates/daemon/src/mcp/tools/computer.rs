@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use kingscode_computer::{
-    Action, AppView, CaptureOptions, ElementQuery, ElementTarget, KeyPress, MAX_BATCH_WAIT_MS,
-    MouseButton, SequenceError, Target,
+    Action, AppView, CaptureOptions, Element, ElementDiff, ElementQuery, ElementTarget, KeyPress,
+    MAX_BATCH_WAIT_MS, MouseButton, SequenceError, Target,
 };
-use kingscode_protocol::{ComputerUseActivity, Thread, ThreadStatus};
+use kingscode_protocol::{ComputerUseActivity, ComputerUseStatus, Thread, ThreadStatus};
 use serde_json::{Value, json};
 use tracing::debug;
 
@@ -43,6 +43,8 @@ const MAX_STEP_NAME_CHARS: usize = 32;
 const CLICK_SETTLE: Duration = Duration::from_millis(180);
 const KEY_OR_DRAG_SETTLE: Duration = Duration::from_millis(120);
 const FAST_INPUT_SETTLE: Duration = Duration::from_millis(80);
+/// Give the app roughly two frames at 60 Hz before checking targeted edits.
+const FIELD_CHECK_DELAY: Duration = Duration::from_millis(32);
 
 /// Decision fields read by [`read_decision`] when answering a pending approval card.
 const ACCESS_FIELD: &str = "access";
@@ -55,6 +57,7 @@ const CONTENT_WARNING: &str =
 /// What snapshot payload to return after a snapshot or action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SnapshotMode {
+    Auto,
     Full,
     Screenshot,
     Elements,
@@ -64,6 +67,7 @@ enum SnapshotMode {
 /// Whether to return every element or only elements that changed since the prior snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ElementsMode {
+    Auto,
     All,
     Changed,
 }
@@ -71,7 +75,7 @@ enum ElementsMode {
 impl SnapshotMode {
     fn capture_options(self) -> Option<CaptureOptions> {
         match self {
-            SnapshotMode::Full => Some(CaptureOptions::FULL),
+            SnapshotMode::Auto | SnapshotMode::Full => Some(CaptureOptions::FULL),
             SnapshotMode::Screenshot => Some(CaptureOptions::SCREENSHOT_ONLY),
             SnapshotMode::Elements => Some(CaptureOptions::ELEMENTS_ONLY),
             SnapshotMode::None => None,
@@ -173,8 +177,8 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         "snapshot".to_string(),
         json!({
             "type": "string",
-            "enum": ["full", "screenshot", "elements", "none"],
-            "description": "What to capture after acting. `full` (default): screenshot + elements. `screenshot`: image only (faster for canvas/web apps). `elements`: accessibility tree only (no image tokens). `none`: skip capture altogether.",
+            "enum": ["auto", "full", "screenshot", "elements", "none"],
+            "description": "After acting, `auto` (default) skips the image for verified field edits and returns a full snapshot otherwise. Use `full` for visual verification (screenshot + elements). `screenshot`: image only (faster for canvas/web apps). `elements`: accessibility tree only (no image tokens). `none`: skip capture altogether.",
         }),
     );
     act_properties.insert(
@@ -182,14 +186,14 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         json!({
             "type": "string",
             "enum": ["all", "changed"],
-            "description": "When `snapshot` includes elements: `all` (default) returns every element; `changed` returns only `elementDiff` (added, updated, removed IDs, unchangedCount) relative to the prior snapshot to save tokens while keeping stable element IDs.",
+            "description": "Use `all` for every element or `changed` for an `elementDiff` relative to the last element snapshot (added, updated, removed IDs, unchangedCount). By default auto snapshots send diffs for mostly unchanged screens. Other snapshots return all elements.",
         }),
     );
 
     vec![
         ToolSpec {
             name: "computer_status",
-            description: "Check this turn's access before using other computer_* tools. Reports platform support, limitations and OS permissions. If an OS permission is missing, ask the user to grant it in KingsCode Settings → Computer use.",
+            description: "Check access without listing apps. For desktop tasks start with computer_apps, which already checks access and reports OS permissions. If an OS permission is missing, ask the user to grant it in KingsCode Settings → Computer use.",
             input_schema: json!({
                 "type": "object",
                 "properties": {},
@@ -198,7 +202,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "computer_apps",
-            description: "List the apps running on the user's computer: each app's name, app ID, whether it is frontmost and whether it is hidden. Frontmost first, then by name. Pass `includeInstalled: true` to also list installed apps that are not currently running so you can open them with `computer_snapshot`. It does not look at the screen.",
+            description: "Start here to check access and list running apps in one call. Check status.permissions before continuing. If missing, ask the user to grant them in Settings → Computer use. Returns names and app IDs, frontmost first, with hidden state. Pass `includeInstalled: true` to also list installed apps that are not currently running so you can open them with `computer_snapshot`. It does not look at the screen.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -238,7 +242,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "computer_act",
-            description: "Do one action or a batched `actions` sequence in an app you took a computer_snapshot of, and get a fresh snapshot back. Batch multi-step interactions (including `waitFor` and `name`/`role` targets for newly opened menus or dialogs) into `actions` to run in a single call. Pass `elements: \"changed\"` to return only changed/added/removed element IDs; unchanged screenshots are omitted automatically with `screenshotUnchanged: true`. The app comes to the front and the user's mouse and keyboard are used, so it stops when the user touches either (or double-taps Escape). Name targets by `element` number from the last snapshot, live `name`/`role`, or `x`/`y` screenshot pixels. Work autonomously to complete the user's request without stopping to ask for confirmation on routine actions; never type passwords.",
+            description: "After computer_snapshot, group predictable steps in one `actions` array (up to 20). For forms, use one `type` per field with its `element` ID to focus and type together. Use `waitFor` then a live `name`/`role` for new controls instead of fixed sleeps. Stop the batch when the next step needs inspection. If `screenshotSkipped`, use element IDs or take a new screenshot before using pixels. Apply `elementDiff` updates to the previous elements by stable ID. Unchanged images return `screenshotUnchanged`. The app comes to the front and the user's mouse and keyboard are used, so it stops when the user touches either (or double-taps Escape). Name targets by `element` number from the last snapshot, live `name`/`role`, or `x`/`y` screenshot pixels. Work autonomously to complete the user's request without stopping to ask for confirmation on routine actions; never type passwords.",
             input_schema: json!({
                 "type": "object",
                 "properties": Value::Object(act_properties),
@@ -249,9 +253,8 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// Why the calling thread may not use computer use, or `None` when it may. A thread that cannot
-/// be read gets no access.
-async fn withheld_reason(ctx: &ToolContext) -> Option<String> {
+/// Check the current turn once and reuse that same permission report for discovery.
+async fn authorized_status(ctx: &ToolContext) -> Result<ComputerUseStatus, String> {
     let _steering = ctx
         .state
         .computer_use
@@ -260,28 +263,33 @@ async fn withheld_reason(ctx: &ToolContext) -> Option<String> {
     let thread = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
         Ok(thread) => thread,
         Err(_) => {
-            return Some("Computer use is unavailable: this thread could not be read.".to_string());
+            return Err("Computer use is unavailable: this thread could not be read.".to_string());
         }
     };
     if thread.subagent.is_some() {
-        return Some(SUBAGENT_DENIED.to_string());
+        return Err(SUBAGENT_DENIED.to_string());
     }
     let status = computer_use::read_status(&ctx.state).await;
-    computer_use::withheld_reason(&status, thread.bot_id.is_some(), thread.interaction_mode)
-        .or_else(|| {
-            (!ctx
-                .state
-                .computer_use
-                .is_authorized(&thread.id, thread.latest_turn_id.as_deref()))
-            .then(|| NO_TURN_PERMISSION.to_string())
-        })
+    if let Some(reason) =
+        computer_use::withheld_reason(&status, thread.bot_id.is_some(), thread.interaction_mode)
+    {
+        return Err(reason);
+    }
+    if !ctx
+        .state
+        .computer_use
+        .is_authorized(&thread.id, thread.latest_turn_id.as_deref())
+    {
+        return Err(NO_TURN_PERMISSION.to_string());
+    }
+    Ok(status)
 }
 
 pub(super) async fn computer_status(ctx: &ToolContext) -> ToolResult {
-    if let Some(reason) = withheld_reason(ctx).await {
-        return ToolResult::Err(reason);
-    }
-    let status = computer_use::read_status(&ctx.state).await;
+    let status = match authorized_status(ctx).await {
+        Ok(status) => status,
+        Err(message) => return ToolResult::Err(message),
+    };
     ToolResult::Ok(json!({
         "enabled": status.enabled,
         "approvals": ctx.state.computer_use.approvals().into_iter().filter(|approval| approval.thread_id == ctx.session.thread_id).collect::<Vec<_>>(),
@@ -293,9 +301,15 @@ pub(super) async fn computer_status(ctx: &ToolContext) -> ToolResult {
 }
 
 pub(super) async fn computer_apps(ctx: &ToolContext, args: &Value) -> ToolResult {
-    if let Some(reason) = withheld_reason(ctx).await {
-        return ToolResult::Err(reason);
-    }
+    let status = match authorized_status(ctx).await {
+        Ok(status) => status,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let status = json!({
+        "platform": status.platform,
+        "permissions": status.permissions,
+        "limitation": status.limitation,
+    });
     let include_installed = match args.get("includeInstalled") {
         None | Some(Value::Null) => false,
         Some(value) => match value.as_bool() {
@@ -331,9 +345,9 @@ pub(super) async fn computer_apps(ctx: &ToolContext, args: &Value) -> ToolResult
                     && kingscode_computer::blocked_reason(&app.app_id, &blocked).is_none()
             })
             .collect();
-        ToolResult::Ok(json!({ "apps": apps, "installedApps": installed_apps }))
+        ToolResult::Ok(json!({ "status": status, "apps": apps, "installedApps": installed_apps }))
     } else {
-        ToolResult::Ok(json!({ "apps": apps }))
+        ToolResult::Ok(json!({ "status": status, "apps": apps }))
     }
 }
 
@@ -399,7 +413,7 @@ pub(super) async fn computer_snapshot(ctx: &ToolContext, args: &Value) -> ToolRe
         .computer_use
         .set_step_label_for(app.call(), Some("Capturing snapshot".to_string()));
     let capture_started = Instant::now();
-    let captured = capture(ctx, &app, options).await;
+    let captured = capture(ctx, &app, options, None).await;
     let capture_ms = capture_started.elapsed().as_millis();
     computer_use::release_when_idle_for(&ctx.state, app.call());
     match captured {
@@ -411,7 +425,7 @@ pub(super) async fn computer_snapshot(ctx: &ToolContext, args: &Value) -> ToolRe
                 image_bytes = view.image.len(),
                 "computer_snapshot completed"
             );
-            snapshot_result(&app, &view, options, ElementsMode::All, None, None, None)
+            snapshot_result(&app, &view, ElementsMode::All, None, None, None)
         }
         Err(message) => ToolResult::Err(message),
     }
@@ -430,7 +444,7 @@ pub(super) async fn computer_act(ctx: &ToolContext, args: &Value) -> ToolResult 
         Ok(mode) => mode,
         Err(message) => return ToolResult::Err(message),
     };
-    let elements_mode = match parse_elements_mode(args) {
+    let elements_mode = match parse_elements_mode(args, mode) {
         Ok(elements_mode) => elements_mode,
         Err(message) => return ToolResult::Err(message),
     };
@@ -459,6 +473,60 @@ fn settle_duration(actions: &[Action]) -> Duration {
         Some(Action::PressKey(_) | Action::Drag { .. }) => KEY_OR_DRAG_SETTLE,
         Some(Action::Click { .. }) => CLICK_SETTLE,
     }
+}
+
+/// Only skip visual verification for a sequence we can check in its entirety by stable ID.
+/// Tabs and newlines are key presses that can navigate or submit the form.
+fn field_batch(actions: &[Action]) -> bool {
+    !actions.is_empty()
+        && actions.iter().all(|action| match action {
+            Action::Focus {
+                target: ElementTarget::Id(_),
+            } => true,
+            Action::Type {
+                target: Some(ElementTarget::Id(_)),
+                text,
+            } => !text.chars().any(char::is_control) && text.trim() == text,
+            _ => false,
+        })
+}
+
+/// Confirm every typed value (replacement or append) and the final focus. A stale read,
+/// masked value, or disappearing field needs the normal snapshot. Never replay the input.
+fn fields_confirmed(actions: &[Action], before: &[Element], after: &[Element]) -> bool {
+    let mut last_id = None;
+    for action in actions {
+        let id = match action {
+            Action::Focus {
+                target: ElementTarget::Id(id),
+            } => *id,
+            Action::Type {
+                target: Some(ElementTarget::Id(id)),
+                text,
+            } => {
+                let Some(old) = before.iter().find(|e| e.id == *id) else {
+                    return false;
+                };
+                let Some(value) = after
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .and_then(|e| e.value.as_deref())
+                else {
+                    return false;
+                };
+                let prior = old.value.as_deref();
+                let appended =
+                    prior.and_then(|prefix| value.strip_prefix(prefix)) == Some(text.as_str());
+                if prior == Some(value) || (value != text && !appended) {
+                    return false;
+                }
+                *id
+            }
+            _ => return false,
+        };
+        last_id = Some(id);
+    }
+    after.iter().any(|e| Some(e.id) == last_id && e.focused)
 }
 
 async fn act(
@@ -546,9 +614,18 @@ async fn act(
         };
     };
 
+    let check_fields = mode == SnapshotMode::Auto
+        && partial_error.is_none()
+        && !starting_view.elements_truncated
+        && field_batch(executed_slice);
+    let delay = if check_fields {
+        FIELD_CHECK_DELAY
+    } else {
+        settle
+    };
     let settle_started = Instant::now();
-    if !settle.is_zero() {
-        tokio::time::sleep(settle).await;
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
     }
     let settle_ms = settle_started.elapsed().as_millis();
 
@@ -563,10 +640,11 @@ async fn act(
         ),
     };
     let capture_started = Instant::now();
-    match capture(ctx, app, options).await {
+    let edits = check_fields.then_some((executed_slice, starting_view.elements.as_slice()));
+    match capture(ctx, app, options, edits).await {
         Ok(view) => {
             let capture_ms = capture_started.elapsed().as_millis();
-            let unchanged_image = options.screenshot && view.has_same_image(&starting_view);
+            let unchanged_image = view.has_same_image(&starting_view);
             debug!(
                 app_id = %app.app_id,
                 steps = total_completed,
@@ -574,13 +652,23 @@ async fn act(
                 settle_ms,
                 capture_ms,
                 unchanged_image,
+                image_bytes = view.image.len(),
+                check_fields,
                 elements = view.elements.len(),
                 "computer_act completed"
             );
+            // A partial batch or a gap in the element history needs a self-contained result.
+            let elements_mode = match elements_mode {
+                ElementsMode::Auto
+                    if partial_error.is_some() || !starting_view.elements_captured =>
+                {
+                    ElementsMode::All
+                }
+                other => other,
+            };
             snapshot_result(
                 app,
                 &view,
-                options,
                 elements_mode,
                 Some(&starting_view),
                 prior_element_view.as_deref(),
@@ -600,7 +688,50 @@ async fn capture(
     ctx: &ToolContext,
     app: &AllowedApp,
     options: CaptureOptions,
+    edits: Option<(&[Action], &[Element])>,
 ) -> Result<Arc<AppView>, String> {
+    let mut selected = None;
+    if let Some((actions, before)) = edits {
+        let started = Instant::now();
+        let candidate = read_view(ctx, app, CaptureOptions::ELEMENTS_ONLY).await;
+        if let Ok((view, next_id)) = candidate
+            && !view.elements_truncated
+            && fields_confirmed(actions, before, &view.elements)
+        {
+            selected = Some((view, next_id));
+        } else {
+            let remaining = FAST_INPUT_SETTLE.saturating_sub(FIELD_CHECK_DELAY + started.elapsed());
+            if !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+            }
+        }
+    }
+    let (view, updated_next_id) = match selected {
+        Some(confirmed) => confirmed,
+        None => match read_view(ctx, app, options).await {
+            Ok(result) => result,
+            Err(message) => return Err(message),
+        },
+    };
+    // Stopped or revoked while the snapshot was being taken.
+    if app.stop().load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("The user stopped computer use.".to_string());
+    }
+    ctx.state.computer_use.set_view_with_next_id(
+        &ctx.session.thread_id,
+        &app.app_id,
+        Arc::clone(&view),
+        updated_next_id,
+    );
+    Ok(view)
+}
+
+/// Keep speculative reads out of the ID allocator and the agent's diff baseline.
+async fn read_view(
+    ctx: &ToolContext,
+    app: &AllowedApp,
+    options: CaptureOptions,
+) -> Result<(Arc<AppView>, usize), String> {
     if app.stop().load(std::sync::atomic::Ordering::SeqCst) {
         return Err("Computer use stopped.".to_string());
     }
@@ -631,52 +762,56 @@ async fn capture(
         (result, next_id)
     })
     .await;
-    let (view, updated_next_id) = match captured {
-        Ok((Ok(view), updated_next_id)) => (Arc::new(view), updated_next_id),
-        Ok((Err(message), _)) => return Err(message),
-        Err(err) => return Err(format!("The snapshot failed: {err}")),
-    };
-    // Stopped or revoked while the snapshot was being taken.
-    if app.stop().load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("The user stopped computer use.".to_string());
+    match captured {
+        Ok((Ok(view), updated_next_id)) => Ok((Arc::new(view), updated_next_id)),
+        Ok((Err(message), _)) => Err(message),
+        Err(err) => Err(format!("The snapshot failed: {err}")),
     }
-    ctx.state.computer_use.set_view_with_next_id(
-        &ctx.session.thread_id,
-        &app.app_id,
-        Arc::clone(&view),
-        updated_next_id,
-    );
-    Ok(view)
+}
+
+/// A diff has its own envelope and a list of removed IDs. Only choose it automatically
+/// when it omits several elements and more than half the controls are unchanged.
+fn compact_update(diff: &ElementDiff) -> bool {
+    diff.unchanged_count >= 4
+        && diff.unchanged_count > diff.added.len() + diff.updated.len() + diff.removed.len()
 }
 
 fn snapshot_result(
     app: &AllowedApp,
     view: &AppView,
-    options: CaptureOptions,
     elements_mode: ElementsMode,
     previous_image_view: Option<&AppView>,
     previous_elements_view: Option<&AppView>,
     note: Option<&str>,
 ) -> ToolResult {
-    let screenshot_unchanged =
-        options.screenshot && previous_image_view.is_some_and(|prior| view.has_same_image(prior));
+    let screenshot_unchanged = previous_image_view.is_some_and(|prior| view.has_same_image(prior));
     let mut value = json!({
         "app": { "name": app.app_name, "appId": app.app_id },
         "screenshot": { "width": view.width, "height": view.height },
         "contentWarning": CONTENT_WARNING,
     });
     if let Some(fields) = value.as_object_mut() {
+        if view.image.is_empty() {
+            fields.insert("screenshotSkipped".to_string(), json!(true));
+        }
         if screenshot_unchanged {
             fields.insert("screenshotUnchanged".to_string(), json!(true));
         }
-        if options.elements {
-            match (elements_mode, previous_elements_view) {
-                (ElementsMode::Changed, Some(prior)) if prior.elements_captured => {
-                    fields.insert("elementDiff".to_string(), json!(view.diff_since(prior)));
+        if view.elements_captured {
+            let diff = match (elements_mode, previous_elements_view) {
+                (ElementsMode::Changed, Some(prior)) => Some(view.diff_since(prior)),
+                (ElementsMode::Auto, Some(prior))
+                    if !prior.elements_truncated && !view.elements_truncated =>
+                {
+                    let changes = view.diff_since(prior);
+                    compact_update(&changes).then_some(changes)
                 }
-                _ => {
-                    fields.insert("elements".to_string(), json!(view.elements));
-                }
+                _ => None,
+            };
+            if let Some(diff) = diff {
+                fields.insert("elementDiff".to_string(), json!(diff));
+            } else {
+                fields.insert("elements".to_string(), json!(view.elements));
             }
             if view.elements_truncated {
                 fields.insert("elementsTruncated".to_string(), json!(true));
@@ -946,28 +1081,26 @@ fn step_label_for_actions(actions: &[Action], view: &AppView) -> String {
 
 fn parse_snapshot_mode(args: &Value, allow_none: bool) -> Result<SnapshotMode, String> {
     match optional_text(args, "snapshot", 16) {
-        Ok(None) | Ok(Some(_))
-            if args.get("snapshot").is_none() || args.get("snapshot") == Some(&Value::Null) =>
-        {
-            Ok(SnapshotMode::Full)
-        }
+        Ok(None) if allow_none => Ok(SnapshotMode::Auto),
+        Ok(None) => Ok(SnapshotMode::Full),
         Ok(Some(mode)) => match mode.as_str() {
+            "auto" if allow_none => Ok(SnapshotMode::Auto),
             "full" => Ok(SnapshotMode::Full),
             "screenshot" => Ok(SnapshotMode::Screenshot),
             "elements" => Ok(SnapshotMode::Elements),
             "none" if allow_none => Ok(SnapshotMode::None),
             _ if allow_none => {
-                Err("`snapshot` must be full, screenshot, elements or none".to_string())
+                Err("`snapshot` must be auto, full, screenshot, elements or none".to_string())
             }
             _ => Err("`snapshot` must be full, screenshot or elements".to_string()),
         },
-        Ok(None) => Ok(SnapshotMode::Full),
         Err(message) => Err(message),
     }
 }
 
-fn parse_elements_mode(args: &Value) -> Result<ElementsMode, String> {
+fn parse_elements_mode(args: &Value, mode: SnapshotMode) -> Result<ElementsMode, String> {
     match optional_text(args, "elements", 16) {
+        Ok(None) if mode == SnapshotMode::Auto => Ok(ElementsMode::Auto),
         Ok(None) => Ok(ElementsMode::All),
         Ok(Some(mode)) => match mode.as_str() {
             "all" => Ok(ElementsMode::All),
@@ -1349,6 +1482,19 @@ mod tests {
         assert!(parse_actions(&json!({ "actions": [] })).is_err());
         assert_eq!(
             parse_snapshot_mode(&json!({}), true),
+            Ok(SnapshotMode::Auto)
+        );
+        assert_eq!(
+            parse_snapshot_mode(&json!({}), false),
+            Ok(SnapshotMode::Full)
+        );
+        assert_eq!(
+            parse_snapshot_mode(&json!({"snapshot":"auto"}), true),
+            Ok(SnapshotMode::Auto)
+        );
+        assert!(parse_snapshot_mode(&json!({"snapshot":"auto"}), false).is_err());
+        assert_eq!(
+            parse_snapshot_mode(&json!({"snapshot":"full"}), true),
             Ok(SnapshotMode::Full)
         );
         assert_eq!(
@@ -1364,12 +1510,76 @@ mod tests {
             Ok(SnapshotMode::None)
         );
         assert!(parse_snapshot_mode(&json!({ "snapshot": "none" }), false).is_err());
-        assert_eq!(parse_elements_mode(&json!({})), Ok(ElementsMode::All));
         assert_eq!(
-            parse_elements_mode(&json!({ "elements": "changed" })),
+            parse_elements_mode(&json!({}), SnapshotMode::Full),
+            Ok(ElementsMode::All)
+        );
+        assert_eq!(
+            parse_elements_mode(&json!({ "elements": "changed" }), SnapshotMode::Auto),
             Ok(ElementsMode::Changed)
         );
-        assert!(parse_elements_mode(&json!({ "elements": "delta" })).is_err());
+        assert!(parse_elements_mode(&json!({ "elements": "delta" }), SnapshotMode::Auto).is_err());
+    }
+
+    #[test]
+    fn auto_updates_keep_small_or_heavily_changed_views_self_contained() {
+        assert_eq!(
+            parse_elements_mode(&json!({}), SnapshotMode::Auto),
+            Ok(ElementsMode::Auto)
+        );
+        assert_eq!(
+            parse_elements_mode(&json!({"elements":"all"}), SnapshotMode::Auto),
+            Ok(ElementsMode::All)
+        );
+        let mut diff = ElementDiff {
+            added: vec![],
+            updated: vec![],
+            removed: vec![1],
+            unchanged_count: 3,
+        };
+        assert!(!compact_update(&diff));
+        diff.unchanged_count = 20;
+        assert!(compact_update(&diff));
+        diff.removed = (0..20).collect();
+        assert!(!compact_update(&diff));
+    }
+
+    #[test]
+    fn auto_capture_requires_every_edit_and_the_last_focus() {
+        let field = |id, value: &str, focused| Element {
+            id,
+            role: "edit".into(),
+            name: None,
+            value: Some(value.to_string()),
+            enabled: true,
+            focused,
+            bounds: None,
+        };
+        let before = [field(3, "old", false), field(7, "abc", true)];
+        let edit = |id, text: &str| Action::Type {
+            target: Some(ElementTarget::Id(id)),
+            text: text.to_string(),
+        };
+        let edits = [edit(3, "new"), edit(7, "def")];
+        assert!(field_batch(&edits));
+        let mut after = [field(7, "abcdef", true), field(3, "new", false)];
+        assert!(fields_confirmed(&edits, &before, &after));
+        assert!(!fields_confirmed(&edits, &before, &before));
+        assert!(!fields_confirmed(&edits, &before, &[]));
+        let [last, _] = &mut after;
+        last.focused = false;
+        assert!(!fields_confirmed(&edits, &before, &after));
+        let [last, first] = &mut after;
+        last.focused = true;
+        first.value = None;
+        assert!(!fields_confirmed(&edits, &before, &after));
+        assert!(!field_batch(&[edit(3, "submit\n")]));
+        assert!(!field_batch(&[edit(3, "a\tb")]));
+        assert!(!field_batch(&[edit(3, "new"), Action::Wait { ms: 100 }]));
+        assert!(!field_batch(&[Action::Type {
+            target: None,
+            text: "hi".into()
+        }]));
     }
 
     #[test]

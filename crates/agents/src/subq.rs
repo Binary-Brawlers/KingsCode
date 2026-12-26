@@ -11,6 +11,7 @@ use kingscode_protocol::{
     AcpAgentConfig, AgentAuthState, AgentConfigChoice, AgentConfigOption, AgentConfigValue,
     AgentProbe,
 };
+use reqwest::header::HeaderMap;
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -147,7 +148,11 @@ fn endpoint_from_env(env: &BTreeMap<String, String>) -> Result<Endpoint, String>
         Some(url) if !url.is_empty() => url.trim_end_matches('/').to_string(),
         _ => DEFAULT_BASE_URL.to_string(),
     };
-    Ok(Endpoint { base_url, api_key })
+    Ok(Endpoint {
+        base_url,
+        api_key,
+        headers: HeaderMap::new(),
+    })
 }
 
 /// What to tell the user when `SUBQ_API_KEY` is missing.
@@ -362,7 +367,7 @@ pub(crate) async fn prompt_subq_once_until_cancelled(
     prompt: &str,
     cancel: watch::Receiver<bool>,
 ) -> Result<String, String> {
-    let endpoint = match endpoint_from_env(env) {
+    let mut endpoint = match endpoint_from_env(env) {
         Ok(endpoint) => endpoint,
         Err(message) => return Err(message),
     };
@@ -380,7 +385,7 @@ pub(crate) async fn prompt_subq_once_until_cancelled(
     };
     let model = chat_model(model);
     tokio::select! {
-        reply = api::complete_once(&SubqProvider, &client, &endpoint, &model, effort, prompt) => match reply {
+        reply = api::complete_once(&SubqProvider, &client, &mut endpoint, &model, effort, prompt) => match reply {
             Ok(text) => Ok(text),
             Err(err) => Err(err.message),
         },
@@ -431,6 +436,7 @@ mod tests {
             panic!("a key should be enough");
         };
         assert_eq!(endpoint.api_key, "sk-1");
+        assert!(endpoint.headers.is_empty());
         assert_eq!(
             endpoint.url("chat/completions"),
             "https://api.subq.ai/v1/chat/completions"

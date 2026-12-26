@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use super::{MAX_ATTEMPTS, MAX_RETRY_DELAY_SECS, NativeModel, NativeProvider, TokenRates};
@@ -10,10 +11,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longest silence tolerated mid-stream.
 const READ_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Where to send requests and the key to send with them.
+/// Where to send requests, and the key and extra headers to send with them.
 pub(crate) struct Endpoint {
     pub(crate) base_url: String,
     pub(crate) api_key: String,
+    /// Only for `base_url`. Empty unless the provider asks for some.
+    pub(crate) headers: HeaderMap,
 }
 
 impl Endpoint {
@@ -111,14 +114,16 @@ pub(crate) fn http_client(provider: &dyn NativeProvider) -> Result<reqwest::Clie
     }
 }
 
-/// Sends a Chat Completions request and returns the response once its status is a success.
+/// Sends a Chat Completions request and returns the response once its status is a success. A key
+/// close to expiring is replaced first, because a turn can outlast it.
 ///
 /// # Errors
-/// Returns an [`ApiError`] for a transport failure or a non-success status.
+/// Returns an [`ApiError`] when the key can't be replaced, for a transport failure or for a
+/// non-success status.
 pub(crate) async fn post_chat<B>(
     provider: &dyn NativeProvider,
     client: &reqwest::Client,
-    endpoint: &Endpoint,
+    endpoint: &mut Endpoint,
     body: &B,
     streaming: bool,
 ) -> Result<reqwest::Response, ApiError>
@@ -136,8 +141,12 @@ where
             });
         }
     };
+    if let Err(error) = provider.refresh_key(endpoint).await {
+        return Err(error);
+    }
     let request = client
         .post(endpoint.url("chat/completions"))
+        .headers(endpoint.headers.clone())
         .bearer_auth(&endpoint.api_key)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header(
@@ -163,7 +172,7 @@ where
 pub(crate) async fn complete_once(
     provider: &dyn NativeProvider,
     client: &reqwest::Client,
-    endpoint: &Endpoint,
+    endpoint: &mut Endpoint,
     model: &str,
     effort: &str,
     prompt: &str,
