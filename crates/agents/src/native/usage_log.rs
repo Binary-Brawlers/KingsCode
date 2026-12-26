@@ -57,7 +57,12 @@ pub(crate) async fn append(
         .await
     {
         Ok(mut file) => {
-            if let Err(err) = file.write_all(&encoded).await {
+            // Tokio finishes file writes in the background, so wait for this one.
+            let written = match file.write_all(&encoded).await {
+                Ok(()) => file.flush().await,
+                Err(err) => Err(err),
+            };
+            if let Err(err) = written {
                 warn!(path = %path.display(), %err, "failed to write {provider_name} usage");
             }
         }
