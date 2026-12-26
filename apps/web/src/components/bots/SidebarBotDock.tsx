@@ -7,6 +7,7 @@ import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
 import { BotAvatar } from "./BotAvatar";
+import { useShowSidebarBots } from "./kingsBotSettings";
 import { KINGSBOT } from "./botAvatar.logic";
 import {
   activeBotRun,
@@ -144,6 +145,11 @@ export function SidebarBotList() {
 
 /** Three shortcuts below search, with busy bots and the latest result taking priority. */
 export function SidebarBotRow() {
+  const [show] = useShowSidebarBots();
+  return show ? <BotShortcuts /> : null;
+}
+
+function BotShortcuts() {
   const { bots, summaries, nowMs, offline } = useBotDirectory();
   const { lead, busy } = botDock(bots, summaries, nowMs);
   const navigate = useNavigate();
