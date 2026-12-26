@@ -9355,6 +9355,12 @@ export function createKingsCodeRpcSessionLayer(
                       },
                     );
 
+                    // Subscribing synchronously drains output that raced the attach response.
+                    // A later snapshot would erase the prompt or a cursor-position query.
+                    Queue.offerUnsafe(queue, {
+                      type: "snapshot",
+                      snapshot: mapDaemonPtySnapshot(res.snapshot, binaryOutput),
+                    });
                     unlistenBinary = daemonClient.subscribePtyBinary(activePtyId, (chunk) => {
                       if (!active) return;
                       const decoded = utf8Decoder?.decode(chunk, { stream: true }) ?? "";
@@ -9380,11 +9386,6 @@ export function createKingsCodeRpcSessionLayer(
                             .catch(() => undefined);
                         }
                       }
-                    });
-
-                    Queue.offerUnsafe(queue, {
-                      type: "snapshot",
-                      snapshot: mapDaemonPtySnapshot(res.snapshot, binaryOutput),
                     });
                   })
                   .catch((err) => {

@@ -200,6 +200,7 @@ export const buildRemoteOpenUrl = (input: {
   readonly editor: EditorId;
   readonly host: string;
   readonly username?: string;
+  readonly port?: number;
   readonly absolutePath: string;
   readonly isFile?: boolean;
 }): string | undefined => {
@@ -229,10 +230,12 @@ export const buildRemoteOpenUrl = (input: {
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");
     // Zed reads this segment as ssh URL userinfo, so the `@` stays literal.
-    const zedDestination =
-      input.username === undefined
-        ? encodedHost
-        : `${encodeURIComponent(input.username)}@${encodedHost}`;
+    const user = input.username === undefined ? "" : `${encodeURIComponent(input.username)}@`;
+    const host = input.host.includes(":")
+      ? `[${input.host.replace(/^\[|\]$/gu, "")}]`
+      : encodedHost;
+    const port = input.port === undefined ? "" : `:${input.port}`;
+    const zedDestination = `${user}${host}${port}`;
     return `${scheme}://ssh/${zedDestination}${encodedZedPath}`;
   }
   const encodedPath = rootedPath.split("/").map(encodeURIComponent).join("/");
@@ -240,12 +243,15 @@ export const buildRemoteOpenUrl = (input: {
     input.username === undefined ? input.host : `${input.username}@${input.host}`;
   // Remote-SSH splits the decoded authority on "+", so a destination containing one must use its
   // hex-encoded JSON form instead.
-  const destination = plainDestination.includes("+")
-    ? Array.from(
-        new TextEncoder().encode(JSON.stringify({ hostName: input.host, user: input.username })),
-        (byte) => byte.toString(16).padStart(2, "0"),
-      ).join("")
-    : plainDestination;
+  const destination =
+    plainDestination.includes("+") || input.port !== undefined
+      ? Array.from(
+          new TextEncoder().encode(
+            JSON.stringify({ hostName: input.host, user: input.username, port: input.port }),
+          ),
+          (byte) => byte.toString(16).padStart(2, "0"),
+        ).join("")
+      : plainDestination;
   // VS Code opens a bare vscode-remote path as a folder; a trailing position makes it open the file.
   // Without windowId=_blank, a folder link replaces the user's last active window.
   return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;

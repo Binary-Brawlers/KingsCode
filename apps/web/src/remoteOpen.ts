@@ -15,6 +15,7 @@ import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 
 import { isKingsCodeBrowserMode } from "@kingscode/client/daemonBootstrap";
+import { listensOnLoopback } from "@kingscode/shared/hostClassification";
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
@@ -23,9 +24,10 @@ import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 export interface RemoteOpenHost {
-  readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
+  readonly kind: "ssh-alias" | "direct" | RemoteOpenTarget["kind"];
   readonly host: string;
   readonly username?: string;
+  readonly port?: number;
 }
 
 export type RemoteOpenState =
@@ -61,6 +63,32 @@ function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
     if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
       return profile.target;
     }
+  }
+  return null;
+}
+
+// Paired daemons don't necessarily advertise SSH. Only use a host the user
+// connected to directly. Leave login and port to the laptop's SSH config.
+function directEditorHost(target: ConnectionTarget, routes: ReadonlyArray<ConnectionRoute>) {
+  const urls: string[] = [];
+  if (target._tag === "PrimaryConnectionTarget") urls.push(target.httpBaseUrl);
+  for (const route of routes) {
+    const profile = Option.getOrNull(route.profile);
+    if (
+      profile?._tag === "BearerConnectionProfile" &&
+      !profile.learned &&
+      profile.authorization !== "t3-connect" &&
+      !isDesktopLocalConnectionTarget(route.target)
+    ) {
+      urls.push(profile.httpBaseUrl);
+    }
+  }
+  for (const url of urls) {
+    if (!/^https?:\/\//iu.test(url)) continue;
+    const host = parseHostname(url);
+    if (!host || listensOnLoopback(host) || host.endsWith(".localhost") || host.startsWith("-"))
+      continue;
+    return host;
   }
   return null;
 }
@@ -106,6 +134,7 @@ export function resolveRemoteOpenState(input: {
         kind: "ssh-alias",
         host,
         ...(username === null ? {} : { username }),
+        ...(sshTarget.port === null ? {} : { port: sshTarget.port }),
       },
     };
   }
@@ -113,7 +142,10 @@ export function resolveRemoteOpenState(input: {
   if (advertised !== undefined) {
     return { mode: "remote-links", host: advertised };
   }
-  return REMOTE_UNAVAILABLE;
+  const host = directEditorHost(target, input.routes);
+  return host === null
+    ? REMOTE_UNAVAILABLE
+    : { mode: "remote-links", host: { kind: "direct", host } };
 }
 
 function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState): boolean {
@@ -122,7 +154,8 @@ function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState)
   return (
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
-    previous.host.username === next.host.username
+    previous.host.username === next.host.username &&
+    previous.host.port === next.host.port
   );
 }
 
@@ -166,7 +199,7 @@ export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteO
   return useRemoteOpenResolution(environmentId).state;
 }
 
-const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];
+const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode", "zed"];
 
 // Phone and tablet browsers have no desktop editor to receive a vscode:// remote link.
 export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<EditorId> {
@@ -196,7 +229,7 @@ export async function openRemoteEditorUrl(url: string): Promise<boolean> {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
     try {
-      return await bridge.openExternal(url);
+      return await (bridge.openRemoteEditor ?? bridge.openExternal)(url);
     } catch {
       return false;
     }
