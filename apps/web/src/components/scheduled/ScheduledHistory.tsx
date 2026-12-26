@@ -16,7 +16,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import {
-  joinHistoryPages,
+  appendHistoryPage,
   mergeHistoryPage,
   scheduleErrorMessage,
 } from "./scheduledMessages.logic";
@@ -65,19 +65,22 @@ export function ScheduledHistory({
         ...(cursor === null ? {} : { cursor }),
       },
     });
-    if (result._tag === "Success") return result.value;
-    if (!isAtomCommandInterrupted(result)) {
-      setError(scheduleErrorMessage(squashAtomCommandFailure(result), m));
-    }
-    return null;
+    if (result._tag === "Success") return { page: result.value };
+    if (isAtomCommandInterrupted(result)) return null;
+    return { error: scheduleErrorMessage(squashAtomCommandFailure(result), m) };
   };
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fetches the newest page on open, on reconnect, and whenever a message finishes; history is not streamed
   useEffect(() => {
     if (!connected) return;
     let stale = false;
-    void load(null).then((page) => {
-      if (stale || page === null) return;
+    void load(null).then((loaded) => {
+      if (stale || loaded === null) return;
+      if (loaded.page === undefined) {
+        setError(loaded.error);
+        return;
+      }
+      const { page } = loaded;
       setError(null);
       setHistory((current) => (current === null ? page : mergeHistoryPage(current, page)));
     });
@@ -135,13 +138,17 @@ export function ScheduledHistory({
           onClick={() => {
             setLoadingMore(true);
             setError(null);
-            void load(nextCursor).then((page) => {
+            void load(nextCursor).then((loaded) => {
               setLoadingMore(false);
-              if (page === null) return;
-              setHistory((current) => ({
-                messages: joinHistoryPages(current?.messages ?? [], page.messages),
-                nextCursor: page.nextCursor,
-              }));
+              if (loaded === null) return;
+              if (loaded.page === undefined) {
+                setError(loaded.error);
+                return;
+              }
+              const { page } = loaded;
+              setHistory((current) =>
+                current === null ? null : appendHistoryPage(current, nextCursor, page),
+              );
             });
           }}
         >

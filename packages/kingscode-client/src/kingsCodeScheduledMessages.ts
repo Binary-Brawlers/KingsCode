@@ -165,25 +165,33 @@ function mapSummaries(
 }
 
 /**
- * What recent creates carried. Asking again after a lost reply must send the same thing, and a
- * referenced thread may have moved on since.
+ * What recent creates carried, per daemon. Asking again after a lost reply must send the same
+ * thing, and a referenced thread may have moved on since.
  */
-const createdSubmissions = new Map<string, Promise<DaemonSubmission>>();
+const createdSubmissions = new WeakMap<
+  AutomationDaemonClient,
+  Map<string, { readonly asked: string; readonly submission: Promise<DaemonSubmission> }>
+>();
 const CREATED_SUBMISSIONS_MAX = 8;
 
 function submissionForCreate(
   adapter: ScheduledMessageAdapter,
   input: ScheduledMessageCreateInput,
 ): Promise<DaemonSubmission> {
-  const known = createdSubmissions.get(input.clientRequestId);
-  if (known !== undefined) return known;
+  const recent = createdSubmissions.get(adapter.client) ?? new Map();
+  createdSubmissions.set(adapter.client, recent);
+  const asked = JSON.stringify(input.submission);
+  const known = recent.get(input.clientRequestId);
+  // Other content under the same ID goes out as it is, for the daemon to refuse.
+  if (known?.asked === asked) return known.submission;
   const submission = toDaemonSubmission(adapter, input.submission);
-  createdSubmissions.set(input.clientRequestId, submission);
-  submission.catch(() => createdSubmissions.delete(input.clientRequestId));
-  const [oldest] = createdSubmissions.keys();
-  if (createdSubmissions.size > CREATED_SUBMISSIONS_MAX && oldest !== undefined) {
-    createdSubmissions.delete(oldest);
-  }
+  const entry = { asked, submission };
+  recent.set(input.clientRequestId, entry);
+  submission.catch(() => {
+    if (recent.get(input.clientRequestId) === entry) recent.delete(input.clientRequestId);
+  });
+  const [oldest] = recent.keys();
+  if (recent.size > CREATED_SUBMISSIONS_MAX && oldest !== undefined) recent.delete(oldest);
   return submission;
 }
 

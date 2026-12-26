@@ -273,8 +273,13 @@ export function scheduledDayLabel(
 
 type HistoryMessage = Pick<ScheduledMessageSummary, "id">;
 
+interface HistoryPages<Message extends HistoryMessage> {
+  readonly messages: ReadonlyArray<Message>;
+  readonly nextCursor: string | null;
+}
+
 /** Two stretches of history as one, keeping the newer copy of a message that is in both. */
-export function joinHistoryPages<Message extends HistoryMessage>(
+function joinHistoryPages<Message extends HistoryMessage>(
   newer: ReadonlyArray<Message>,
   older: ReadonlyArray<Message>,
 ): ReadonlyArray<Message> {
@@ -288,9 +293,9 @@ export function joinHistoryPages<Message extends HistoryMessage>(
  * so its cursor leads through the ones in the middle.
  */
 export function mergeHistoryPage<Message extends HistoryMessage>(
-  loaded: { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null },
-  newest: { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null },
-): { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null } {
+  loaded: HistoryPages<Message>,
+  newest: HistoryPages<Message>,
+): HistoryPages<Message> {
   const known = new Set(loaded.messages.map((message) => message.id));
   if (newest.nextCursor === null || !newest.messages.some((message) => known.has(message.id))) {
     return newest;
@@ -298,6 +303,22 @@ export function mergeHistoryPage<Message extends HistoryMessage>(
   return {
     messages: joinHistoryPages(newest.messages, loaded.messages),
     nextCursor: loaded.nextCursor,
+  };
+}
+
+/**
+ * Puts the older page read at `cursor` behind what is loaded. When a newer page replaced that
+ * meanwhile, the older one no longer follows on from it and is dropped.
+ */
+export function appendHistoryPage<Message extends HistoryMessage>(
+  loaded: HistoryPages<Message>,
+  cursor: string,
+  older: HistoryPages<Message>,
+): HistoryPages<Message> {
+  if (loaded.nextCursor !== cursor) return loaded;
+  return {
+    messages: joinHistoryPages(loaded.messages, older.messages),
+    nextCursor: older.nextCursor,
   };
 }
 

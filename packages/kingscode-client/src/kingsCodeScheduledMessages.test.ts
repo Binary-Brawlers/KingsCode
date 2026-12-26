@@ -115,6 +115,16 @@ it("uses the richer payload once the agent must see more than the text", async (
     submission: { version: 2, text: "Fix the tests", providerText: "Fix the tests\n<context>" },
   });
   expect(requests[1]).toEqual(requests[0]);
+
+  // Only the same message to the same daemon is a repeat.
+  const changed = { ...input, submission: { ...submission, text: "Something else" } };
+  await call(WS_METHODS.scheduledMessagesCreate, changed);
+  expect(requests[2]?.params).toMatchObject({ submission: { text: "Something else" } });
+  const other = setup(saved, { providerText: "Another machine's context" });
+  await other.call(WS_METHODS.scheduledMessagesCreate, input);
+  expect(other.requests[0]?.params).toMatchObject({
+    submission: { providerText: "Another machine's context" },
+  });
 });
 
 it("leaves the saved text alone when only the time changes", async () => {

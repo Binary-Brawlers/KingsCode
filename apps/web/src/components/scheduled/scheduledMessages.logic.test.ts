@@ -20,6 +20,7 @@ import {
   compareScheduledMessages,
   groupByDay,
   isUnconfirmedScheduleError,
+  appendHistoryPage,
   mergeHistoryPage,
   scheduledDayLabel,
   scheduledMessagePreview,
@@ -136,6 +137,18 @@ describe("scheduled message lists", () => {
     // So many finished meanwhile that some are in neither: page through them again.
     const apart = { messages: [message("z"), message("y")], nextCursor: "after-y" };
     expect(mergeHistoryPage({ ...loaded, nextCursor: null }, apart)).toEqual(apart);
+  });
+
+  it("adds an older history page only behind the pages it was asked for", () => {
+    const loaded = { messages: [message("b")], nextCursor: "after-b" };
+    const older = { messages: [message("b"), message("a")], nextCursor: null };
+    const joined = appendHistoryPage(loaded, "after-b", older);
+    expect(ids(joined.messages)).toEqual(["b", "a"]);
+    expect(joined.nextCursor).toBeNull();
+
+    // The loaded pages were replaced while it was on its way.
+    const replaced = { messages: [message("z")], nextCursor: "after-z" };
+    expect(appendHistoryPage(replaced, "after-b", older)).toBe(replaced);
   });
 
   it("previews chips by name and an attachment-only message by its count", () => {
