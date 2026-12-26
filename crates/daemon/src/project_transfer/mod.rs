@@ -238,12 +238,22 @@ impl<T> Slots<T> {
 
     /// Takes the transfer out for its last step.
     fn take(&self, id: &str) -> Result<T> {
-        let Some(slot) = self.0.lock().remove(id) else {
+        const BUSY: &str = "This transfer is still copying files";
+        let mut slots = self.0.lock();
+        // Nobody else can get hold of it while the map is locked.
+        if slots
+            .get(id)
+            .is_some_and(|slot| Arc::strong_count(slot) > 1)
+        {
+            return Err(BUSY.into());
+        }
+        let Some(slot) = slots.remove(id) else {
             return Err("This transfer expired".into());
         };
+        drop(slots);
         match Arc::into_inner(slot) {
             Some(slot) => slot.into_inner(),
-            None => Err("This transfer is still copying files".into()),
+            None => Err(BUSY.into()),
         }
     }
 }

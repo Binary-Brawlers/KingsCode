@@ -568,3 +568,57 @@ fn project_transfer_accepts_concurrent_requests_and_older_apps() {
     assert_eq!(ok(fs::read(second.join("big"))), content);
     assert_eq!(ok(fs::read_dir(temp.path())).count(), 3);
 }
+
+#[test]
+fn project_transfer_never_leaves_out_files_a_repository_tracks() {
+    let (_temp, root, dest) = fixture();
+    git(&root, &["init", "-q"]);
+    ok(fs::write(
+        root.join(".gitignore"),
+        "target/*\n!target/keep\nvendor/\nbuild/\ndist/\n",
+    ));
+    for path in [
+        "target/output",
+        "vendor/nested/dist/tracked",
+        "build/checkout/work",
+        "dist/bundle",
+    ] {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            ok(fs::create_dir_all(parent));
+        }
+        ok(fs::write(path, "content"));
+    }
+    git(&root.join("vendor/nested"), &["init", "-q"]);
+    git(&root.join("vendor/nested"), &["add", "-f", "dist/tracked"]);
+    git(&root.join("build/checkout"), &["init", "-q"]);
+    let mut source = ok(Source::scan(root.clone()));
+    // `target` has an exception, and the others hold repositories.
+    assert_eq!(source.folders.keys().collect::<Vec<_>>(), ["dist"]);
+
+    // Git starts to track a file in a folder the copy leaves out.
+    ok(source.exclude(HashSet::from(["dist".to_owned()])));
+    source.resend = true;
+    let total = Totals {
+        files: source.total.files - 1,
+        bytes: source.total.bytes - 7,
+    };
+    let mut receiver = ok(Receiver::begin(dest, total, source.mode));
+    while !source.done {
+        ok(receiver.write(ok(source.read())));
+    }
+    git(&root, &["add", "-f", "dist/bundle"]);
+    assert!(source.check().is_err());
+}
+
+#[test]
+fn project_transfer_keeps_a_busy_transfer() {
+    let slots = Slots::default();
+    let id = slots.insert(1);
+    ok(slots.with(&id, |_| {
+        assert!(slots.take(&id).is_err());
+        Ok(())
+    }));
+    assert_eq!(ok(slots.take(&id)), 1);
+    assert!(slots.take(&id).is_err());
+}

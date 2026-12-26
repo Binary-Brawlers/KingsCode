@@ -1,8 +1,8 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::io::{Read, Seek, SeekFrom};
-use std::process::Command;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 #[derive(PartialEq, Eq)]
@@ -83,25 +83,27 @@ fn vanished(path: &Path) -> bool {
     matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
+fn list(root: &Path, relative: &str) -> Result<fs::ReadDir> {
+    let directory = if relative.is_empty() {
+        root.to_owned()
+    } else {
+        checked!(entry_path(root, relative))
+    };
+    checked!(plain_directory(&directory));
+    fs::read_dir(directory).map_err(|e| e.to_string())
+}
+
 fn walk(root: &Path, skipped: &HashSet<String>) -> Result<Vec<Snapshot>> {
     checked!(plain_directory(root));
     let mut entries = Vec::new();
     let mut pending = vec![String::new()];
     while let Some(parent) = pending.pop() {
-        let directory = if parent.is_empty() {
-            root.to_owned()
-        } else {
-            match entry_path(root, &parent) {
-                Ok(path) => path,
-                Err(_) if vanished(&root.join(&parent)) => continue,
-                Err(message) => return Err(message),
-            }
+        let listing = match list(root, &parent) {
+            Ok(listing) => listing,
+            Err(_) if !parent.is_empty() && vanished(&root.join(&parent)) => continue,
+            Err(message) => return Err(message),
         };
-        if !parent.is_empty() && vanished(&directory) {
-            continue;
-        }
-        checked!(plain_directory(&directory));
-        for item in checked!(fs::read_dir(directory)) {
+        for item in listing {
             let item = checked!(item);
             let Ok(name) = item.file_name().into_string() else {
                 return Err("Cannot transfer non-UTF-8 filenames".into());
@@ -181,15 +183,21 @@ fn build_folder(path: &str) -> bool {
 /// leaves them out. Smaller ones aren't worth asking about.
 pub(super) const OPTIONAL_BYTES: u64 = 10 * 1024 * 1024;
 
+fn git(root: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stderr(Stdio::null())
+        .args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
 /// Every topmost folder Git ignores as a whole. A folder with a tracked file inside is not
 /// listed, so that file never disappears from the default copy.
 fn ignored_folders(root: &Path) -> HashSet<String> {
-    let output = Command::new("git")
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+    let listing = git(root)
         .args([
-            "-c",
-            "core.fsmonitor=false",
             "ls-files",
             "-z",
             "--others",
@@ -198,35 +206,111 @@ fn ignored_folders(root: &Path) -> HashSet<String> {
             "--directory",
         ])
         .output();
-    let Ok(output) = output else {
+    let Ok(listing) = listing else {
         return HashSet::new();
     };
-    if !output.status.success() {
-        return HashSet::new();
-    }
-    output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter_map(|record| match std::str::from_utf8(record) {
-            Ok(path) => path.strip_suffix('/').map(str::to_owned),
-            Err(_) => None,
-        })
-        .collect()
-}
-
-/// Git does not look inside nested repositories, so each one lists its own.
-fn all_ignored_folders(root: &Path, entries: &[Snapshot]) -> HashSet<String> {
-    let mut ignored = ignored_folders(root);
-    for file in entries {
-        if let Some(nested) = file.entry.path.strip_suffix("/.git")
-            && !ignored.contains(nested)
-            && !ancestors(nested).any(|parent| ignored.contains(parent))
-        {
-            let inside = ignored_folders(&root.join(nested));
-            ignored.extend(inside.into_iter().map(|path| format!("{nested}/{path}")));
+    // `target/*` with an exception for `target/keep` lists `target/` too, as long as everything
+    // in it happens to be ignored. Keep the folders a rule names themselves.
+    let mut candidates = Vec::new();
+    for record in listing.stdout.split(|byte| *byte == 0) {
+        if let Some(path) = record.strip_suffix(b"/") {
+            candidates.extend_from_slice(path);
+            candidates.push(0);
         }
     }
-    ignored
+    if !listing.status.success() || candidates.is_empty() {
+        return HashSet::new();
+    }
+    let check = git(root)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn();
+    let Ok(mut check) = check else {
+        return HashSet::new();
+    };
+    let input = check.stdin.take();
+    // Git answers while it reads, so write from another thread.
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if let Some(mut input) = input {
+                let _ = input.write_all(&candidates);
+            }
+        });
+        check.wait_with_output()
+    });
+    match output {
+        Ok(output) if output.status.success() => output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .filter_map(|path| std::str::from_utf8(path).ok().map(str::to_owned))
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// The ignored folders of the project and of each repository nested in it, by repository. Git
+/// does not look inside nested ones, and only they know which of their files are tracked.
+struct Ignored(BTreeMap<String, HashSet<String>>);
+
+impl Ignored {
+    fn list(root: &Path, repositories: impl Iterator<Item = String>) -> Self {
+        Self(
+            repositories
+                .map(|repository| {
+                    let folders = if repository.is_empty() {
+                        ignored_folders(root)
+                    } else {
+                        ignored_folders(&root.join(&repository))
+                            .into_iter()
+                            .map(|path| format!("{repository}/{path}"))
+                            .collect()
+                    };
+                    (repository, folders)
+                })
+                .collect(),
+        )
+    }
+
+    fn scan(root: &Path, entries: &[Snapshot]) -> Self {
+        let nested = entries
+            .iter()
+            .filter_map(|file| file.entry.path.strip_suffix("/.git").map(str::to_owned));
+        Self::list(root, std::iter::once(String::new()).chain(nested))
+    }
+
+    fn owner<'a>(&self, path: &'a str) -> &'a str {
+        match ancestors(path)
+            .filter(|parent| self.0.contains_key(*parent))
+            .last()
+        {
+            Some(repository) => repository,
+            None => "",
+        }
+    }
+
+    /// Whether the repository around it ignores this very folder.
+    fn topmost(&self, path: &str) -> bool {
+        self.0
+            .get(self.owner(path))
+            .is_some_and(|folders| folders.contains(path))
+    }
+
+    fn contains(&self, path: &str) -> bool {
+        self.0.get(self.owner(path)).is_some_and(|folders| {
+            folders.contains(path) || ancestors(path).any(|parent| folders.contains(parent))
+        })
+    }
+
+    fn holds_repository(&self, path: &str) -> bool {
+        self.0.keys().any(|repository| {
+            repository == path
+                || repository
+                    .strip_prefix(path)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
 }
 
 // Windows has no executable mode bit. Recover it for tracked scripts from
@@ -276,6 +360,7 @@ pub(super) struct Source {
     pub folders: BTreeMap<String, Totals>,
     pub optional: BTreeMap<String, Totals>,
     skipped: HashSet<String>,
+    ignored: Ignored,
     /// The app can send changed files again. Otherwise a change fails the copy.
     pub resend: bool,
     rounds: u32,
@@ -312,7 +397,7 @@ impl Source {
         }
         let directory = checked!(TransferDir::open(&root));
         let entries = checked!(walk(&root, &HashSet::new()));
-        let ignored = all_ignored_folders(&root, &entries);
+        let ignored = Ignored::scan(&root, &entries);
         let mut total = Totals::default();
         let mut folders = BTreeMap::<String, Totals>::new();
         let mut optional = BTreeMap::<String, Totals>::new();
@@ -330,15 +415,15 @@ impl Source {
                 if folder.is_some() {
                     continue;
                 }
-                let listed = ignored.contains(path)
-                    || ancestors(path).any(|parent| ignored.contains(parent));
-                if build_folder(path) && listed {
+                // A repository in there may hold work of its own, so ask instead of skipping it.
+                let repository = ignored.holds_repository(path);
+                if build_folder(path) && ignored.contains(path) && !repository {
                     // Counted once: the folder around it is no longer a choice of its own.
                     if let Some(choice) = choice {
                         optional.remove(&choice);
                     }
                     folders.insert(path.clone(), Totals::default());
-                } else if ignored.contains(path) {
+                } else if ignored.topmost(path) && choice.is_none() {
                     optional.insert(path.clone(), Totals::default());
                 }
                 continue;
@@ -369,6 +454,7 @@ impl Source {
             folders,
             optional,
             skipped: HashSet::new(),
+            ignored,
             resend: false,
             rounds: 0,
             seq: 0,
@@ -399,6 +485,20 @@ impl Source {
     fn changes(&self) -> Result<(VecDeque<Snapshot>, Amendment)> {
         checked!(host_path(&self.root.to_string_lossy()));
         if self.mode != mode(&checked!(fs::symlink_metadata(&self.root))) {
+            return Err(CHANGED.into());
+        }
+        // A folder left out must not hide a file that Git started to track.
+        let owners: HashSet<_> = self
+            .skipped
+            .iter()
+            .map(|path| self.ignored.owner(path).to_owned())
+            .collect();
+        let ignored = Ignored::list(&self.root, owners.into_iter());
+        if self
+            .skipped
+            .iter()
+            .any(|path| !ignored.contains(path) && !vanished(&self.root.join(path)))
+        {
             return Err(CHANGED.into());
         }
         let mut total = Totals::default();

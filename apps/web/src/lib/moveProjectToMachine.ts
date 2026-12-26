@@ -82,6 +82,7 @@ export async function moveProjectToMachine(input: {
   let asked = 0;
   let applied = 0;
   let sourceDone = false;
+  let settled = false;
   let shown: Counts = { files: 0, bytes: 0 };
 
   const copyBatch = async (options: object = {}) => {
@@ -102,6 +103,8 @@ export async function moveProjectToMachine(input: {
       "filesystem.transfer.write",
       { id, batch },
     );
+    // Another batch failed meanwhile, and the form already shows that.
+    if (settled) return;
     applied = Math.max(applied, next ?? asked);
     // Replies can overtake each other.
     if (counts.files + counts.bytes >= shown.files + shown.bytes) {
@@ -157,6 +160,7 @@ export async function moveProjectToMachine(input: {
       return result;
     }
   } finally {
+    settled = true;
     if (!committed) await request(target, "filesystem.transfer.cancel", { id }).catch(() => {});
   }
 }

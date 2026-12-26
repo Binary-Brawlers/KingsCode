@@ -166,3 +166,40 @@ it("sends changed files again before publishing", async () => {
   );
   expect(progress).toHaveBeenLastCalledWith({ files: 9, bytes: 0 }, { files: 9, bytes: 0 });
 });
+
+it("reports no progress after another batch failed", async () => {
+  let reads = 0;
+  let finishWrite = () => {};
+  request.mockReset().mockImplementation(async (_env, method) => {
+    switch (method) {
+      case "filesystem.transfer.begin":
+        return { id: "stage", window: 8 };
+      case "filesystem.transfer.read":
+        reads += 1;
+        if (reads === 3) throw new Error("disconnected");
+        return { records: [], checksum: "", done: false, seq: reads - 1 };
+      case "filesystem.transfer.write":
+        if (reads > 1) await new Promise<void>((resolve) => (finishWrite = resolve));
+        return { files: reads, bytes: 0, next: reads };
+      default:
+        return {};
+    }
+  });
+  const progress = vi.fn();
+  await expect(
+    moveProjectToMachine({
+      source,
+      target,
+      scan: { ...scan, window: 8 },
+      skip: [],
+      path: "/repo",
+      signal: new AbortController().signal,
+      progress,
+      publishing: vi.fn(),
+    }),
+  ).rejects.toThrow("disconnected");
+  expect(progress).toHaveBeenCalledTimes(1);
+  finishWrite();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(progress).toHaveBeenCalledTimes(1);
+});
