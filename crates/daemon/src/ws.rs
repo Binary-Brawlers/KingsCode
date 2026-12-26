@@ -213,11 +213,32 @@ fn serialize_value_result(
     }
 }
 
+/// Refuses a client's ID for a new thread when a scheduled message has it: the message would take
+/// that thread for the one it was going to start.
+async fn refuse_reserved_thread_id(
+    state: &Arc<DaemonState>,
+    thread_id: Option<&str>,
+) -> Result<(), RpcError> {
+    let Some(id) = thread_id.map(str::trim) else {
+        return Ok(());
+    };
+    match state.store.is_reserved_thread_id(id).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(RpcError {
+            code: "invalid_params".to_string(),
+            message: "That thread ID is reserved for a scheduled message.".to_string(),
+        }),
+        Err(err) => Err(map_core_error(err)),
+    }
+}
+
 pub(crate) fn map_core_error(err: CoreError) -> RpcError {
     let code = match err {
         CoreError::NotFound(_) => "not_found",
         CoreError::InvalidInput(_) => "invalid_params",
-        CoreError::InvalidState(_) | CoreError::ScheduledPermissionLoosened => "invalid_state",
+        CoreError::InvalidState(_)
+        | CoreError::ScheduledPermissionLoosened
+        | CoreError::ScheduledAccessRevoked => "invalid_state",
         CoreError::RequestIdReused(_) => "request_id_reused",
         CoreError::RevisionConflict(_) => "revision_conflict",
         CoreError::AlreadyClaimed(_) | CoreError::ScheduledDeliveryAlreadyStarted(_) => {
@@ -2165,19 +2186,8 @@ async fn dispatch_rpc_inner(
                         .to_string(),
                 });
             }
-            // A scheduled message would take this thread for the one it was going to start.
-            if let Some(id) = request.thread.id.as_deref().map(str::trim) {
-                match state.store.is_reserved_thread_id(id).await {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        return Err(RpcError {
-                            code: "invalid_params".to_string(),
-                            message: "That thread ID is reserved for a scheduled message."
-                                .to_string(),
-                        });
-                    }
-                    Err(err) => return Err(map_core_error(err)),
-                }
+            if let Err(err) = refuse_reserved_thread_id(state, request.thread.id.as_deref()).await {
+                return Err(err);
             }
             let created = match request.first_message {
                 Some(first) => {
@@ -2376,6 +2386,11 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            if let Err(err) =
+                refuse_reserved_thread_id(state, parsed.target_thread_id.as_deref()).await
+            {
+                return Err(err);
+            }
             let source = match state.store.get_thread(&parsed.source_thread_id).await {
                 Ok(t) => t,
                 Err(err) => return Err(map_core_error(err)),

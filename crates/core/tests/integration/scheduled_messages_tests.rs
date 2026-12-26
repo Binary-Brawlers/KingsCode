@@ -1139,6 +1139,26 @@ async fn a_message_taken_out_of_the_queue_is_not_sent_again() {
         get_message(&store, &message_id).await.status,
         ScheduledMessageStatus::RemovedFromQueue
     );
+    // A retry that read it before it was queued must neither queue nor start it again.
+    let requeued = store
+        .enqueue_message(
+            &thread.id,
+            NewQueuedMessage {
+                text: "queued".to_string(),
+                scheduled_delivery_id: Some(delivery_id.clone()),
+                ..NewQueuedMessage::default()
+            },
+            false,
+        )
+        .await;
+    assert!(matches!(
+        requeued,
+        Err(CoreError::ScheduledDeliveryAlreadyStarted(_))
+    ));
+    assert!(matches!(
+        store.create_turn(&thread.id, Some(&delivery_id)).await,
+        Err(CoreError::ScheduledDeliveryAlreadyStarted(_))
+    ));
     // A start that read the message before it went must not take it for an ordinary one.
     assert!(matches!(
         store
@@ -1156,14 +1176,17 @@ async fn a_message_taken_out_of_the_queue_is_not_sent_again() {
     let (message_id, delivery_id, queued_id) = enqueue("held", asked_first).await;
     let now = (RuntimeMode::FullAccess, InteractionMode::Default);
     assert!(matches!(
-        store
-            .check_scheduled_delivery_modes(&delivery_id, now)
-            .await,
+        store.check_scheduled_delivery(&delivery_id, now).await,
         Err(CoreError::ScheduledPermissionLoosened)
     ));
     ok(
         store
-            .hold_queued_scheduled_message(&thread.id, &queued_id, &delivery_id)
+            .hold_queued_scheduled_message(
+                &thread.id,
+                &queued_id,
+                &delivery_id,
+                &CoreError::ScheduledPermissionLoosened,
+            )
             .await,
         "hold",
     );
@@ -1186,7 +1209,7 @@ async fn a_message_taken_out_of_the_queue_is_not_sent_again() {
         "accept",
     );
     ok(
-        store.check_scheduled_delivery_modes(&again, now).await,
+        store.check_scheduled_delivery(&again, now).await,
         "accepted modes",
     );
 }
@@ -1231,6 +1254,21 @@ async fn a_revoked_client_no_longer_answers_for_its_messages() {
         )
     };
     assert!(!revoked().await);
+    // A reply's thread is not reserved, unlike the one a message is going to start.
+    let reserved = async |id: &str| ok(store.is_reserved_thread_id(id).await, "reserved");
+    assert!(!reserved(&thread.id).await);
+    create_message(
+        &store,
+        "owner",
+        "new",
+        &project_id,
+        &new_thread("its-own"),
+        "in a new thread",
+        10_000,
+    )
+    .await;
+    assert!(reserved("its-own").await);
+
     ok(store.revoke_auth_client("phone", 2).await, "revoke");
     assert!(revoked().await);
     // Someone else approves it.

@@ -974,7 +974,7 @@ async fn wait_for_status(
 /// A project with one thread, and a dispatcher whose clock the test sets. The daemon's own never
 /// starts looking, so only the test decides what is late.
 struct Fixture {
-    _data: tempfile::TempDir,
+    data: tempfile::TempDir,
     _project_dir: tempfile::TempDir,
     handle: Arc<DaemonHandle>,
     dispatcher: MessageDispatcher,
@@ -1011,7 +1011,7 @@ impl Fixture {
         };
         Self {
             dispatcher: MessageDispatcher::new(Arc::downgrade(handle.state()), timing, 0),
-            _data: data,
+            data,
             _project_dir: project_dir,
             project_id: project.id,
             thread_id,
@@ -1035,12 +1035,23 @@ impl Fixture {
         destination: ScheduledMessageDestination,
         due_at_ms: i64,
     ) -> ScheduledMessage {
+        self.schedule_as("owner", text, destination, due_at_ms)
+            .await
+    }
+
+    async fn schedule_as(
+        &self,
+        creator: &str,
+        text: &str,
+        destination: ScheduledMessageDestination,
+        due_at_ms: i64,
+    ) -> ScheduledMessage {
         ok(
             self.handle
                 .state()
                 .store
                 .create_scheduled_message(
-                    "owner",
+                    creator,
                     &uuid::Uuid::new_v4().to_string(),
                     &self.project_id,
                     &destination,
@@ -1381,5 +1392,170 @@ async fn a_message_that_cannot_be_sent_as_scheduled_waits_for_the_user() {
         held.error.map(|error| error.code),
         Some(ScheduledMessageErrorCode::TargetArchived)
     );
+    fx.handle.shutdown().await;
+}
+
+/// A thread whose queue holds one scheduled message from a phone whose access was then revoked.
+async fn queued_from_a_revoked_phone(fx: &Fixture) -> ScheduledMessage {
+    let store = &fx.handle.state().store;
+    ok(
+        store
+            .insert_auth_client(kingscode_core::auth_store::NewAuthClient {
+                id: "phone".to_string(),
+                label: "Phone".to_string(),
+                client_surface: "mobile".to_string(),
+                token_hash: "hash".to_string(),
+                scopes_json: "[]".to_string(),
+                peer_environment_id: None,
+                mcp_access_json: None,
+                created_at_ms: 1,
+                expires_at_ms: None,
+            })
+            .await,
+        "phone",
+    );
+    // Keeps the message in the queue until the test lets it move on.
+    ok(
+        store
+            .update_thread_status(&fx.thread_id, ThreadStatus::SetupRunning, None)
+            .await,
+        "busy",
+    );
+    let message = fx
+        .schedule_as("client:phone", "from the phone", fx.reply(), fx.due_at_ms)
+        .await;
+    fx.dispatcher.tick(fx.due_at_ms).await;
+    let queued = fx
+        .wait_for(&message.id, ScheduledMessageStatus::Queued)
+        .await;
+    ok(store.revoke_auth_client("phone", 2).await, "revoke");
+    ok(
+        store
+            .update_thread_status(&fx.thread_id, ThreadStatus::Idle, None)
+            .await,
+        "idle",
+    );
+    queued
+}
+
+#[tokio::test]
+async fn a_queued_message_waits_for_the_user_once_its_device_lost_access() {
+    let fx = Fixture::new().await;
+    let state = fx.handle.state();
+    let message = queued_from_a_revoked_phone(&fx).await;
+    ok(
+        state
+            .agent_manager
+            .queue_message(
+                &fx.thread_id,
+                kingscode_core::queue::NewQueuedMessage {
+                    text: "an ordinary message behind it".to_string(),
+                    ..Default::default()
+                },
+            )
+            .await,
+        "queue behind",
+    );
+    ok(
+        state.agent_manager.start_queued(&fx.thread_id, None).await,
+        "move the queue on",
+    );
+    let held = fx
+        .wait_for(&message.id, ScheduledMessageStatus::NeedsReview)
+        .await;
+    assert_eq!(
+        held.error.map(|error| error.code),
+        Some(ScheduledMessageErrorCode::AccessRevoked)
+    );
+    // Only the ordinary one started.
+    assert_eq!(fx.turn_count(&fx.thread_id).await, 1);
+    fx.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_queued_message_the_user_sends_now_no_longer_depends_on_its_device() {
+    let fx = Fixture::new().await;
+    let message = queued_from_a_revoked_phone(&fx).await;
+    ok(
+        fx.handle
+            .state()
+            .agent_manager
+            .start_queued_signaled(&fx.thread_id, None, None, false)
+            .await,
+        "send now",
+    );
+    fx.wait_for(&message.id, ScheduledMessageStatus::Completed)
+        .await;
+    fx.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_held_back_just_before_a_restart_is_still_reported() {
+    let fx = Fixture::new().await;
+    let store = &fx.handle.state().store;
+    let message = queued_from_a_revoked_phone(&fx).await;
+    let delivery = some(message.delivery, "delivery");
+    ok(
+        store
+            .hold_queued_scheduled_message(
+                &fx.thread_id,
+                &some(delivery.queued_message_id, "queued"),
+                &delivery.id,
+                &kingscode_core::CoreError::ScheduledAccessRevoked,
+            )
+            .await,
+        "hold",
+    );
+    fx.handle.shutdown().await;
+
+    let mut cfg = DaemonConfig::new(fx.data.path().to_path_buf(), "0.1.0-test");
+    cfg.scheduled_message_timing.startup_delay_ms = i64::MAX;
+    let listener = ok(TcpListener::bind("127.0.0.1:0").await, "bind");
+    let handle = ok(DaemonHandle::start(listener, cfg).await, "restart");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let told = loop {
+        let told = ok(
+            handle.state().store.list_notifications(10).await,
+            "notifications",
+        );
+        if !told.is_empty() || tokio::time::Instant::now() > deadline {
+            break told;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let titles: Vec<&str> = told.iter().map(|one| one.title.as_str()).collect();
+    assert_eq!(titles, ["Scheduled message needs your review"]);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_fork_cannot_take_the_thread_id_of_a_scheduled_message() {
+    let fx = Fixture::new().await;
+    let mut ws = connect(&fx.handle).await;
+    let created = call_ok(
+        &mut ws,
+        "scheduledMessages.create",
+        create_params(
+            &fx.project_id,
+            "fork",
+            new_thread_destination(),
+            "later",
+            fx.due_at_ms,
+        ),
+    )
+    .await;
+    let reserved = some(
+        created
+            .pointer("/message/destination/threadId")
+            .and_then(Value::as_str),
+        "reserved thread id",
+    );
+    let fork = call(
+        &mut ws,
+        "thread.fork",
+        json!({ "sourceThreadId": fx.thread_id, "targetThreadId": reserved }),
+    )
+    .await;
+    assert_code(fork, "invalid_params");
     fx.handle.shutdown().await;
 }

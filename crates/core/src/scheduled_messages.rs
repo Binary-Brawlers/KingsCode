@@ -714,6 +714,19 @@ pub(crate) async fn settle_scheduled_messages_for_deleted_thread(
     }
 }
 
+impl CoreError {
+    /// Why a scheduled message waits for the user when starting it failed with this error, if it
+    /// does.
+    #[must_use]
+    pub fn scheduled_hold_code(&self) -> Option<ScheduledMessageErrorCode> {
+        match self {
+            Self::ScheduledPermissionLoosened => Some(ScheduledMessageErrorCode::PermissionChanged),
+            Self::ScheduledAccessRevoked => Some(ScheduledMessageErrorCode::AccessRevoked),
+            _ => None,
+        }
+    }
+}
+
 /// Whether a thread lets the agent do more on its own now than the saved modes did.
 pub fn allows_more(
     saved: (RuntimeMode, InteractionMode),
@@ -721,6 +734,29 @@ pub fn allows_more(
 ) -> bool {
     runtime_mode_rank(current.0) > runtime_mode_rank(saved.0)
         || (saved.1 == InteractionMode::Plan && current.1 != InteractionMode::Plan)
+}
+
+/// Refuses a delivery that was sent before and is no longer waiting in the queue: it started, or
+/// the user took it out. Checked in the transaction that would store another row for it.
+pub(crate) async fn refuse_sent_delivery(
+    tx: &mut Transaction<'_, Sqlite>,
+    delivery_id: &str,
+) -> Result<(), CoreError> {
+    match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM scheduled_message_deliveries d \
+         WHERE d.id = ? AND d.admitted_at_ms IS NOT NULL AND NOT EXISTS (\
+         SELECT 1 FROM queued_messages q WHERE q.scheduled_delivery_id = d.id))",
+    )
+    .bind(delivery_id)
+    .fetch_one(&mut **tx)
+    .await
+    {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(CoreError::ScheduledDeliveryAlreadyStarted(
+            delivery_id.to_string(),
+        )),
+        Err(err) => Err(db_err("look for a sent scheduled delivery", err)),
+    }
 }
 
 /// Marks a delivery as sent, inside the transaction that stores the row carrying it.
@@ -1477,7 +1513,7 @@ impl CoreStore {
     }
 
     /// Accepts a thread's modes for the message a delivery sends: the user asked for it to go out
-    /// now, and sees them.
+    /// now, and sees them. From then on it is theirs, even if it was due before and queued since.
     pub async fn accept_scheduled_delivery_modes(
         &self,
         delivery_id: &str,
@@ -1490,7 +1526,11 @@ impl CoreStore {
             (Ok(runtime_mode), Ok(interaction_mode)) => (runtime_mode, interaction_mode),
             (Err(err), _) | (_, Err(err)) => return Err(err),
         };
-        match sqlx::query(
+        let mut tx = match self.db().writer().begin().await {
+            Ok(tx) => tx,
+            Err(err) => return Err(db_err("begin accept_scheduled_delivery_modes tx", err)),
+        };
+        if let Err(err) = sqlx::query(
             "UPDATE scheduled_messages SET destination_json = json_set(\
              destination_json, '$.runtimeMode', json(?), '$.interactionMode', json(?)) \
              WHERE latest_delivery_id = ?",
@@ -1498,32 +1538,52 @@ impl CoreStore {
         .bind(runtime_mode)
         .bind(interaction_mode)
         .bind(delivery_id)
-        .execute(self.db().writer())
+        .execute(&mut *tx)
         .await
         {
-            Ok(_) => Ok(()),
-            Err(err) => Err(db_err("accept_scheduled_delivery_modes", err)),
+            return Err(db_err("accept_scheduled_delivery_modes", err));
+        }
+        if let Err(err) =
+            sqlx::query("UPDATE scheduled_message_deliveries SET cause = 'send_now' WHERE id = ?")
+                .bind(delivery_id)
+                .execute(&mut *tx)
+                .await
+        {
+            return Err(db_err("mark a scheduled delivery as sent now", err));
+        }
+        match tx.commit().await {
+            Ok(()) => Ok(()),
+            Err(err) => Err(db_err("commit accept_scheduled_delivery_modes tx", err)),
         }
     }
 
     /// Fails with [`CoreError::ScheduledPermissionLoosened`] when a thread with these modes lets
-    /// the agent do more than the user agreed to for the message this delivery sends.
-    pub async fn check_scheduled_delivery_modes(
+    /// the agent do more than the user agreed to for the message this delivery sends, and with
+    /// [`CoreError::ScheduledAccessRevoked`] when it would go out unasked although the client that
+    /// approved it lost its access.
+    pub async fn check_scheduled_delivery(
         &self,
         delivery_id: &str,
         current: (RuntimeMode, InteractionMode),
     ) -> Result<(), CoreError> {
-        let raw = match sqlx::query_scalar::<_, String>(
-            "SELECT destination_json FROM scheduled_messages WHERE latest_delivery_id = ?",
+        let (raw, revoked) = match sqlx::query_as::<_, (String, bool)>(
+            "SELECT m.destination_json, d.cause = 'trigger' AND EXISTS (\
+             SELECT 1 FROM auth_clients c \
+             WHERE m.authorized_by = 'client:' || c.id AND c.revoked_at_ms IS NOT NULL) \
+             FROM scheduled_messages m \
+             JOIN scheduled_message_deliveries d ON d.id = m.latest_delivery_id WHERE d.id = ?",
         )
         .bind(delivery_id)
         .fetch_optional(self.db().reader())
         .await
         {
-            Ok(Some(raw)) => raw,
+            Ok(Some(row)) => row,
             Ok(None) => return Ok(()),
-            Err(err) => return Err(db_err("check_scheduled_delivery_modes", err)),
+            Err(err) => return Err(db_err("check_scheduled_delivery", err)),
         };
+        if revoked {
+            return Err(CoreError::ScheduledAccessRevoked);
+        }
         match decode_json::<ScheduledMessageDestination>(&raw, "destination") {
             Ok(saved) if allows_more(saved.modes(), current) => {
                 Err(CoreError::ScheduledPermissionLoosened)
@@ -1533,14 +1593,20 @@ impl CoreStore {
         }
     }
 
-    /// Takes a scheduled message out of the queue because its thread's permissions grew while it
-    /// waited. The next reconcile puts it up for review.
+    /// Takes a scheduled message out of the queue because [`Self::check_scheduled_delivery`]
+    /// refused it with `reason`. The next reconcile puts it up for review.
     pub async fn hold_queued_scheduled_message(
         &self,
         thread_id: &str,
         queued_message_id: &str,
         delivery_id: &str,
+        reason: &CoreError,
     ) -> Result<(), CoreError> {
+        let Some(code) = reason.scheduled_hold_code() else {
+            return Err(CoreError::InvalidInput(format!(
+                "a scheduled message is not held for: {reason}"
+            )));
+        };
         let mut tx = match self.db().writer().begin().await {
             Ok(tx) => tx,
             Err(err) => return Err(db_err("begin hold_queued_scheduled_message tx", err)),
@@ -1560,8 +1626,8 @@ impl CoreStore {
             "UPDATE scheduled_message_deliveries SET error_code = ?, error_message = ? \
              WHERE id = ?",
         )
-        .bind(error_code_str(ScheduledMessageErrorCode::PermissionChanged))
-        .bind(CoreError::ScheduledPermissionLoosened.to_string())
+        .bind(error_code_str(code))
+        .bind(reason.to_string())
         .bind(delivery_id)
         .execute(&mut *tx)
         .await
@@ -1593,11 +1659,13 @@ impl CoreStore {
         }
     }
 
-    /// Whether a thread ID is set aside for a scheduled message that has yet to start it.
+    /// Whether a thread ID is set aside for the new thread of a scheduled message. A reply's
+    /// thread is an ordinary one.
     pub async fn is_reserved_thread_id(&self, thread_id: &str) -> Result<bool, CoreError> {
         match sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
             "SELECT EXISTS (SELECT 1 FROM scheduled_messages \
-             WHERE thread_id = ? AND status IN ({OPEN_STATUSES}))"
+             WHERE thread_id = ? AND status IN ({OPEN_STATUSES}) \
+             AND json_extract(destination_json, '$.type') = 'new_thread')"
         )))
         .bind(thread_id)
         .fetch_one(self.db().reader())

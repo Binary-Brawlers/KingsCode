@@ -66,7 +66,8 @@ fn map_store_error(err: CoreError) -> RpcError {
         CoreError::NotFound(_) => "not_found",
         CoreError::InvalidInput(_)
         | CoreError::InvalidState(_)
-        | CoreError::ScheduledPermissionLoosened => "invalid_params",
+        | CoreError::ScheduledPermissionLoosened
+        | CoreError::ScheduledAccessRevoked => "invalid_params",
         CoreError::RequestIdReused(_) => "request_id_reused",
         CoreError::RevisionConflict(_) => "revision_conflict",
         CoreError::AlreadyClaimed(_) | CoreError::ScheduledDeliveryAlreadyStarted(_) => {

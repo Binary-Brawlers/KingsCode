@@ -3452,6 +3452,12 @@ impl CoreStore {
             Ok(tx) => tx,
             Err(err) => return Err(db_err("begin create_turn tx", err)),
         };
+        if let Some(delivery_id) = scheduled_delivery_id
+            && let Err(err) =
+                crate::scheduled_messages::refuse_sent_delivery(&mut tx, delivery_id).await
+        {
+            return Err(err);
+        }
 
         let max_row = match sqlx::query(
             "SELECT COALESCE(MAX(turn_index), 0) AS max_idx FROM turns WHERE thread_id = ?",

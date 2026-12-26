@@ -280,6 +280,12 @@ impl CoreStore {
             Ok(tx) => tx,
             Err(err) => return Err(db_err("begin enqueue_message tx", err)),
         };
+        if let Some(delivery_id) = message.scheduled_delivery_id.as_deref()
+            && let Err(err) =
+                crate::scheduled_messages::refuse_sent_delivery(&mut tx, delivery_id).await
+        {
+            return Err(err);
+        }
         let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO queued_messages ({QUEUE_COLUMNS}, can_operate_computer, \
              scheduled_delivery_id) \

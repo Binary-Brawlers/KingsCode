@@ -1326,6 +1326,25 @@ impl AgentManager {
         .await
     }
 
+    /// Whether a scheduled message may still start a turn on `thread` as it was just read.
+    async fn check_scheduled_start(
+        &self,
+        scheduled_delivery_id: Option<&str>,
+        thread: &Thread,
+    ) -> Result<(), AgentError> {
+        let Some(delivery_id) = scheduled_delivery_id else {
+            return Ok(());
+        };
+        match self
+            .store
+            .check_scheduled_delivery(delivery_id, (thread.runtime_mode, thread.interaction_mode))
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(err) => Err(AgentError::Core(err)),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn send_turn_on_agent_signaled_with_delivery(
         &self,
@@ -1357,16 +1376,9 @@ impl AgentManager {
             return Err(AgentError::ThreadBusy);
         }
         // Here, because the turn runs with the modes just read, however long the message waited.
-        if let Some(delivery_id) = scheduled_delivery_id.as_deref()
-            && let Err(err) = self
-                .store
-                .check_scheduled_delivery_modes(
-                    delivery_id,
-                    (thread.runtime_mode, thread.interaction_mode),
-                )
-                .await
-        {
-            return Err(AgentError::Core(err));
+        let scheduled = scheduled_delivery_id.as_deref();
+        if let Err(err) = self.check_scheduled_start(scheduled, &thread).await {
+            return Err(err);
         }
 
         let mut thread = thread;
@@ -1386,6 +1398,10 @@ impl AgentManager {
                 Err(err) => return Err(AgentError::Core(err)),
             };
             if let Err(err) = self.hand_off_conversation(thread_id).await {
+                return Err(err);
+            }
+            // The turn runs with these modes now, and they may have changed meanwhile.
+            if let Err(err) = self.check_scheduled_start(scheduled, &thread).await {
                 return Err(err);
             }
             handed_off_from = Some(from);
@@ -2115,7 +2131,9 @@ impl AgentManager {
                     .turn
                     .as_ref()
                     .is_some_and(|turn| turn.status != TurnStatus::Running),
-                Err(AgentError::Core(CoreError::ScheduledPermissionLoosened)) => true,
+                // Removed by the user while it was starting.
+                Err(AgentError::Core(CoreError::ScheduledDeliveryAlreadyStarted(_))) => true,
+                Err(AgentError::Core(err)) => err.scheduled_hold_code().is_some(),
                 Err(_) => false,
             };
             if !left_queue || queued_message_id.is_some() {
@@ -2298,13 +2316,12 @@ impl AgentManager {
         {
             Ok(turn) => turn,
             Err(err) => {
-                if matches!(
-                    err,
-                    AgentError::Core(CoreError::ScheduledPermissionLoosened)
-                ) && let Some(delivery_id) = scheduled_delivery_id.as_deref()
+                if let AgentError::Core(reason) = &err
+                    && reason.scheduled_hold_code().is_some()
+                    && let Some(delivery_id) = scheduled_delivery_id.as_deref()
                     && let Err(err) = self
                         .store
-                        .hold_queued_scheduled_message(thread_id, &queued.id, delivery_id)
+                        .hold_queued_scheduled_message(thread_id, &queued.id, delivery_id, reason)
                         .await
                 {
                     return Err(AgentError::Core(err));

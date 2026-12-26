@@ -78,4 +78,6 @@ pub enum CoreError {
     ScheduledDeliveryAlreadyStarted(String),
     #[error("the thread now lets the agent do more than when this was scheduled")]
     ScheduledPermissionLoosened,
+    #[error("The device that scheduled this no longer has access.")]
+    ScheduledAccessRevoked,
 }

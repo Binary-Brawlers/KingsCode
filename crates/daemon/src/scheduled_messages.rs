@@ -178,10 +178,24 @@ async fn reconcile(state: &Arc<DaemonState>) -> Result<bool, CoreError> {
         Ok(changed) => changed,
         Err(err) => return Err(err),
     };
-    for id in &changed {
-        notify_attention(state, id).await;
-    }
+    notify_changed(state, &changed).await;
     Ok(!changed.is_empty())
+}
+
+/// Whether a message nobody asked to send now may still go out: not paused, and not too late.
+async fn check_timing(state: &Arc<DaemonState>, message: &ScheduledMessage) -> Result<(), Unsent> {
+    if message.delivery.as_ref().is_some_and(|delivery| {
+        crate::now_ms().saturating_sub(wanted_at_ms(delivery)) > DEFAULT_MISSED_RUN_GRACE_MS
+    }) {
+        return Err(Unsent::Settled(UnadmittedOutcome::Missed));
+    }
+    if UiSettingsView::load(&state.store)
+        .await
+        .bool(PAUSED_SETTING, false)
+    {
+        return Err(Unsent::NotYet);
+    }
+    Ok(())
 }
 
 async fn send(
@@ -195,19 +209,9 @@ async fn send(
         .delivery
         .as_ref()
         .is_some_and(|delivery| delivery.cause == ScheduledMessageDeliveryCause::SendNow);
-    if !chosen_now {
-        // Looked at again here: it may have waited behind a slow one for the same thread.
-        if message.delivery.as_ref().is_some_and(|delivery| {
-            crate::now_ms().saturating_sub(wanted_at_ms(delivery)) > DEFAULT_MISSED_RUN_GRACE_MS
-        }) {
-            return Err(Unsent::Settled(UnadmittedOutcome::Missed));
-        }
-        if UiSettingsView::load(store)
-            .await
-            .bool(PAUSED_SETTING, false)
-        {
-            return Err(Unsent::NotYet);
-        }
+    // Looked at again here: it may have waited behind a slow one for the same thread.
+    if !chosen_now && let Err(unsent) = check_timing(state, message).await {
+        return Err(unsent);
     }
     let settings = match store.get_settings().await {
         Ok(settings) => settings,
@@ -229,7 +233,7 @@ async fn send(
             Ok(true) => {
                 return Err(review(
                     ScheduledMessageErrorCode::AccessRevoked,
-                    "The device that scheduled this no longer has access.",
+                    CoreError::ScheduledAccessRevoked.to_string(),
                 ));
             }
             Err(err) => {
@@ -249,6 +253,10 @@ async fn send(
     }
 
     for _ in 0..BUSY_RETRIES {
+        // And here: making the thread's worktree can take minutes.
+        if !chosen_now && let Err(unsent) = check_timing(state, message).await {
+            return Err(unsent);
+        }
         let queued = NewQueuedMessage {
             text: submission.text.clone(),
             attachments: submission.attachments.clone(),
@@ -278,12 +286,6 @@ async fn send(
             {
                 return Err(Unsent::Settled(UnadmittedOutcome::TargetDeleted));
             }
-            Err(AgentError::Core(err @ CoreError::ScheduledPermissionLoosened)) => {
-                return Err(review(
-                    ScheduledMessageErrorCode::PermissionChanged,
-                    err.to_string(),
-                ));
-            }
             Err(err @ (AgentError::ActorUnavailable | AgentError::InvalidState(_))) => {
                 return Err(review(
                     ScheduledMessageErrorCode::AgentUnavailable,
@@ -291,7 +293,12 @@ async fn send(
                 ));
             }
             Err(err) => {
-                return Err(review(ScheduledMessageErrorCode::Internal, err.to_string()));
+                let held = match &err {
+                    AgentError::Core(reason) => reason.scheduled_hold_code(),
+                    _ => None,
+                };
+                let code = held.unwrap_or(ScheduledMessageErrorCode::Internal);
+                return Err(review(code, err.to_string()));
             }
         }
     }
@@ -527,6 +534,13 @@ pub(crate) fn publish_changed(state: &Arc<DaemonState>) {
     state
         .automation_hub
         .publish(HubEvent::ScheduledMessagesChanged);
+}
+
+/// Tells the user about the ones among these changed messages that now wait for them.
+pub(crate) async fn notify_changed(state: &Arc<DaemonState>, message_ids: &[String]) {
+    for id in message_ids {
+        notify_attention(state, id).await;
+    }
 }
 
 /// Tells the user a message was not sent and waits for them. The prompt stays out of it:

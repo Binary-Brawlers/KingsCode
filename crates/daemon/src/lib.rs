@@ -618,13 +618,18 @@ impl DaemonHandle {
             Ok(stranded) => warn!(stranded, "marked interrupted scheduled runs as failed"),
             Err(err) => warn!(error = %err, "could not reconcile scheduled runs"),
         }
-        match store.reconcile_scheduled_deliveries().await {
-            Ok(ids) if ids.is_empty() => {}
-            Ok(changed) => info!(
-                changed = changed.len(),
+        let reconciled_messages = match store.reconcile_scheduled_deliveries().await {
+            Ok(ids) => ids,
+            Err(err) => {
+                warn!(error = %err, "could not reconcile scheduled messages");
+                Vec::new()
+            }
+        };
+        if !reconciled_messages.is_empty() {
+            info!(
+                changed = reconciled_messages.len(),
                 "reconciled scheduled message deliveries"
-            ),
-            Err(err) => warn!(error = %err, "could not reconcile scheduled messages"),
+            );
         }
         match store.reconcile_automation_runs().await {
             Ok(0) => {}
@@ -811,6 +816,10 @@ impl DaemonHandle {
         peer_listener::resume(&state).await;
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
+        let told = Arc::clone(&state);
+        tokio::spawn(async move {
+            scheduled_messages::notify_changed(&told, &reconciled_messages).await;
+        });
         scheduled_messages::spawn_dispatch_loop(
             Arc::clone(&state),
             config.scheduled_message_timing,
