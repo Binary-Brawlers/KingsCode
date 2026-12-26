@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::DaemonState;
 use crate::auth::{AuthContext, iso_utc_from_ms};
+use crate::mcp::tools::projects::{PEER_NOT_ALLOWED, PEER_REFUSALS};
 use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace};
 use crate::peer_identity::{generate_challenge, verify_proof};
 use crate::ws::{ConnectionSubscriptions, WsOutbound};
@@ -132,6 +133,10 @@ const REJECTED: PeerLinkFailure = failure(
 const THREAD_MISSING: PeerLinkFailure = failure(
     "thread_not_found",
     "The thread was not found in the linked environment.",
+);
+const CANNOT_ADD_PROJECTS: PeerLinkFailure = failure(
+    "scope",
+    "This link cannot add projects. That needs full access to all projects: use peer_link_request with the environmentId, requestedAccess \"full-access\" and addProjects true.",
 );
 const INVALID_RESPONSE: PeerLinkFailure = failure(
     "incompatible",
@@ -840,7 +845,8 @@ pub(crate) async fn call_peer_mcp(
 ) -> Result<Value, PeerLinkFailure> {
     match tool {
         "project_list" | "thread_list" | "thread_read" if mode_limit.is_none() => {}
-        "thread_launch" | "thread_send" | "thread_group" if mode_limit.is_some() => {}
+        "thread_launch" | "thread_send" | "thread_group" | "project_add"
+            if mode_limit.is_some() => {}
         _ => return Err(failure("rejected", "This peer tool call is not permitted.")),
     }
     let record = match load_link(state, environment_id).await.and_then(active) {
@@ -860,6 +866,51 @@ pub(crate) async fn call_peer_mcp(
         }
     }
     call_mcp_tool(state, &record, tool, arguments, mode_limit).await
+}
+
+/// The name of a linked machine whose link may add projects there.
+pub(crate) async fn project_add_link_label(
+    state: &DaemonState,
+    environment_id: &str,
+) -> Result<String, PeerLinkFailure> {
+    let record = match load_link(state, environment_id).await.and_then(active) {
+        Ok(record) => record,
+        Err(err) => return Err(err),
+    };
+    match stored_grant(&record) {
+        Ok(grant) if grant.allows_adding_projects() => Ok(record.label),
+        Ok(_) => Err(CANNOT_ADD_PROJECTS),
+        Err(err) => Err(err),
+    }
+}
+
+/// Adds a folder as a project on a linked machine. Full access is sent as the limit because the
+/// caller either has it or got the user's yes for this one folder. Threads launched there later
+/// still get the caller's own mode.
+pub(crate) async fn add_peer_project(
+    state: &Arc<DaemonState>,
+    environment_id: &str,
+    arguments: Value,
+) -> Result<Value, PeerLinkFailure> {
+    let result = call_peer_mcp(
+        state,
+        environment_id,
+        "project_add",
+        arguments,
+        Some(RuntimeMode::FullAccess),
+    )
+    .await;
+    let mut project = match result {
+        Ok(project) => project,
+        Err(err) => return Err(err),
+    };
+    match project.as_object_mut() {
+        Some(fields) if fields.get("projectId").is_some_and(Value::is_string) => {
+            fields.insert("environmentId".to_string(), json!(environment_id));
+            Ok(project)
+        }
+        _ => Err(INVALID_RESPONSE),
+    }
 }
 
 async fn call_mcp_tool(
@@ -893,6 +944,17 @@ async fn call_mcp_tool(
     ) {
         (Some(false), Some(text)) => serde_json::from_str(text).map_err(|_| INVALID_RESPONSE),
         (Some(true), Some(PEER_THREAD_NOT_FOUND)) if tool == "thread_read" => Err(THREAD_MISSING),
+        (Some(true), Some(text)) if tool == "project_add" => {
+            // Only repeat refusals this build knows, never text the machine made up.
+            Err(match PEER_REFUSALS.iter().find(|known| **known == text) {
+                Some(known) if *known == PEER_NOT_ALLOWED => CANNOT_ADD_PROJECTS,
+                Some(known) => failure("rejected", *known),
+                None => failure(
+                    "rejected",
+                    "The linked environment could not add the project.",
+                ),
+            })
+        }
         (Some(true), Some(text)) => {
             // Only forward a validated thread ID from the partial-launch failure.
             let mut err = failure(
@@ -907,6 +969,11 @@ async fn call_mcp_tool(
             }
             Err(err)
         }
+        // Every version with this tool answers it with a tool result, even to refuse.
+        _ if reply.get("error").is_some() && tool == "project_add" => Err(failure(
+            "unsupported",
+            "KingsCode on that machine is too old to add projects from here. Ask the user to update it, or to add the folder there.",
+        )),
         _ if reply.get("error").is_some() => Err(REJECTED),
         _ => Err(INVALID_RESPONSE),
     }

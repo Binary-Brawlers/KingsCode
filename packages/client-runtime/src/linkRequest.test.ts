@@ -15,5 +15,11 @@ describe("link requests for a thread", () => {
     expect(linkNeedsReplacement(link, "p1", "auto")).toBe(true);
     expect(linkNeedsReplacement({ ...link, projectIds: null }, "p2", undefined)).toBe(false);
     expect(linkNeedsReplacement({ ...link, status: "unreachable" }, "p1", undefined)).toBe(true);
+
+    // Adding folders needs full access to every project.
+    const full = { ...link, access: "full-access", projectIds: null } as const;
+    expect(linkNeedsReplacement(full, null, "full-access", true)).toBe(false);
+    expect(linkNeedsReplacement({ ...full, access: "auto" }, null, undefined, true)).toBe(true);
+    expect(linkNeedsReplacement({ ...full, projectIds: ["p1"] }, null, undefined, true)).toBe(true);
   });
 });

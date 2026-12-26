@@ -50,14 +50,16 @@ const READ_ONLY_TOOLS: [&str; 7] = [
 /// Tools whose whole purpose is to involve the user, who answers them in the thread.
 const USER_FACING_TOOLS: [&str; 2] = ["send_to_user", "request_secret"];
 /// KingsCode tools that enforce their own gates inside the daemon (Plan mode, charge approval,
-/// blocked apps, Stop bar), so provider-level prompts skip them.
-const SELF_GATED_TOOLS: [&str; 6] = [
+/// blocked apps, Stop bar, project cards), so provider-level prompts skip them.
+const SELF_GATED_TOOLS: [&str; 8] = [
     "deploy_project",
     "cloud_call",
     "computer_status",
     "computer_apps",
     "computer_snapshot",
     "computer_act",
+    "project_add",
+    "peer_project_add",
 ];
 
 /// One tool from the server's `tools/list`.

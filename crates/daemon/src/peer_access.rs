@@ -91,6 +91,11 @@ impl PeerGrant {
     pub fn from_stored(raw: &str) -> Option<Self> {
         serde_json::from_str(raw).ok()
     }
+
+    /// Whether this grant may register more folders as projects.
+    pub fn allows_adding_projects(&self) -> bool {
+        self.access == PeerAccess::FullAccess && self.project_ids.is_none()
+    }
 }
 
 impl<'de> Deserialize<'de> for PeerGrant {

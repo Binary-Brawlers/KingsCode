@@ -281,6 +281,9 @@ impl CoreStore {
                     fields.insert(key.to_string(), json!(value));
                 }
             }
+            if requested_schema.get("addProjects").and_then(Value::as_bool) == Some(true) {
+                fields.insert("addProjects".to_string(), json!(true));
+            }
         }
         let event = DurableEvent::UserInputRequested {
             request_id: request_id.to_string(),
@@ -585,7 +588,7 @@ mod tests {
                     &thread.id,
                     None,
                     "Inspect the other project",
-                    json!({"hint": "remote", "wantedThreadId": "wanted", "pairingCode": "excluded"}),
+                    json!({"hint": "remote", "wantedThreadId": "wanted", "addProjects": true, "pairingCode": "excluded"}),
                 )
                 .await,
         );
@@ -602,7 +605,7 @@ mod tests {
         assert_eq!(
             requested_schema,
             json!({
-                "kind": "kingscode.peer-link", "reason": "Inspect the other project", "hint": "remote", "wantedThreadId": "wanted",
+                "kind": "kingscode.peer-link", "reason": "Inspect the other project", "hint": "remote", "wantedThreadId": "wanted", "addProjects": true,
             })
         );
         assert!(!checked(

@@ -1936,6 +1936,8 @@ const OrchestrationV2LinkRequestFields = {
   hint: Schema.optional(Schema.String),
   /** The thread the agent wants to reach. The client finds which machine has it. */
   wantedThreadId: Schema.optional(ThreadId),
+  /** The agent wants to add folders there as projects: full access to all projects. */
+  addProjects: Schema.optional(Schema.Boolean),
   /** The access the agent suggested; the user's choice is final. */
   requestedAccess: Schema.optional(AuthMcpClientAccess),
   linkStatus: OrchestrationV2LinkRequestStatus,

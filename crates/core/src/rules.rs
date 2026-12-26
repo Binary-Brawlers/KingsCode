@@ -44,9 +44,9 @@ pub enum RuleSubject {
 }
 
 /// KingsCode's own MCP tools that enforce their own gates inside the daemon (Plan mode, charge
-/// approval, blocked apps, Stop bar), so provider-level tool permission prompts should never
+/// approval, blocked apps, Stop bar, project cards), so provider-level tool permission prompts should never
 /// double-ask the user for them.
-const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 7] = [
+const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 9] = [
     "deploy_project",
     "cloud_tools",
     "cloud_call",
@@ -54,6 +54,8 @@ const SELF_GATED_KINGSCODE_MCP_TOOLS: [&str; 7] = [
     "computer_apps",
     "computer_snapshot",
     "computer_act",
+    "project_add",
+    "peer_project_add",
 ];
 
 /// Returns `true` when `raw_name` explicitly targets one of KingsCode's self-gated MCP tools
@@ -1078,6 +1080,8 @@ mod tests {
             "mcp__kingscode__computer_apps",
             "mcp__kingscode__computer_snapshot",
             "mcp__kingscode__computer_act",
+            "mcp__kingscode__project_add",
+            "mcp__kingscode__peer_project_add",
             "kingscode.computer_act",
             "kingscode/computer_snapshot",
             "kingscode:computer_apps",

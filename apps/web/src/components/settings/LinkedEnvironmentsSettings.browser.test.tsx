@@ -456,6 +456,40 @@ describe("LinkedEnvironmentsSettings", () => {
         },
       },
     });
+
+    // Adding folders as projects: the card explains what that takes and still preselects nothing.
+    mintPairingCode.mockClear();
+    const { wantedThreadId: _, ...withoutThread } = item;
+    await screen.rerender(
+      <LinkRequestCard
+        environmentId={hostId}
+        item={{
+          ...withoutThread,
+          id: TurnItemId.make("item-peer-link-request-3"),
+          environmentId,
+          requestedAccess: "full-access",
+          addProjects: true,
+        }}
+        visibility="local"
+      />,
+    );
+    await screen.getByRole("button", { name: "Review link…" }).click();
+    await expect
+      .element(screen.getByText("The agent wants to add folders there", { exact: false }))
+      .toBeVisible();
+    const localWork = screen.getByText("Also allow execution in local checkouts");
+    expect(localWork.query()).toBeNull();
+    await screen.getByRole("combobox", { name: "Share projects" }).click();
+    await screen.getByRole("option", { name: "All projects" }).click();
+    await screen.getByRole("combobox", { name: "What agents here may do there" }).click();
+    await screen.getByRole("option", { name: /Full access/ }).click();
+    await localWork.click();
+    await screen.getByRole("button", { name: "Link", exact: true }).click();
+    await expect.poll(() => mintPairingCode.mock.calls.length).toBe(1);
+    expect(mintPairingCode).toHaveBeenCalledWith(environmentId, "full-access", {
+      projectIds: null,
+      workspace: "local-and-worktree",
+    });
   });
 
   it("shows a link made elsewhere while the composer keeps the list loaded", async () => {

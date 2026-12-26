@@ -287,6 +287,7 @@ describe("KingsCode peer link RPCs", () => {
         reason: "Read the build logs",
         requestedAccess: "read-only",
         wantedThreadId: "wanted-thread",
+        addProjects: true,
       },
     }),
     record(4, {
@@ -430,6 +431,7 @@ describe("KingsCode peer link RPCs", () => {
             type: "link_request",
             reason: "Read the build logs",
             wantedThreadId: "wanted-thread",
+            addProjects: true,
             linkStatus: "linked",
             linkedEnvironmentId: environmentId,
           });

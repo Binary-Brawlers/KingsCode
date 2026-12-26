@@ -458,6 +458,7 @@ CREATE TABLE peer_links (
      - `peer_list` — list reachable linked machines & their projects
      - `peer_thread_launch` / `peer_thread_send` / `peer_thread_read` — proxy the corresponding MCP tool call to the target peer's `POST /mcp` using its stored bearer token.
    - `peer_thread_read` accepts a `threadId` alone and looks on every linked machine.
+   - `peer_project_add` registers a folder on the linked machine as a project. It needs a full-access grant to all projects.
    - Note: When the desktop app holds the SSH connections, it forwards the target's peer-only listener between machines (`crates/daemon/src/peer_listener.rs`, `open_ssh_peer_route`). Otherwise, Machine A can link to an SSH-only machine B via B's Tailscale URL, or via an SSH tunnel that uses B's own daemon port on both ends.
 
 ---

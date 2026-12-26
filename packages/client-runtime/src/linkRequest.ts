@@ -83,9 +83,12 @@ export function linkNeedsReplacement(
   link: LinkScope | undefined,
   wantedProjectId: string | null,
   requestedAccess: AuthMcpClientAccess | undefined,
+  addProjects = false,
 ): boolean {
   if (link === undefined) return false;
   if (link.status !== "reachable") return true;
+  // Matches the grant the sharing machine requires before it adds a folder.
+  if (addProjects && (link.access !== "full-access" || link.projectIds != null)) return true;
   if (link.access === "read-only" && requestedAccess && requestedAccess !== "read-only")
     return true;
   return (
