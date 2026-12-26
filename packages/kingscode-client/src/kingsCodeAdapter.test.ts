@@ -8015,9 +8015,15 @@ describe("usage mapping", () => {
           contextWindowTokens: 128_000,
           inputTokens: 7000,
           outputTokens: 1200,
+          preTurnCommitSha: "a".repeat(40),
+          costUsd: 0.42,
         }),
       ],
       events: [],
+    });
+    expect(fallbackProjection.runs[0]).toMatchObject({
+      startCommitSha: "a".repeat(40),
+      reportedCostUsd: 0.42,
     });
     expect(fallbackProjection.providerTurns[0]?.tokenUsage).toEqual({
       usedTokens: 8200,

@@ -20,6 +20,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   ClockIcon,
+  Columns2Icon,
   EllipsisIcon,
   PencilIcon,
   PinIcon,
@@ -261,6 +262,8 @@ export function SidebarThreadGroup(props: {
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
+  /** Opens the compare page; absent when the group is not one task sent to several models. */
+  onCompare?: (() => void) | undefined;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -532,6 +535,12 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
+          {props.onCompare ? (
+            <MenuItem onClick={props.onCompare}>
+              <Columns2Icon />
+              <T>Compare results</T>
+            </MenuItem>
+          ) : null}
           <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>

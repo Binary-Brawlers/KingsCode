@@ -4142,6 +4142,7 @@ function sameTurnsForRuns(
       a.id !== b.id ||
       a.turnIndex !== b.turnIndex ||
       a.status !== b.status ||
+      a.preTurnCommitSha !== b.preTurnCommitSha ||
       a.startedAtMs !== b.startedAtMs ||
       a.finishedAtMs !== b.finishedAtMs ||
       a.inputTokens !== b.inputTokens ||
@@ -5765,6 +5766,8 @@ export class IncrementalThreadProjection {
                 requestedAt: utcFromMs(turn.startedAtMs),
                 startedAt: utcFromMs(turn.startedAtMs),
                 completedAt: turn.finishedAtMs !== null ? utcFromMs(turn.finishedAtMs) : null,
+                ...(turn.preTurnCommitSha ? { startCommitSha: turn.preTurnCommitSha } : {}),
+                ...(turn.costUsd !== null ? { reportedCostUsd: turn.costUsd } : {}),
                 checkpointId: checkpointIdByRunId.get(runId) ?? null,
                 contextHandoffId: null,
               };

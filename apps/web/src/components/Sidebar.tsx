@@ -267,6 +267,7 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { groupIconColor } from "../projectIconColors";
+import { isComparisonGroup } from "../lib/threadComparison";
 import { readEnvironmentThreadGroupsEnabled } from "../state/entities";
 import {
   joinableGroups,
@@ -4558,6 +4559,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               if (isMobile) setOpenMobile(false);
                               void handleNewThread(projectRef, { group: outline.group });
                             }}
+                            onCompare={
+                              isComparisonGroup(outline.group) && allGroupMembers.length > 1
+                                ? () => {
+                                    if (isMobile) setOpenMobile(false);
+                                    void router.navigate({
+                                      to: "/compare/$groupId",
+                                      params: { groupId: outline.group.id },
+                                    });
+                                  }
+                                : undefined
+                            }
                             onEdit={(kind) => {
                               if (checkThreadOperations(allGroupMembers)) {
                                 openThreadGroupDialog({

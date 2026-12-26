@@ -873,6 +873,13 @@ export const OrchestrationV2Run = Schema.Struct({
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** The commit holding the workspace as it was before this run, when one was captured. */
+  startCommitSha: Schema.optional(Schema.String),
+  /**
+   * What the agent reported in US dollars. Some agents report this run alone, others everything
+   * since their session began, so costs of several runs cannot be added up.
+   */
+  reportedCostUsd: Schema.optional(Schema.Number),
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
