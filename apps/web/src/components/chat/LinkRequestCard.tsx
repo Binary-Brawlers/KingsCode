@@ -217,6 +217,7 @@ function LinkRequestDialog(props: {
   // An empty string means the user explicitly chose all projects. Never infer a grant
   // from the requesting machine's account of what it was allowed to access before.
   const [project, setProject] = useState<string | null>(null);
+  const [localCheckouts, setLocalCheckouts] = useState(false);
   // Machines this app could not open an SSH route to, so the dialog asks for an address instead.
   const [routeFailed, setRouteFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -257,7 +258,7 @@ function LinkRequestDialog(props: {
   const replacesLink =
     target.kind === "machine" &&
     target.linked &&
-    linkNeedsReplacement(existing, wantedProjectId, item.requestedAccess);
+    linkNeedsReplacement(existing, wantedProjectId, item.requestedAccess, item.addProjects);
   const useExisting = target.kind === "machine" && target.linked && !replacesLink;
   const inventory = usePeerLinkEndpoints(connected, props.open && !useExisting && mayReadEndpoints);
   const knownUrls = peerOrigins(
@@ -304,6 +305,7 @@ function LinkRequestDialog(props: {
     setPairingCode("");
     setUseProvidedCode(false);
     setProject(null);
+    setLocalCheckouts(false);
     setStep(null);
     setError(null);
   };
@@ -342,7 +344,9 @@ function LinkRequestDialog(props: {
       if (selectedProject === null) return null;
       const minted = await mintPairingCodeOn(targetId, access, {
         projectIds: selectedProject === "" ? null : [selectedProject],
-        workspace: "worktree-only",
+        // Read-only links run nothing, so a box ticked before lowering the access is dropped.
+        workspace:
+          localCheckouts && access !== "read-only" ? "local-and-worktree" : "worktree-only",
       });
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
@@ -457,6 +461,7 @@ function LinkRequestDialog(props: {
                         setPairingCode("");
                         setUseProvidedCode(false);
                         setProject(null);
+                        setLocalCheckouts(false);
                         setAccess("read-only");
                       }
                       setChoice(next);
@@ -581,7 +586,35 @@ function LinkRequestDialog(props: {
                         })}
                       </p>
                     ) : null}
+                    {item.addProjects ? (
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          The agent wants to add folders there as projects. To allow it, share all
+                          projects and choose Full access.
+                        </T>
+                      </p>
+                    ) : null}
                     <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+                    {autoMint && access !== "read-only" ? (
+                      <label className="flex items-start gap-2 text-sm">
+                        <Checkbox
+                          checked={localCheckouts}
+                          disabled={busy}
+                          onCheckedChange={setLocalCheckouts}
+                        />
+                        <span className="grid gap-0.5">
+                          <span>
+                            <T>Also allow execution in local checkouts</T>
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            <T>
+                              Needed for folders that are not Git repositories. Otherwise each
+                              thread works in its own worktree.
+                            </T>
+                          </span>
+                        </span>
+                      </label>
+                    ) : null}
                     {replacesLink ? (
                       <p className="text-xs text-muted-foreground">
                         <T>

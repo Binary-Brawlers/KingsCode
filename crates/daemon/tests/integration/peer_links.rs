@@ -11,10 +11,11 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
+use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle};
 use kingscode_protocol::{
     ClientFrame, DaemonBootstrap, ProjectAddParams, RpcError, RuntimeMode, ServerFrame, Thread,
-    ThreadCreateParams, TurnStatus, WorkspaceMode,
+    ThreadCreateParams, TurnStatus, UserInputAction, UserInputRespondParams, WorkspaceMode,
 };
 use kingscode_test_fixtures::fake_acp_agent_bin_path;
 use reqwest::{Client, RequestBuilder, Response};
@@ -1225,18 +1226,29 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
 }
 
 async fn peer_link(ws: &mut Ws, client: &Client, issuer: &Daemon, url: &str, grant: Value) {
+    peer_link_with(ws, client, issuer, url, "read-only", grant).await;
+}
+
+async fn peer_link_with(
+    ws: &mut Ws,
+    client: &Client,
+    issuer: &Daemon,
+    url: &str,
+    access: &str,
+    grant: Value,
+) {
     let code = issuer
         .owner_post(
             client,
             "/api/auth/pairing-token",
-            json!({"purpose": "peer-link", "access": "read-only", "peerGrant": grant}),
+            json!({"purpose": "peer-link", "access": access, "peerGrant": grant}),
         )
         .await;
     ok(
         ws.rpc(
             "peerLinks.link",
             json!({
-                "url": url, "pairingCode": string(&code, "/credential"), "access": "read-only",
+                "url": url, "pairingCode": string(&code, "/credential"), "access": access,
                 "expectedEnvironmentId": issuer.handle.state().environment_id,
             }),
         )
@@ -1433,6 +1445,136 @@ async fn a_thread_id_alone_finds_the_machine_that_shares_it() {
         b.owner_post(&client, endpoint, for_a).await,
         json!({"httpBaseUrl": null})
     );
+
+    let _ = ws.socket.close(None).await;
+    a.handle.shutdown().await;
+    b.handle.shutdown().await;
+}
+
+/// Only full access to all projects may add a folder there, and work can start in it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_full_access_link_adds_a_folder_and_starts_work_in_it() {
+    let (a, b) = tokio::join!(Daemon::start("Machine A"), Daemon::start("Machine B"));
+    let client = ok(Client::builder().no_proxy().build(), "build HTTP client");
+    let dir = ok(tempfile::tempdir(), "create temp directory");
+    let a_thread = a
+        .add_thread(&a.add_project(dir.path(), "Caller").await)
+        .await;
+    let known_dir = ok(tempfile::tempdir(), "create temp directory");
+    let known = b.add_project(known_dir.path(), "Known").await;
+    let new_dir = ok(tempfile::tempdir(), "create temp directory");
+    let fake_bin = ok(fake_acp_agent_bin_path(), "build fake ACP agent");
+    b.handle.state().agent_manager.set_agent_override(
+        "opencode",
+        fake_bin.to_string_lossy().into_owned(),
+        Vec::new(),
+    );
+    let token = some(
+        a.handle
+            .state()
+            .mcp
+            .provider()
+            .grant(a_thread.id.clone(), "opencode".to_string())
+            .await,
+        "local A agent grant",
+    )
+    .token;
+    let b_id = b.handle.state().environment_id.clone();
+    let add = |path: String| {
+        let arguments = json!({"environmentId": b_id, "path": path, "name": "New folder"});
+        a.tool(&client, &token, "peer_project_add", arguments)
+    };
+    let new_path = new_dir.path().to_string_lossy().into_owned();
+    let project_count =
+        || async { ok(b.handle.state().store.list_projects().await, "projects").len() };
+
+    // Less than full access, or only some projects, cannot add. B refuses by itself too.
+    let mut ws = Ws::connect(&a).await;
+    for (access, projects) in [("auto", json!(null)), ("full-access", json!([known]))] {
+        let grant = json!({"projectIds": projects, "workspace": "local-and-worktree"});
+        peer_link_with(&mut ws, &client, &b, &b.origin, access, grant).await;
+        let refused = add(new_path.clone()).await.failure();
+        assert!(refused.contains("peer_link_request"), "{refused}");
+        let link = some(
+            ok(
+                a.handle.state().store.get_peer_link(&b_id).await,
+                "load link",
+            ),
+            "link to B",
+        );
+        let request = b
+            .mcp(
+                &client,
+                &link.bearer_token,
+                "tools/call",
+                json!({"name": "project_add", "arguments": {"path": new_path}}),
+            )
+            .header("KingsCode-Mode-Limit", "full-access");
+        let body = json_body(ok(request.send().await, "call B directly")).await;
+        assert_eq!(body.pointer("/result/isError"), Some(&json!(true)));
+    }
+    assert_eq!(project_count().await, 1);
+
+    let grant = json!({"projectIds": null, "workspace": "local-and-worktree"});
+    peer_link_with(&mut ws, &client, &b, &b.origin, "full-access", grant).await;
+    let missing = add(format!("{new_path}/missing")).await.failure();
+    assert!(missing.contains("does not exist"), "{missing}");
+    // Without full access here, the user decides on a card first, whatever the link allows.
+    let store = &a.handle.state().store;
+    let set_mode = |mode| store.set_thread_runtime_mode(&a_thread.id, mode);
+    ok(set_mode(RuntimeMode::Auto).await, "limit the caller");
+    let deny = async {
+        for _ in 0..400 {
+            let cards = store.list_pending_user_inputs(Some(&a_thread.id)).await;
+            if let Some(card) = ok(cards, "cards").first() {
+                let params = UserInputRespondParams {
+                    thread_id: a_thread.id.clone(),
+                    request_id: card.id.clone(),
+                    action: UserInputAction::Accept,
+                    content: Some(json!({"decision": "deny"})),
+                };
+                // `None` means the call is not waiting yet.
+                if let Some(answered) = respond_cloud(a.handle.state(), &params).await {
+                    ok(answered, "answer card");
+                    return card.requested_schema.to_string();
+                }
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no card appeared")
+    };
+    let (denied, card) = tokio::join!(add(new_path.clone()), deny);
+    let denied = denied.failure();
+    assert!(denied.contains("does not allow"), "{denied}");
+    assert!(card.contains("Machine B"), "{card}");
+    assert_eq!(project_count().await, 1);
+    ok(
+        set_mode(RuntimeMode::FullAccess).await,
+        "restore the caller",
+    );
+
+    let added = add(new_path.clone()).await.success();
+    assert_eq!(string(&added, "/environmentId"), b_id);
+    assert_eq!(string(&added, "/name"), "New folder");
+    assert_eq!(added.get("isGitRepository"), Some(&json!(false)));
+    assert_eq!(project_count().await, 2);
+    let again = add(new_path).await.success();
+    assert_eq!(again.get("alreadyAdded"), Some(&json!(true)));
+    assert_eq!(again.get("projectId"), added.get("projectId"));
+
+    let launched = a
+        .tool(
+            &client,
+            &token,
+            "peer_thread_launch",
+            json!({
+                "environmentId": b_id, "projectId": string(&added, "/projectId"),
+                "prompt": "hello", "agentId": "opencode", "worktree": false,
+            }),
+        )
+        .await
+        .success();
+    b.completed_turns(string(&launched, "/threadId"), 1).await;
 
     let _ = ws.socket.close(None).await;
     a.handle.shutdown().await;

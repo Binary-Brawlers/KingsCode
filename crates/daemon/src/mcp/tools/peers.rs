@@ -17,7 +17,9 @@ use super::threads::{
     bool_arg, cross_project_caller, limit_arg, list_project_threads, parse_thread_group_args,
     read_thread_messages, thread_id_arg,
 };
-use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
+use super::{
+    ToolContext, ToolResult, ToolSpec, model_choice, optional_text, projects, required_text,
+};
 use crate::DaemonState;
 use crate::auth_scope::AuthScope;
 use crate::background::UiSettingsView;
@@ -172,6 +174,9 @@ fn thread_specs(outbound: bool, write: bool, groups_enabled: bool) -> Vec<ToolSp
 
 pub(super) fn outbound_specs(write: bool, groups_enabled: bool) -> Vec<ToolSpec> {
     let mut specs = thread_specs(true, write, groups_enabled);
+    if write {
+        specs.push(projects::outbound_spec());
+    }
     specs.extend([
         ToolSpec {
             name: "peer_list",
@@ -190,6 +195,7 @@ pub(super) fn outbound_specs(write: bool, groups_enabled: bool) -> Vec<ToolSpec>
                     "threadId": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "The thread to reach, when that is why the link is needed."},
                     "hint": {"type": "string", "maxLength": MAX_PROMPT_CHARS},
                     "requestedAccess": {"enum": ["read-only", "approval-required", "auto-accept-edits", "auto", "full-access"], "description": "Default read-only."},
+                    "addProjects": {"type": "boolean", "description": "True when the task needs peer_project_add. That takes full-access to all projects."},
                 },
                 "required": ["reason"]
             }),
@@ -208,6 +214,9 @@ pub(in crate::mcp) fn inbound_specs(principal: &PeerPrincipal, groups_enabled: b
         principal.has(AuthScope::OrchestrationOperate),
         groups_enabled,
     );
+    if may_add_projects(principal) {
+        specs.push(projects::inbound_spec());
+    }
     specs.push(ToolSpec {
         name: "project_list",
         description: "List only the projects that this peer link can access.",
@@ -448,6 +457,12 @@ async fn project_list(state: &DaemonState, principal: &PeerPrincipal) -> ToolRes
     }
 }
 
+/// A grant limited to some projects, or to less than full access, must not grow by adding folders.
+/// Full access to all projects already runs commands anywhere on this machine.
+fn may_add_projects(principal: &PeerPrincipal) -> bool {
+    principal.has(AuthScope::OrchestrationOperate) && principal.grant.allows_adding_projects()
+}
+
 fn workspace_allowed(principal: &PeerPrincipal, mode: WorkspaceMode) -> bool {
     mode == WorkspaceMode::Worktree || principal.grant.workspace == PeerWorkspace::LocalAndWorktree
 }
@@ -598,6 +613,12 @@ pub(in crate::mcp) async fn inbound_call(
     if name == "project_list" {
         return Some(project_list(state, principal).await);
     }
+    if name == "project_add" {
+        if !may_add_projects(principal) || mode_limit != Some(RuntimeMode::FullAccess) {
+            return Some(ToolResult::Err(projects::PEER_NOT_ALLOWED.to_string()));
+        }
+        return Some(projects::add_for_peer(state, args).await);
+    }
     let tool = if let Some(tool) = ThreadTool::resolve(name) {
         tool
     } else {
@@ -706,6 +727,10 @@ fn request_args(args: &Value) -> Result<RequestArgs, String> {
         },
         None => None,
     };
+    let add_projects = match bool_arg(args, "addProjects", false) {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
     let mut schema = serde_json::Map::new();
     for (key, value) in [
         ("url", url.map(Value::String)),
@@ -713,6 +738,7 @@ fn request_args(args: &Value) -> Result<RequestArgs, String> {
         ("wantedThreadId", wanted_thread_id.map(Value::String)),
         ("hint", hint.map(Value::String)),
         ("requestedAccess", access.map(|access| json!(access))),
+        ("addProjects", add_projects.then_some(Value::Bool(true))),
     ] {
         if let Some(value) = value {
             schema.insert(key.to_string(), value);
@@ -743,7 +769,9 @@ pub(super) async fn outbound_call(
     args: &Value,
 ) -> Option<ToolResult> {
     let thread_tool = name.strip_prefix("peer_").and_then(ThreadTool::resolve);
-    if thread_tool.is_none() && !matches!(name, "peer_list" | "peer_link_request") {
+    if thread_tool.is_none()
+        && !matches!(name, "peer_list" | "peer_link_request" | "peer_project_add")
+    {
         return None;
     }
     // Checked on every call, before any link is read, so the answer says nothing about links.
@@ -758,6 +786,9 @@ pub(super) async fn outbound_call(
             });
         }
         "peer_link_request" => return Some(request_card(ctx, &caller, args).await),
+        "peer_project_add" => {
+            return Some(projects::peer_project_add(ctx, &caller, args).await);
+        }
         _ => {}
     }
     let (Some(tool), Some(name)) = (thread_tool, name.strip_prefix("peer_")) else {

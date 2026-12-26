@@ -11,10 +11,12 @@ use axum::http::{Method, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use kingscode_core::{NewAuthClient, NewBot, ThreadBroadcastItem};
 use kingscode_daemon::auth::sha256_hex;
+use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, build_router};
 use kingscode_protocol::{
-    AgentBackgroundTask, BotFallback, ClientFrame, DurableEvent, EphemeralDelta, ProjectAddParams,
-    RuntimeMode, ServerFrame, TaskModelSelection, Thread, ThreadCreateParams, ThreadStatus,
+    AgentBackgroundTask, BotFallback, ClientFrame, DurableEvent, EphemeralDelta, InteractionMode,
+    ProjectAddParams, RuntimeMode, ServerFrame, TaskModelSelection, Thread, ThreadCreateParams,
+    ThreadStatus, UserInputAction, UserInputRespondParams,
 };
 use kingscode_test_fixtures::fake_acp_agent_bin_path;
 use serde_json::{Value, json};
@@ -1343,10 +1345,168 @@ async fn a_bot_chat_stays_in_its_own_project() {
             json!({ "environmentId": "other", "threadId": sibling.id, "message": "hi" }),
         ),
         ("peer_link_request", json!({ "reason": "please" })),
+        (
+            "peer_project_add",
+            json!({ "environmentId": "other", "path": "/" }),
+        ),
     ] {
         let (is_error, text) = h.call_tool(&token, tool, args).await;
         assert!(is_error, "{tool} must refuse");
         assert_eq!(text, json!("A bot's chat cannot use other machines."));
+    }
+    // It adds no projects, and the answer does not tell which folders exist.
+    assert!(!tool_names(&tools).contains(&"project_add".to_string()));
+    for path in [
+        h.proj_dir.path().to_string_lossy().as_ref(),
+        "/no/such/folder",
+    ] {
+        let (is_error, text) = h
+            .call_tool(&token, "project_add", json!({ "path": path }))
+            .await;
+        assert!(is_error);
+        assert_eq!(text, json!("A bot's chat cannot add projects."));
+    }
+    h.handle.shutdown().await;
+}
+
+/// Answers the card the running `project_add` shows, and returns what it said.
+async fn answer_project_card(h: &Harness, thread_id: &str, decision: &str) -> String {
+    for _ in 0..200 {
+        let store = &h.state().store;
+        let pending = store.list_pending_user_inputs(Some(thread_id)).await;
+        if let Some(card) = ok_or_panic(pending, "cards").first() {
+            let params = UserInputRespondParams {
+                thread_id: thread_id.to_string(),
+                request_id: card.id.clone(),
+                action: UserInputAction::Accept,
+                content: Some(json!({ "decision": decision })),
+            };
+            // `None` means the call is not waiting yet.
+            if let Some(answered) = respond_cloud(h.state(), &params).await {
+                ok_or_panic(answered, "answer card");
+                return card.requested_schema.to_string();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("no card appeared");
+}
+
+#[tokio::test]
+async fn project_add_registers_a_folder_directly_or_after_the_user_allows_it() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let folders = ok_or_panic(tempfile::tempdir(), "folders");
+    let folder = |name: &str| {
+        let path = folders.path().join(name);
+        ok_or_panic(std::fs::create_dir_all(&path), "folder");
+        path.to_string_lossy().into_owned()
+    };
+    let project_count =
+        || async { ok_or_panic(h.state().store.list_projects().await, "projects").len() };
+
+    // Full access adds a folder KingsCode did not know, and can start work in it.
+    let full = h.add_thread(&project, Some(RuntimeMode::FullAccess)).await;
+    let full_token = h.token_for(&full.id).await;
+    let direct = folder("direct");
+    let (is_error, added) = h
+        .call_tool(
+            &full_token,
+            "project_add",
+            json!({ "path": direct, "name": "Direct" }),
+        )
+        .await;
+    assert!(!is_error, "{added}");
+    assert_eq!(added.get("name"), Some(&json!("Direct")));
+    assert_eq!(added.get("alreadyAdded"), Some(&json!(false)));
+    assert_eq!(added.get("isGitRepository"), Some(&json!(false)));
+    let (is_error, launched) = h
+        .call_tool(
+            &full_token,
+            "thread_launch",
+            json!({ "prompt": "hi", "projectId": added.get("projectId"), "agentId": "opencode" }),
+        )
+        .await;
+    assert!(!is_error, "{launched}");
+    let before = project_count().await;
+    for (path, reason) in [
+        ("relative/folder".to_string(), "absolute"),
+        (format!("{direct}/missing"), "does not exist"),
+    ] {
+        let (is_error, text) = h
+            .call_tool(&full_token, "project_add", json!({ "path": path }))
+            .await;
+        assert!(is_error);
+        assert!(
+            text.as_str().is_some_and(|text| text.contains(reason)),
+            "{text}"
+        );
+    }
+
+    let set_plan = |mode| h.state().store.set_thread_interaction_mode(&full.id, mode);
+    ok_or_panic(set_plan(InteractionMode::Plan).await, "plan mode");
+    for (tool, args) in [
+        ("project_add", json!({ "path": folder("planned") })),
+        (
+            "peer_project_add",
+            json!({ "environmentId": "other", "path": "/" }),
+        ),
+    ] {
+        let (is_error, text) = h.call_tool(&full_token, tool, args).await;
+        assert!(is_error);
+        assert_eq!(text, json!("Plan-mode threads cannot add projects."));
+    }
+
+    // A thread with less asks each time. A no adds nothing.
+    let limited = h.add_thread(&project, Some(RuntimeMode::Auto)).await;
+    let token = h.token_for(&limited.id).await;
+    let asked = folder("asked");
+    let ((is_error, text), card) = tokio::join!(
+        h.call_tool(&token, "project_add", json!({ "path": asked })),
+        answer_project_card(&h, &limited.id, "deny")
+    );
+    assert!(is_error, "{text}");
+    assert!(card.contains("asked"), "{card}");
+    assert_eq!(project_count().await, before);
+    let ((is_error, added), _) = tokio::join!(
+        h.call_tool(&token, "project_add", json!({ "path": asked })),
+        answer_project_card(&h, &limited.id, "allow")
+    );
+    assert!(!is_error, "{added}");
+    assert_eq!(project_count().await, before + 1);
+
+    // A known folder needs no card, and keeps its ID.
+    let (is_error, again) = h
+        .call_tool(&token, "project_add", json!({ "path": asked }))
+        .await;
+    assert!(!is_error, "{again}");
+    assert_eq!(again.get("projectId"), added.get("projectId"));
+    assert_eq!(again.get("alreadyAdded"), Some(&json!(true)));
+
+    // The user approved one folder. Swapping in a link while the card is open adds nothing.
+    #[cfg(unix)]
+    {
+        let swapped = folder("swapped");
+        let swap = async {
+            wait_until("the card", || async {
+                let store = &h.state().store;
+                let pending = store.list_pending_user_inputs(Some(&limited.id)).await;
+                !ok_or_panic(pending, "cards").is_empty()
+            })
+            .await;
+            ok_or_panic(std::fs::remove_dir(&swapped), "remove folder");
+            ok_or_panic(
+                std::os::unix::fs::symlink(h.proj_dir.path(), &swapped),
+                "swap folder",
+            );
+            answer_project_card(&h, &limited.id, "allow").await
+        };
+        let ((is_error, text), _) = tokio::join!(
+            h.call_tool(&token, "project_add", json!({ "path": swapped })),
+            swap
+        );
+        assert!(is_error, "{text}");
+        assert_eq!(project_count().await, before + 1);
     }
     h.handle.shutdown().await;
 }

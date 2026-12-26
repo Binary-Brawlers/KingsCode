@@ -63,6 +63,12 @@ export function LinkAccessPicker({
             still limits what they can do there.
           </T>
         ) : null}
+        {value === "full-access" ? (
+          <>
+            {" "}
+            <T>With all projects shared, they can also add folders there as projects.</T>
+          </>
+        ) : null}
       </p>
     </div>
   );
