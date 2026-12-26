@@ -1471,13 +1471,13 @@ async fn filesystem_browse_rpc_returns_host_directories() {
         "create notes file",
     );
     let parent_path = ok_or_panic(
-        std::fs::canonicalize(proj_dir.path()),
+        dunce::canonicalize(proj_dir.path()),
         "canonicalize browse parent",
     )
     .to_string_lossy()
     .into_owned();
     let full_path = ok_or_panic(
-        std::fs::canonicalize(&child_dir),
+        dunce::canonicalize(&child_dir),
         "canonicalize browse child",
     )
     .to_string_lossy()
