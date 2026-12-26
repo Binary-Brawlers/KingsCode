@@ -3,6 +3,7 @@ use kingscode_agents::cloud_ai::{
     CloudAi, CloudAiCatalog, CloudAiFunds, CloudAiFuture, CloudAiKeyError, CloudAiModel,
 };
 use kingscode_protocol::{AgentAuthState, AttachmentRef};
+use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use kingscode_protocol::{
     ProjectAddParams, ProviderKind, Thread, ThreadCreateParams,
 };
 use parking_lot::Mutex;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -165,6 +167,9 @@ async fn harness(responses: Vec<String>) -> Harness {
         catalog: Mutex::new(Ok(CloudAiCatalog::Models(models()))),
         refresh: Mutex::default(),
         keys: Mutex::default(),
+        refreshes: Mutex::default(),
+        hold_refresh: Mutex::default(),
+        refreshing: tokio::sync::Notify::new(),
         funds: Mutex::new(CloudAiFunds {
             daily_limit_micros: 5_000_000,
             spent_today_micros: 0,
@@ -240,18 +245,29 @@ async fn harness(responses: Vec<String>) -> Harness {
 
 const KEY: &str = "fake-device-secret";
 const ROTATED: &str = "fake-replacement-secret";
+const DEVICE: &str = "fake-device-id";
 
 struct FakeCloud {
     server: Server,
     catalog: Mutex<Result<CloudAiCatalog, String>>,
     refresh: Mutex<Vec<bool>>,
     keys: Mutex<Vec<Option<String>>>,
+    /// What the next refreshes answer. The held token stays current once this is empty.
+    refreshes: Mutex<VecDeque<Result<String, CloudAiKeyError>>>,
+    /// Never answer a refresh, like a Cloud that is not responding.
+    hold_refresh: Mutex<bool>,
+    refreshing: tokio::sync::Notify,
     funds: Mutex<CloudAiFunds>,
 }
 
 impl CloudAi for FakeCloud {
     fn base_url(&self) -> String {
         self.server.base_url.clone()
+    }
+    fn client_headers(&self) -> Result<HeaderMap, String> {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-kingscode-device", HeaderValue::from_static(DEVICE));
+        Ok(headers)
     }
     fn catalog(&self, refresh: bool) -> CloudAiFuture<'_, Result<CloudAiCatalog, String>> {
         self.refresh.lock().push(refresh);
@@ -266,6 +282,18 @@ impl CloudAi for FakeCloud {
             KEY
         };
         Box::pin(async move { Ok(key.into()) })
+    }
+    fn refresh_key(&self, held: String) -> CloudAiFuture<'_, Result<String, CloudAiKeyError>> {
+        Box::pin(async move {
+            self.refreshing.notify_one();
+            if *self.hold_refresh.lock() {
+                std::future::pending::<()>().await;
+            }
+            match self.refreshes.lock().pop_front() {
+                Some(answer) => answer,
+                None => Ok(held),
+            }
+        })
     }
     fn funds(&self) -> CloudAiFuture<'_, Result<CloudAiFunds, String>> {
         Box::pin(async { Ok(*self.funds.lock()) })
@@ -409,7 +437,7 @@ impl Harness {
                 _ => break,
             }
         }
-        for key in [KEY, ROTATED] {
+        for key in [KEY, ROTATED, DEVICE] {
             assert!(!format!("{seen:?}").contains(key));
             assert!(!format!("{:?}", self.requests()).contains(key));
         }
@@ -428,7 +456,7 @@ impl Harness {
             panic!("missing file")
         };
         let text = ok_or_panic(std::fs::read_to_string(file.path()), "read");
-        assert!(!text.contains(KEY) && !text.contains(ROTATED));
+        assert!(!text.contains(KEY) && !text.contains(ROTATED) && !text.contains(DEVICE));
         text
     }
 }
@@ -578,6 +606,7 @@ async fn rotation_tool_reasoning_images_pricing_and_resume() {
     for (index, (headers, _)) in h.cloud.server.requests.lock().iter().enumerate() {
         let key = if index == 0 { KEY } else { ROTATED };
         assert!(headers.contains(&format!("Bearer {key}")));
+        assert!(headers.contains(&format!("x-kingscode-device: {DEVICE}")));
         assert!(headers.starts_with("POST /v1/chat/completions "));
     }
     assert_eq!(
@@ -672,6 +701,79 @@ async fn refused_requests_and_uncertain_outcomes_are_never_replayed() {
         assert!(!failed(&h.turn("go", None).await, detail));
         assert_eq!(h.requests().len(), 1);
     }
+    for code in ["ai_key_retired", "ai_app_only"] {
+        let h = harness(vec![failure(403, code), answer("unsafe", 20)]).await;
+        let events = h.turn("go", None).await;
+        assert!(
+            matches!(events.last(), Some(DurableEvent::TurnFailed { message, .. }) if message == "server detail"),
+            "{events:?}"
+        );
+        assert_eq!(h.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_token_close_to_expiring_is_replaced_before_each_request() {
+    let h = harness(vec![
+        tool(160_000),
+        completion("summary"),
+        answer("done", 20),
+        completion(r#"{"title":"Short title"}"#),
+    ])
+    .await;
+    // One turn: a reply, a summary and the reply after it. Then a short prompt.
+    h.cloud.refreshes.lock().extend([
+        Ok(KEY.to_string()),
+        Ok(ROTATED.to_string()),
+        Err(CloudAiKeyError::Unavailable("Cloud is busy.".into())),
+        Ok(KEY.to_string()),
+        Ok(ROTATED.to_string()),
+    ]);
+    completed(&h.turn("long task", None).await);
+    ok_or_panic(
+        h.manager
+            .generate_thread_title("test-cloud", None, &[], h.proj_dir.path(), "go")
+            .await,
+        "title",
+    );
+    let requests = h.cloud.server.requests.lock();
+    assert_eq!(requests.len(), 4);
+    for ((headers, _), key) in requests.iter().zip([KEY, ROTATED, KEY, ROTATED]) {
+        assert!(headers.contains(&format!("Bearer {key}")));
+        assert!(headers.contains(&format!("x-kingscode-device: {DEVICE}")));
+    }
+    // Nothing had to be rejected first.
+    assert_eq!(*h.cloud.keys.lock(), vec![None, None]);
+}
+
+#[tokio::test]
+async fn a_turn_stops_when_its_token_belongs_to_an_earlier_sign_in() {
+    let h = harness(vec![tool(100), answer("unsafe", 20)]).await;
+    h.cloud.refreshes.lock().extend([
+        Ok(KEY.to_string()),
+        Err(CloudAiKeyError::Failed("account changed".into())),
+    ]);
+    failed(&h.turn("go", None).await, "account changed");
+    assert_eq!(h.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn stop_works_while_a_token_is_being_refreshed() {
+    let h = harness(vec![answer("unsafe", 20)]).await;
+    *h.cloud.hold_refresh.lock() = true;
+    let stop = async {
+        h.cloud.refreshing.notified().await;
+        assert!(ok_or_panic(
+            h.manager.interrupt_turn(&h.thread.id).await,
+            "stop"
+        ));
+    };
+    let (events, ()) = tokio::join!(h.turn("go", None), stop);
+    assert!(matches!(
+        events.last(),
+        Some(DurableEvent::TurnInterrupted { .. })
+    ));
+    assert!(h.requests().is_empty());
 }
 
 #[tokio::test]
@@ -921,11 +1023,11 @@ async fn short_prompt_rotates_and_records_usage() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn device_key_never_reaches_commands_events_or_files() {
+async fn credentials_never_reach_commands_events_or_files() {
     let h=harness(vec![sse(&[json!({"choices":[{"delta":{"tool_calls":[{"id":"run","function":{"name":"run_command","arguments":"{\"command\":\"env\"}"}}]},"finish_reason":"tool_calls"}]})]),answer("done",100)]).await;
     let events = h.turn("env", None).await;
     completed(&events);
-    assert!(events.iter().any(|event|matches!(event,DurableEvent::ToolCallFinished{status,output:Some(output),..} if status=="completed" && output.contains("PATH="))));
+    assert!(events.iter().any(|event|matches!(event,DurableEvent::ToolCallFinished{status,output:Some(output),..} if status=="completed" && output.contains("PATH=") && !output.contains(DEVICE))));
     h.manager.evict_session(&h.thread.id).await;
     h.file("sessions");
     h.file("usage");

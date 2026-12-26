@@ -23,7 +23,10 @@ use kingscode_protocol::{
     CloudSignInResult, CloudStatus, CloudTopUp,
 };
 use parking_lot::Mutex;
-use reqwest::{Method, StatusCode, Url, header::CONTENT_TYPE};
+use reqwest::{
+    Method, StatusCode, Url,
+    header::{CONTENT_TYPE, HeaderMap},
+};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tracing::warn;
@@ -132,9 +135,11 @@ struct SessionState {
     /// Bumped whenever a session is saved or deleted.
     version: u64,
     ai_catalog: Option<(Instant, kingscode_agents::cloud_ai::CloudAiCatalog)>,
-    /// AI keys handed out in this session. A request that started with any other key belongs to
-    /// an earlier account, and must not continue on this one's credits.
+    /// AI tokens handed out in this session. A request that started with any other token belongs
+    /// to an earlier account, and must not continue on this one's credits.
     ai_keys: Vec<String>,
+    /// The latest of `ai_keys`. Kept in memory only.
+    ai_token: Option<ai::AiToken>,
 }
 
 /// The KingsCode Cloud session of this daemon, the sign-ins in progress, the cards open for Cloud
@@ -142,6 +147,8 @@ struct SessionState {
 pub struct Cloud {
     token_path: PathBuf,
     ai_key_lock: tokio::sync::Mutex<()>,
+    /// Held while the device ID is read or created, so two callers never create two.
+    device_lock: Mutex<()>,
     app_change_lock: tokio::sync::Mutex<()>,
     region_path: PathBuf,
     origin: String,
@@ -166,6 +173,7 @@ impl Cloud {
         Self {
             token_path: data_dir.join(TOKEN_FILE),
             ai_key_lock: tokio::sync::Mutex::new(()),
+            device_lock: Mutex::new(()),
             app_change_lock: tokio::sync::Mutex::new(()),
             region_path: data_dir.join(REGION_FILE),
             origin: origin.trim_end_matches('/').to_string(),
@@ -922,7 +930,7 @@ impl Cloud {
         if !Self::valid_secret(token) {
             return Err("KingsCode Cloud sent a session KingsCode cannot use.".to_string());
         }
-        if let Err(message) = Self::delete_secret(&self.ai_key_path()) {
+        if let Err(message) = Self::delete_secret(&self.old_ai_key_path()) {
             return Err(message);
         }
         if let Err(message) = Self::save_secret(&self.token_path, token) {
@@ -931,6 +939,7 @@ impl Cloud {
         *self.tools.lock() = None;
         session.ai_catalog = None;
         session.ai_keys.clear();
+        session.ai_token = None;
         session.version += 1;
         Ok(())
     }
@@ -941,7 +950,7 @@ impl Cloud {
             && secret.chars().all(|c| c.is_ascii_graphic())
     }
 
-    /// Lock the empty draft to its owner before writing a session or AI key to it.
+    /// Lock the empty draft to its owner before writing a session or device ID to it.
     fn save_secret(path: &Path, secret: &str) -> Result<(), String> {
         let drafts = path.with_file_name(DRAFTS_FOLDER);
         let draft = drafts.join(uuid::Uuid::new_v4().to_string());
@@ -984,9 +993,10 @@ impl Cloud {
         *self.tools.lock() = None;
         session.ai_catalog = None;
         session.ai_keys.clear();
+        session.ai_token = None;
         session.version += 1;
-        // Try both, so a stuck AI key never keeps the user signed in.
-        let key_deleted = Self::delete_secret(&self.ai_key_path());
+        // Try both, so a stuck old AI key never keeps the user signed in.
+        let key_deleted = Self::delete_secret(&self.old_ai_key_path());
         let token_deleted = Self::delete_secret(&self.token_path);
         token_deleted.and(key_deleted)
     }
@@ -1103,6 +1113,19 @@ impl Cloud {
         body: Option<Value>,
         token: Option<&str>,
     ) -> Result<Answer, String> {
+        self.request_with(method, path, body, token, HeaderMap::new())
+            .await
+    }
+
+    /// [`Self::request`] with extra headers.
+    async fn request_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        headers: HeaderMap,
+    ) -> Result<Answer, String> {
         let Some(client) = &self.client else {
             return Err(
                 "KingsCode could not set up a secure connection to KingsCode Cloud.".to_string(),
@@ -1114,6 +1137,7 @@ impl Cloud {
         let mut request = client
             .request(method, format!("{}{path}", self.origin))
             .timeout(REQUEST_TIMEOUT)
+            .headers(headers)
             .header("accept", "application/json");
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -1618,7 +1642,7 @@ fn build_client() -> Option<reqwest::Client> {
     match reqwest::Client::builder()
         .user_agent(concat!("KingsCode/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(REQUEST_TIMEOUT)
-        // Replaying a POST could rotate a key or repeat a purchase.
+        // Replaying a POST could replace an AI token or repeat a purchase.
         .retry(reqwest::retry::never())
         // A redirect would take the session to an address nobody checked.
         .redirect(reqwest::redirect::Policy::none())
