@@ -1677,7 +1677,8 @@ pub fn run() {
                 command if preview::runs_after_request(command) => {
                     let app = invoke.message.webview().app_handle().clone();
                     let handler = Arc::clone(&base_handler);
-                    preview_commands.push(move || {
+                    let resolver = invoke.resolver.clone();
+                    let queued = preview_commands.push(move || {
                         let run = move || {
                             let resolver = invoke.resolver.clone();
                             if !handler(invoke) {
@@ -1688,6 +1689,10 @@ pub fn run() {
                             tracing::warn!(error = %err, "failed to run a preview command");
                         }
                     });
+                    if !queued {
+                        resolver
+                            .reject("Previews are unavailable. Restart KingsCode to try again.");
+                    }
                     true
                 }
                 _ => base_handler(invoke),

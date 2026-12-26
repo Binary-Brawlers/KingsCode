@@ -320,11 +320,11 @@ impl PreviewCommandQueue {
         Self { jobs }
     }
 
-    /// Queues `job`, or runs it right away if the queue's thread is gone.
-    pub fn push(&self, job: impl FnOnce() + Send + 'static) {
-        if let Err(mpsc::SendError(job)) = self.jobs.send(Box::new(job)) {
-            job();
-        }
+    /// Queues `job`. Returns `false`, without running it, if the queue's thread is gone: running
+    /// it on the caller's thread could freeze the app.
+    #[must_use]
+    pub fn push(&self, job: impl FnOnce() + Send + 'static) -> bool {
+        self.jobs.send(Box::new(job)).is_ok()
     }
 }
 
@@ -3278,9 +3278,9 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         for index in 0..100 {
             let sender = sender.clone();
-            queue.push(move || {
+            assert!(queue.push(move || {
                 let _ = sender.send((index, std::thread::current().id()));
-            });
+            }));
         }
         drop(sender);
         let ran: Vec<_> = receiver.iter().collect();
@@ -3293,15 +3293,15 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_command_still_runs_without_the_queue_thread() {
+    fn a_preview_command_is_refused_without_the_queue_thread() {
         let (jobs, pending) = mpsc::channel();
         drop(pending);
         let queue = PreviewCommandQueue { jobs };
         let (sender, receiver) = mpsc::channel();
-        queue.push(move || {
+        assert!(!queue.push(move || {
             let _ = sender.send(());
-        });
-        assert_eq!(receiver.try_recv(), Ok(()));
+        }));
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
