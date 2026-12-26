@@ -1741,6 +1741,9 @@ pub struct FilesystemBrowseParams {
 pub struct FilesystemBrowseEntry {
     pub name: String,
     pub full_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

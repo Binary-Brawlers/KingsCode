@@ -2746,6 +2746,7 @@ export function mapSystemToServerConfig(
           }
         : {}),
       repositoryIdentity: true,
+      projectTransfer: info.projectTransfer === true,
       storageCleanup: true,
       storageCleanupRun: true,
       projectWorktreeCleanup: true,

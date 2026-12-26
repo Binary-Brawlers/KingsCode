@@ -651,6 +651,10 @@ pub struct InFlightSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
+    /// Supports verified, chunked project transfers.
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_transfer: Option<bool>,
     pub environment_id: String,
     pub app_name: String,
     pub version: String,

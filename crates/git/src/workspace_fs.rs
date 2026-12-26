@@ -554,6 +554,58 @@ pub fn read_asset_file_bytes(
     Ok((root.join(&rel), bytes, mime))
 }
 
+/// A directory handle for transfer IO. The caller also rejects link components
+/// and unsafe portable names. Capability-relative opens keep file data confined
+/// even if an ancestor is replaced between validation and the operation.
+pub struct TransferDir(Dir);
+
+impl TransferDir {
+    pub fn open(root: &Path) -> std::io::Result<Self> {
+        Dir::open_ambient_dir(root, ambient_authority()).map(Self)
+    }
+
+    pub fn read(&self, relative: &str) -> std::io::Result<fs::File> {
+        self.0.open(relative).map(cap_std::fs::File::into_std)
+    }
+
+    pub fn create_file(&self, relative: &str) -> std::io::Result<fs::File> {
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        self.0
+            .open_with(relative, &options)
+            .map(cap_std::fs::File::into_std)
+    }
+
+    pub fn create_dir(&self, relative: &str) -> std::io::Result<()> {
+        self.0.create_dir(relative)
+    }
+
+    pub fn set_permissions(
+        &self,
+        relative: &str,
+        permissions: fs::Permissions,
+    ) -> std::io::Result<()> {
+        self.0
+            .set_permissions(relative, cap_std::fs::Permissions::from_std(permissions))
+    }
+
+    pub fn link(&self, target: &str, relative: &str, directory: bool) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            let _ = directory;
+            self.0.symlink(target, relative)
+        }
+        #[cfg(windows)]
+        {
+            if directory {
+                self.0.symlink_dir(target, relative)
+            } else {
+                self.0.symlink_file(target, relative)
+            }
+        }
+    }
+}
+
 /// Confined atomic file write for strictly workspace-relative paths inside `cwd`.
 pub fn write_file(cwd: &str, relative_path: &str, contents: &str) -> Result<String, GitError> {
     let root = match canonical_root(cwd) {
