@@ -630,7 +630,8 @@ describe("desktop install scripts", () => {
       for (const dir of [assets, stubs, appDir]) fs.mkdirSync(dir);
       writeApp(path.join(root, "stage"), "new");
       const archive = path.join(assets, macAsset);
-      execFileSync("tar", ["-czf", archive, "-C", path.join(root, "stage"), "KingsCode.app"]);
+      // Relative paths: GNU tar on Windows reads `C:` as a remote host.
+      execFileSync("tar", ["-czf", macAsset, "-C", "../stage", "KingsCode.app"], { cwd: assets });
       writeChecksum(macAsset, createHash("sha256").update(fs.readFileSync(archive)).digest("hex"));
       stub("uname", 'if [ "$1" = "-s" ]; then echo Darwin; else echo arm64; fi');
       stub("sw_vers", "echo 14.5");
