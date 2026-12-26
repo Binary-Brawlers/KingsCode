@@ -187,6 +187,8 @@ pub(super) struct Source {
     hash: Sha256,
     done: bool,
     checked: bool,
+    /// Held for as long as the source is, however the move ends.
+    pub fetch_pause: Option<crate::fetch_pause::FetchPause>,
 }
 
 fn ancestors(path: &str) -> impl Iterator<Item = &str> {
@@ -243,6 +245,7 @@ impl Source {
             hash,
             done: false,
             checked: false,
+            fetch_pause: None,
         })
     }
 

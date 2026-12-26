@@ -625,7 +625,8 @@ pub fn spawn_background_loops(state: Arc<DaemonState>) {
 /// `git fetch` once per repository behind the folders connected clients currently watch.
 /// Skips completely when no client is watching any workspace, and pauses watchers across each
 /// repository's worktrees during fetch so `.git/refs` churn coalesces into a single refresh.
-async fn fetch_watched_repositories(state: &Arc<DaemonState>) {
+/// Leaves out repositories that are being moved to another machine.
+pub(crate) async fn fetch_watched_repositories(state: &Arc<DaemonState>) {
     let watched_keys = state.workspace_watcher.watched_keys();
     if watched_keys.is_empty() {
         return;
@@ -633,13 +634,13 @@ async fn fetch_watched_repositories(state: &Arc<DaemonState>) {
     let env = state.env_resolver.current_env();
     // Group watched worktrees by repo root so we fetch each repository once and pause all of its
     // watched worktrees (including linked worktrees) while `.git/refs` updates.
-    let mut repos: BTreeMap<PathBuf, (Vec<PathBuf>, bool)> = BTreeMap::new();
+    let mut repos: BTreeMap<PathBuf, (Vec<PathBuf>, bool, PathBuf)> = BTreeMap::new();
     for key in watched_keys {
         let key_path = PathBuf::from(&key);
         if let Ok(meta) = state.git_runner.repo_metadata(&key_path, &env).await {
             let entry = repos
                 .entry(meta.toplevel)
-                .or_insert_with(|| (Vec::new(), false));
+                .or_insert_with(|| (Vec::new(), false, meta.common_dir));
             entry.0.push(key_path);
             if meta.origin_remote_url.is_some() {
                 entry.1 = true;
@@ -649,7 +650,7 @@ async fn fetch_watched_repositories(state: &Arc<DaemonState>) {
     if repos.is_empty() {
         return;
     }
-    for (root, (watched_paths, has_origin_remote)) in repos {
+    for (root, (watched_paths, has_origin_remote, common_dir)) in repos {
         let has_remote = if has_origin_remote {
             true
         } else {
@@ -669,6 +670,9 @@ async fn fetch_watched_repositories(state: &Arc<DaemonState>) {
         if !has_remote {
             continue;
         }
+        let Some(_fetching) = state.fetch_pauses.begin_fetch(&common_dir) else {
+            continue;
+        };
         let mut pause_guards = Vec::with_capacity(watched_paths.len().saturating_add(1));
         pause_guards.push(state.workspace_watcher.pause(&root));
         for wt_path in &watched_paths {

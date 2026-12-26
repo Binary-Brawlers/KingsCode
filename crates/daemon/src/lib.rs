@@ -20,6 +20,7 @@ pub mod cloud;
 pub mod computer_use;
 pub mod diagnostics;
 pub mod exposure;
+pub mod fetch_pause;
 pub mod filesystem_rpc;
 pub mod git_rpc;
 mod gzip;
@@ -216,6 +217,8 @@ pub struct DaemonState {
     pub sleep_inhibitor: Arc<background::SleepInhibitor>,
     /// Power state and pause reasons for background work.
     pub background: background::BackgroundState,
+    /// Projects background `git fetch` leaves alone because they are being moved.
+    pub fetch_pauses: fetch_pause::FetchPauses,
     /// KingsCode's own MCP server: per-session tokens and open secret requests.
     pub mcp: mcp::McpHub,
     /// Computer use approvals and the agent using the computer.
@@ -778,6 +781,7 @@ impl DaemonHandle {
             settings_sync: settings_sync::SettingsSync::default(),
             sleep_inhibitor,
             background: background::BackgroundState::default(),
+            fetch_pauses: fetch_pause::FetchPauses::default(),
             mcp,
             computer_use,
             peer_links: peer_links::PeerLinks::new(),
