@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 #[cfg(any(not(target_os = "macos"), test))]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
@@ -278,6 +279,53 @@ pub struct PreviewManager {
     /// The idle sweep thread was started (on the first tab).
     sweeper_started: AtomicBool,
     sweeper_wake: std::sync::Arc<(std::sync::Mutex<SweeperWakeState>, std::sync::Condvar)>,
+}
+
+/// Prefix of every command registered from this module.
+const PREVIEW_COMMAND_PREFIX: &str = "preview_";
+
+/// Whether a command from the page must wait until its own request has been handled.
+///
+/// On Windows a synchronous command runs inside WebView2's request callback, and creating a
+/// webview there never finishes: WebView2 reports the new webview through another callback,
+/// which it holds back until the current one returns. Any preview command may create a webview
+/// (idle eviction rebuilds them on demand), and they must all wait so they keep their order.
+pub fn runs_after_request(command: &str) -> bool {
+    cfg!(target_os = "windows") && command.starts_with(PREVIEW_COMMAND_PREFIX)
+}
+
+type QueuedJob = Box<dyn FnOnce() + Send>;
+
+/// Runs jobs one at a time, in the order they were pushed, on a thread of its own.
+///
+/// `run_on_main_thread` runs its closure at once when it is called on the main thread. Calling
+/// it from here instead makes the closure wait for the event loop, after the current callback.
+pub struct PreviewCommandQueue {
+    jobs: mpsc::Sender<QueuedJob>,
+}
+
+impl PreviewCommandQueue {
+    pub fn start() -> Self {
+        let (jobs, pending) = mpsc::channel::<QueuedJob>();
+        let spawned = std::thread::Builder::new()
+            .name("preview-commands".to_string())
+            .spawn(move || {
+                for job in pending {
+                    job();
+                }
+            });
+        if let Err(err) = spawned {
+            warn!(error = %err, "failed to start the preview command queue");
+        }
+        Self { jobs }
+    }
+
+    /// Queues `job`, or runs it right away if the queue's thread is gone.
+    pub fn push(&self, job: impl FnOnce() + Send + 'static) {
+        if let Err(mpsc::SendError(job)) = self.jobs.send(Box::new(job)) {
+            job();
+        }
+    }
 }
 
 fn notify_sweeper(manager: &PreviewManager) {
@@ -3177,18 +3225,20 @@ mod macos {
 mod tests {
     use std::collections::HashMap;
     use std::path::Path;
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use url::Url;
 
     use super::{
         MAX_PICK_HTML_BYTES, MAX_PICK_SENTINEL_FRAGMENT_BYTES, PickSentinelError,
-        PickSentinelOutcome, PreviewLiveness, PreviewPickedElementRect,
+        PickSentinelOutcome, PreviewCommandQueue, PreviewLiveness, PreviewPickedElementRect,
         build_element_picker_script, clamp_zoom_factor, data_directory_for_profile,
         data_store_id_for_profile, decode_percent_encoded_utf8, format_allowlisted_styles,
         generate_pick_nonce, next_preview_eviction_delay, normalize_color_scheme,
-        parse_pick_sentinel_url, sanitize_favicon_data_url, select_preview_evictions,
-        should_apply_tab_update, truncate_utf8_bytes, webview_label_for_tab,
+        parse_pick_sentinel_url, runs_after_request, sanitize_favicon_data_url,
+        select_preview_evictions, should_apply_tab_update, truncate_utf8_bytes,
+        webview_label_for_tab,
     };
 
     const TTL: Duration = Duration::from_secs(5 * 60);
@@ -3210,6 +3260,48 @@ mod tests {
             visible,
             hidden_since,
         }
+    }
+
+    #[test]
+    fn only_preview_commands_on_windows_wait_for_their_request() {
+        assert_eq!(
+            runs_after_request("preview_create_tab"),
+            cfg!(target_os = "windows")
+        );
+        assert!(!runs_after_request("get_app_info"));
+        assert!(!runs_after_request("open_ssh_preview_forward"));
+    }
+
+    #[test]
+    fn queued_preview_commands_run_in_order_off_the_calling_thread() {
+        let queue = PreviewCommandQueue::start();
+        let (sender, receiver) = mpsc::channel();
+        for index in 0..100 {
+            let sender = sender.clone();
+            queue.push(move || {
+                let _ = sender.send((index, std::thread::current().id()));
+            });
+        }
+        drop(sender);
+        let ran: Vec<_> = receiver.iter().collect();
+        assert_eq!(
+            ran.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            (0..100).collect::<Vec<_>>()
+        );
+        let caller = std::thread::current().id();
+        assert!(ran.iter().all(|(_, thread)| *thread != caller));
+    }
+
+    #[test]
+    fn a_preview_command_still_runs_without_the_queue_thread() {
+        let (jobs, pending) = mpsc::channel();
+        drop(pending);
+        let queue = PreviewCommandQueue { jobs };
+        let (sender, receiver) = mpsc::channel();
+        queue.push(move || {
+            let _ = sender.send(());
+        });
+        assert_eq!(receiver.try_recv(), Ok(()));
     }
 
     #[test]

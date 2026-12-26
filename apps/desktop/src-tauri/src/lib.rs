@@ -1597,7 +1597,8 @@ pub fn run() {
         None
     };
 
-    let base_handler = base_invoke_handler();
+    let base_handler = Arc::new(base_invoke_handler());
+    let preview_commands = preview::PreviewCommandQueue::start();
     let setup_runtime = runtime_handle.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -1669,6 +1670,22 @@ pub fn run() {
                         match tauri::ipc::IpcResponse::body(result) {
                             Ok(body) => Ok(body),
                             Err(err) => Err(tauri::ipc::InvokeError::from_error(err)),
+                        }
+                    });
+                    true
+                }
+                command if preview::runs_after_request(command) => {
+                    let app = invoke.message.webview().app_handle().clone();
+                    let handler = Arc::clone(&base_handler);
+                    preview_commands.push(move || {
+                        let run = move || {
+                            let resolver = invoke.resolver.clone();
+                            if !handler(invoke) {
+                                resolver.reject("Unknown preview command");
+                            }
+                        };
+                        if let Err(err) = app.run_on_main_thread(run) {
+                            tracing::warn!(error = %err, "failed to run a preview command");
                         }
                     });
                     true
