@@ -2071,6 +2071,9 @@ async fn clear_webview_data(webview: &Webview, kind: &'static str) -> Result<(),
 /// Clears browsing data through WebView2. The kinds match `macos::build_data_types_set`.
 #[cfg(target_os = "windows")]
 mod browsing_data {
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
     use tauri::webview::PlatformWebview;
     use tokio::sync::oneshot;
     use webview2_com::ClearBrowsingDataCompletedHandler;
@@ -2086,15 +2089,22 @@ mod browsing_data {
         kind: &str,
         done: oneshot::Sender<Result<(), String>>,
     ) {
+        // Shared, because WebView2 calls the handler only if clearing starts.
+        let done = Arc::new(Mutex::new(Some(done)));
+        let report = move |result: windows_core::Result<()>| {
+            if let Some(done) = done.lock().take() {
+                let _ = done.send(
+                    result.map_err(|err| format!("WebView2 could not clear browsing data: {err}")),
+                );
+            }
+        };
+        let report_end = report.clone();
         let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-            let _ = done.send(
-                result.map_err(|err| format!("WebView2 could not clear browsing data: {err}")),
-            );
+            report_end(result);
             Ok(())
         }));
-        // If starting fails, the handler is dropped, which the caller sees as a failure.
         if let Err(err) = start(platform, kind, &handler) {
-            tracing::warn!(%err, "failed to start clearing preview browsing data");
+            report(Err(err));
         }
     }
 
@@ -3056,7 +3066,7 @@ mod macos {
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, NSObject};
-    use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
+    use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send, sel};
     use objc2_foundation::{
         NSDate, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber,
         NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSSet, NSString, NSURL, NSUUID,
@@ -3071,9 +3081,6 @@ mod macos {
         static WKWebsiteDataTypeDiskCache: &'static NSString;
         static WKWebsiteDataTypeMemoryCache: &'static NSString;
         static WKWebsiteDataTypeFetchCache: &'static NSString;
-        static WKWebsiteDataTypeLocalStorage: &'static NSString;
-        static WKWebsiteDataTypeSessionStorage: &'static NSString;
-        static WKWebsiteDataTypeIndexedDBDatabases: &'static NSString;
     }
 
     pub struct NativeNavSnapshot {
@@ -3209,15 +3216,11 @@ mod macos {
                     WKWebsiteDataTypeMemoryCache,
                     WKWebsiteDataTypeFetchCache,
                 ],
-                _ if include_storage => vec![
-                    WKWebsiteDataTypeCookies,
-                    WKWebsiteDataTypeDiskCache,
-                    WKWebsiteDataTypeMemoryCache,
-                    WKWebsiteDataTypeFetchCache,
-                    WKWebsiteDataTypeLocalStorage,
-                    WKWebsiteDataTypeSessionStorage,
-                    WKWebsiteDataTypeIndexedDBDatabases,
-                ],
+                // Everything this version of WebKit can store, such as local storage, databases
+                // and files.
+                _ if include_storage => {
+                    return msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+                }
                 _ => vec![
                     WKWebsiteDataTypeCookies,
                     WKWebsiteDataTypeDiskCache,

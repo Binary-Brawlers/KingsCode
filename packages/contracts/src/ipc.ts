@@ -1438,7 +1438,10 @@ export interface DesktopPreviewBridge {
   openDevTools: (tabId: string) => Promise<void>;
   clearCookies: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
   clearCache: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
-  /** Deletes everything a profile stored: cookies, cache, and site storage such as saved logins. */
+  /**
+   * Deletes everything a profile stored: cookies, cache, and site storage such as saved logins.
+   * macOS 13 keeps the site storage, because its previews share the app's own store.
+   */
   clearProfileData: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
   getPreviewConfig: (
     environmentId: EnvironmentId,
