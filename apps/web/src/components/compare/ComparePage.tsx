@@ -1,8 +1,5 @@
 import { scopeThreadRef } from "@kingscode/client-runtime/environment";
-import {
-  type EnvironmentThreadShell,
-  threadRuntimeCanArchive,
-} from "@kingscode/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@kingscode/client-runtime/state/models";
 import { deriveWorkspaceMutationId } from "@kingscode/client-runtime/state/threads";
 import { resolveProviderInstanceDisplayName } from "@kingscode/client-runtime/state/provider-instance-display";
 import { AuthOrchestrationOperateScope } from "@kingscode/contracts";
@@ -16,11 +13,18 @@ import { type ReactNode, useState } from "react";
 import { isElectron } from "~/env";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useThreadActions } from "../../hooks/useThreadActions";
-import { threadRunTotals } from "../../lib/threadComparison";
+import {
+  comparedThreadIsBusy,
+  comparedThreads,
+  threadRunTotals,
+  threadsToArchive,
+} from "../../lib/threadComparison";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
+  readThreadShells,
   useThreadCheckpointSummaries,
+  useThreadError,
   useThreadProjection,
   useThreadShells,
   useThreadStatus,
@@ -58,10 +62,10 @@ export function ComparePage() {
   const navigate = useNavigate();
   const { archiveThread } = useThreadActions();
   const [keeping, setKeeping] = useState(false);
-  const threads = useThreadShells()
-    .filter((thread) => thread.group?.id === groupId && thread.archivedAt === null)
-    // Threads of one send can share a creation time.
-    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  // Threads of one send can share a creation time.
+  const threads = comparedThreads(useThreadShells(), groupId).toSorted(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
 
   const keep = async (kept: EnvironmentThreadShell, label: string) => {
     const others = threads.filter((thread) => thread.id !== kept.id);
@@ -69,12 +73,30 @@ export function ComparePage() {
     try {
       const confirmed = await readLocalApi()?.dialogs.confirm(
         gt(
-          "Keep {model} and archive {count, plural, one {the other thread} other {the other {count} threads}}?\nArchiving deletes nothing, and you can restore the threads.",
-          { model: label, count: others.length },
+          "Keep {model} and archive {count, plural, one {the other thread} other {the other {count} threads}}?\nArchiving deletes nothing, and you can restore the threads.\n\n{titles}",
+          {
+            model: label,
+            count: others.length,
+            // Threads can be moved into the group, so name what goes.
+            titles: others.map((thread) => `• ${thread.title}`).join("\n"),
+          },
         ),
       );
       if (!confirmed) return;
-      const results = await Promise.all(others.map((thread) => archiveThread(refOf(thread))));
+      const targets = threadsToArchive({
+        kept,
+        confirmed: others,
+        current: comparedThreads(readThreadShells(), groupId),
+      });
+      if (targets === null) {
+        toastManager.add({
+          type: "error",
+          title: gt("Nothing was archived"),
+          description: gt("The threads changed while you were deciding. Check them and try again."),
+        });
+        return;
+      }
+      const results = await Promise.all(targets.map((thread) => archiveThread(refOf(thread))));
       const failed = results.filter((result) => result._tag === "Failure").length;
       if (failed > 0) {
         toastManager.add({
@@ -123,6 +145,11 @@ export function ComparePage() {
         </Empty>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+          {threads.length > 1 && threads.some(comparedThreadIsBusy) ? (
+            <p className="mb-4 text-sm text-muted-foreground">
+              <T>You can keep one once the others have finished.</T>
+            </p>
+          ) : null}
           <ul className="grid grid-flow-row gap-4 md:auto-cols-[minmax(20rem,1fr)] md:grid-flow-col">
             {threads.map((thread) => (
               <ComparedThread
@@ -131,9 +158,7 @@ export function ComparePage() {
                 keepBlocked={
                   keeping ||
                   threads.length < 2 ||
-                  threads.some(
-                    (other) => other.id !== thread.id && !threadRuntimeCanArchive(other.runtime),
-                  )
+                  threads.some((other) => other.id !== thread.id && comparedThreadIsBusy(other))
                 }
                 onKeep={(label) => void keep(thread, label)}
               />
@@ -190,6 +215,11 @@ function ComparedThread(props: {
           {status}
         </span>
       </div>
+      {thread.title !== thread.group?.name ? (
+        <p className="-mt-2 truncate text-xs text-muted-foreground" dir="auto" title={thread.title}>
+          {thread.title}
+        </p>
+      ) : null}
       <ComparedResult thread={thread} />
       <div className="mt-auto flex flex-wrap gap-2">
         <Button
@@ -217,6 +247,7 @@ function ComparedResult({ thread }: { readonly thread: EnvironmentThreadShell })
   const messages = useMessages();
   const ref = refOf(thread);
   const projection = useThreadProjection(ref)?.projection ?? null;
+  const error = useThreadError(ref);
   const loading = useThreadStatus(ref) !== "deleted" && projection === null;
   const nowMs = useNowSecond();
   const totals = threadRunTotals(projection?.runs ?? [], nowMs);
@@ -248,6 +279,9 @@ function ComparedResult({ thread }: { readonly thread: EnvironmentThreadShell })
   );
   const unknown = <span className="text-muted-foreground">{gt("Not available")}</span>;
 
+  if (error !== null && projection === null) {
+    return <p className="text-sm text-destructive">{error}</p>;
+  }
   if (loading) {
     return (
       <p className="text-sm text-muted-foreground">

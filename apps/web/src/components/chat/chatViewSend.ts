@@ -84,7 +84,8 @@ const draftSendStateByRouteKey = new Map<
   {
     readonly sendInFlight: { current: boolean };
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
-    readonly unfinishedComparison: { current: ThreadGroup | null };
+    /** Comparisons some of whose models failed to start, by the task that was sent. */
+    readonly unfinishedComparisons: Map<string, ThreadGroup>;
   }
 >();
 export function draftSendState(routeKey: string) {
@@ -93,7 +94,7 @@ export function draftSendState(routeKey: string) {
     state = {
       sendInFlight: { current: false },
       uncertainSubmissions: { current: new Map() },
-      unfinishedComparison: { current: null },
+      unfinishedComparisons: new Map(),
     };
     draftSendStateByRouteKey.set(routeKey, state);
   }
