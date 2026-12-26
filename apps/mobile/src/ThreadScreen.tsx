@@ -48,6 +48,7 @@ import {
   type ThreadSession,
   type ThreadView,
 } from "./watchThread.ts";
+import { WorktreeSetupSteps } from "./worktreeSetupView.tsx";
 
 /** Renders the same live or cached conversation in the stack and in the split detail pane. */
 export function ThreadScreen({
@@ -414,6 +415,9 @@ function ThreadDetail({
             </View>
           ) : null}
         </View>
+        {actionSession && isFocused && metadata?.worktreePath && (
+          <WorktreeSetupSteps session={actionSession} threadId={threadId} />
+        )}
         {usageLimitedThread && (
           <ThreadUsageLimit
             key={JSON.stringify([

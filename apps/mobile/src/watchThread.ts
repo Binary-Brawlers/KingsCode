@@ -49,6 +49,7 @@ import type {
   VcsStatusResult,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
+  WorktreeSetupSnapshot,
 } from "@kingscode/contracts";
 import type { PullRequestSession } from "./pullRequests.ts";
 import type { PeerLinkSession } from "./watchPeerThread.ts";
@@ -101,6 +102,13 @@ export interface ThreadSession extends AttachmentUploadSession {
   readonly launchThread: (
     input: OrchestrationV2ThreadLaunchInput,
   ) => Promise<OrchestrationV2ThreadLaunchResult>;
+  /** Follows the steps that create a thread's worktree. Works before the thread exists. */
+  readonly subscribeWorktreeSetup: (
+    threadId: ThreadId,
+    onSnapshot: (snapshot: WorktreeSetupSnapshot | null) => void,
+  ) => () => void;
+  /** Returns whether there was a setup to cancel. */
+  readonly cancelWorktreeSetup: (threadId: ThreadId) => Promise<boolean>;
   readonly answerSecret: (input: SecretRequestAnswerInput) => Promise<void>;
   readonly listEntries: (
     input: ProjectListEntriesInput,

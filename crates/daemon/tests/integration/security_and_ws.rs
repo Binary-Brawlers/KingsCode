@@ -1588,3 +1588,168 @@ async fn environment_id_persists_across_restarts_and_differs_per_data_dir() {
     assert_eq!(handle3.state().machine_kind, "desktop");
     handle3.shutdown().await;
 }
+
+/// A client that subscribed before the thread existed sees the steps, and cancelling while Git
+/// is still checking out leaves no thread, worktree or branch behind.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelling_worktree_setup_during_checkout_undoes_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (_data_dir, proj_dir, handle) = start_test_daemon(5_000).await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees dir");
+    let state = handle.state().clone();
+    let mut settings = ok_or_panic(state.store.get_settings().await, "settings");
+    settings.worktrees_dir = Some(worktrees.path().to_string_lossy().into_owned());
+    ok_or_panic(state.store.set_settings(&settings).await, "save settings");
+
+    let git = |args: &[&str]| {
+        let out = ok_or_panic(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(proj_dir.path())
+                .args(args)
+                .output(),
+            "run git",
+        );
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "dev@kingscode.local"]);
+    git(&["config", "user.name", "KingsCode Dev"]);
+    ok_or_panic(
+        std::fs::write(proj_dir.path().join("README.md"), "# KingsCode\n"),
+        "write README",
+    );
+    git(&["add", "."]);
+    git(&["commit", "-m", "init"]);
+    // Git waits for this hook, which stands in for a checkout that takes a long time.
+    let hook = proj_dir.path().join(".git/hooks/post-checkout");
+    ok_or_panic(
+        std::fs::create_dir_all(proj_dir.path().join(".git/hooks")),
+        "hooks dir",
+    );
+    ok_or_panic(std::fs::write(&hook, "#!/bin/sh\nsleep 60\n"), "write hook");
+    ok_or_panic(
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)),
+        "make hook executable",
+    );
+
+    let bootstrap = state.bootstrap();
+    let mut ws = connect_ws_authenticated(&bootstrap.ws_url, &bootstrap.token).await;
+    let mut events = Vec::new();
+    let added = ws_rpc(
+        &mut ws,
+        "add",
+        "project.add",
+        json!({ "rootPath": proj_dir.path().to_string_lossy(), "name": "Cancel" }),
+        &mut events,
+    )
+    .await;
+    let project_id = some_or_panic(
+        added.pointer("/project/id").and_then(Value::as_str),
+        "project id",
+    );
+    let thread_id = "t-cancel-checkout";
+    let topic = format!("worktree_setup:{thread_id}");
+    let none_yet = ws_rpc(
+        &mut ws,
+        "subscribe",
+        "worktree.setup_subscribe",
+        json!({ "threadId": thread_id }),
+        &mut events,
+    )
+    .await;
+    assert!(none_yet.is_null());
+
+    let request = |id: &str, method: &str, params: Value| {
+        let frame = ClientFrame::Req {
+            id: id.to_string(),
+            method: method.to_string(),
+            params,
+        };
+        WsMessage::Text(ok_or_panic(serde_json::to_string(&frame), "serialize req").into())
+    };
+    ok_or_panic(
+        ws.send(request(
+            "create",
+            "thread.create",
+            json!({
+                "id": thread_id,
+                "projectId": project_id,
+                "workspaceMode": "worktree",
+                "baseRef": "main",
+                "branch": "cancelled-branch",
+            }),
+        ))
+        .await,
+        "send create",
+    );
+
+    let checked_out = || {
+        std::fs::read_dir(worktrees.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|repo| repo.path().join(thread_id).join("README.md").exists())
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !checked_out() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "checkout never began"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    ok_or_panic(
+        ws.send(request(
+            "cancel",
+            "worktree.setup_cancel",
+            json!({ "threadId": thread_id }),
+        ))
+        .await,
+        "send cancel",
+    );
+
+    let mut phases = Vec::new();
+    let mut create_error = None;
+    let mut cancel_result = None;
+    while create_error.is_none()
+        || cancel_result.is_none()
+        || phases.last().map(String::as_str) != Some("cancelled")
+    {
+        // Well under the hook's sleep, so passing means Git really was stopped.
+        let next = ok_or_panic(
+            tokio::time::timeout(Duration::from_secs(20), ws.next()).await,
+            "cancel should end setup promptly",
+        );
+        let WsMessage::Text(txt) = ok_or_panic(some_or_panic(next, "ws next"), "ws msg") else {
+            continue;
+        };
+        match ok_or_panic(serde_json::from_str(&txt), "parse frame") {
+            ServerFrame::Res { id, error, .. } if id == "create" => create_error = error,
+            ServerFrame::Res { id, result, .. } if id == "cancel" => cancel_result = result,
+            ServerFrame::TopicEvent {
+                topic: got,
+                payload,
+            } if got == topic => {
+                let phase = payload.get("phase").and_then(Value::as_str);
+                phases.push(some_or_panic(phase, "phase").to_string());
+            }
+            _ => continue,
+        }
+    }
+    assert_eq!(phases.first().map(String::as_str), Some("running"));
+    assert_eq!(
+        create_error.map(|err| err.code).as_deref(),
+        Some("worktree_setup_cancelled")
+    );
+    assert_eq!(cancel_result, Some(json!({ "cancelled": true })));
+    assert!(!checked_out());
+    assert_eq!(git(&["branch", "--format=%(refname:short)"]), "main\n");
+    assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
+    assert!(state.store.get_thread(thread_id).await.is_err());
+
+    handle.shutdown().await;
+}

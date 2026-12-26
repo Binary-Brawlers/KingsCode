@@ -61,6 +61,8 @@ export function useWorktreeSetup(input: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly ownerKey: string;
+    /** Highest sequence of the attempt before this one, whose steps must not show again. */
+    readonly afterSequence: number;
   } | null>(null);
   // Retain the dropped snapshot until settled activity reaches the projection.
   const [heldSnapshot, setHeldSnapshot] = useState<WorktreeSetupSnapshot | null>(null);
@@ -77,7 +79,10 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const latestSnapshot = snapshotQuery.data;
+  const latestSnapshot =
+    started && snapshotQuery.data && snapshotQuery.data.sequence <= startedSetup.afterSequence
+      ? null
+      : snapshotQuery.data;
   const [heldFor, setHeldFor] = useState<{
     readonly routeThreadRef: ScopedThreadRef;
     readonly latestSnapshot: WorktreeSetupSnapshot | null | undefined;
@@ -136,8 +141,14 @@ export function useWorktreeSetup(input: {
   }
 
   const begin = useStableCallback(
-    (thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null) =>
-      setStartedSetup(thread === null ? null : { ...thread, ownerKey }),
+    (thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null) => {
+      const afterSequence = Math.max(
+        snapshotQuery.data?.sequence ?? -1,
+        heldSnapshot?.sequence ?? -1,
+      );
+      setHeldSnapshot(null);
+      setStartedSetup(thread === null ? null : { ...thread, ownerKey, afterSequence });
+    },
   );
   const cancel = useStableCallback(async () => {
     if (!worktreeSetup || worktreeSetup.phase !== "running") return false;

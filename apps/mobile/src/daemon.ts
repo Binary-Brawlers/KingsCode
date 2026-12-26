@@ -687,6 +687,19 @@ export async function connectDaemonRoute(
           runCommand(() =>
             session.client[WS_METHODS.attachmentsDelete]({ attachmentId }).pipe(Effect.asVoid),
           ),
+        // The steps are extra detail, so a machine that cannot send them ends this silently.
+        subscribeWorktreeSetup: (threadId, onSnapshot) =>
+          runSubscription(
+            session.client[WS_METHODS.subscribeWorktreeSetup]({ threadId }),
+            onSnapshot,
+            () => {},
+          ),
+        cancelWorktreeSetup: (threadId) =>
+          runCommand(() =>
+            session.client[WS_METHODS.worktreeSetupCancel]({ threadId }).pipe(
+              Effect.map(({ cancelled }) => cancelled),
+            ),
+          ),
         launchThread: (input) =>
           runCommand(() => session.client[ORCHESTRATION_V2_WS_METHODS.launchThread](input)),
         answerSecret: (input) =>

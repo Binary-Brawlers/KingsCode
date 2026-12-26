@@ -4949,12 +4949,18 @@ async fn create_thread_with_origin(
     };
     let mut thread = match created {
         Ok(t) => t,
-        Err(err) => return Err(map_core_error(err)),
+        Err(err) => {
+            if let Some(tid) = &wt_tid_opt {
+                state.setup_runner.fail_setup(tid, &err.to_string());
+            }
+            return Err(map_core_error(err));
+        }
     };
     // Stored before setup starts, which looks for a waiting message when it ends.
     if let Some(message) = first_message
         && let Err(err) = state.agent_manager.hold_message(&thread.id, message).await
     {
+        state.setup_runner.fail_setup(&thread.id, &err.to_string());
         return Err(map_agent_error(err));
     }
     let mut started = false;

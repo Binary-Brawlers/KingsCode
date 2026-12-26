@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, watch};
 
 use crate::GitError;
 
@@ -428,6 +428,111 @@ impl RepoMetadataCache {
     }
 }
 
+/// Receives raw stderr chunks while a `git` command is still running.
+type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
+
+/// Turns true when the user cancels the work a `git` command belongs to.
+pub type CancelSignal = watch::Receiver<bool>;
+
+/// Resolves once `cancel` fires, and never when it no longer can.
+pub(crate) async fn wait_for_cancel(cancel: &mut CancelSignal) {
+    if cancel.wait_for(|cancelled| *cancelled).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// How a caller follows and stops a running `git` command.
+#[derive(Default)]
+struct RunControl {
+    stderr_observer: Option<StderrObserver>,
+    cancel: Option<CancelSignal>,
+}
+
+/// Stops a `git` started in its own process group, along with everything it started. SIGTERM
+/// first, so Git removes its lock files.
+async fn terminate_git_tree(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id()
+        && let Ok(raw) = i32::try_from(pid)
+    {
+        let group = nix::unistd::Pid::from_raw(raw);
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGTERM);
+        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+    }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        kill_windows_process_tree(pid).await;
+    }
+    let _ = child.kill().await;
+}
+
+/// Passes everything read from `inner` to `observer` as it arrives.
+struct ObservedReader<R> {
+    inner: R,
+    observer: Option<StderrObserver>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for ObservedReader<R> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let std::task::Poll::Ready(Ok(())) = polled
+            && let Some(observer) = this.observer.as_mut()
+            && let Some(chunk) = buf.filled().get(before..)
+            && !chunk.is_empty()
+        {
+            observer(chunk);
+        }
+        polled
+    }
+}
+
+/// Finds the last complete `Updating files:  42% (...)` percentage in Git's checkout output.
+fn last_checkout_percent(text: &str) -> Option<u8> {
+    text.rsplit("Updating files:")
+        .take(text.matches("Updating files:").count())
+        .find_map(|rest| match rest.split_once('%') {
+            Some((number, _)) => number.trim().parse::<u8>().ok().filter(|pct| *pct <= 100),
+            None => None,
+        })
+}
+
+/// Turns stderr chunks into checkout percentages, calling `on_percent` only when one changes.
+/// Chunks may split a progress line anywhere, so a short unread tail is carried over.
+fn checkout_percent_observer(on_percent: Arc<dyn Fn(u8) + Send + Sync>) -> StderrObserver {
+    const CARRY_BYTES: usize = 64;
+    let mut carry: Vec<u8> = Vec::new();
+    let mut last: Option<u8> = None;
+    Box::new(move |chunk| {
+        carry.extend_from_slice(chunk);
+        let percent = last_checkout_percent(&String::from_utf8_lossy(&carry));
+        if percent.is_some() && percent != last {
+            last = percent;
+            if let Some(value) = percent {
+                on_percent(value);
+            }
+        }
+        let excess = carry.len().saturating_sub(CARRY_BYTES);
+        carry.drain(..excess);
+    })
+}
+
+/// Git's error text without the checkout progress lines that share stderr with it.
+fn strip_checkout_progress(stderr: &str) -> String {
+    stderr
+        .split(['\r', '\n'])
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty() && !line.starts_with("Updating files:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 struct ExecutedGit {
     exit_code: Option<i32>,
     success: bool,
@@ -547,6 +652,7 @@ impl GitRunner {
                 false,
                 MAX_GIT_OUTPUT_BYTES,
                 false,
+                RunControl::default(),
             )
             .await;
         let Ok(output) = output else {
@@ -701,6 +807,7 @@ impl GitRunner {
                 literal_pathspecs,
                 max_stdout_bytes,
                 stop_on_stdout_limit,
+                RunControl::default(),
             )
             .await
         {
@@ -742,6 +849,7 @@ impl GitRunner {
             stdin_bytes,
             MAX_GIT_OUTPUT_BYTES,
             false,
+            RunControl::default(),
         )
         .await
     }
@@ -766,6 +874,7 @@ impl GitRunner {
             None,
             max_stdout_bytes,
             true,
+            RunControl::default(),
         )
         .await
     }
@@ -781,15 +890,29 @@ impl GitRunner {
         stdin_bytes: Option<&[u8]>,
         max_stdout_bytes: usize,
         stop_on_stdout_limit: bool,
+        control: RunControl,
     ) -> Result<GitOutput, GitError> {
+        // Git holds progress back for two seconds unless told otherwise.
+        let progress_env = [("GIT_PROGRESS_DELAY", OsStr::new("0"))];
+        let extra_env: &[(&str, &OsStr)] = if control.stderr_observer.is_some() {
+            &progress_env
+        } else {
+            &[]
+        };
         let repo_lock = if read_only {
             None
         } else {
             Some(self.lock_for_repo(cwd).await)
         };
-        let _write_guard = match repo_lock {
-            Some(ref lock) => Some(lock.lock().await),
-            None => None,
+        let mut waiting_cancel = control.cancel.clone();
+        let _write_guard = match (&repo_lock, waiting_cancel.as_mut()) {
+            (Some(lock), Some(cancel)) => tokio::select! {
+                biased;
+                () = wait_for_cancel(cancel) => return Err(GitError::Cancelled),
+                guard = lock.lock() => Some(guard),
+            },
+            (Some(lock), None) => Some(lock.lock().await),
+            (None, _) => None,
         };
         let result = self
             .execute(
@@ -799,10 +922,11 @@ impl GitRunner {
                 read_only,
                 timeout,
                 stdin_bytes,
-                &[],
+                extra_env,
                 false,
                 max_stdout_bytes,
                 stop_on_stdout_limit,
+                control,
             )
             .await;
         if !read_only {
@@ -860,10 +984,19 @@ impl GitRunner {
         literal_pathspecs: bool,
         max_stdout_bytes: usize,
         stop_on_stdout_limit: bool,
+        control: RunControl,
     ) -> Result<ExecutedGit, GitError> {
+        let RunControl {
+            stderr_observer,
+            mut cancel,
+        } = control;
         let mut cmd = Command::new("git");
         hide_console_window(&mut cmd);
         cmd.arg("-C").arg(cwd).args(args);
+        #[cfg(unix)]
+        if cancel.is_some() {
+            cmd.process_group(0);
+        }
         Self::apply_sanitized_env(&mut cmd, base_env);
         for (key, val) in extra_env {
             cmd.env(key, val);
@@ -905,7 +1038,13 @@ impl GitRunner {
         });
         let stderr_task = tokio::spawn(async move {
             match stderr_pipe {
-                Some(pipe) => read_bounded(pipe, MAX_GIT_OUTPUT_BYTES, false).await,
+                Some(pipe) => {
+                    let observed = ObservedReader {
+                        inner: pipe,
+                        observer: stderr_observer,
+                    };
+                    read_bounded(observed, MAX_GIT_OUTPUT_BYTES, false).await
+                }
                 None => Ok((Vec::new(), false)),
             }
         });
@@ -936,8 +1075,18 @@ impl GitRunner {
             }
         }
 
+        let mut was_cancelled = false;
         let wait_res = tokio::time::timeout(timeout, async {
-            if stop_on_stdout_limit {
+            if let Some(cancel) = cancel.as_mut() {
+                tokio::select! {
+                    status = child.wait() => status,
+                    () = wait_for_cancel(cancel) => {
+                        was_cancelled = true;
+                        terminate_git_tree(&mut child).await;
+                        child.wait().await
+                    }
+                }
+            } else if stop_on_stdout_limit {
                 tokio::select! {
                     status = child.wait() => status,
                     _ = trunc_rx => {
@@ -956,10 +1105,16 @@ impl GitRunner {
             }
         })
         .await;
+        if was_cancelled {
+            return Err(GitError::Cancelled);
+        }
         let status = match wait_res {
             Ok(Ok(status)) => status,
             Ok(Err(err)) => return Err(GitError::Io(format!("wait git: {err}"))),
             Err(_) => {
+                if cancel.is_some() {
+                    terminate_git_tree(&mut child).await;
+                }
                 #[cfg(windows)]
                 if let Some(pid) = child.id() {
                     kill_windows_process_tree(pid).await;
@@ -992,6 +1147,76 @@ impl GitRunner {
             stdout_truncated: out_trunc,
             stderr_truncated: err_trunc,
         })
+    }
+
+    /// Like [`Self::run`] for a command that writes, returning [`GitError::Cancelled`] once
+    /// `cancel` fires and the command has stopped.
+    pub async fn run_cancellable(
+        &self,
+        cwd: &Path,
+        base_env: &BTreeMap<String, String>,
+        args: &[&str],
+        timeout: Duration,
+        cancel: Option<CancelSignal>,
+    ) -> Result<GitOutput, GitError> {
+        self.run_inner(
+            cwd,
+            base_env,
+            args,
+            false,
+            timeout,
+            None,
+            MAX_GIT_OUTPUT_BYTES,
+            false,
+            RunControl {
+                stderr_observer: None,
+                cancel,
+            },
+        )
+        .await
+    }
+
+    /// Like [`Self::run_ok`] for a command that checks out files, reporting how far along the
+    /// checkout is as a percentage.
+    pub(crate) async fn run_ok_with_checkout_progress(
+        &self,
+        cwd: &Path,
+        base_env: &BTreeMap<String, String>,
+        args: &[&str],
+        timeout: Duration,
+        on_percent: Arc<dyn Fn(u8) + Send + Sync>,
+        cancel: Option<CancelSignal>,
+    ) -> Result<GitOutput, GitError> {
+        let out = match self
+            .run_inner(
+                cwd,
+                base_env,
+                args,
+                false,
+                timeout,
+                None,
+                MAX_GIT_OUTPUT_BYTES,
+                false,
+                RunControl {
+                    stderr_observer: Some(checkout_percent_observer(on_percent)),
+                    cancel,
+                },
+            )
+            .await
+        {
+            Ok(o) => o,
+            Err(err) => return Err(err),
+        };
+        if !out.success {
+            let err_msg = strip_checkout_progress(&out.stderr_lossy());
+            let detail = if err_msg.is_empty() {
+                format!("git {} exited with {}", args.join(" "), out.status_code)
+            } else {
+                err_msg
+            };
+            return Err(GitError::CommandFailed(detail));
+        }
+        Ok(out)
     }
 
     pub async fn run_ok(
@@ -1315,6 +1540,27 @@ mod tests {
         assert!(matches!(zero_nonempty, Ok((ref b, true)) if b.is_empty()));
         let zero_empty = read_bounded(Cursor::new(Vec::<u8>::new()), 0, true).await;
         assert!(matches!(zero_empty, Ok((ref b, false)) if b.is_empty()));
+    }
+
+    #[test]
+    fn checkout_percent_observer_survives_split_chunks_and_errors_drop_progress() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let mut observe = checkout_percent_observer(Arc::new(move |pct| sink.lock().push(pct)));
+        for chunk in [
+            "Preparing worktree (new branch 'x')\nUpdating fi",
+            "les:   4",
+            "% (4/100)\rUpdating files:   4% (4/100)\r",
+            "Updating files:  57% (57/100)\rUpdating files:  5",
+            "8% (58/100)\rUpdating files: 100% (100/100), done.\n",
+        ] {
+            observe(chunk.as_bytes());
+        }
+        assert_eq!(*seen.lock(), vec![4, 57, 100]);
+        assert_eq!(
+            strip_checkout_progress("Updating files:  10% (1/10)\rfatal: disk full\n"),
+            "fatal: disk full"
+        );
     }
 
     #[test]

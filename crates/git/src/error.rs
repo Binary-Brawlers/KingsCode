@@ -21,6 +21,8 @@ pub enum GitError {
     CommandFailed(String),
     #[error("git command timed out: {0}")]
     Timeout(String),
+    #[error("cancelled")]
+    Cancelled,
     #[error("I/O error: {0}")]
     Io(String),
 }

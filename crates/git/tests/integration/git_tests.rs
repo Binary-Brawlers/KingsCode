@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use kingscode_git::{
     GitError, GitRunner, SetupScriptRunner, WorkspaceWatcher, diff, workspace_fs, worktree,
+    worktree::WorktreeCreateProgress,
 };
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -32,6 +33,14 @@ fn run_git_sync(cwd: &Path, args: &[&str]) {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+fn git_stdout(cwd: &Path, args: &[&str]) -> String {
+    let output = ok_or_panic(
+        Command::new("git").arg("-C").arg(cwd).args(args).output(),
+        "run git",
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn init_test_repo() -> tempfile::TempDir {
@@ -494,6 +503,84 @@ async fn setup_script_runner_and_workspace_watcher_work() {
 }
 
 #[tokio::test]
+async fn worktree_creation_publishes_its_steps_and_a_retry_outranks_a_failure() {
+    let repo = init_test_repo();
+    let base_dir = ok_or_panic(tempfile::tempdir(), "worktrees dir");
+    let runner = GitRunner::new();
+    let setup = Arc::new(SetupScriptRunner::new());
+    let mut updates = setup.subscribe();
+    let tid = "t-progress-1";
+    setup.begin_setup(tid, None, None, None, &["fetch", "checkout", "agent"]);
+    let progress: worktree::WorktreeProgressFn = {
+        let setup = Arc::clone(&setup);
+        Arc::new(move |event| setup.record_create_progress(tid, event))
+    };
+    // The test repo has no `origin`, so the fetch falls back to the local branch.
+    ok_or_panic(
+        worktree::create_worktree_with_progress(
+            &runner,
+            repo.path(),
+            &BTreeMap::new(),
+            base_dir.path(),
+            tid,
+            "main",
+            Some("progress-branch"),
+            Some("main"),
+            None,
+            true,
+            progress,
+            setup.begin_git_steps(tid),
+        )
+        .await,
+        "create worktree",
+    );
+    assert!(!setup.end_git_steps(tid));
+    setup.complete_setup(tid);
+
+    let mut seen = Vec::new();
+    let mut last_sequence = 0;
+    while let Ok(snap) = updates.try_recv() {
+        assert!(snap.sequence > last_sequence);
+        last_sequence = snap.sequence;
+        let statuses: Vec<String> = snap.stages.iter().map(|s| s.status.clone()).collect();
+        if seen.last() != Some(&statuses) {
+            seen.push(statuses);
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![
+            vec!["pending", "pending", "pending"],
+            vec!["running", "pending", "pending"],
+            vec!["warning", "pending", "pending"],
+            vec!["warning", "running", "pending"],
+            vec!["warning", "done", "pending"],
+            vec!["warning", "done", "done"],
+        ]
+    );
+
+    setup.begin_setup(tid, None, None, None, &["checkout", "agent"]);
+    setup.start_stage(tid, "checkout");
+    setup.fail_setup(tid, "disk full");
+    let failed = match setup.latest_snapshot(tid) {
+        Some(snap) => snap,
+        None => panic!("expected a failed snapshot"),
+    };
+    assert_eq!(failed.phase, "failed");
+    assert_eq!(
+        failed.stages.first().map(|s| s.status.as_str()),
+        Some("failed")
+    );
+    setup.begin_setup(tid, None, None, None, &["checkout", "agent"]);
+    assert!(setup.is_setting_up(tid));
+    assert!(
+        setup
+            .latest_snapshot(tid)
+            .is_some_and(|snap| snap.sequence > failed.sequence)
+    );
+}
+
+#[tokio::test]
 async fn branch_range_diff_preview_on_default_branch_includes_working_tree_and_file_contents() {
     let repo = init_test_repo();
     let runner = GitRunner::new();
@@ -697,4 +784,90 @@ async fn status_branch_stats_follow_new_commits_but_not_working_tree_edits() {
         (committed.branch_insertions, committed.branch_deletions),
         (3, 0)
     );
+}
+
+/// Cancels a creation at its first checkout step and checks what is left of it.
+#[tokio::test]
+async fn cancelling_checkout_removes_the_worktree_and_only_a_branch_it_made() {
+    let repo = init_test_repo();
+    let base_dir = ok_or_panic(tempfile::tempdir(), "worktrees dir");
+    let runner = GitRunner::new();
+    let env = BTreeMap::new();
+    for index in 0..3000 {
+        ok_or_panic(
+            fs::write(repo.path().join(format!("file-{index}.txt")), "x\n"),
+            "write file",
+        );
+    }
+    run_git_sync(repo.path(), &["add", "-A"]);
+    run_git_sync(repo.path(), &["commit", "-qm", "many files"]);
+    run_git_sync(repo.path(), &["branch", "kept-branch"]);
+    let branches = || git_stdout(repo.path(), &["branch", "--format=%(refname:short)"]);
+    let worktrees = || git_stdout(repo.path(), &["worktree", "list", "--porcelain"]);
+    let (branches_before, worktrees_before) = (branches(), worktrees());
+
+    // A new branch, then an existing one that must survive.
+    for (tid, ref_name, new_branch) in [
+        ("t-cancel-new", "main", Some("made-by-cancelled-run")),
+        ("t-cancel-existing", "kept-branch", None),
+    ] {
+        for cancel_at in [
+            WorktreeCreateProgress::CheckoutStarted,
+            WorktreeCreateProgress::CheckoutPercent(10),
+            WorktreeCreateProgress::CheckoutFinished,
+        ] {
+            let (tx, rx) = tokio::sync::watch::channel(false);
+            let progress: worktree::WorktreeProgressFn = Arc::new(move |event| {
+                if event == cancel_at {
+                    let _ = tx.send(true);
+                }
+            });
+            let result = worktree::create_worktree_with_progress(
+                &runner,
+                repo.path(),
+                &env,
+                base_dir.path(),
+                tid,
+                ref_name,
+                new_branch,
+                None,
+                None,
+                false,
+                progress,
+                rx,
+            )
+            .await;
+            if cancel_at == WorktreeCreateProgress::CheckoutFinished {
+                // Too late to stop here: the caller learns of it from `end_git_steps`.
+                let made = ok_or_panic(result, "finished worktree");
+                assert_eq!(made.created_branch, new_branch.is_some());
+                ok_or_panic(
+                    worktree::remove_worktree(
+                        &runner,
+                        repo.path(),
+                        &env,
+                        &made.path,
+                        None,
+                        true,
+                        made.created_branch.then_some(made.branch.as_str()),
+                        true,
+                    )
+                    .await,
+                    "remove worktree",
+                );
+            } else {
+                assert!(matches!(result, Err(GitError::Cancelled)), "{result:?}");
+            }
+            assert_eq!(branches(), branches_before);
+            assert_eq!(worktrees(), worktrees_before);
+        }
+    }
+
+    let setup = SetupScriptRunner::new();
+    assert!(!setup.cancel("t-steps").await);
+    let mut signal = setup.begin_git_steps("t-steps");
+    assert!(setup.cancel("t-steps").await);
+    assert!(*signal.borrow_and_update());
+    assert!(setup.end_git_steps("t-steps"));
+    assert!(!setup.cancel("t-steps").await);
 }

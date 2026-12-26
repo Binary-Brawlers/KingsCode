@@ -13,7 +13,9 @@ use std::time::Duration;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use sha2::{Digest, Sha256};
 
-use crate::runner::{DEFAULT_GIT_READ_TIMEOUT, GitRunner, path_from_bytes};
+use crate::runner::{
+    CancelSignal, DEFAULT_GIT_READ_TIMEOUT, GitRunner, path_from_bytes, wait_for_cancel,
+};
 
 const WORKTREE_INCLUDE_FILE: &str = ".worktreeinclude";
 const MAX_WORKTREE_INCLUDE_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -181,12 +183,14 @@ fn add_directory_descent_prefixes(builder: &mut GitignoreBuilder, pattern: &str)
 /// 1. Copies gitignored files matching `<repo_root>/.worktreeinclude`.
 /// 2. Clones eligible `node_modules` directories via copy-on-write when lockfiles match.
 ///
-/// Individual failures are logged and never abort worktree creation.
+/// Individual failures are logged and never abort worktree creation. Stops early when `cancel`
+/// fires; the caller then removes the worktree.
 pub(crate) async fn seed_worktree(
     runner: &GitRunner,
     repo_root: &Path,
     dest_path: &Path,
     base_env: &BTreeMap<String, String>,
+    cancel: &mut CancelSignal,
 ) {
     let include_summary = copy_worktree_include_files(runner, repo_root, dest_path, base_env).await;
     if include_summary.copied > 0 || include_summary.skipped > 0 {
@@ -198,7 +202,11 @@ pub(crate) async fn seed_worktree(
         );
     }
 
-    let nm_summary = seed_node_modules(repo_root, dest_path).await;
+    let nm_summary = tokio::select! {
+        biased;
+        () = wait_for_cancel(cancel) => return,
+        summary = seed_node_modules(repo_root, dest_path) => summary,
+    };
     if nm_summary.cloned > 0 || nm_summary.skipped > 0 {
         tracing::debug!(
             cloned = nm_summary.cloned,
