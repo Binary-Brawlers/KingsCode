@@ -18,6 +18,7 @@ fn empty_destination(path: &Path) -> Result<bool> {
 }
 
 fn mkdir(path: &Path) -> Result<()> {
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -121,6 +122,7 @@ impl Drop for Receiver {
                         && !is_link(&meta)
                     {
                         let mut perms = meta.permissions();
+                        #[allow(clippy::permissions_set_readonly_false)] // Windows only.
                         perms.set_readonly(false);
                         let _ = dir.set_permissions(&entry.path, perms);
                     }
