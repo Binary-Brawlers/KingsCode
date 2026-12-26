@@ -948,7 +948,7 @@ async fn call_mcp_tool(
             // Only repeat refusals this build knows, never text the machine made up.
             Err(match PEER_REFUSALS.iter().find(|known| **known == text) {
                 Some(known) if *known == PEER_NOT_ALLOWED => CANNOT_ADD_PROJECTS,
-                Some(known) => failure("rejected", *known),
+                Some(known) => failure("rejected", known),
                 None => failure(
                     "rejected",
                     "The linked environment could not add the project.",
