@@ -48,6 +48,11 @@ sideChat: boolean,
  */
 botId?: string | null, 
 /**
+ * The user lets this thread's agent create and manage bots. Missing from servers that
+ * cannot do it.
+ */
+canManageBots?: boolean, 
+/**
  * How the user filed the thread in the sidebar; all `None` until they pin, settle or
  * snooze it.
  * Boxed to keep `Thread` (and every event that carries one) small.

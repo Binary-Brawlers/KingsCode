@@ -260,6 +260,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "thread.update_model" => AuthScope::OrchestrationOperate,
         "thread.set_runtime_mode" => AuthScope::OrchestrationOperate,
         "thread.set_interaction_mode" => AuthScope::OrchestrationOperate,
+        "thread.set_bot_manager" => AuthScope::OrchestrationOperate,
         "thread.archive" => AuthScope::OrchestrationOperate,
         "thread.delete" => AuthScope::OrchestrationOperate,
         "turn.send" => AuthScope::OrchestrationOperate,

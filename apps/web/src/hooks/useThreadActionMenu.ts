@@ -97,6 +97,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadBotManager,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -154,6 +155,7 @@ export function useThreadActionMenu(input: {
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
+      canManageBots: thread.canManageBots,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
       isRegeneratingTitle,
@@ -280,6 +282,12 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "allow-bots":
+        case "disallow-bots":
+          await reportFailure(m(msg("Failed to change bot access")), () =>
+            setThreadBotManager(threadRef, action === "allow-bots"),
           );
           return;
         case "rename":

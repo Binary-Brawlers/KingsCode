@@ -124,6 +124,7 @@ import type {
   ThreadLimitRecoveryResult,
   ThreadOrganizeAction,
   ThreadOrganizeResult,
+  ThreadSetBotManagerParams,
   ThreadUpdateModelParams,
   ThreadUpdateWorkspaceParams,
   ThreadUpdateWorkspaceResult,
@@ -3020,6 +3021,7 @@ export function mapThreadToShell(
     updatedAt,
     archivedAt: thread.archived ? updatedAt : null,
     ...mapThreadOrganization(thread),
+    ...(thread.canManageBots === undefined ? {} : { canManageBots: thread.canManageBots }),
     ...mapThreadUsageLimit(thread, autoResumeLimitedThreads),
     deletedAt: null,
   };
@@ -5609,6 +5611,7 @@ export class IncrementalThreadProjection {
       updatedAt,
       archivedAt: thread.archived ? updatedAt : null,
       ...mapThreadOrganization(thread),
+      ...(thread.canManageBots === undefined ? {} : { canManageBots: thread.canManageBots }),
       lastVisitedAt: null,
       deletedAt: null,
     };
@@ -10230,6 +10233,13 @@ export function createKingsCodeRpcSessionLayer(
                 threadId: cmd.threadId,
                 interactionMode: cmd.interactionMode,
               });
+              return { sequence: 0 };
+            }
+            case "thread.bot-manager.set": {
+              await daemonClient.request("thread.set_bot_manager", {
+                threadId: cmd.threadId,
+                enabled: cmd.enabled,
+              } satisfies ThreadSetBotManagerParams);
               return { sequence: 0 };
             }
             // UI-local read watermarks have no server store yet; keep quiet.

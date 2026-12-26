@@ -54,6 +54,7 @@ import {
   reorderActiveThread,
   setThreadGroup,
   setThreadAutoSettle,
+  setThreadBotManager,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -328,6 +329,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: setThreadAutoSettle,
+      scheduler,
+      concurrency,
+    }),
+    setBotManager: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-bot-manager",
+      execute: setThreadBotManager,
       scheduler,
       concurrency,
     }),
@@ -648,6 +655,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
+    })),
+    setBotManager: optimistic.wrap(commands.setBotManager, (thread, input) => ({
+      ...thread,
+      canManageBots: input.enabled,
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

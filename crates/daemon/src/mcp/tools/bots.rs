@@ -28,11 +28,11 @@ const MAX_DONE_MEANS_CHARS: usize = 1_000;
 const MAX_QUESTION_CHARS: usize = 1_000;
 const MAX_OPTION_CHARS: usize = 100;
 const MAX_QUESTION_OPTIONS: usize = 6;
-const MAX_COMMENT_CHARS: usize = 4_000;
-const MAX_SCHEDULE_TITLE_CHARS: usize = 120;
-const MAX_SCHEDULE_PROMPT_CHARS: usize = 4_000;
+pub(super) const MAX_COMMENT_CHARS: usize = 4_000;
+pub(super) const MAX_SCHEDULE_TITLE_CHARS: usize = 120;
+pub(super) const MAX_SCHEDULE_PROMPT_CHARS: usize = 4_000;
 const MAX_REMINDER_CHARS: usize = 1_000;
-const MAX_ID_CHARS: usize = 200;
+pub(super) const MAX_ID_CHARS: usize = 200;
 /// An ISO 8601 timestamp with an offset fits easily in this many characters.
 const MAX_ISO_CHARS: usize = 40;
 /// The fastest a bot may schedule itself, so a bot never polls more often than this.
@@ -72,6 +72,38 @@ async fn calling_bot(ctx: &ToolContext) -> Result<Bot, String> {
 /// script or opens a local file.
 fn is_http_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// The JSON schema of a bot schedule, as [`parse_bot_schedule`] reads it.
+pub(super) fn schedule_input_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "One of: interval { every_minutes, at least 15 }; fixed_time { time: HH:MM, weekdays: [0..6], 0 = Sunday }; once { at: ISO 8601 with an offset }.",
+        "properties": {
+            "type": {
+                "type": "string",
+                "enum": ["interval", "fixed_time", "once"],
+            },
+            "every_minutes": {
+                "type": "integer",
+                "description": "Minutes between runs, from 15 to 10080.",
+            },
+            "time": {
+                "type": "string",
+                "description": "Local time of day as HH:MM.",
+            },
+            "weekdays": {
+                "type": "array",
+                "items": { "type": "integer" },
+                "description": "Days from 0 (Sunday) to 6; empty means every day.",
+            },
+            "at": {
+                "type": "string",
+                "description": "When it runs once, as ISO 8601 with an offset.",
+            },
+        },
+        "required": ["type"],
+    })
 }
 
 pub(super) fn specs() -> Vec<ToolSpec> {
@@ -271,34 +303,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                         "description": "What to do when it fires (up to 4000 characters).",
                         "maxLength": MAX_SCHEDULE_PROMPT_CHARS,
                     },
-                    "schedule": {
-                        "type": "object",
-                        "description": "One of: interval { every_minutes, at least 15 }; fixed_time { time: HH:MM, weekdays: [0..6], 0 = Sunday }; once { at: ISO 8601 with an offset }.",
-                        "properties": {
-                            "type": {
-                                "type": "string",
-                                "enum": ["interval", "fixed_time", "once"],
-                            },
-                            "every_minutes": {
-                                "type": "integer",
-                                "description": "Minutes between runs, from 15 to 10080.",
-                            },
-                            "time": {
-                                "type": "string",
-                                "description": "Local time of day as HH:MM.",
-                            },
-                            "weekdays": {
-                                "type": "array",
-                                "items": { "type": "integer" },
-                                "description": "Days from 0 (Sunday) to 6; empty means every day.",
-                            },
-                            "at": {
-                                "type": "string",
-                                "description": "When it runs once, as ISO 8601 with an offset.",
-                            },
-                        },
-                        "required": ["type"],
-                    },
+                    "schedule": schedule_input_schema(),
                     "runs_in": {
                         "type": "string",
                         "enum": ["new_chat", "home_chat"],
@@ -465,7 +470,7 @@ fn status_word(status: BotItemStatus) -> &'static str {
 }
 
 /// Reads one of the item status words an agent may write.
-fn parse_status(text: &str) -> Result<BotItemStatus, String> {
+pub(super) fn parse_status(text: &str) -> Result<BotItemStatus, String> {
     match text.trim().to_ascii_lowercase().as_str() {
         "planned" => Ok(BotItemStatus::Planned),
         "working" => Ok(BotItemStatus::Working),
@@ -480,7 +485,7 @@ fn parse_status(text: &str) -> Result<BotItemStatus, String> {
 }
 
 /// A required whole-number argument; an item's `number` is the only one today.
-fn required_number(args: &Value, key: &str) -> Result<i64, String> {
+pub(super) fn required_number(args: &Value, key: &str) -> Result<i64, String> {
     match args.get(key) {
         None | Some(Value::Null) => Err(format!("`{key}` is required")),
         Some(Value::Number(number)) => match number.as_i64() {
@@ -546,7 +551,7 @@ fn future_iso(text: &str, now_ms: i64, what: &str) -> Result<String, String> {
 ///
 /// Webhook schedules are refused: a bot must not open URLs into itself, so only the owner can
 /// make those.
-fn parse_bot_schedule(schedule: &Value) -> Result<ScheduledTaskUpsertSchedule, String> {
+pub(super) fn parse_bot_schedule(schedule: &Value) -> Result<ScheduledTaskUpsertSchedule, String> {
     if !schedule.is_object() {
         return Err("`schedule` must be an object".to_string());
     }
@@ -642,7 +647,7 @@ fn parse_reminder_time(args: &Value, now_ms: i64) -> Result<String, String> {
 }
 
 /// Where a bot-created schedule's run works, defaulting to a fresh chat.
-fn schedule_runs_in(args: &Value) -> Result<BotRunsIn, String> {
+pub(super) fn schedule_runs_in(args: &Value) -> Result<BotRunsIn, String> {
     match optional_text(args, "runs_in", MAX_OPTION_CHARS) {
         Ok(Some(word)) => match word.as_str() {
             "new_chat" => Ok(BotRunsIn::NewChat),
@@ -655,7 +660,7 @@ fn schedule_runs_in(args: &Value) -> Result<BotRunsIn, String> {
 }
 
 /// Where a bot-created schedule's outcome goes, defaulting to a notification.
-fn schedule_results_to(args: &Value) -> Result<BotResultsTo, String> {
+pub(super) fn schedule_results_to(args: &Value) -> Result<BotResultsTo, String> {
     match optional_text(args, "results_to", MAX_OPTION_CHARS) {
         Ok(Some(word)) => match word.as_str() {
             "chat" => Ok(BotResultsTo::Chat),
@@ -719,7 +724,7 @@ fn parse_question(args: &Value) -> Result<Option<BotItemQuestion>, String> {
 }
 
 /// One item as `bot_item_list` spells it: the number, title, status, and optional details.
-fn item_summary(item: &BotItem) -> Value {
+pub(super) fn item_summary(item: &BotItem) -> Value {
     let mut summary = serde_json::Map::new();
     summary.insert("number".to_string(), json!(item.number));
     summary.insert("title".to_string(), json!(item.title));

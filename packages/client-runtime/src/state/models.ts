@@ -202,6 +202,8 @@ export interface EnvironmentThreadShell {
   readonly limitRecovery?: import("@kingscode/contracts").OrchestrationV2LimitRecovery | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
+  /** Whether this thread's agent may manage bots. `undefined` when it never can. */
+  readonly canManageBots?: boolean | undefined;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly group: ThreadGroup | null;
@@ -362,6 +364,11 @@ export function presentThreadShell(
     limitRecovery: thread.limitRecovery ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
+    // The server refuses it for a bot's own chat and for delegated subagents.
+    canManageBots:
+      thread.lineage.botId === undefined && thread.lineage.relationshipToParent !== "subagent"
+        ? thread.canManageBots
+        : undefined,
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
     group: thread.group ?? null,
