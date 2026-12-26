@@ -540,10 +540,11 @@ async fn capture_locked(
         return Err(command_failed(&ls_args, &ls_out));
     }
     let untracked: Vec<&[u8]> = split_nul(&ls_out.stdout).collect();
-    if ls_out.truncated || untracked.len() > MAX_UNTRACKED_FILE_COUNT {
+    let max_untracked = runner.max_untracked_files();
+    if ls_out.truncated || untracked.len() > max_untracked {
         return Ok(CheckpointCaptureResult::Aborted {
             reason: format!(
-                "the worktree has more than {MAX_UNTRACKED_FILE_COUNT} untracked files; add build output or dependencies to .gitignore"
+                "the worktree has more than {max_untracked} untracked files; add build output or dependencies to .gitignore"
             ),
             untracked_count: untracked.len(),
         });

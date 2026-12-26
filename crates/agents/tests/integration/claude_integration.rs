@@ -1105,11 +1105,12 @@ async fn claude_probe_falls_back_to_auth_status_when_initialize_omits_account() 
 async fn claude_probe_waits_for_a_slow_cold_start() {
     let fx = setup(None).await;
     let fake_bin = ok_or_panic(fake_claude_cli_bin_path(), "fake bin");
-    // Just past the old 8 s limit, as seen on Windows with antivirus scanning the CLI.
+    // Real cold starts can take over 8 s; `PROBE_INIT_TIMEOUT` is checked at compile time to
+    // allow for that, so a short delay is enough here.
     fx.manager.set_agent_override(
         AGENT_ID,
         fake_bin.to_string_lossy().into_owned(),
-        vec!["--fake-startup-delay-ms".to_string(), "9000".to_string()],
+        vec!["--fake-startup-delay-ms".to_string(), "1000".to_string()],
     );
     let probe = ok_or_panic(fx.manager.probe(AGENT_ID, true).await, "probe");
     assert_eq!(probe.error, None);

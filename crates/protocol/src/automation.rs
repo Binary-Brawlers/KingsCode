@@ -16,7 +16,6 @@ use crate::bots::{BotResultsTo, BotRunsIn};
 /// How a scheduled task, automation, or workflow run picks (or reuses) its thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum TaskThreadMode {
     /// Every run starts a new thread.
     NewThread,
@@ -32,7 +31,6 @@ pub enum TaskThreadMode {
 /// the MCP tools.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct TaskModelSelection {
     #[serde(default)]
     pub agent_id: String,
@@ -96,7 +94,6 @@ impl TaskModelSelection {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum ScheduledTaskSchedule {
     /// Every `every_ms`, at least one minute.
     Interval {
@@ -138,7 +135,6 @@ pub enum ScheduledTaskSchedule {
 /// in `encoding` (`hex` or `base64`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskWebhookSignature {
     pub header: String,
     pub encoding: String,
@@ -160,7 +156,6 @@ impl ScheduledTaskSchedule {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ScheduledTaskRunStatus {
     Never,
     Running,
@@ -170,7 +165,6 @@ pub enum ScheduledTaskRunStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskWebhookEndpoint {
     pub path: String,
     #[serde(default)]
@@ -182,7 +176,6 @@ pub struct ScheduledTaskWebhookEndpoint {
 /// One saved scheduled task, as the UI lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTask {
     pub id: String,
     pub title: String,
@@ -236,12 +229,10 @@ fn default_workspace_strategy() -> serde_json::Value {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
 pub struct ScheduledTaskListInput {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskListResult {
     pub tasks: Vec<ScheduledTask>,
     /// The server's IANA zone for fixed-time schedules.
@@ -258,7 +249,6 @@ pub struct ScheduledTaskListResult {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum ScheduledTaskUpsertSchedule {
     Interval {
         #[ts(type = "number")]
@@ -286,7 +276,6 @@ pub enum ScheduledTaskUpsertSchedule {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskUpsertInput {
     #[serde(default)]
     pub id: Option<String>,
@@ -323,7 +312,6 @@ pub struct ScheduledTaskUpsertInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskSetEnabledInput {
     pub id: String,
     pub enabled: bool,
@@ -331,49 +319,42 @@ pub struct ScheduledTaskSetEnabledInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskDeleteInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskRunNowInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskMutationResult {
     pub task: ScheduledTask,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskDeleteResult {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskRunNowResult {
     pub task: ScheduledTask,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskRotateWebhookTokenInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskWebhookDeliverySummary {
     pub id: String,
     pub task_id: String,
@@ -392,7 +373,6 @@ pub struct ScheduledTaskWebhookDeliverySummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskListWebhookDeliveriesInput {
     pub id: String,
     #[serde(default)]
@@ -401,14 +381,12 @@ pub struct ScheduledTaskListWebhookDeliveriesInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskListWebhookDeliveriesResult {
     pub deliveries: Vec<ScheduledTaskWebhookDeliverySummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskGetWebhookDeliveryInput {
     pub id: String,
     pub delivery_id: String,
@@ -418,7 +396,6 @@ pub struct ScheduledTaskGetWebhookDeliveryInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskWebhookDelivery {
     #[serde(flatten)]
     pub summary: ScheduledTaskWebhookDeliverySummary,
@@ -432,7 +409,6 @@ pub struct ScheduledTaskWebhookDelivery {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledTaskGetWebhookDeliveryResult {
     pub delivery: ScheduledTaskWebhookDelivery,
 }
@@ -448,7 +424,6 @@ pub struct ScheduledTaskGetWebhookDeliveryResult {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum AutomationTrigger {
     /// Only `runNow`.
     Manual,
@@ -481,7 +456,6 @@ pub enum AutomationTrigger {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum AutomationCondition {
     ProjectIs {
         project_id: String,
@@ -506,7 +480,6 @@ pub enum AutomationCondition {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum AutomationAction {
     /// Send a prompt to the event's thread.
     SendPrompt { prompt: String },
@@ -541,7 +514,6 @@ pub enum AutomationAction {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Automation {
     pub id: String,
     #[serde(default)]
@@ -567,7 +539,6 @@ pub struct Automation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum AutomationRunStatus {
     Pending,
     Running,
@@ -578,7 +549,6 @@ pub enum AutomationRunStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationRun {
     pub id: String,
     pub automation_id: String,
@@ -594,7 +564,6 @@ pub struct AutomationRun {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationListInput {
     #[serde(default)]
     pub project_id: Option<String>,
@@ -602,7 +571,6 @@ pub struct AutomationListInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationListResult {
     pub automations: Vec<Automation>,
     pub runs: Vec<AutomationRun>,
@@ -610,7 +578,6 @@ pub struct AutomationListResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationUpsertInput {
     #[serde(default)]
     pub id: Option<String>,
@@ -629,14 +596,12 @@ pub struct AutomationUpsertInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationMutationResult {
     pub automation: Automation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationSetEnabledInput {
     pub id: String,
     pub enabled: bool,
@@ -644,21 +609,18 @@ pub struct AutomationSetEnabledInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationDeleteInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationDeleteResult {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationRunNowInput {
     pub id: String,
     /// The thread the run acts on; omitted runs actions that need an event thread as skipped.
@@ -669,14 +631,12 @@ pub struct AutomationRunNowInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationRunNowResult {
     pub run: AutomationRun,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationListRunsInput {
     pub automation_id: String,
     #[serde(default)]
@@ -685,7 +645,6 @@ pub struct AutomationListRunsInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct AutomationListRunsResult {
     pub runs: Vec<AutomationRun>,
 }
@@ -697,7 +656,6 @@ pub struct AutomationListRunsResult {
 /// A workflow definition as loaded from a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinition {
     pub name: String,
     #[ts(type = "number")]
@@ -710,7 +668,6 @@ pub struct WorkflowDefinition {
 /// One step of a workflow file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowStepDefinition {
     pub name: String,
     /// `agent`, `ask`, `sleep`, `shell`, `prompt`, or `set`.
@@ -733,7 +690,6 @@ pub struct WorkflowStepDefinition {
 /// Something wrong with the definitions: in `file` when it is one file's, at `line` when it names one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionProblem {
     pub message: String,
     #[serde(default)]
@@ -744,7 +700,6 @@ pub struct WorkflowDefinitionProblem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionFile {
     pub name: String,
     pub source: String,
@@ -755,7 +710,6 @@ pub struct WorkflowDefinitionFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionFiles {
     pub directory: String,
     pub single: bool,
@@ -768,12 +722,10 @@ pub struct WorkflowDefinitionFiles {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
 pub struct WorkflowDefinitionGetInput {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionSaveInput {
     pub name: String,
     pub source: String,
@@ -781,14 +733,12 @@ pub struct WorkflowDefinitionSaveInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionDeleteInput {
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionChangeResult {
     pub changed: bool,
     pub problems: Vec<WorkflowDefinitionProblem>,
@@ -796,7 +746,6 @@ pub struct WorkflowDefinitionChangeResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum WorkflowRunStatus {
     Running,
     Waiting,
@@ -809,7 +758,6 @@ pub enum WorkflowRunStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunSubject {
     pub kind: String,
     pub key: String,
@@ -823,7 +771,6 @@ pub struct WorkflowRunSubject {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRun {
     pub run_id: String,
     pub workflow: String,
@@ -864,7 +811,6 @@ pub struct WorkflowRun {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowStep {
     pub name: String,
     /// `step`, `wait`, `agent`, `ask`, `sleep` or `queue`.
@@ -897,7 +843,6 @@ pub struct WorkflowStep {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowQuestion {
     pub run_id: String,
     pub name: String,
@@ -912,7 +857,6 @@ pub struct WorkflowQuestion {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowQuestionThread {
     pub thread_id: String,
     #[serde(default)]
@@ -921,7 +865,6 @@ pub struct WorkflowQuestionThread {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowSummary {
     pub name: String,
     #[ts(type = "number")]
@@ -934,7 +877,6 @@ pub struct WorkflowSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowSummaryAsk {
     pub kind: String,
     pub label: String,
@@ -942,7 +884,6 @@ pub struct WorkflowSummaryAsk {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunsSnapshot {
     pub workflows: Vec<WorkflowSummary>,
     pub runs: Vec<WorkflowRun>,
@@ -954,7 +895,6 @@ pub struct WorkflowRunsSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowDefinitionState {
     #[ts(type = "number")]
     pub revision: i64,
@@ -964,7 +904,6 @@ pub struct WorkflowDefinitionState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowCounts {
     #[ts(type = "number")]
     pub needs_you: i64,
@@ -976,14 +915,12 @@ pub struct WorkflowCounts {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunGetInput {
     pub run_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
     pub steps: Vec<WorkflowStep>,
@@ -992,7 +929,6 @@ pub struct WorkflowRunDetail {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunReference {
     pub kind: String,
     pub key: String,
@@ -1010,7 +946,6 @@ pub struct WorkflowRunReference {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunsAboutInput {
     pub subject: String,
     #[serde(default)]
@@ -1021,7 +956,6 @@ pub struct WorkflowRunsAboutInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunsAbout {
     pub runs: Vec<WorkflowRun>,
     pub questions: Vec<WorkflowQuestion>,
@@ -1029,7 +963,6 @@ pub struct WorkflowRunsAbout {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowAnswerInput {
     pub run_id: String,
     pub name: String,
@@ -1040,14 +973,12 @@ pub struct WorkflowAnswerInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunResumeInput {
     pub run_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunCancelInput {
     pub run_id: String,
     #[serde(default)]
@@ -1056,7 +987,6 @@ pub struct WorkflowRunCancelInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct WorkflowRunsSubscribeInput {
     /// Send what changed after the first list instead of the whole list every time.
     #[serde(default)]

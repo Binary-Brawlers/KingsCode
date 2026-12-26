@@ -15,6 +15,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::GitError;
+use crate::checkpoint::MAX_UNTRACKED_FILE_COUNT;
 
 const MAX_GIT_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of worktree metadata entries retained in memory before evicting the oldest.
@@ -442,6 +443,7 @@ pub struct GitRunner {
     repo_locks: Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>,
     metadata_cache: Arc<RepoMetadataCache>,
     branch_stats_cache: Mutex<HashMap<BranchStatsKey, (String, BranchStats)>>,
+    max_untracked_files: usize,
 }
 
 /// A worktree root and the default branch its stats compare against.
@@ -468,7 +470,19 @@ impl GitRunner {
             repo_locks: Mutex::new(HashMap::new()),
             metadata_cache: Arc::new(RepoMetadataCache::new(MAX_METADATA_CACHE_ENTRIES)),
             branch_stats_cache: Mutex::new(HashMap::new()),
+            max_untracked_files: MAX_UNTRACKED_FILE_COUNT,
         }
+    }
+
+    /// Replaces how many untracked files a checkpoint may hold (useful in tests).
+    #[must_use]
+    pub fn with_max_untracked_files(mut self, max: usize) -> Self {
+        self.max_untracked_files = max;
+        self
+    }
+
+    pub(crate) fn max_untracked_files(&self) -> usize {
+        self.max_untracked_files
     }
 
     /// Branch stats last computed for `root` against `default_branch`, if every ref (HEAD

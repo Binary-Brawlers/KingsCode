@@ -201,6 +201,7 @@ pub struct AgentManager {
     workspace_reservations: Arc<WorkspaceReservations>,
     /// Policy governing automatic in-turn retries on transient network cutouts.
     network_retry_policy: Mutex<NetworkRetryPolicy>,
+    interrupt_grace: Mutex<Option<Duration>>,
     /// Serializes concurrent probes for the same agent id so two probes cannot race on
     /// agent-owned state (such as OpenCode's first-run SQLite migration) or spawn duplicates.
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -309,6 +310,7 @@ impl AgentManager {
             rolling_back_threads: Arc::new(Mutex::new(HashSet::new())),
             workspace_reservations: Arc::new(WorkspaceReservations::default()),
             network_retry_policy: Mutex::new(NetworkRetryPolicy::default()),
+            interrupt_grace: Mutex::new(None),
             probe_locks: Mutex::new(HashMap::new()),
         });
         // Runs apart from the actors so a finished turn can start the next one without an
@@ -427,6 +429,12 @@ impl AgentManager {
     /// Overrides the in-turn network-retry policy for future session actors (useful in tests).
     pub fn set_network_retry_policy(&self, policy: NetworkRetryPolicy) {
         *self.network_retry_policy.lock() = policy;
+    }
+
+    /// Overrides how long future ACP and Codex sessions wait for an interrupted turn to end
+    /// before stopping the process (useful in tests).
+    pub fn set_interrupt_grace(&self, grace: Duration) {
+        *self.interrupt_grace.lock() = Some(grace);
     }
 
     /// Marks `thread_id` as rolling back until the returned guard drops. While it is held,
@@ -1665,6 +1673,7 @@ impl AgentManager {
         let checkpoint_hook = self.checkpoint_hook.get().cloned();
         let env = self.agent_env_with_project(&agent, &project.env_vars);
         let retry_policy = *self.network_retry_policy.lock();
+        let interrupt_grace = *self.interrupt_grace.lock();
         // Read at launch: a session started while idle compaction is "off" never asks to
         // compact when it resumes, like the UI's own suggestion.
         let resume_return_dialog = if is_claude {
@@ -1778,6 +1787,10 @@ impl AgentManager {
                             .iter()
                             .map(|folder| PathBuf::from(&folder.path))
                             .collect(),
+                        interrupt_grace: match interrupt_grace {
+                            Some(grace) => grace,
+                            None => crate::codex::INTERRUPT_GRACE,
+                        },
                     },
                     self.store.clone(),
                     Arc::clone(&self.active_turns),
@@ -1803,6 +1816,10 @@ impl AgentManager {
                         args: agent.args,
                         env,
                         retry_policy,
+                        interrupt_grace: match interrupt_grace {
+                            Some(grace) => grace,
+                            None => crate::acp::INTERRUPT_GRACE,
+                        },
                     },
                     self.store.clone(),
                     Arc::clone(&self.active_turns),

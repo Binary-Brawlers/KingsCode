@@ -16,7 +16,6 @@ use crate::{AttachmentRef, InteractionMode, RuntimeMode, WorkspaceMode};
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum ScheduledMessageTrigger {
     /// A fixed UTC instant; `time_zone` is the IANA zone shown to the user.
     At {
@@ -51,7 +50,6 @@ pub enum ScheduledMessageTrigger {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum ScheduledMessageDestination {
     /// A reply in an existing thread.
     Thread {
@@ -84,7 +82,6 @@ pub enum ScheduledMessageDestination {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum ScheduledMessageDestinationInput {
     Thread {
         thread_id: String,
@@ -112,7 +109,6 @@ pub enum ScheduledMessageDestinationInput {
 /// The frozen prompt and launch settings of a scheduled message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageSubmission {
     /// Version 1 carries text and launch settings only. Version 2 adds provider text,
     /// structured context and attachments.
@@ -130,7 +126,6 @@ pub struct ScheduledMessageSubmission {
 /// Lifecycle state of a scheduled message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ScheduledMessageStatus {
     Pending,
     Missed,
@@ -148,7 +143,6 @@ pub enum ScheduledMessageStatus {
 /// Why one delivery attempt was claimed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ScheduledMessageDeliveryCause {
     Trigger,
     SendNow,
@@ -157,7 +151,6 @@ pub enum ScheduledMessageDeliveryCause {
 /// One delivery attempt of a scheduled message. Retrying keeps earlier attempts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageDelivery {
     pub id: String,
     #[ts(type = "number")]
@@ -183,7 +176,6 @@ pub struct ScheduledMessageDelivery {
 /// Actionable reason a scheduled message or delivery did not run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageError {
     pub code: ScheduledMessageErrorCode,
     pub message: String,
@@ -191,7 +183,6 @@ pub struct ScheduledMessageError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ScheduledMessageErrorCode {
     TargetDeleted,
     TargetArchived,
@@ -210,7 +201,6 @@ pub enum ScheduledMessageErrorCode {
 /// One saved scheduled message, including its latest delivery attempt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessage {
     pub id: String,
     pub client_request_id: String,
@@ -235,7 +225,6 @@ pub struct ScheduledMessage {
 /// with a bounded preview and the launch fields a list shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageSummary {
     pub id: String,
     pub client_request_id: String,
@@ -263,7 +252,6 @@ pub struct ScheduledMessageSummary {
 /// Window a list request asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ScheduledMessageListView {
     Upcoming,
     Attention,
@@ -272,7 +260,6 @@ pub enum ScheduledMessageListView {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageCreateInput {
     pub client_request_id: String,
     pub project_id: String,
@@ -283,14 +270,12 @@ pub struct ScheduledMessageCreateInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageGetInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageListInput {
     #[serde(default)]
     pub project_id: Option<String>,
@@ -305,7 +290,6 @@ pub struct ScheduledMessageListInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageListResult {
     pub messages: Vec<ScheduledMessageSummary>,
     pub next_cursor: Option<String>,
@@ -313,14 +297,12 @@ pub struct ScheduledMessageListResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageSubscribeResult {
     pub messages: Vec<ScheduledMessageSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageUpdateInput {
     pub id: String,
     #[ts(type = "number")]
@@ -335,7 +317,6 @@ pub struct ScheduledMessageUpdateInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageCancelInput {
     pub id: String,
     #[ts(type = "number")]
@@ -344,7 +325,6 @@ pub struct ScheduledMessageCancelInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageSendNowInput {
     pub id: String,
     #[ts(type = "number")]
@@ -353,28 +333,24 @@ pub struct ScheduledMessageSendNowInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageDeleteInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageGetResult {
     pub message: ScheduledMessage,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageMutationResult {
     pub message: ScheduledMessage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ScheduledMessageDeleteResult {
     pub id: String,
 }
