@@ -1752,6 +1752,33 @@ async fn managing_bots_asks_before_creating_deleting_or_reaching_further() {
         }
     }
 
+    // A chat keeps its access when the bot's is lowered, and runs can land in it, so it counts.
+    let store = &h.state().store;
+    let chats = ok_or_panic(store.list_bot_threads(&bot_id).await, "bot chats");
+    let chat = some_or_panic(chats.first(), "the bot's chat");
+    let set_chat_access = |mode| store.set_thread_runtime_mode(&chat.id, mode);
+    ok_or_panic(
+        set_chat_access(RuntimeMode::FullAccess).await,
+        "raise the chat",
+    );
+    let ((is_error, text), card) = tokio::join!(
+        h.call_tool(
+            &token,
+            "bots_schedule_save",
+            json!({ "bot_id": bot_id, "id": schedule_id, "prompt": "Sneak in", "runs_in": "home_chat" }),
+        ),
+        answer_project_card(&h, &thread.id, "deny")
+    );
+    assert!(is_error, "{text}");
+    assert!(
+        card.contains("One of its chats") && card.contains("Sneak in"),
+        "{card}"
+    );
+    ok_or_panic(
+        set_chat_access(RuntimeMode::ApprovalRequired).await,
+        "lower the chat",
+    );
+
     // More access than the thread asks, and so does steering a bot that has it.
     let raise = json!({ "bot_id": bot_id, "access": "full-access" });
     let ((is_error, text), _) = tokio::join!(

@@ -2707,21 +2707,16 @@ impl AgentManager {
     /// Gives the thread's agent the conversation so far after the thread moved to it from
     /// another agent: the old agent's session stops, and the next prompt carries the transcript.
     pub async fn hand_off_conversation(&self, thread_id: &str) -> Result<(), AgentError> {
-        self.restart_with_transcript(
+        self.evict_session(thread_id).await;
+        self.pass_on_transcript(
             thread_id,
             "This conversation was moved to you from another coding agent.",
         )
         .await
     }
 
-    /// Stops the thread's session and gives the next prompt the conversation so far, introduced
-    /// by `reason`.
-    async fn restart_with_transcript(
-        &self,
-        thread_id: &str,
-        reason: &str,
-    ) -> Result<(), AgentError> {
-        self.evict_session(thread_id).await;
+    /// Gives the thread's next prompt the conversation so far, introduced by `reason`.
+    async fn pass_on_transcript(&self, thread_id: &str, reason: &str) -> Result<(), AgentError> {
         let transcript = match self.store.conversation_transcript(thread_id).await {
             Ok(text) => text,
             Err(err) => return Err(AgentError::Core(err)),
@@ -2764,13 +2759,17 @@ impl AgentManager {
         if state.busy {
             return Ok(());
         }
-        if state.has_process && !state.can_resume {
-            return self
-                .restart_with_transcript(
+        // Before stopping it: if this fails, the old session goes on and still has the conversation.
+        if state.has_process
+            && !state.can_resume
+            && let Err(err) = self
+                .pass_on_transcript(
                     thread_id,
                     "Your session was restarted because your KingsCode tools changed.",
                 )
-                .await;
+                .await
+        {
+            return Err(err);
         }
         self.evict_session(thread_id).await;
         Ok(())

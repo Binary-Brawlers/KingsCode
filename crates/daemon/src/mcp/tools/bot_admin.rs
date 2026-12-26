@@ -452,8 +452,11 @@ async fn model_arg(
     args: &Value,
     current: Option<&TaskModelSelection>,
 ) -> Result<Option<TaskModelSelection>, String> {
+    // Naming the agent the bot already has changes nothing, so its model stays too.
     let agent_id = match optional_text(args, "agent_id", MAX_ID_CHARS) {
-        Ok(agent_id) => agent_id,
+        Ok(agent_id) => {
+            agent_id.filter(|id| current.is_none_or(|current| current.resolved_agent_id() != *id))
+        }
         Err(message) => return Err(message),
     };
     let model = match optional_text(args, "model", MAX_MODEL_CHARS) {
@@ -538,6 +541,25 @@ fn exceeds(access: RuntimeMode, caller: &Thread) -> bool {
     runtime_mode_rank(access) > runtime_mode_rank(caller.runtime_mode)
 }
 
+/// The most access a run of `bot` can have. A chat keeps the access it was opened with, so lowering
+/// the bot's own leaves its home chat, where runs can also land, as it was.
+async fn reach(ctx: &ToolContext, bot: &Bot) -> Result<RuntimeMode, String> {
+    let chats = match ctx.state.store.list_bot_threads(&bot.id).await {
+        Ok(chats) => chats,
+        Err(err) => return Err(format!("Could not read the bot's chats: {err}")),
+    };
+    Ok(chats
+        .iter()
+        .map(|chat| chat.runtime_mode)
+        .fold(bot.runtime_mode, |most, mode| {
+            if runtime_mode_rank(mode) > runtime_mode_rank(most) {
+                mode
+            } else {
+                most
+            }
+        }))
+}
+
 /// Lets `caller` do something to `bot`, asking the user first when the bot has, or is about to
 /// get (`new_access`), more access than the thread. `action` completes "… the bot".
 async fn allow_change(
@@ -548,8 +570,12 @@ async fn allow_change(
     new_access: Option<RuntimeMode>,
     lines: &CardLines<'_>,
 ) -> Result<(), String> {
+    let reach_before = match reach(ctx, bot).await {
+        Ok(reach) => reach,
+        Err(message) => return Err(message),
+    };
     let raised = new_access.filter(|access| exceeds(*access, caller));
-    if !exceeds(bot.runtime_mode, caller) && raised.is_none() {
+    if !exceeds(reach_before, caller) && raised.is_none() {
         return Ok(());
     }
     let details = match full_card_text(lines) {
@@ -560,6 +586,10 @@ async fn allow_change(
         Some(access) => format!(
             "It would get more access than this thread: {}.",
             access_name(access)
+        ),
+        None if reach_before != bot.runtime_mode => format!(
+            "One of its chats has more access than this thread: {}.",
+            access_name(reach_before)
         ),
         None => format!(
             "It has more access than this thread: {}.",
@@ -581,16 +611,24 @@ async fn allow_change(
     {
         return Err(message);
     }
-    still_allowed(ctx, bot).await
+    still_allowed(ctx, bot, reach_before).await
 }
 
 /// Checks nothing the user's yes rested on changed while the card was open.
-async fn still_allowed(ctx: &ToolContext, bot: &Bot) -> Result<(), String> {
+async fn still_allowed(
+    ctx: &ToolContext,
+    bot: &Bot,
+    reach_before: RuntimeMode,
+) -> Result<(), String> {
     if let Err(message) = writer(ctx).await {
         return Err(message);
     }
-    match bot_by_id(ctx, &bot.id).await {
-        Ok(now) if now.runtime_mode == bot.runtime_mode => Ok(()),
+    let now = match bot_by_id(ctx, &bot.id).await {
+        Ok(now) => now,
+        Err(message) => return Err(message),
+    };
+    match reach(ctx, &now).await {
+        Ok(reach) if reach == reach_before && now.runtime_mode == bot.runtime_mode => Ok(()),
         Ok(_) => Err(BOT_CHANGED.to_string()),
         Err(message) => Err(message),
     }
