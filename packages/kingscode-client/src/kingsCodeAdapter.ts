@@ -5145,6 +5145,7 @@ export class IncrementalThreadProjection {
             ...(typeof request.wantedThreadId === "string" && request.wantedThreadId.trim()
               ? { wantedThreadId: ThreadId.make(request.wantedThreadId) }
               : {}),
+            ...(request.addProjects === true ? { addProjects: true } : {}),
             ...(Schema.is(AuthMcpClientAccess)(request.requestedAccess)
               ? { requestedAccess: request.requestedAccess }
               : {}),

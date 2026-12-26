@@ -1043,13 +1043,13 @@ fn hide_repeated_variables(value: &mut Value, hidden: &[(Value, Value)]) {
     }
 }
 
-fn approval_schema(question: &str) -> Value {
+fn approval_schema(label: &str, question: &str) -> Value {
     json!({
         "type": "object",
         "properties": {
             DECISION_FIELD: {
                 "type": "string",
-                "title": "KingsCode Cloud",
+                "title": label,
                 "description": question,
                 // Clients may preselect the first option. Never make approval the default.
                 "oneOf": [
@@ -1069,7 +1069,7 @@ fn read_approval(content: &Value) -> Option<Value> {
 }
 
 /// `text` on one line: line breaks from the agent could fake more of the card.
-fn on_one_line(text: &str) -> String {
+pub(super) fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1209,7 +1209,19 @@ async fn ask_user(
     title: &str,
     question: &str,
 ) -> Result<(), String> {
-    let schema = approval_schema(question);
+    ask_to_allow(ctx, thread, "KingsCode Cloud", title, question).await
+}
+
+/// Asks the user to allow one action on a card headed `label`, and waits. `Err` is why it must
+/// not run.
+pub(super) async fn ask_to_allow(
+    ctx: &ToolContext,
+    thread: &Thread,
+    label: &str,
+    title: &str,
+    question: &str,
+) -> Result<(), String> {
+    let schema = approval_schema(label, question);
     let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
     match ask_on_card(ctx, thread, title, schema, read_approval, deadline).await {
         Ok(Some(_)) => Ok(()),

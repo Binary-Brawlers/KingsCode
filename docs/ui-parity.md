@@ -325,7 +325,7 @@ This table is per method, so it doesn't show these:
 | `cloud.getRelayClientStatus`  | query    | **unavailable** | Relay check while linking to the cloud. Fails as "Remote access through the cloud relay"  |
 | `cloud.installRelayClient`    | stream   | **unavailable** | Relay install. Fails as "Installing the cloud relay client"                               |
 
-Linked environments use the KingsCode peer-link protocol version 1 and appear when enabled in Labs. On the issuing environment, open **Sharing & access → Authorized clients → Pair peer** and choose the access level, project scope, and workspace policy. Paste its code into **Link environment** on the consuming environment. Automatic pairing in Settings shares all registered projects. The link card in a thread lets you select a single project or explicitly share all projects. Both use worktrees for new threads and disable delegated pairing. Delegated pairing requires explicit permission on a full-access, all-project link with local and worktree execution allowed.
+Linked environments use the KingsCode peer-link protocol version 1 and appear when enabled in Labs. On the issuing environment, open **Sharing & access → Authorized clients → Pair peer** and choose the access level, project scope, and workspace policy. Paste its code into **Link environment** on the consuming environment. Automatic pairing in Settings shares all registered projects. The link card in a thread lets you select a single project or explicitly share all projects. Both use worktrees for new threads unless you allow local checkouts on the card, and both disable delegated pairing. Delegated pairing requires explicit permission on a full-access, all-project link with local and worktree execution allowed.
 
 Use a verified HTTPS endpoint or an explicitly entered loopback URL, such as an SSH forward on the consuming machine. The desktop app can also set up [links over SSH](#links-over-ssh). Linked views support timeline text and tool text, with attachments and images outside this phase. The peer transport connects KingsCode daemons. Threads created with a worktree-only grant retain that workspace requirement for follow-up turns.
 
@@ -342,6 +342,17 @@ The card starts **read-only** even when the agent requests more. To start thread
 ![Link card with a single project selected and read-only access](./peer-link-card.png)
 
 A link applies to eligible agents on the requesting machine until expiry or revocation. Replacing a link replaces its project scope and credential, so it loses the ability to send to threads started under the previous credential. Revoke access on the sharing machine in **Sharing & access → Authorized clients**. To allow work in both directions, approve each direction independently. These links give agents live access to remote threads. They don't replicate project files or thread databases.
+
+### Adding a folder as a project
+
+An agent can add an existing folder to KingsCode as a project, then start threads in it. The path must be absolute or start with `~/`. A folder that is already a project returns that project.
+
+- **On this machine:** `project_add`, then `thread_launch` with the returned `projectId`.
+- **On a linked machine:** `peer_project_add`, then `peer_thread_launch`. The link must have **Full access** and share **All projects**. The sharing machine checks this itself. If the link has less, the agent can call `peer_link_request` with `addProjects`, and the card says what to choose.
+
+A thread with full access adds the folder directly. Any other thread shows a card naming the folder and waits for your answer, because a new project gives a sandboxed thread another place to work. Plan-mode threads and bot chats cannot add projects.
+
+New threads on another machine use a Git worktree by default. For a folder that is not a Git repository, select **Also allow execution in local checkouts** on the link card. The agent then launches with `worktree: false`. Both machines need a version with this feature. An older machine answers that it needs an update.
 
 ### Links over SSH
 

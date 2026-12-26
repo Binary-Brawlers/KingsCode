@@ -18,6 +18,7 @@ mod html_render_bootstrap;
 mod model_choice;
 pub(super) mod peers;
 mod preview;
+pub(crate) mod projects;
 mod request_card;
 mod secrets;
 mod threads;
@@ -113,6 +114,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     if is_bot_chat {
         specs.extend(bots::specs());
     } else {
+        specs.push(projects::spec());
         specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
     }
     // Providers can cache this list for the whole session. Turn authority and Plan mode
@@ -144,6 +146,7 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "preview_dialog" => preview::preview_dialog(ctx, &args).await,
         "kingscode_preview_close" | "t3_preview_close" => preview::preview_close(ctx, &args).await,
         "project_list" => threads::project_list(ctx).await,
+        "project_add" => projects::project_add(ctx, &args).await,
         "thread_list" => threads::thread_list(ctx, &args).await,
         "thread_read" => threads::thread_read(ctx, &args).await,
         "thread_launch" => threads::thread_launch(ctx, &args).await,
