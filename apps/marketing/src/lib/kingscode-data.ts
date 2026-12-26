@@ -63,22 +63,27 @@ export interface PlatformDownloadSpec {
   readonly id: PlatformId;
   readonly filenameTemplate: string;
   readonly postInstallCommand?: string;
+  /** Installs the latest stable release from a terminal instead of a download. */
+  readonly terminalInstallCommand?: string;
 }
 
 export const PLATFORM_DOWNLOADS: readonly PlatformDownloadSpec[] = [
   {
     id: "macos-arm64",
     filenameTemplate: "KingsCode-{version}-macos-arm64.dmg",
+    terminalInstallCommand: "curl -fsSL https://kingscode.dev/install-desktop.sh | sh",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
   },
   {
     id: "macos-x64",
     filenameTemplate: "KingsCode-{version}-macos-x64.dmg",
+    terminalInstallCommand: "curl -fsSL https://kingscode.dev/install-desktop.sh | sh",
     postInstallCommand: "xattr -dr com.apple.quarantine /Applications/KingsCode.app",
   },
   {
     id: "windows-x64",
     filenameTemplate: "KingsCode-{version}-windows-x64-setup.exe",
+    terminalInstallCommand: "irm https://kingscode.dev/install-desktop.ps1 | iex",
   },
   {
     id: "linux-x64",

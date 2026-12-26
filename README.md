@@ -22,6 +22,11 @@ Get the latest build from GitHub Releases:
 
 Checksums for every file are in `SHA256SUMS.txt` on each release.
 
+Or install the latest stable build from a terminal, which checks the download for you and avoids most of the first-launch warnings below:
+
+- **macOS:** `curl -fsSL https://kingscode.dev/install-desktop.sh | sh`
+- **Windows (PowerShell):** `irm https://kingscode.dev/install-desktop.ps1 | iex`
+
 **Stable vs Beta.** Stable releases are the tested builds. Beta releases are prerelease builds from `main`, versioned like `0.2.0-beta.3`, and may be rougher. KingsCode checks for updates automatically; switch tracks in **Settings → Update track**.
 
 **Unsigned builds.** The macOS and Windows builds are not code-signed yet, so your OS may warn on first launch:
