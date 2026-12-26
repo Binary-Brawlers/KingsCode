@@ -18,9 +18,9 @@ use kingscode_core::scheduled_messages::{USAGE_RESET_GRACE_MS, UnadmittedOutcome
 use kingscode_core::{CoreError, GlobalBroadcastItem, NewNotification};
 use kingscode_protocol::{
     DurableEvent, NotificationAction, NotificationLevel, NotificationSourceKind, ScheduledMessage,
-    ScheduledMessageDeliveryCause, ScheduledMessageDestination, ScheduledMessageError,
-    ScheduledMessageErrorCode, ScheduledMessageStatus, ScheduledMessageTrigger, Thread,
-    ThreadCreateParams, ThreadStatus, WorkspaceMode,
+    ScheduledMessageDelivery, ScheduledMessageDeliveryCause, ScheduledMessageDestination,
+    ScheduledMessageError, ScheduledMessageErrorCode, ScheduledMessageStatus,
+    ScheduledMessageTrigger, Thread, ThreadCreateParams, ThreadStatus, WorkspaceMode,
 };
 use parking_lot::Mutex;
 use tokio::sync::broadcast::error::RecvError;
@@ -29,6 +29,7 @@ use tracing::{info, warn};
 use crate::DaemonState;
 use crate::automation_hub::HubEvent;
 use crate::background::UiSettingsView;
+use crate::scheduler::DEFAULT_MISSED_RUN_GRACE_MS;
 
 /// The UI setting that holds back every scheduled message until it is turned off again.
 const PAUSED_SETTING: &str = "scheduledMessagesPaused";
@@ -54,7 +55,7 @@ pub struct DispatchTiming {
 impl Default for DispatchTiming {
     fn default() -> Self {
         Self {
-            missed_grace_ms: crate::scheduler::DEFAULT_MISSED_RUN_GRACE_MS,
+            missed_grace_ms: DEFAULT_MISSED_RUN_GRACE_MS,
             poll_interval_ms: 30_000,
             startup_delay_ms: 5_000,
         }
@@ -120,6 +121,14 @@ pub(crate) fn admit(state: &Arc<DaemonState>, message: ScheduledMessage) {
     });
 }
 
+/// When a claimed message was meant to go out, which is what its grace counts from.
+fn wanted_at_ms(delivery: &ScheduledMessageDelivery) -> i64 {
+    match (delivery.cause, delivery.due_at_ms) {
+        (ScheduledMessageDeliveryCause::Trigger, Some(due_at_ms)) => due_at_ms,
+        _ => delivery.claimed_at_ms,
+    }
+}
+
 /// Why a claimed message was not sent.
 enum Unsent {
     /// Nothing is wrong with it; try again soon.
@@ -182,6 +191,24 @@ async fn send(
 ) -> Result<(), Unsent> {
     let store = &state.store;
     let submission = &message.submission;
+    let chosen_now = message
+        .delivery
+        .as_ref()
+        .is_some_and(|delivery| delivery.cause == ScheduledMessageDeliveryCause::SendNow);
+    if !chosen_now {
+        // Looked at again here: it may have waited behind a slow one for the same thread.
+        if message.delivery.as_ref().is_some_and(|delivery| {
+            crate::now_ms().saturating_sub(wanted_at_ms(delivery)) > DEFAULT_MISSED_RUN_GRACE_MS
+        }) {
+            return Err(Unsent::Settled(UnadmittedOutcome::Missed));
+        }
+        if UiSettingsView::load(store)
+            .await
+            .bool(PAUSED_SETTING, false)
+        {
+            return Err(Unsent::NotYet);
+        }
+    }
     let settings = match store.get_settings().await {
         Ok(settings) => settings,
         Err(err) => return Err(review(ScheduledMessageErrorCode::Internal, err.to_string())),
@@ -196,10 +223,6 @@ async fn send(
             "The agent it was written for is no longer set up.",
         ));
     }
-    let chosen_now = message
-        .delivery
-        .as_ref()
-        .is_some_and(|delivery| delivery.cause == ScheduledMessageDeliveryCause::SendNow);
     if !chosen_now {
         match store.scheduled_message_access_revoked(&message.id).await {
             Ok(false) => {}
@@ -623,15 +646,10 @@ impl MessageDispatcher {
             let Some(delivery) = message.delivery.as_ref() else {
                 continue;
             };
-            let wanted_at_ms = match delivery.cause {
-                ScheduledMessageDeliveryCause::SendNow => delivery.claimed_at_ms,
-                ScheduledMessageDeliveryCause::Trigger if paused => continue,
-                ScheduledMessageDeliveryCause::Trigger => match delivery.due_at_ms {
-                    Some(due_at_ms) => due_at_ms,
-                    None => delivery.claimed_at_ms,
-                },
-            };
-            let late = now_ms.saturating_sub(wanted_at_ms) > self.timing.missed_grace_ms;
+            if paused && delivery.cause == ScheduledMessageDeliveryCause::Trigger {
+                continue;
+            }
+            let late = now_ms.saturating_sub(wanted_at_ms(delivery)) > self.timing.missed_grace_ms;
             if !late || self.is_sending(state, &message) {
                 admit(state, message);
                 continue;
@@ -703,9 +721,8 @@ impl MessageDispatcher {
 
 /// Runs the dispatcher until shutdown: when a message is due, when one changes, when a thread
 /// one depends on changes, and at least every poll interval.
-pub fn spawn_dispatch_loop(state: Arc<DaemonState>) {
+pub fn spawn_dispatch_loop(state: Arc<DaemonState>, timing: DispatchTiming) {
     tokio::spawn(async move {
-        let timing = DispatchTiming::default();
         let dispatcher = MessageDispatcher::new(Arc::downgrade(&state), timing, crate::now_ms());
         let mut updates = state.automation_hub.subscribe();
         let mut threads = state.store.bus().subscribe_global();

@@ -235,6 +235,44 @@ async fn create_is_idempotent_per_creator_and_refuses_reused_content() {
         )
         .await;
     assert!(matches!(reused, Err(CoreError::RequestIdReused(_))));
+
+    // After an edit, the request is still known by what it first asked for.
+    ok(
+        store
+            .update_scheduled_message(
+                "owner",
+                &first.id,
+                first.revision,
+                None,
+                None,
+                Some(&submission("edited")),
+            )
+            .await,
+        "edit",
+    );
+    let again = async |text: &str| {
+        store
+            .create_scheduled_message(
+                "owner",
+                "request-1",
+                &project_id,
+                &new_thread("reserved-again"),
+                &at(5_000),
+                &submission(text),
+            )
+            .await
+    };
+    let known = ok(again("hello").await, "retry after an edit");
+    assert_eq!(
+        (known.id, known.submission.text.as_str()),
+        (first.id, "edited")
+    );
+    for other in ["different", "edited"] {
+        assert!(matches!(
+            again(other).await,
+            Err(CoreError::RequestIdReused(_))
+        ));
+    }
     assert!(
         store
             .create_scheduled_message(

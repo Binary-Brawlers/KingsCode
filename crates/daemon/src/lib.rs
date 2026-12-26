@@ -138,6 +138,8 @@ pub struct DaemonConfig {
     pub runs_in_desktop_app: bool,
     /// KingsCode Cloud, where users sign in to deploy. Tests point it at a server of their own.
     pub cloud_origin: String,
+    /// Waits and caps for scheduled messages. Tests hold the daemon's own loop back with it.
+    pub scheduled_message_timing: scheduled_messages::DispatchTiming,
 }
 
 impl DaemonConfig {
@@ -156,6 +158,7 @@ impl DaemonConfig {
             lan_port_override: None,
             web_dir: None,
             runs_in_desktop_app: false,
+            scheduled_message_timing: scheduled_messages::DispatchTiming::default(),
             cloud_origin: cloud::DEFAULT_ORIGIN.to_string(),
         }
     }
@@ -766,7 +769,10 @@ impl DaemonHandle {
         }
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
-        scheduled_messages::spawn_dispatch_loop(Arc::clone(&state));
+        scheduled_messages::spawn_dispatch_loop(
+            Arc::clone(&state),
+            config.scheduled_message_timing,
+        );
         workflows::spawn_workflow_loop(Arc::clone(&state));
         automation_events::spawn_automation_event_loops(Arc::clone(&state));
         local_servers::spawn_local_server_poller(Arc::clone(&state));

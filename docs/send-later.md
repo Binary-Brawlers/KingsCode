@@ -145,7 +145,7 @@ type ScheduledMessageSummary = Omit<ScheduledMessage, "submission"> & {
 5. A scheduled message never carries computer-use authority.
 6. A reply whose thread was deleted becomes `cancelled` with `target_deleted`. A usage-reset message is put off at most three times while the limit is still in place, then waits for the user with `usage_still_limited`.
 7. A message is not sent unasked once the access of the client that last saved it was revoked. It becomes `needs_review` with `access_revoked`, and anyone who may operate threads can send or reschedule it. An expired session does not count.
-8. Pausing also holds back a claim the daemon left behind, and the hour of grace always counts from when the message was due.
+8. Pausing also holds back a claimed message that is not sent yet, and the hour of grace always counts from when the message was due. Both are checked again right before sending, since a message can wait behind a slow one for the same thread.
 9. A thread ID reserved for a scheduled message cannot be used to create another thread.
 10. `ThreadBusy` during admission means not admitted. Keep the claim and retry shortly.
 

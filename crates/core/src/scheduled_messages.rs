@@ -12,6 +12,7 @@ use kingscode_protocol::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
@@ -208,24 +209,25 @@ fn trigger_columns(trigger: &ScheduledMessageTrigger) -> TriggerColumns<'_> {
     }
 }
 
-/// Whether two destinations ask for the same thing. Each save of a new thread reserves its own
-/// thread ID, so that ID is not part of what the user asked for.
-fn same_destination(
-    stored: &ScheduledMessageDestination,
-    requested: &ScheduledMessageDestination,
-) -> bool {
-    let mut requested = requested.clone();
-    if let (
-        ScheduledMessageDestination::NewThread { thread_id, .. },
-        ScheduledMessageDestination::NewThread {
-            thread_id: requested_id,
-            ..
-        },
-    ) = (stored, &mut requested)
-    {
-        requested_id.clone_from(thread_id);
+/// Identifies what a create request asked for. The ID reserved for a new thread differs on every
+/// try, so it does not count.
+fn request_hash(
+    project_id: &str,
+    destination: &ScheduledMessageDestination,
+    trigger: &ScheduledMessageTrigger,
+    submission: &ScheduledMessageSubmission,
+) -> Result<String, CoreError> {
+    let mut destination = destination.clone();
+    if let ScheduledMessageDestination::NewThread { thread_id, .. } = &mut destination {
+        thread_id.clear();
     }
-    *stored == requested
+    match encode_json(
+        &(project_id, &destination, trigger, submission),
+        "create request",
+    ) {
+        Ok(raw) => Ok(format!("{:x}", Sha256::digest(raw.as_bytes()))),
+        Err(err) => Err(err),
+    }
 }
 
 fn parse_error(
@@ -857,7 +859,7 @@ impl CoreStore {
         submission: &ScheduledMessageSubmission,
     ) -> Result<Option<ScheduledMessage>, CoreError> {
         let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {MESSAGE_SELECT_FIELDS}, m.edited AS edited FROM scheduled_messages m \
+            "SELECT {MESSAGE_SELECT_FIELDS}, m.request_hash AS request_hash FROM scheduled_messages m \
              {LATEST_DELIVERY_JOIN} WHERE m.creator = ? AND m.client_request_id = ?"
         )))
         .bind(creator)
@@ -874,16 +876,13 @@ impl CoreStore {
             Ok(message) => message,
             Err(err) => return Err(err),
         };
-        // An edit since the first save makes the content differ, but it is still that message.
-        let edited = match row_i64(&row, "edited") {
-            Ok(edited) => edited != 0,
-            Err(err) => return Err(err),
+        let same = match (
+            row_str(&row, "request_hash"),
+            request_hash(project_id, destination, trigger, submission),
+        ) {
+            (Ok(saved), Ok(requested)) => saved == requested,
+            (Err(err), _) | (_, Err(err)) => return Err(err),
         };
-        let same = existing.project_id == project_id
-            && (edited
-                || (same_destination(&existing.destination, destination)
-                    && existing.trigger == *trigger
-                    && existing.submission == *submission));
         if same {
             Ok(Some(existing))
         } else {
@@ -911,6 +910,10 @@ impl CoreStore {
             (Ok(destination), Ok(trigger), Ok(submission)) => (destination, trigger, submission),
             (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => return Err(err),
         };
+        let request_hash = match request_hash(project_id, destination, trigger, submission) {
+            Ok(hash) => hash,
+            Err(err) => return Err(err),
+        };
         let columns = trigger_columns(trigger);
         let mut tx = match self.db().writer().begin().await {
             Ok(tx) => tx,
@@ -920,8 +923,9 @@ impl CoreStore {
             "INSERT INTO scheduled_messages (id, client_request_id, creator, project_id, \
              thread_id, destination_json, trigger_type, trigger_json, source_thread_id, \
              source_turn_id, submission_json, status, due_at_ms, created_at_ms, updated_at_ms, \
-             authorized_by) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, ?13, ?13, ?3) \
+             authorized_by, request_hash) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, ?13, ?13, ?3, \
+             ?14) \
              ON CONFLICT(creator, client_request_id) DO NOTHING",
         )
         .bind(&id)
@@ -937,6 +941,7 @@ impl CoreStore {
         .bind(&submission_json)
         .bind(columns.due_at_ms)
         .bind(now_ms)
+        .bind(&request_hash)
         .execute(&mut *tx)
         .await
         {
@@ -1176,7 +1181,7 @@ impl CoreStore {
              error_code = CASE WHEN ?2 IS NULL THEN error_code END, \
              error_message = CASE WHEN ?2 IS NULL THEN error_message END, \
              destination_json = COALESCE(?10, destination_json), \
-             edited = 1, authorized_by = ?11, \
+             authorized_by = ?11, \
              revision = revision + 1, updated_at_ms = ?7 \
              WHERE id = ?8 AND revision = ?9 AND status IN ({EDITABLE_STATUSES})"
         )))
@@ -1486,7 +1491,7 @@ impl CoreStore {
             (Err(err), _) | (_, Err(err)) => return Err(err),
         };
         match sqlx::query(
-            "UPDATE scheduled_messages SET edited = 1, destination_json = json_set(\
+            "UPDATE scheduled_messages SET destination_json = json_set(\
              destination_json, '$.runtimeMode', json(?), '$.interactionMode', json(?)) \
              WHERE latest_delivery_id = ?",
         )

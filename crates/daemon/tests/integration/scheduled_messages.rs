@@ -54,9 +54,14 @@ fn now_ms() -> i64 {
 
 /// A daemon whose Claude Code agent is `fake-claude-cli`.
 async fn start_daemon() -> (tempfile::TempDir, Arc<DaemonHandle>) {
+    start_daemon_with(DispatchTiming::default()).await
+}
+
+async fn start_daemon_with(timing: DispatchTiming) -> (tempfile::TempDir, Arc<DaemonHandle>) {
     let data_dir = ok(tempfile::tempdir(), "data");
     let listener = ok(TcpListener::bind("127.0.0.1:0").await, "bind");
-    let cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+    let mut cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+    cfg.scheduled_message_timing = timing;
     let handle = ok(DaemonHandle::start(listener, cfg).await, "start daemon");
     let fake_bin = ok(fake_claude_cli_bin_path(), "fake-claude-cli");
     handle.state().agent_manager.set_agent_override(
@@ -966,7 +971,8 @@ async fn wait_for_status(
     }
 }
 
-/// A project with one thread, and a dispatcher whose clock the test sets.
+/// A project with one thread, and a dispatcher whose clock the test sets. The daemon's own never
+/// starts looking, so only the test decides what is late.
 struct Fixture {
     _data: tempfile::TempDir,
     _project_dir: tempfile::TempDir,
@@ -979,7 +985,11 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let (data, handle) = start_daemon().await;
+        let (data, handle) = start_daemon_with(DispatchTiming {
+            startup_delay_ms: i64::MAX,
+            ..DispatchTiming::default()
+        })
+        .await;
         let project_dir = ok(tempfile::tempdir(), "project");
         let project = ok(
             handle
@@ -1005,7 +1015,7 @@ impl Fixture {
             _project_dir: project_dir,
             project_id: project.id,
             thread_id,
-            // Far enough that the daemon's own loop never gets to it, claimed or not.
+            // Not due by the real clock, which `wait_for` looks with.
             due_at_ms: now_ms() + HOUR_MS,
             handle,
         }
@@ -1054,6 +1064,19 @@ impl Fixture {
         )
     }
 
+    /// Waits for a status, looking for finished turns meanwhile as the daemon's own loop would.
+    async fn wait_for(&self, id: &str, status: ScheduledMessageStatus) -> ScheduledMessage {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let store = &self.handle.state().store;
+        while tokio::time::Instant::now() < deadline
+            && ok(store.get_scheduled_message(id).await, "get").status != status
+        {
+            self.dispatcher.tick(now_ms()).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        wait_for_status(&self.handle, id, status).await
+    }
+
     async fn turn_count(&self, thread_id: &str) -> usize {
         ok(
             self.handle.state().store.list_turns(thread_id).await,
@@ -1077,8 +1100,12 @@ async fn due_messages_arrive_once_and_in_order() {
     for _ in 0..3 {
         fx.dispatcher.tick(fx.due_at_ms + 2).await;
     }
-    let second = wait_for_status(&fx.handle, &later.id, ScheduledMessageStatus::Completed).await;
-    let first = wait_for_status(&fx.handle, &first.id, ScheduledMessageStatus::Completed).await;
+    let second = fx
+        .wait_for(&later.id, ScheduledMessageStatus::Completed)
+        .await;
+    let first = fx
+        .wait_for(&first.id, ScheduledMessageStatus::Completed)
+        .await;
     assert_eq!(fx.turn_count(&fx.thread_id).await, 2);
     let started = |message: ScheduledMessage| {
         some(some(message.delivery, "delivery").started_at_ms, "started")
@@ -1120,7 +1147,8 @@ async fn a_claim_a_crash_left_behind_is_sent_exactly_once_into_its_reserved_thre
     for _ in 0..3 {
         fx.dispatcher.tick(now_ms()).await;
     }
-    wait_for_status(&fx.handle, &message.id, ScheduledMessageStatus::Completed).await;
+    fx.wait_for(&message.id, ScheduledMessageStatus::Completed)
+        .await;
     fx.dispatcher.tick(now_ms()).await;
     let thread = ok(store.get_thread("reserved-thread").await, "new thread");
     assert_eq!(thread.title, "Later");
@@ -1141,11 +1169,55 @@ async fn a_claim_a_crash_left_behind_is_sent_exactly_once_into_its_reserved_thre
     ok(store.set_ui_settings(&paused(true)).await, "pause");
     fx.dispatcher.tick(fx.due_at_ms).await;
     fx.dispatcher.tick(late_ms).await;
-    wait_for_status(&fx.handle, &stale.id, ScheduledMessageStatus::Dispatching).await;
+    fx.wait_for(&stale.id, ScheduledMessageStatus::Dispatching)
+        .await;
     ok(store.set_ui_settings(&paused(false)).await, "resume");
     fx.dispatcher.tick(late_ms).await;
-    wait_for_status(&fx.handle, &stale.id, ScheduledMessageStatus::Missed).await;
+    fx.wait_for(&stale.id, ScheduledMessageStatus::Missed).await;
     assert_eq!(fx.turn_count(&fx.thread_id).await, 0);
+    fx.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_held_up_past_its_hour_is_missed_and_one_held_up_by_a_pause_waits() {
+    let fx = Fixture::new().await;
+    let store = &fx.handle.state().store;
+    // Claimed in time, but its turn to be sent only comes now.
+    let due_at_ms = now_ms() - HOUR_MS - 60_000;
+    let late = fx.schedule("late", fx.reply(), due_at_ms).await;
+    fx.dispatcher.tick(due_at_ms).await;
+    fx.wait_for(&late.id, ScheduledMessageStatus::Missed).await;
+    assert_eq!(fx.turn_count(&fx.thread_id).await, 0);
+
+    // Send now goes out regardless of a pause; a message that was due waits for its end.
+    let waiting = fx.schedule("waiting", fx.reply(), fx.due_at_ms).await;
+    let claimed = some(
+        ok(
+            store
+                .claim_scheduled_message_trigger(&waiting.id, fx.due_at_ms)
+                .await,
+            "claim",
+        ),
+        "claimed",
+    );
+    let paused = |paused: bool| json!({ "scheduledMessagesPaused": paused });
+    ok(store.set_ui_settings(&paused(true)).await, "pause");
+    let chosen = fx.schedule("chosen", fx.reply(), fx.due_at_ms).await;
+    let mut ws = connect(&fx.handle).await;
+    call_ok(
+        &mut ws,
+        "scheduledMessages.sendNow",
+        json!({ "id": chosen.id, "expectedRevision": 1 }),
+    )
+    .await;
+    fx.wait_for(&chosen.id, ScheduledMessageStatus::Completed)
+        .await;
+    fx.wait_for(&claimed.id, ScheduledMessageStatus::Dispatching)
+        .await;
+    assert_eq!(fx.turn_count(&fx.thread_id).await, 1);
+    ok(store.set_ui_settings(&paused(false)).await, "resume");
+    fx.wait_for(&claimed.id, ScheduledMessageStatus::Completed)
+        .await;
     fx.handle.shutdown().await;
 }
 
@@ -1177,7 +1249,8 @@ async fn permissions_that_grow_while_a_message_is_queued_hold_it_back() {
     );
     let message = fx.schedule("held", ask_first, fx.due_at_ms).await;
     fx.dispatcher.tick(fx.due_at_ms).await;
-    wait_for_status(&fx.handle, &message.id, ScheduledMessageStatus::Queued).await;
+    fx.wait_for(&message.id, ScheduledMessageStatus::Queued)
+        .await;
     ok(
         state
             .agent_manager
@@ -1204,7 +1277,9 @@ async fn permissions_that_grow_while_a_message_is_queued_hold_it_back() {
         "move the queue on",
     );
     fx.dispatcher.tick(fx.due_at_ms).await;
-    let held = wait_for_status(&fx.handle, &message.id, ScheduledMessageStatus::NeedsReview).await;
+    let held = fx
+        .wait_for(&message.id, ScheduledMessageStatus::NeedsReview)
+        .await;
     assert_eq!(
         held.error.map(|error| error.code),
         Some(ScheduledMessageErrorCode::PermissionChanged)
@@ -1230,10 +1305,12 @@ async fn a_message_that_cannot_be_sent_as_scheduled_waits_for_the_user() {
     let missed = fx.schedule("too late", fx.reply(), fx.due_at_ms).await;
     let late_ms = fx.due_at_ms + HOUR_MS + 1;
     assert_eq!(fx.dispatcher.tick(late_ms).await, None);
-    wait_for_status(&fx.handle, &missed.id, ScheduledMessageStatus::Pending).await;
+    fx.wait_for(&missed.id, ScheduledMessageStatus::Pending)
+        .await;
     ok(store.set_ui_settings(&json!({})).await, "resume");
     fx.dispatcher.tick(late_ms).await;
-    wait_for_status(&fx.handle, &missed.id, ScheduledMessageStatus::Missed).await;
+    fx.wait_for(&missed.id, ScheduledMessageStatus::Missed)
+        .await;
     fx.dispatcher.tick(late_ms + 1).await;
 
     // The thread asked for approval when this was written and no longer does.
@@ -1249,12 +1326,9 @@ async fn a_message_that_cannot_be_sent_as_scheduled_waits_for_the_user() {
         )
         .await;
     fx.dispatcher.tick(late_ms).await;
-    let held = wait_for_status(
-        &fx.handle,
-        &loosened.id,
-        ScheduledMessageStatus::NeedsReview,
-    )
-    .await;
+    let held = fx
+        .wait_for(&loosened.id, ScheduledMessageStatus::NeedsReview)
+        .await;
     assert_eq!(
         held.error.map(|error| error.code),
         Some(ScheduledMessageErrorCode::PermissionChanged)
@@ -1288,7 +1362,8 @@ async fn a_message_that_cannot_be_sent_as_scheduled_waits_for_the_user() {
     )
     .await;
     fx.dispatcher.tick(fx.due_at_ms).await;
-    wait_for_status(&fx.handle, &held.id, ScheduledMessageStatus::Completed).await;
+    fx.wait_for(&held.id, ScheduledMessageStatus::Completed)
+        .await;
 
     // An archived thread is not written to, not even with Send now.
     let archived = fx.schedule("archived", fx.reply(), fx.due_at_ms).await;
@@ -1299,12 +1374,9 @@ async fn a_message_that_cannot_be_sent_as_scheduled_waits_for_the_user() {
         json!({ "id": archived.id, "expectedRevision": 1 }),
     )
     .await;
-    let held = wait_for_status(
-        &fx.handle,
-        &archived.id,
-        ScheduledMessageStatus::NeedsReview,
-    )
-    .await;
+    let held = fx
+        .wait_for(&archived.id, ScheduledMessageStatus::NeedsReview)
+        .await;
     assert_eq!(
         held.error.map(|error| error.code),
         Some(ScheduledMessageErrorCode::TargetArchived)

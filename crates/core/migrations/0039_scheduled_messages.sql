@@ -7,8 +7,9 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
     -- Who last approved what it says and when it goes out; nothing is sent for them unasked once
     -- their access is revoked.
     authorized_by     TEXT NOT NULL,
-    -- Changed since it was created, so a repeated create no longer has to match it.
-    edited            INTEGER NOT NULL DEFAULT 0,
+    -- Hash of what the create request asked for, which later edits leave alone: the same request
+    -- again returns this message, and other content under its ID is refused.
+    request_hash      TEXT NOT NULL,
     project_id        TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     -- A plain indexed ID, not a foreign key: a new thread's ID is reserved before the thread
     -- exists, and deleting the thread must keep the message with its failure reason.
