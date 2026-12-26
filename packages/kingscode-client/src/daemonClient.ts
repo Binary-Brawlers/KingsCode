@@ -50,6 +50,14 @@ export class DaemonAuthError extends Error {
   }
 }
 
+/** The socket went away, so whether the daemon handled the request is unknown. */
+export class DaemonTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonTransportError";
+  }
+}
+
 export class DaemonRpcError extends Error {
   readonly code: string;
 
@@ -331,7 +339,7 @@ export class KingsCodeDaemonClient {
     this.connectPromise = null;
     this.reconnectAttempt = 0;
     this.setState("disconnected");
-    this.rejectAllPending(new Error(reason));
+    this.rejectAllPending(new DaemonTransportError(reason));
     for (const ws of sockets) {
       try {
         ws.close();
@@ -344,7 +352,7 @@ export class KingsCodeDaemonClient {
   async request<TResult>(method: string, params: unknown = {}): Promise<TResult> {
     if (this.reconnectOnRequest) await this.ensureConnected();
     else if (this.connectionState !== "connected" || this.socket?.readyState !== WebSocket.OPEN) {
-      throw new Error("The machine is disconnected.");
+      throw new DaemonTransportError("The machine is disconnected.");
     }
     return this.sendRpcOverOpenSocket<TResult>(method, params);
   }
@@ -731,7 +739,7 @@ export class KingsCodeDaemonClient {
           return;
         }
         if (this.socket === ws) {
-          this.dropConnection(ws, new Error("KingsCode daemon socket disconnected"));
+          this.dropConnection(ws, new DaemonTransportError("KingsCode daemon socket disconnected"));
         }
       });
     });
@@ -740,7 +748,9 @@ export class KingsCodeDaemonClient {
   private sendRpcOverOpenSocket<TResult>(method: string, params: unknown): Promise<TResult> {
     const ws = this.socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error(`Cannot send RPC '${method}': socket not open`));
+      return Promise.reject(
+        new DaemonTransportError(`Cannot send RPC '${method}': socket not open`),
+      );
     }
 
     const id =
@@ -1084,7 +1094,7 @@ export class KingsCodeDaemonClient {
       if (Date.now() - this.lastInboundAtMs >= PING_TIMEOUT_MS) {
         this.dropConnection(
           ws,
-          new Error(
+          new DaemonTransportError(
             `KingsCode daemon stopped responding for ${Math.round(PING_TIMEOUT_MS / 1000)}s`,
           ),
         );

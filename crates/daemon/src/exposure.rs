@@ -2,12 +2,14 @@
 //! integration, and `exposure.*` WebSocket RPC handlers.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::io::ErrorKind;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use kingscode_core::EnvironmentMeta;
 use kingscode_protocol::RpcError;
@@ -377,7 +379,24 @@ pub struct ExposureState {
     lan_listener: Mutex<Option<LanListenerHandle>>,
     /// Serializes LAN reconfiguration with preview connections.
     pub(crate) transition_lock: tokio::sync::Mutex<()>,
+    detect_lan: Mutex<fn() -> Vec<String>>,
+    /// When a refused request last made the LAN addresses be read again.
+    last_refusal_refresh: Mutex<Option<Instant>>,
+    /// Counts the user's own Tailscale Serve changes, which end a restore still being retried.
+    tailscale_changes: AtomicU64,
 }
+
+/// Refused requests re-read the LAN addresses at most this often.
+const REFUSAL_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Waits between tries to restore Tailscale Serve; the last one repeats.
+const TAILSCALE_RETRY_DELAYS: [Duration; 5] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 impl ExposureState {
     /// Initializes runtime exposure state from persisted `environment_meta`, daemon
@@ -433,6 +452,9 @@ impl ExposureState {
             base_allowed_origins,
             lan_listener: Mutex::new(None),
             transition_lock: tokio::sync::Mutex::new(()),
+            detect_lan: Mutex::new(detect_lan_ipv4_addresses),
+            last_refusal_refresh: Mutex::new(None),
+            tailscale_changes: AtomicU64::new(0),
         }
     }
 
@@ -444,13 +466,94 @@ impl ExposureState {
     /// Returns true if `host` is an allowed `Host` header under the current exposure policy.
     pub fn is_allowed_host(&self, host: &str) -> bool {
         self.policy.read().is_allowed_host(host)
+            || (self.refresh_after_refusal(host) && self.policy.read().is_allowed_host(host))
     }
 
     /// Returns true if `origin` is an allowed `Origin` header under the current exposure policy.
     pub fn is_allowed_origin(&self, origin: &str) -> bool {
-        self.policy
-            .read()
-            .is_allowed_origin(origin, &self.base_allowed_origins)
+        let is_allowed = || {
+            self.policy
+                .read()
+                .is_allowed_origin(origin, &self.base_allowed_origins)
+        };
+        is_allowed()
+            || (origin
+                .strip_prefix("http://")
+                .is_some_and(|authority| self.refresh_after_refusal(authority))
+                && is_allowed())
+    }
+
+    /// Reads the machine's LAN addresses again, since they change with the network. Keeps the
+    /// known ones when none are found, as while the network is briefly down.
+    pub(crate) fn refresh_lan_addresses(&self) {
+        if self.policy.read().mode != ExposureMode::Lan {
+            return;
+        }
+        let detect_lan = *self.detect_lan.lock();
+        let detected = detect_lan();
+        if detected.is_empty() {
+            return;
+        }
+        let mut policy = self.policy.write();
+        if policy.mode == ExposureMode::Lan && policy.lan_addresses != detected {
+            policy.lan_addresses = detected;
+        }
+    }
+
+    /// Refreshes the LAN addresses for a refused request that names an IPv4 address on the LAN
+    /// port. A domain name never gets here: refusing those is what stops DNS rebinding.
+    fn refresh_after_refusal(&self, authority: &str) -> bool {
+        let Ok(address) = authority.parse::<SocketAddrV4>() else {
+            return false;
+        };
+        {
+            let policy = self.policy.read();
+            if policy.mode != ExposureMode::Lan || policy.lan_port != address.port() {
+                return false;
+            }
+        }
+        {
+            let mut last = self.last_refusal_refresh.lock();
+            if last.is_some_and(|at| at.elapsed() < REFUSAL_REFRESH_INTERVAL) {
+                return false;
+            }
+            *last = Some(Instant::now());
+        }
+        self.refresh_lan_addresses();
+        true
+    }
+
+    /// One try at restoring Tailscale Serve; an error means it is worth trying again. Does
+    /// nothing after the user turned it off or on since `changes` was read.
+    async fn restore_tailscale_serve<F>(
+        &self,
+        changes: u64,
+        enable: impl FnOnce(u16) -> F,
+    ) -> Result<(), String>
+    where
+        F: Future<Output = Result<(String, u16), String>>,
+    {
+        let _guard = self.transition_lock.lock().await;
+        let policy = self.policy();
+        if !policy.tailscale_serve_enabled
+            || self.tailscale_changes.load(Ordering::SeqCst) != changes
+        {
+            return Ok(());
+        }
+        match enable(effective_tailscale_port(policy.tailscale_https_port)).await {
+            Ok((dns_name, active_port)) => {
+                info!(
+                    dns_name = %dns_name,
+                    https_port = active_port,
+                    "reconfigured Tailscale Serve for daemon launch"
+                );
+                let mut policy = self.policy.write();
+                policy.tailscale_https_port = active_port;
+                policy.tailscale_dns_name = Some(dns_name);
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Checks both the advertised port and the bound listener during exposure changes.
@@ -465,9 +568,11 @@ impl ExposureState {
     }
 
     /// Replaces the in-memory exposure policy directly for integration tests without spawning
-    /// external `tailscale` commands or binding `0.0.0.0`.
+    /// external `tailscale` commands or binding `0.0.0.0`. Its LAN addresses are never replaced by
+    /// this machine's.
     #[doc(hidden)]
     pub fn set_policy_for_tests(&self, policy: ExposurePolicy) {
+        *self.detect_lan.lock() = Vec::new;
         *self.policy.write() = policy;
     }
 
@@ -623,29 +728,39 @@ pub(crate) async fn start_exposure(
 
     if state.exposure.policy().tailscale_serve_enabled {
         tracing::debug!(name: "tailscale_serve_restore", "restoring persisted Tailscale Serve");
-        let state_bg = Arc::clone(state);
+        let changes = state.exposure.tailscale_changes.load(Ordering::SeqCst);
+        let listen_addr = state.listen_addr;
+        let weak = Arc::downgrade(state);
+        // Tailscale often starts after KingsCode when the machine boots.
         tokio::spawn(async move {
-            let _guard = state_bg.exposure.transition_lock.lock().await;
-            let requested_port =
-                effective_tailscale_port(state_bg.exposure.policy().tailscale_https_port);
-            match enable_tailscale_serve_cli(state_bg.listen_addr, Some(requested_port)).await {
-                Ok((dns_name, active_port)) => {
-                    let mut policy = state_bg.exposure.policy.write();
-                    policy.tailscale_serve_enabled = true;
-                    policy.tailscale_https_port = active_port;
-                    policy.tailscale_dns_name = Some(dns_name.clone());
-                    info!(
-                        dns_name = %dns_name,
-                        https_port = active_port,
-                        listen_port = state_bg.port,
-                        "reconfigured Tailscale Serve for daemon launch"
-                    );
+            let mut delays = TAILSCALE_RETRY_DELAYS.into_iter();
+            let mut delay = Duration::ZERO;
+            let mut warned = false;
+            loop {
+                tokio::time::sleep(delay).await;
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                if state.shutting_down.load(Ordering::SeqCst) {
+                    return;
                 }
-                Err(err) => {
-                    warn!(
-                        error = %err,
-                        "failed to restore Tailscale Serve on daemon startup"
-                    );
+                let tried = state
+                    .exposure
+                    .restore_tailscale_serve(changes, |port| {
+                        enable_tailscale_serve_cli(listen_addr, Some(port))
+                    })
+                    .await;
+                let Err(err) = tried else {
+                    return;
+                };
+                if warned {
+                    tracing::debug!(error = %err, "Tailscale Serve is still not restored");
+                } else {
+                    warn!(error = %err, "failed to restore Tailscale Serve; will keep trying");
+                    warned = true;
+                }
+                if let Some(next) = delays.next() {
+                    delay = next;
                 }
             }
         });
@@ -671,7 +786,10 @@ pub async fn dispatch(
     params: Value,
 ) -> Result<Value, RpcError> {
     match method {
-        "exposure.get_state" => serialize_result(state.exposure.policy().to_wire_state()),
+        "exposure.get_state" => {
+            state.exposure.refresh_lan_addresses();
+            serialize_result(state.exposure.policy().to_wire_state())
+        }
         "exposure.set_mode" => handle_set_mode(state, params).await,
         "exposure.set_tailscale_serve" => handle_set_tailscale_serve(state, params).await,
         "exposure.advertised_endpoints" => handle_advertised_endpoints(state).await,
@@ -931,6 +1049,10 @@ async fn handle_set_tailscale_serve(
     }
 
     let _guard = state.exposure.transition_lock.lock().await;
+    state
+        .exposure
+        .tailscale_changes
+        .fetch_add(1, Ordering::SeqCst);
 
     if input.enabled {
         let (dns_name, active_port) =
@@ -992,15 +1114,8 @@ async fn handle_set_tailscale_serve(
 }
 
 async fn handle_advertised_endpoints(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    state.exposure.refresh_lan_addresses();
     let mut policy = state.exposure.policy();
-
-    if policy.mode == ExposureMode::Lan && policy.lan_addresses.is_empty() {
-        let detected = detect_lan_ipv4_addresses();
-        if !detected.is_empty() {
-            state.exposure.policy.write().lan_addresses = detected.clone();
-            policy.lan_addresses = detected;
-        }
-    }
 
     // Skip Tailscale probing in local-only mode when Serve is off so macOS never prompts
     // unasked; once network access or Tailscale Serve is on, discover MagicDNS for setup UI.
@@ -1774,8 +1889,9 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{
-        DEFAULT_LAN_PORT, DEFAULT_TAILSCALE_HTTPS_PORT, ExposureMode, ExposurePolicy,
-        build_advertised_endpoints, parse_tailscale_status_json, serve_port_used_by_other,
+        AtomicU64, DEFAULT_LAN_PORT, DEFAULT_TAILSCALE_HTTPS_PORT, ExposureMode, ExposurePolicy,
+        ExposureState, Mutex, Ordering, RwLock, build_advertised_endpoints,
+        parse_tailscale_status_json, serve_port_used_by_other,
     };
 
     fn base_origins() -> HashSet<String> {
@@ -1784,6 +1900,91 @@ mod tests {
         set.insert("http://tauri.localhost".to_string());
         set.insert("https://tauri.localhost".to_string());
         set
+    }
+
+    fn state_with(policy: ExposurePolicy, detect_lan: fn() -> Vec<String>) -> ExposureState {
+        ExposureState {
+            policy: RwLock::new(policy),
+            base_allowed_origins: base_origins(),
+            lan_listener: Mutex::new(None),
+            transition_lock: tokio::sync::Mutex::new(()),
+            detect_lan: Mutex::new(detect_lan),
+            last_refusal_refresh: Mutex::new(None),
+            tailscale_changes: AtomicU64::new(0),
+        }
+    }
+
+    fn lan_policy(address: &str) -> ExposurePolicy {
+        let mut policy = base_policy();
+        policy.mode = ExposureMode::Lan;
+        policy.lan_addresses = vec![address.to_string()];
+        policy
+    }
+
+    #[test]
+    fn a_changed_lan_address_is_accepted_and_the_old_one_is_not() {
+        let state = state_with(lan_policy("192.168.1.42"), || vec!["10.0.0.7".to_string()]);
+        let host = |ip: &str| format!("{ip}:{DEFAULT_LAN_PORT}");
+        assert!(state.is_allowed_host(&host("192.168.1.42")));
+        assert!(state.is_allowed_host(&host("10.0.0.7")));
+        assert!(!state.is_allowed_host(&host("192.168.1.42")));
+        assert!(!state.is_allowed_host(&host("10.0.0.8")));
+
+        let state = state_with(lan_policy("192.168.1.42"), || vec!["10.0.0.7".to_string()]);
+        assert!(state.is_allowed_origin(&format!("http://{}", host("10.0.0.7"))));
+    }
+
+    #[test]
+    fn only_ipv4_requests_on_the_lan_port_read_the_addresses_again() {
+        let state = state_with(lan_policy("192.168.1.42"), || panic!("must not detect"));
+        for host in [
+            "evil.example:3773",
+            "10.0.0.7",
+            "10.0.0.7:1",
+            "[fd00::1]:3773",
+            "10.0.0.7.evil:1",
+        ] {
+            assert!(!state.is_allowed_host(host), "{host}");
+        }
+        assert!(!state.is_allowed_host(&format!("evil.example:{DEFAULT_LAN_PORT}")));
+        assert!(!state.is_allowed_origin(&format!("https://10.0.0.7:{DEFAULT_LAN_PORT}")));
+        // Local-only access never widens.
+        let state = state_with(base_policy(), || panic!("must not detect"));
+        assert!(!state.is_allowed_host(&format!("10.0.0.7:{DEFAULT_LAN_PORT}")));
+    }
+
+    #[test]
+    fn losing_the_network_keeps_the_known_addresses_and_refusals_are_rate_limited() {
+        static DETECTIONS: AtomicU64 = AtomicU64::new(0);
+        let state = state_with(lan_policy("192.168.1.42"), || {
+            DETECTIONS.fetch_add(1, Ordering::SeqCst);
+            Vec::new()
+        });
+        for _ in 0..50 {
+            assert!(!state.is_allowed_host(&format!("10.0.0.7:{DEFAULT_LAN_PORT}")));
+        }
+        assert_eq!(DETECTIONS.load(Ordering::SeqCst), 1);
+        assert_eq!(state.policy().lan_addresses, ["192.168.1.42"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_tailscale_can_be_retried_until_it_works_or_the_user_changes_it() {
+        let mut policy = base_policy();
+        policy.tailscale_serve_enabled = true;
+        // Only a probe for the setup screen: Serve itself is not running yet.
+        policy.tailscale_dns_name = Some("test.example.ts.net".to_string());
+        let state = state_with(policy, Vec::new);
+        let failing = |_| async { Err("not running".to_string()) };
+        let working = |port| async move { Ok(("test.example.ts.net".to_string(), port)) };
+        assert!(state.restore_tailscale_serve(0, failing).await.is_err());
+        assert!(state.restore_tailscale_serve(0, failing).await.is_err());
+        assert!(state.restore_tailscale_serve(0, working).await.is_ok());
+
+        let refused = |_| async { panic!("must not run Tailscale") };
+        state.tailscale_changes.fetch_add(1, Ordering::SeqCst);
+        assert!(state.restore_tailscale_serve(0, refused).await.is_ok());
+        state.policy.write().tailscale_serve_enabled = false;
+        assert!(state.restore_tailscale_serve(1, refused).await.is_ok());
     }
 
     fn base_policy() -> ExposurePolicy {

@@ -1846,6 +1846,25 @@ impl AgentManager {
         self.enqueue(thread_id, message, false).await
     }
 
+    /// Stores a message without starting it, whatever the thread is doing. Used for a new
+    /// thread's first message, which must be durable before its worktree setup begins.
+    pub async fn hold_message(
+        &self,
+        thread_id: &str,
+        message: NewQueuedMessage,
+    ) -> Result<kingscode_protocol::QueuedMessage, AgentError> {
+        match self.enqueue(thread_id, message, false).await {
+            Ok(TurnFollowUpResult {
+                queued: Some(queued),
+                ..
+            }) => Ok(queued),
+            Ok(_) => Err(AgentError::InvalidState(
+                "The message was not queued.".to_string(),
+            )),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Redirects the active turn. Native Claude Code and Codex can take the message straight
     /// into the running turn. ACP agents can't take input mid-turn (nor can a turn waiting on an approval), so
     /// the message goes to the front of the queue, the active turn is interrupted, and the
@@ -2134,7 +2153,20 @@ impl AgentManager {
             .await
         {
             Ok(turn) => turn,
-            Err(err) => return Err(err),
+            Err(err) => {
+                // The agent failed to launch after the turn recorded the message. Left queued
+                // too, it would run a second time after the next turn.
+                if let Some(message_id) = queued.message_id.as_deref()
+                    && let Ok(Some(_)) = self.store.find_message_turn(thread_id, message_id).await
+                    && let Err(err) = self
+                        .store
+                        .remove_queued_message(thread_id, &queued.id)
+                        .await
+                {
+                    warn!(error = %err, "failed to remove a failed queued message");
+                }
+                return Err(err);
+            }
         };
         // The turn already started, so a failure here only leaves a stale row; don't fail it.
         if let Err(err) = self
