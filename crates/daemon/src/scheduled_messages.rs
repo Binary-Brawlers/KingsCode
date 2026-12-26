@@ -297,7 +297,10 @@ async fn send(
                     AgentError::Core(reason) => reason.scheduled_hold_code(),
                     _ => None,
                 };
-                let code = held.unwrap_or(ScheduledMessageErrorCode::Internal);
+                let code = match held {
+                    Some(code) => code,
+                    None => ScheduledMessageErrorCode::Internal,
+                };
                 return Err(review(code, err.to_string()));
             }
         }
