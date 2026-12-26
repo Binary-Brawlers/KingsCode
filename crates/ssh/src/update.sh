@@ -120,6 +120,9 @@ finish_update() {
     trap - EXIT
     trap '' HUP INT TERM PIPE
     set +e
+    # On macOS, text that could not reach a dropped connection stays buffered and would leak
+    # into the next command substitution. Discard it before rollback compares any output.
+    echo >/dev/null
     if [ "$1" != 0 ]; then
         if rollback_update; then
             echo "Restored KingsCode $KINGSCODE_SSH_PREVIOUS. Check the daemon logs before retrying." >&2
