@@ -4931,6 +4931,7 @@ describe("kingsCodeAdapter", () => {
       },
       subscribePtyBinary: (ptyId: string, listener: (bytes: Uint8Array) => void) => {
         binaryCallbacks.set(ptyId, listener);
+        listener(new TextEncoder().encode("\x1b[6n"));
         return () => binaryCallbacks.delete(ptyId);
       },
       sendPtyBinary: (ptyId: string, payload: Uint8Array) => {
@@ -5046,7 +5047,8 @@ describe("kingsCodeAdapter", () => {
             )
             .map((e) => e.data)
             .join("");
-          expect(outputText.startsWith("😀")).toBe(true);
+          expect(collected[0]).toMatchObject({ type: "snapshot" });
+          expect(outputText.startsWith("\x1b[6n😀")).toBe(true);
           expect(outputText.length).toBeGreaterThanOrEqual(65_538);
 
           expect(

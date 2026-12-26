@@ -317,6 +317,17 @@ fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn open_remote_editor(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let validated = match navigation::validate_remote_editor_url(&url) {
+        Ok(parsed) => parsed,
+        Err(err) => return Err(err),
+    };
+    app.opener()
+        .open_url(validated.as_str(), None::<&str>)
+        .map_err(|err| format!("Failed to open remote editor: {err}"))
+}
+
 /// Largest theme file the picker will read into memory.
 const MAX_PICKED_THEME_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -1492,6 +1503,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         pocket_voice::pocket_synthesize,
         pocket_voice::pocket_stop,
         open_external_url,
+        open_remote_editor,
         set_web_links_ready,
         ssh::discover_ssh_hosts,
         ssh::resolve_ssh_host,
