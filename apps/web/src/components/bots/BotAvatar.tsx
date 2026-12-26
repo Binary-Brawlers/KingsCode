@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 
 import type { KingsBotEvent } from "./kingsBotEvents";
 import { useKingsBotMotion } from "./kingsBotSettings";
+import { desktopDrawsInSoftware } from "./softwareGraphics";
 import { KingsBotAvatar, type KingsBotPreview } from "./KingsBotAvatar";
 import type { KingsBotActivity } from "./kingsBot.logic";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -68,7 +69,7 @@ export function BotAvatar({
   const resolved = resolveBotAvatar(avatar, avatarKey ?? "bot");
   const [motion] = useKingsBotMotion();
   const reduce = motion !== "system" ? motion === "reduced" : reducedMotion;
-  const animate = !still && !reduce;
+  const animate = !still && !reduce && !desktopDrawsInSoftware();
   const phase = ambientPhaseOffsetSeconds(resolved.seed);
   const showDetailOverlays = badges && size !== "xs";
   const styleVars = {

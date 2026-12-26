@@ -269,6 +269,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     .on_new_window(|_url, _features| NewWindowResponse::Deny);
     #[cfg(target_os = "windows")]
     let builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
+    let builder = crate::graphics::describe_to_page(builder);
     let window = match builder.build() {
         Ok(window) => window,
         Err(err) => return Err(format!("Failed to open the desktop pet: {err}")),
