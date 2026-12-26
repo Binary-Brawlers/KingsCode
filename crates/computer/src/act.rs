@@ -27,8 +27,6 @@ const TYPE_CHUNK_CHARS: usize = 80;
 const DRAG_STEPS: u32 = 8;
 /// Granularity for checking Stop and user takeover during an explicit wait step.
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Poll interval between live accessibility reads during `Action::WaitFor`.
-const WAIT_FOR_POLL_INTERVAL: Duration = Duration::from_millis(120);
 /// Maximum combined wait time across all `wait` and `waitFor` steps in a single batch.
 pub const MAX_BATCH_WAIT_MS: u64 = 10_000;
 /// Maximum number of ambiguous element candidates listed in an error message.
@@ -475,6 +473,16 @@ fn pick_single<'a>(
     )))
 }
 
+/// Check fast menus promptly, then back off for longer waits.
+fn poll_delay(attempt: usize, read_time: Duration, remaining: Duration) -> Duration {
+    let interval = match attempt {
+        0 => Duration::from_millis(30),
+        1 => Duration::from_millis(60),
+        _ => Duration::from_millis(120),
+    };
+    interval.saturating_sub(read_time).min(remaining)
+}
+
 /// Whether at least one enabled element matches `query` (used by `Action::WaitFor` so broad
 /// queries wait for enabled UI without failing when multiple items match).
 fn has_enabled_query_match(elements: &[RawElement], query: &ElementQuery) -> bool {
@@ -700,11 +708,13 @@ impl GuardedInput<'_> {
         let started = Instant::now();
         let allowed = timeout.min(self.remaining_wait);
         let deadline = started + allowed;
+        let mut attempt = 0;
         loop {
             if let Err(message) = self.check() {
                 self.remaining_wait = self.remaining_wait.saturating_sub(started.elapsed());
                 return Err(message);
             }
+            let read_started = Instant::now();
             match self.capture_live_elements() {
                 Ok(elements) => {
                     if has_enabled_query_match(&elements, query) {
@@ -727,7 +737,13 @@ impl GuardedInput<'_> {
                     format_query(query)
                 ));
             }
-            if let Err(message) = self.wait(remaining.min(WAIT_FOR_POLL_INTERVAL)) {
+            // Count the accessibility read towards the interval. A slow read already
+            // paced the loop, and check() still runs before every new read.
+            let delay = poll_delay(attempt, read_started.elapsed(), remaining);
+            attempt += 1;
+            if !delay.is_zero()
+                && let Err(message) = self.wait(delay)
+            {
                 self.remaining_wait = self.remaining_wait.saturating_sub(started.elapsed());
                 return Err(message);
             }
@@ -1077,6 +1093,16 @@ mod tests {
             by_role,
             Ok(found) if found.reference.name.as_deref() == Some("Save As…")
         ));
+    }
+
+    #[test]
+    fn wait_for_backs_off_and_counts_time_spent_reading() {
+        let ms = Duration::from_millis;
+        assert_eq!(poll_delay(0, ms(5), ms(500)), ms(25));
+        assert_eq!(poll_delay(1, ms(0), ms(500)), ms(60));
+        assert_eq!(poll_delay(2, ms(0), ms(500)), ms(120));
+        assert_eq!(poll_delay(3, ms(150), ms(500)), ms(0));
+        assert_eq!(poll_delay(4, ms(10), ms(15)), ms(15));
     }
 
     #[test]

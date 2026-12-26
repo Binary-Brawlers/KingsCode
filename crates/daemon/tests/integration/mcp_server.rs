@@ -2318,6 +2318,14 @@ async fn computer_use_discovery_survives_a_session_start_without_turn_authority(
         let (error, body) = h.call_tool(&token, "computer_status", json!({})).await;
         assert!(!error, "{body}");
         assert_eq!(body.get("approvals"), Some(&json!([])));
+        let (error, discovery) = h.call_tool(&token, "computer_apps", json!({})).await;
+        assert!(!error, "{discovery}");
+        assert!(discovery.get("apps").is_some_and(Value::is_array));
+        assert_eq!(
+            discovery.pointer("/status/permissions"),
+            body.get("permissions")
+        );
+        assert_eq!(discovery.pointer("/status/platform"), body.get("platform"));
     }
     h.state().computer_use.note_untrusted_message(&thread.id);
     let (error, _) = h.call_tool(&token, "computer_apps", json!({})).await;
