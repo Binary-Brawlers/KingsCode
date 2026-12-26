@@ -1,4 +1,5 @@
 import botUrl from "../../assets/kingscode-bot.riv?url";
+import { drawsInSoftware } from "./softwareGraphics";
 
 type Runtime = Pick<typeof import("@rive-app/webgl2"), "Rive" | "RuntimeLoader">;
 export type KingsBotBackend = "webgpu" | "webgl2";
@@ -35,6 +36,8 @@ async function loadWebGpu(): Promise<Runtime | null> {
 }
 
 async function loadWebGl(): Promise<Runtime> {
+  // The avatar keeps its still picture when this fails.
+  if (drawsInSoftware()) throw new Error("KingsBot needs a graphics card");
   const [runtime, wasm, fallback] = await Promise.all([
     import("@rive-app/webgl2"),
     import("@rive-app/webgl2/rive.wasm?url"),

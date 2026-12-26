@@ -2539,6 +2539,7 @@ dependencies = [
  "kingscode-env",
  "kingscode-protocol",
  "kingscode-ssh",
+ "libloading",
  "nix 0.29.0",
  "objc2",
  "objc2-app-kit",

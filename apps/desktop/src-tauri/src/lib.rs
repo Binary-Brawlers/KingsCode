@@ -5,6 +5,7 @@ mod computer_use_indicator;
 mod dev_data;
 mod editor;
 mod file_log;
+mod graphics;
 mod local_fs;
 mod native_io;
 mod navigation;
@@ -255,6 +256,7 @@ async fn open_bot_companion(
         .on_new_window(|_url, _features| NewWindowResponse::Deny);
         #[cfg(target_os = "windows")]
         let builder = builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
+        let builder = graphics::describe_to_page(builder);
         match builder.build() {
             Ok(window) => (window, true),
             Err(err) => return Err(format!("Failed to open companion window: {err}")),
@@ -1588,6 +1590,8 @@ pub fn run() {
     // Register the single unified runtime BEFORE constructing Tauri so background tasks share one reactor.
     tauri::async_runtime::set(runtime_handle.clone());
 
+    graphics::start_detection();
+
     // Debug builds (`pnpm tauri dev`) get their own identifier, and with it their own data
     // directory, so in-progress migrations never touch the installed app's database.
     let mut context = tauri::generate_context!();
@@ -1910,6 +1914,8 @@ pub fn run() {
 
             #[cfg(target_os = "windows")]
             let window_builder = window_builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
+
+            let window_builder = graphics::describe_to_page(window_builder);
 
             let window = match window_builder.build() {
                 Ok(window) => window,
