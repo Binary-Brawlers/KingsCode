@@ -2,7 +2,7 @@
 import type { BotAvatar as BotAvatarValue } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
 import type { ViewModelInstance } from "@rive-app/webgl2";
-import { BOT_FINISHES, BOT_SHAPES, useKingsBotMotion } from "./kingsBotSettings";
+import { BOT_FINISHES, BOT_SHAPES } from "./kingsBotSettings";
 import { requestKingsBotGesture } from "./kingsBotInputs";
 import { useState } from "react";
 
@@ -91,7 +91,6 @@ export function BotAvatarPicker({
   const messages = useMessages();
   const [model, setModel] = useState<ViewModelInstance | null>(null);
   const [fetchActive, setFetchActive] = useState(false);
-  const [motion, setMotion] = useKingsBotMotion();
   const [previewMood, setPreviewMood] = useState<BotMood>("idle");
 
   return (
@@ -153,48 +152,24 @@ export function BotAvatarPicker({
               ))}
             </div>
           </fieldset>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <label className="grid gap-1.5">
-              {gt("Finish")}
-              <select
-                disabled={disabled}
-                className="rounded-md border bg-background px-2 py-1.5"
-                value={value.finish ?? BOT_FINISHES[0]}
-                onChange={(event) => {
-                  const finish = BOT_FINISHES.find((item) => item === event.target.value);
-                  if (finish) onChange({ ...value, finish });
-                }}
-              >
-                {BOT_FINISHES.map((finish) => (
-                  <option key={finish} value={finish}>
-                    {displayName(finish)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1.5">
-              {gt("Motion on this device")}
-              <select
-                className="rounded-md border bg-background px-2 py-1.5"
-                value={motion}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (
-                    next === "system" ||
-                    next === "full" ||
-                    next === "gentle" ||
-                    next === "reduced"
-                  )
-                    setMotion(next);
-                }}
-              >
-                <option value="system">{gt("System")}</option>
-                <option value="full">{gt("Full")}</option>
-                <option value="gentle">{gt("Gentle")}</option>
-                <option value="reduced">{gt("Reduced")}</option>
-              </select>
-            </label>
-          </div>
+          <label className="grid gap-1.5 text-xs">
+            {gt("Finish")}
+            <select
+              disabled={disabled}
+              className="rounded-md border bg-background px-2 py-1.5"
+              value={value.finish ?? BOT_FINISHES[0]}
+              onChange={(event) => {
+                const finish = BOT_FINISHES.find((item) => item === event.target.value);
+                if (finish) onChange({ ...value, finish });
+              }}
+            >
+              {BOT_FINISHES.map((finish) => (
+                <option key={finish} value={finish}>
+                  {displayName(finish)}
+                </option>
+              ))}
+            </select>
+          </label>
           {model && (
             <div className="flex items-center gap-3 text-xs">
               <Button

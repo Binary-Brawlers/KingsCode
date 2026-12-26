@@ -67,6 +67,47 @@ pub fn validate_external_http_url(raw: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
+/// Accept only SSH project/file links emitted by buildRemoteOpenUrl. Never use
+/// this for generic links from messages, terminal output, or preview pages.
+pub fn validate_remote_editor_url(raw: &str) -> Result<Url, String> {
+    let Ok(url) = Url::parse(raw) else {
+        return Err("Invalid remote editor URL".to_string());
+    };
+    let Some((destination, _)) = url.path().strip_prefix('/').and_then(|p| p.split_once('/'))
+    else {
+        return Err("Missing remote editor target".to_string());
+    };
+    let valid_target = match (url.scheme(), url.host_str(), url.query()) {
+        ("zed", Some("ssh"), None) => {
+            // Zed interprets this first path component as an SSH authority.
+            Url::parse(&format!("ssh://{destination}")).is_ok_and(|ssh| {
+                ssh.password().is_none()
+                    && ssh.port() != Some(0)
+                    && ssh
+                        .host_str()
+                        .is_some_and(|host| !host.starts_with('-') && !host.contains(['%', '\\']))
+            })
+        }
+        (
+            "vscode" | "vscode-insiders" | "vscodium" | "cursor",
+            Some("vscode-remote"),
+            None | Some("windowId=_blank"),
+        ) => destination
+            .strip_prefix("ssh-remote+")
+            .is_some_and(|s| !s.is_empty() && !s.starts_with('-')),
+        _ => false,
+    };
+    if url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && valid_target
+    {
+        return Ok(url);
+    }
+    Err("Unsupported remote editor URL".to_string())
+}
+
 /// Checks whether a preview child webview may navigate to `url`.
 ///
 /// Permits only `http:` and `https:` URLs with a host (excluding the reserved element-picker
@@ -106,7 +147,7 @@ pub fn validate_preview_url(raw: &str) -> Result<Url, String> {
 mod tests {
     use super::{
         is_allowed_navigation_url, is_allowed_preview_navigation_url, validate_external_http_url,
-        validate_preview_url,
+        validate_preview_url, validate_remote_editor_url,
     };
     use url::Url;
 
@@ -178,6 +219,38 @@ mod tests {
         assert!(validate_external_http_url("javascript:alert(1)").is_err());
         assert!(validate_external_http_url("mailto:test@example.com").is_err());
         assert!(validate_external_http_url("   ").is_err());
+    }
+
+    #[test]
+    fn remote_editor_links_are_limited_to_ssh_and_separate_from_browser_links() {
+        for link in [
+            "zed://ssh/dev@box:2222/work/my%20project",
+            "zed://ssh/dev@[2001:db8::1]:2222/work",
+            "zed://ssh/box/",
+            "vscode://vscode-remote/ssh-remote+dev%40box/work?windowId=_blank",
+            "cursor://vscode-remote/ssh-remote+box/work/file.rs:1:1",
+        ] {
+            assert!(validate_remote_editor_url(link).is_ok(), "{link}");
+            assert!(validate_external_http_url(link).is_err());
+            assert!(!is_allowed_preview_navigation_url(&parse_test_url(link)));
+        }
+        for link in [
+            "file:///work/project",
+            "zed://file/etc/passwd",
+            "zed://ssh//work/project",
+            "zed://ssh/box/work?command=test",
+            "zed://user@ssh/box/work",
+            "zed://ssh/box/work#fragment",
+            "zed://ssh/-option/work",
+            "zed://ssh/dev@-option/work",
+            "zed://ssh/dev:secret@box/work",
+            "zed://ssh/box:70000/work",
+            "vscode://file/etc/passwd",
+            "vscode://vscode-remote/dev-container+box/work",
+            "vscode://vscode-remote/ssh-remote+/work",
+        ] {
+            assert!(validate_remote_editor_url(link).is_err(), "{link}");
+        }
     }
 
     #[test]

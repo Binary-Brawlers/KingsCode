@@ -47,6 +47,7 @@ describe("KingsCode feature gating", () => {
       "/settings/keybindings",
       "/settings/providers",
       "/settings/threads",
+      "/settings/bots",
       "/settings/browser",
       "/settings/computer-use",
       "/settings/scheduled-tasks",
@@ -101,6 +102,10 @@ describe("KingsCode feature gating", () => {
       true,
     );
     expect(searchSettings("workflows").some((item) => item.id === "workflows-beta")).toBe(true);
+    expect(searchSettings("sidebar bots")[0]).toMatchObject({
+      id: "sidebar-bots",
+      to: "/settings/bots",
+    });
     expect(searchSettings("providers").some((item) => item.id === "providers")).toBe(true);
     expect(searchSettings("workspace").some((item) => item.id === "new-threads")).toBe(true);
     expect(searchSettings("worktree").some((item) => item.id === "start-from-origin")).toBe(true);

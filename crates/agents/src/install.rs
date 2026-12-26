@@ -79,9 +79,8 @@ pub(crate) struct InstallSpec {
     /// The bare command in the agent's config, which is also the launcher's file name.
     pub(crate) command: String,
     pub(crate) registry_id: String,
-    /// Arguments the saved config passes (such as `acp`). When they start with the
-    /// registry's own arguments the launcher passes everything through; otherwise it drops
-    /// them, because the installed program takes the registry's arguments instead.
+    /// Arguments the saved config passes (such as `acp`), which the launcher reconciles
+    /// with the registry's arguments when starting the agent.
     configured_args: Vec<String>,
 }
 
@@ -565,9 +564,8 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// The launcher script: drops the configured arguments when the registry runs
-/// something else, sets the registry's environment, then runs the installed
-/// program with `fixed_args` (such as an npm entry script) and the registry's arguments.
+/// Builds a launcher that applies registry arguments to ACP sessions and always
+/// passes `fixed_args` (such as an npm entry script) to the installed program.
 fn launcher_script(
     spec: &InstallSpec,
     program: &Path,
@@ -580,21 +578,37 @@ fn launcher_script(
     // as `opencode acp`, or `kiro-cli acp --agent-engine=v3`), pass caller arguments
     // straight through so subcommands like `opencode auth login` and `opencode --version`
     // also work.
-    let is_passthrough = spec.configured_args.starts_with(registry_args);
-    if !is_passthrough {
+    let registry_part: &[String] = if spec.configured_args.starts_with(registry_args) {
+        &[]
+    } else if let [subcommand] = spec.configured_args.as_slice()
+        && registry_args.starts_with(&spec.configured_args)
+    {
+        // The registry can add flags to a subcommand (agy acp --process-per-session).
+        // Keep them off other invocations such as agy --version and agy -p /usage.
+        script.push_str(&format!(
+            "if [ \"$1\" = {} ]; then\n  shift\n  set --",
+            shell_quote(subcommand)
+        ));
+        for arg in registry_args {
+            script.push(' ');
+            script.push_str(&shell_quote(arg));
+        }
+        script.push_str(" \"$@\"\nfi\n");
+        &[]
+    } else {
         for arg in &spec.configured_args {
             script.push_str(&format!(
                 "if [ \"$1\" = {} ]; then shift; fi\n",
                 shell_quote(arg)
             ));
         }
-    }
+        registry_args
+    };
     for (key, value) in env {
         script.push_str(&format!("export {key}={}\n", shell_quote(value)));
     }
     script.push_str("exec ");
     script.push_str(&shell_quote(&program.to_string_lossy()));
-    let registry_part: &[String] = if is_passthrough { &[] } else { registry_args };
     for arg in fixed_args.iter().chain(registry_part) {
         script.push(' ');
         script.push_str(&shell_quote(arg));
@@ -2249,6 +2263,39 @@ mod tests {
         assert!(!is_archive_url(
             "https://example.com/download/?file=muse-aarch64-macos"
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launcher_keeps_antigravity_session_flags_on_acp_only() {
+        let script = launcher_script(
+            &spec("agy"),
+            Path::new("printf"),
+            &["%s\n".to_string()],
+            &["acp".to_string(), "--process-per-session".to_string()],
+            &[],
+        );
+        let run = |args: &[&str]| {
+            let output = match std::process::Command::new("sh")
+                .args(["-c", &script, "agy"])
+                .args(args)
+                .output()
+            {
+                Ok(output) => output,
+                Err(err) => panic!("could not run launcher: {err}"),
+            };
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        assert_eq!(run(&["--version"]), "--version\n");
+        assert_eq!(
+            run(&["-p", "/usage", "--output-format", "json"]),
+            "-p\n/usage\n--output-format\njson\n"
+        );
+        assert_eq!(
+            run(&["acp", "--add-dir", "my project"]),
+            "acp\n--process-per-session\n--add-dir\nmy project\n"
+        );
     }
 
     #[test]

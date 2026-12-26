@@ -17,3 +17,8 @@ const Motion = Schema.Literals(["system", "full", "gentle", "reduced"]);
 export function useKingsBotMotion() {
   return useLocalStorage("kingscode:bots:motion", "system", Motion);
 }
+
+/** Only the shortcuts above threads. The Bots button stays available in the sidebar. */
+export function useShowSidebarBots() {
+  return useLocalStorage("kingscode:bots:showSidebarBots", true, Schema.Boolean);
+}

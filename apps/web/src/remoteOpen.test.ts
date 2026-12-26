@@ -8,9 +8,9 @@ import {
 } from "@kingscode/client-runtime/connection";
 import { buildRemoteOpenUrl, EnvironmentId } from "@kingscode/contracts";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
+import { openRemoteEditorUrl, remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -22,14 +22,18 @@ const primaryTarget = (httpBaseUrl: string) =>
     wsBaseUrl: httpBaseUrl.replace("http", "ws"),
   });
 
-const sshRoute = (target: { readonly alias: string; readonly username: string | null }) => ({
+const sshRoute = (target: {
+  readonly alias: string;
+  readonly username: string | null;
+  readonly port?: number;
+}) => ({
   target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
   profile: Option.some(
     new SshConnectionProfile({
       connectionId: "ssh-1",
       environmentId,
       label: "sol",
-      target: { ...target, hostname: "sol.tail1234.ts.net", port: null },
+      target: { ...target, hostname: "sol.tail1234.ts.net", port: target.port ?? null },
     }),
   ),
 });
@@ -40,6 +44,72 @@ const TAILSCALE_TARGETS = [
 ] as const;
 
 describe("resolveRemoteOpenState", () => {
+  it("uses only the paired VPS hostname without an advertised or saved SSH target", () => {
+    const target = new BearerConnectionTarget({
+      environmentId,
+      label: "server",
+      connectionId: "vps",
+    });
+    const profile = new BearerConnectionProfile({
+      environmentId,
+      label: "server",
+      connectionId: "vps",
+      httpBaseUrl: "https://vps.example.test:8443/kingscode/",
+      wsBaseUrl: "wss://vps.example.test:8443/ws",
+    });
+    const state = resolveRemoteOpenState({
+      target,
+      routes: [{ target, profile: Option.some(profile) }],
+      remoteOpenTargets: undefined,
+      isDesktopRenderer: true,
+      hostEnvironmentId: null,
+    });
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
+    expect(
+      buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/srv/Customer files" }),
+    ).toBe("zed://ssh/vps.example.test/srv/Customer%20files");
+  });
+
+  it("keeps the SSH alias, username and custom port for Zed", () => {
+    const route = sshRoute({ alias: "prod", username: "dev", port: 2202 });
+    const state = resolveRemoteOpenState({
+      target: route.target,
+      routes: [route],
+      remoteOpenTargets: undefined,
+      isDesktopRenderer: true,
+      hostEnvironmentId: null,
+    });
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
+    expect(buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/srv/app" })).toBe(
+      "zed://ssh/dev@prod:2202/srv/app",
+    );
+  });
+
+  it.each([
+    ["https://vps.example.test:443", "vps.example.test"],
+    ["http://[2001:db8::1]:5000", "[2001:db8::1]"],
+    ["http://127.0.0.2:5000", null],
+    ["http://[::1]:5000", null],
+    ["http://0.0.0.0:5000", null],
+  ])("only derives remote editor destinations from direct browser hosts (%s)", (url, host) => {
+    const state = resolveRemoteOpenState({
+      target: primaryTarget(url),
+      routes: [],
+      remoteOpenTargets: undefined,
+      isDesktopRenderer: false,
+      isBrowserDaemonMode: true,
+      hostEnvironmentId: null,
+    });
+    if (host === null) {
+      expect(state.mode).toBe("remote-unavailable");
+      return;
+    }
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
+    expect(buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/srv/app" })).toBe(
+      `zed://ssh/${host}/srv/app`,
+    );
+  });
+
   it("keeps exec behavior for a loopback primary target", () => {
     expect(
       resolveRemoteOpenState({
@@ -261,7 +331,7 @@ describe("remoteFallbackEditors", () => {
     expect(remoteFallbackEditors(identity)).toEqual([]);
   });
 
-  it("keeps the VS Code fallback for remote links on a Mac", () => {
+  it("offers VS Code and Zed for remote links on a Mac", () => {
     expect(
       remoteFallbackEditors({
         userAgent:
@@ -269,8 +339,23 @@ describe("remoteFallbackEditors", () => {
         platform: "MacIntel",
         maxTouchPoints: 0,
       }),
-    ).toEqual(["vscode"]);
+    ).toEqual(["vscode", "zed"]);
   });
+});
+
+it("routes Zed links through the dedicated desktop command without retrying a refusal", async () => {
+  const openExternal = vi.fn();
+  const openRemoteEditor = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  vi.stubGlobal("window", { desktopBridge: { openExternal, openRemoteEditor } });
+  try {
+    const url = "zed://ssh/dev@prod:2202/srv/app";
+    await expect(openRemoteEditorUrl(url)).resolves.toBe(true);
+    await expect(openRemoteEditorUrl(url)).resolves.toBe(false);
+    expect(openRemoteEditor).toHaveBeenCalledWith(url);
+    expect(openExternal).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("buildRemoteOpenUrl", () => {

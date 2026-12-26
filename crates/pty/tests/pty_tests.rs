@@ -41,6 +41,37 @@ async fn setup_manager(initial_credit: usize) -> (tempfile::TempDir, CoreStore, 
 }
 
 #[tokio::test]
+async fn concurrent_open_and_attach_share_one_shell() {
+    let (_dir, store, mgr) = setup_manager(256 * 1024).await;
+    let work_dir = ok_or_panic(tempdir(), "work dir");
+    let config = PtySessionConfig {
+        thread_id: "thread-concurrent".to_string(),
+        terminal_id: "term-1".to_string(),
+        cwd: work_dir.path().to_string_lossy().into_owned(),
+        worktree_path: None,
+        cols: 80,
+        rows: 24,
+        env: BTreeMap::new(),
+        label: None,
+    };
+
+    // The UI mounts its viewer while the explicit open RPC is still in flight.
+    let (opened, attached) = tokio::join!(
+        mgr.open_or_get(config.clone()),
+        mgr.attach(config, true, None),
+    );
+    let opened = ok_or_panic(opened, "open");
+    let attached = ok_or_panic(attached, "attach");
+    let sessions = mgr.list_summaries();
+    let mapped = mgr.pty_id_for_key("thread-concurrent", "term-1");
+    mgr.shutdown_all().await;
+    store.db().close().await;
+    assert_eq!(opened.pty_id, attached.pty_id);
+    assert_eq!(mapped.as_ref(), Some(&attached.pty_id));
+    assert_eq!(sessions.len(), 1);
+}
+
+#[tokio::test]
 async fn spawns_shell_writes_echo_resizes_and_cleans_up_processes() {
     let (dir, store, mgr) = setup_manager(256 * 1024).await;
     let work_dir = ok_or_panic(tempdir(), "work dir");
@@ -234,6 +265,62 @@ async fn credit_backpressure_stalls_without_dropping_bytes_until_replenished() {
 
     mgr.shutdown_all().await;
     store.db().close().await;
+}
+
+/// A client that lost its network stays attached until it is noticed, having used up the credit.
+/// The client that replaces it grants credit only for output it has received.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_client_gets_output_while_a_vanished_one_is_still_attached() {
+    let (_dir, _store, mgr) = setup_manager(256).await;
+    let work_dir = ok_or_panic(tempdir(), "work dir");
+    let config = || PtySessionConfig {
+        thread_id: "thread-pty-vanished".to_string(),
+        terminal_id: "term-1".to_string(),
+        cwd: work_dir.path().to_string_lossy().into_owned(),
+        worktree_path: None,
+        cols: 80,
+        rows: 24,
+        env: BTreeMap::new(),
+        label: None,
+    };
+    let mut vanished = ok_or_panic(mgr.attach(config(), true, None).await, "attach first");
+    ok_or_panic(
+        mgr.write_bytes(
+            &vanished.pty_id,
+            b"i=0; while [ $i -lt 6000 ]; do printf 'LINE_%04d_END\\n' $i; i=$((i+1)); done\n"
+                .to_vec(),
+        ),
+        "write generator",
+    );
+    // Read until the credit is gone and output stops, without granting any back.
+    let mut received = 0usize;
+    while let Ok(Some(chunk)) = tokio::time::timeout(
+        Duration::from_secs(if received == 0 { 10 } else { 1 }),
+        vanished.output_rx.recv(),
+    )
+    .await
+    {
+        received = received.saturating_add(chunk.len());
+    }
+    assert!(received > 0, "the generator produced nothing");
+
+    let mut replacement = ok_or_panic(mgr.attach(config(), true, None).await, "attach second");
+    assert_eq!(replacement.pty_id, vanished.pty_id);
+    let mut total = String::new();
+    while !total.contains("LINE_5999_END") {
+        match tokio::time::timeout(Duration::from_secs(10), replacement.output_rx.recv()).await {
+            Ok(Some(chunk)) => {
+                total.push_str(&String::from_utf8_lossy(&chunk));
+                ok_or_panic(mgr.credit(&replacement.pty_id, chunk.len()), "credit");
+            }
+            _ => panic!(
+                "the new client's terminal is frozen after {} bytes",
+                total.len()
+            ),
+        }
+    }
+    mgr.shutdown_all().await;
 }
 
 #[tokio::test]

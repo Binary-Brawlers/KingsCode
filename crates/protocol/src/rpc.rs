@@ -23,6 +23,11 @@ pub struct SystemSettingsGetResult {
 #[serde(rename_all = "camelCase")]
 pub struct SystemSettingsSetParams {
     pub settings: AppSettings,
+    /// The settings the app started from. With it the daemon applies only what the app changed,
+    /// so a save can't undo another app's; without it `settings` replaces everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base: Option<AppSettings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -45,6 +50,10 @@ pub struct SystemUiSettingsGetResult {
 pub struct SystemUiSettingsSetParams {
     #[ts(type = "unknown")]
     pub settings: serde_json::Value,
+    /// See [`SystemSettingsSetParams::base`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "unknown")]
+    pub base: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -854,6 +863,46 @@ pub struct ThreadToolOutputResult {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<crate::domain::ToolOutputImageRef>>")]
     pub images: Vec<crate::domain::ToolOutputImageRef>,
+}
+
+/// `thread.create` as a client sends it. With `firstMessage` the server owns delivering that
+/// message, so losing the connection while the worktree is prepared cannot lose it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadCreateRequest {
+    #[serde(flatten)]
+    pub thread: ThreadCreateParams,
+    #[serde(default)]
+    #[ts(optional)]
+    pub first_message: Option<ThreadFirstMessage>,
+    /// Holds `firstMessage` until the worktree's setup has succeeded.
+    #[serde(default)]
+    #[ts(optional)]
+    pub wait_for_setup: Option<bool>,
+}
+
+/// The message a new thread starts with: `turn.send` without the thread. Sending the same
+/// `messageId` for the same thread again returns the thread instead of creating a second one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadFirstMessage {
+    pub text: String,
+    pub message_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub attachments: Option<Vec<AttachmentRef>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub config_values: Option<Vec<AgentConfigValue>>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub provider_text: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub context_json: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

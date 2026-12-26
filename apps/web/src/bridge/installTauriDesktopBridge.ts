@@ -841,6 +841,14 @@ export async function installTauriDesktopBridge(): Promise<void> {
         return false;
       }
     },
+    openRemoteEditor: async (url) => {
+      try {
+        await invoke<void>("open_remote_editor", { url });
+        return true;
+      } catch {
+        return false;
+      }
+    },
     readMedia: async () => null,
     openSystemSettings: async () => false,
     checkSystemPermission: async () => false,

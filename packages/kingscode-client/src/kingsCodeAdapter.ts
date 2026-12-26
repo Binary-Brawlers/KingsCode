@@ -28,6 +28,7 @@ import type {
   TurnQueueStartParams,
   TurnRollbackParams,
   TurnRollbackResult,
+  ThreadFirstMessage,
   TurnSendParams,
   AttachmentCreateAssetUrlResult as DaemonAttachmentCreateAssetUrlResult,
   AttachmentCreateUploadResult as DaemonAttachmentCreateUploadResult,
@@ -108,8 +109,10 @@ import type {
   SystemKeybindingsSetParams,
   SystemKeybindingsSetResult,
   SystemSettingsGetResult,
+  SystemSettingsSetParams,
   SystemSettingsSetResult,
   SystemUiSettingsGetResult,
+  SystemUiSettingsSetParams,
   SystemUiSettingsSetResult,
   Thread as DaemonThread,
   ThreadCreateResult,
@@ -551,7 +554,9 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { RpcClientError } from "effect/rpc";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -564,6 +569,7 @@ import type { KingsCodePlatformHooks } from "./kingsCodePlatformHooks.ts";
 import {
   DaemonAuthError,
   DaemonRpcError,
+  DaemonTransportError,
   type KingsCodeDaemonClient,
   registerKingsCodeDaemonClient,
 } from "./daemonClient.ts";
@@ -2148,6 +2154,17 @@ function selectConfiguredAgents(
   envHealth: EnvHealth,
 ): ReadonlyArray<AcpAgentConfig> {
   return appSettings.acpAgents.length > 0 ? appSettings.acpAgents : envHealth.configuredAgents;
+}
+
+/** Equal for settings that were saved with equal values. */
+function settingsKey(appSettings: AppSettings, serverSettings: ServerSettings): string {
+  return JSON.stringify([appSettings, encodeUiServerSettings(serverSettings)]);
+}
+
+/** What starting the agent depends on: a probe made with another value describes another agent. */
+function agentLaunchKey(settings: AppSettings, agentId: string): string | null {
+  const agent = settings.acpAgents.find((entry) => entry.id === agentId);
+  return agent ? JSON.stringify([agent.command, agent.args, agent.env]) : null;
 }
 
 /**
@@ -8554,6 +8571,21 @@ export function createKingsCodeRpcSessionLayer(
             listener(event);
           }
         };
+        const storeKeybindingRules = (
+          rules: SystemKeybindingsGetResult["rules"],
+        ): ServerUpsertKeybindingResult => {
+          const compiled = compileKeybindingsWithIssues(rules);
+          cachedKeybindingRules = compiled.rules;
+          cachedKeybindings = compiled.keybindings;
+          cachedKeybindingIssues = compiled.issues;
+          emitKeybindingsUpdated();
+          return { keybindings: compiled.keybindings, issues: compiled.issues };
+        };
+        const storeChangedKeybindingRules = (rules: SystemKeybindingsGetResult["rules"]) => {
+          const compiled = compileKeybindingsWithIssues(rules);
+          if (JSON.stringify(compiled.rules) === JSON.stringify(cachedKeybindingRules)) return;
+          storeKeybindingRules(rules);
+        };
         const updateAvailableEditors = (nextEditors: ReadonlyArray<EditorId>) => {
           if (sameEditorList(cachedAvailableEditors, nextEditors)) return;
           cachedAvailableEditors = nextEditors;
@@ -8589,22 +8621,24 @@ export function createKingsCodeRpcSessionLayer(
         );
 
         const sessionScope = yield* Effect.scope;
+        // Saves and reads of the settings run one at a time, so a read that began before a save
+        // can't put the old values back.
+        const settingsLock = yield* Semaphore.make(1);
 
         // "Open keybindings.json" edits the daemon's file in an editor; reading the keybindings
         // when the app returns to the foreground imports those edits.
         const refreshOnForeground = () => {
           refreshAvailableEditors();
-          void daemonClient
-            .request<SystemKeybindingsGetResult>("system.keybindings_get", {})
-            .then((res) => {
-              const compiled = compileKeybindingsWithIssues(res.rules);
-              if (JSON.stringify(compiled.rules) === JSON.stringify(cachedKeybindingRules)) return;
-              cachedKeybindingRules = compiled.rules;
-              cachedKeybindings = compiled.keybindings;
-              cachedKeybindingIssues = compiled.issues;
-              emitKeybindingsUpdated();
-            })
-            .catch(() => {});
+          runSessionFork(
+            Effect.forkIn(
+              runDaemonRpc<SystemKeybindingsGetResult>("system.keybindings_get", {}).pipe(
+                Effect.map((res) => storeChangedKeybindingRules(res.rules)),
+                settingsLock.withPermits(1),
+                Effect.ignore,
+              ),
+              sessionScope,
+            ),
+          );
         };
         yield* Effect.acquireRelease(
           Effect.sync(() => platform.subscribeLifecycle("foreground", refreshOnForeground)),
@@ -8869,6 +8903,88 @@ export function createKingsCodeRpcSessionLayer(
         }
 
         yield* Effect.forkIn(refreshManagedVersions(false), sessionScope);
+
+        // Another app connected to this server can change the settings at any time.
+        const showChangedAgents = (agentIds: ReadonlyArray<string>) =>
+          refreshEnvHealth.pipe(
+            Effect.andThen(() => refreshSkills()),
+            Effect.andThen(() => {
+              publishServerConfig();
+              const enabledIds = enabledAgentIds();
+              return Effect.forEach(
+                agentIds.filter((agentId) => enabledIds.includes(agentId)),
+                (agentId) => probeAgentInBackground(agentId, false),
+                { discard: true },
+              );
+            }),
+          );
+        let isSettingsReadQueued = false;
+        const readChangedSettings = Effect.gen(function* () {
+          // A change from here on needs another read.
+          isSettingsReadQueued = false;
+          const [appSettings, uiSettings, keybindings] = yield* Effect.all([
+            runDaemonRpc<SystemSettingsGetResult>("system.settings_get"),
+            runDaemonRpc<SystemUiSettingsGetResult>("system.ui_settings_get"),
+            runDaemonRpc<SystemKeybindingsGetResult>("system.keybindings_get", {}),
+          ]);
+          const nextAppSettings = appSettings.settings;
+          const nextServerSettings = yield* decodeStoredUiServerSettings(uiSettings.settings);
+          storeChangedKeybindingRules(keybindings.rules);
+          if (
+            settingsKey(nextAppSettings, nextServerSettings) ===
+            settingsKey(cachedAppSettings, cachedServerSettings)
+          ) {
+            return;
+          }
+          const changedAgentIds = [
+            ...new Set(
+              [...cachedAppSettings.acpAgents, ...nextAppSettings.acpAgents].map(({ id }) => id),
+            ),
+          ].filter(
+            (agentId) =>
+              agentLaunchKey(cachedAppSettings, agentId) !==
+              agentLaunchKey(nextAppSettings, agentId),
+          );
+          for (const agentId of changedAgentIds) probesByAgentId.delete(agentId);
+          cachedAppSettings = nextAppSettings;
+          cachedServerSettings = nextServerSettings;
+          publishServerConfig();
+          if (changedAgentIds.length > 0) {
+            yield* Effect.forkIn(
+              showChangedAgents(changedAgentIds).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(`Could not check the changed agents: ${error.message}`),
+                ),
+              ),
+              sessionScope,
+            );
+          }
+        }).pipe(
+          settingsLock.withPermits(1),
+          Effect.catch((error) =>
+            Effect.logWarning(`Could not read the changed settings: ${error.message}`),
+          ),
+        );
+        const queueSettingsRead = () => {
+          if (isSettingsReadQueued) return;
+          isSettingsReadQueued = true;
+          runSessionFork(Effect.forkIn(readChangedSettings, sessionScope));
+        };
+        if (typeof daemonClient.subscribeTopic === "function") {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => daemonClient.subscribeTopic("system.settings", queueSettingsRead)),
+            (unsubscribe) => Effect.sync(unsubscribe),
+          );
+          yield* Effect.forkIn(
+            runDaemonRpc("system.settings_subscribe", {}).pipe(
+              // Catches a change made between connecting and subscribing.
+              Effect.andThen(() => Effect.sync(queueSettingsRead)),
+              // Older servers don't announce changes.
+              Effect.ignore,
+            ),
+            sessionScope,
+          );
+        }
 
         // Pull requests and issues through the GitHub CLI; linked open pull requests are
         // re-read on a timer so merged threads settle ("Auto-settle merged threads").
@@ -9226,6 +9342,12 @@ export function createKingsCodeRpcSessionLayer(
                       },
                     );
 
+                    // Subscribing synchronously drains output that raced the attach response.
+                    // A later snapshot would erase the prompt or a cursor-position query.
+                    Queue.offerUnsafe(queue, {
+                      type: "snapshot",
+                      snapshot: mapDaemonPtySnapshot(res.snapshot, binaryOutput),
+                    });
                     unlistenBinary = daemonClient.subscribePtyBinary(activePtyId, (chunk) => {
                       if (!active) return;
                       const decoded = utf8Decoder?.decode(chunk, { stream: true }) ?? "";
@@ -9251,11 +9373,6 @@ export function createKingsCodeRpcSessionLayer(
                             .catch(() => undefined);
                         }
                       }
-                    });
-
-                    Queue.offerUnsafe(queue, {
-                      type: "snapshot",
-                      snapshot: mapDaemonPtySnapshot(res.snapshot, binaryOutput),
                     });
                   })
                   .catch((err) => {
@@ -9617,6 +9734,44 @@ export function createKingsCodeRpcSessionLayer(
           });
         };
 
+        // Older servers run a repeated message twice, so only these may be sent again.
+        const ownsFirstMessage =
+          connection.descriptor?.capabilities.serverOwnedFirstMessage === true;
+
+        /**
+         * Reports a lost socket as the RPC transport failure that `resendAfterSocketLoss` retries.
+         * Only for requests the server recognises by message id.
+         */
+        const resendableError = (cause: unknown): Error => {
+          if (ownsFirstMessage && cause instanceof DaemonTransportError) {
+            return new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({ message: cause.message, cause }),
+            });
+          }
+          return cause instanceof Error ? cause : new Error(String(cause));
+        };
+
+        /** What a new thread's first message sends the daemon, whichever request carries it. */
+        const firstMessageParams = async (
+          input: OrchestrationV2ThreadLaunchInput,
+          message: NonNullable<OrchestrationV2ThreadLaunchInput["initialMessage"]>,
+        ) => {
+          const configValues = configValuesFromSelections(input.modelSelection.options);
+          const attachments = mapChatAttachmentsToDaemon(message.attachments);
+          return {
+            text: message.text,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            model: input.modelSelection.model,
+            ...(configValues.length > 0 ? { configValues } : {}),
+            ...buildSendContextPayload(
+              message.text,
+              message.context,
+              await resolveInlineContext(message.context),
+              skillPathsFor(agentIdForInstanceId(input.modelSelection.instanceId)),
+            ),
+          };
+        };
+
         /**
          * Starts a new thread (or reuses one) and sends its first message: the composer's path for
          * the first message of a new thread. Supports local root, managed worktree, and existing worktree.
@@ -9657,6 +9812,16 @@ export function createKingsCodeRpcSessionLayer(
               ...(input.initialMessage?.text ? { initialMessage: input.initialMessage.text } : {}),
               ...(input.group ? { group: input.group } : {}),
             };
+            if (ownsFirstMessage && input.initialMessage?.messageId !== undefined) {
+              createParams.firstMessage = {
+                ...(await firstMessageParams(input, input.initialMessage)),
+                messageId: input.initialMessage.messageId,
+              } satisfies ThreadFirstMessage;
+              const project = cachedProjectsById.get(input.projectId);
+              createParams.waitForSetup =
+                project !== undefined &&
+                projectWaitsForSetup(cachedServerSettings, projectScriptsTarget(project));
+            }
             if (strategy.type === "worktree") {
               createParams.baseRef = strategy.baseRef;
               if (strategy.startFromOrigin !== undefined) {
@@ -9696,26 +9861,20 @@ export function createKingsCodeRpcSessionLayer(
           let shouldAutoGenerateTitle = false;
           let titleProjectId: string | null = input.projectId;
           if (input.initialMessage !== undefined) {
-            if (createdThread?.worktreePath) await waitForWorktreeSetup(createdThread);
-            const configValues = configValuesFromSelections(input.modelSelection.options);
-            const daemonAttachments = mapChatAttachmentsToDaemon(input.initialMessage.attachments);
-            const contextPayload = buildSendContextPayload(
-              input.initialMessage.text,
-              input.initialMessage.context,
-              await resolveInlineContext(input.initialMessage.context),
-              skillPathsFor(agentIdForInstanceId(input.modelSelection.instanceId)),
-            );
-            await daemonClient.request("turn.send", {
-              threadId,
-              text: input.initialMessage.text,
-              ...(daemonAttachments.length > 0 ? { attachments: daemonAttachments } : {}),
-              ...(input.initialMessage.messageId === undefined
-                ? {}
-                : { messageId: input.initialMessage.messageId }),
-              model: input.modelSelection.model,
-              ...(configValues.length > 0 ? { configValues } : {}),
-              ...contextPayload,
-            } satisfies TurnSendParams);
+            const serverDelivers =
+              createdThread !== null &&
+              ownsFirstMessage &&
+              input.initialMessage.messageId !== undefined;
+            if (!serverDelivers) {
+              if (createdThread?.worktreePath) await waitForWorktreeSetup(createdThread);
+              await daemonClient.request("turn.send", {
+                threadId,
+                ...(await firstMessageParams(input, input.initialMessage)),
+                ...(input.initialMessage.messageId === undefined
+                  ? {}
+                  : { messageId: input.initialMessage.messageId }),
+              } satisfies TurnSendParams);
+            }
             const tracked = cachedThreadsById.get(threadId);
             const wasFirstTurn =
               createdThread !== null ||
@@ -12343,10 +12502,14 @@ export function createKingsCodeRpcSessionLayer(
               const { cwd } = (payload ?? {}) as { readonly cwd?: string };
               return Effect.all([
                 refreshEnvHealth,
-                runDaemonRpc<SystemSettingsGetResult>("system.settings_get"),
+                runDaemonRpc<SystemSettingsGetResult>("system.settings_get").pipe(
+                  Effect.map((latest) => {
+                    cachedAppSettings = latest.settings;
+                  }),
+                  settingsLock.withPermits(1),
+                ),
               ]).pipe(
-                Effect.tap(([, latestSettings]) => {
-                  cachedAppSettings = latestSettings.settings;
+                Effect.tap(() => {
                   // The composer repeats its per-folder (`cwd`) check on its own, and each
                   // forced probe starts every agent, so only other refreshes force one.
                   return cwd === undefined
@@ -12460,7 +12623,8 @@ export function createKingsCodeRpcSessionLayer(
             case WS_METHODS.serverGetCloudAiCredits:
               return runDaemonRpc<DaemonCloudAiCredits | null>("cloud.ai_credits").pipe(
                 Effect.mapError(
-                  (error) => cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
+                  (error) =>
+                    cloudReadForbidden(error) ?? new CloudError({ message: error.message }),
                 ),
               );
             case WS_METHODS.serverCloudBuyAiCredits:
@@ -12548,219 +12712,209 @@ export function createKingsCodeRpcSessionLayer(
               return runDaemonRpc<DaemonUsagePricing>("usage.refresh_rates").pipe(
                 Effect.map((pricing): UsagePricing => pricing as UsagePricing),
               );
-            case WS_METHODS.serverUpdateSettings: {
-              const { patch, providerInstanceMutation: requestedMutation } = (payload ?? {}) as {
-                readonly patch?: ServerSettingsPatch;
-                readonly providerInstanceMutation?: ProviderInstanceMutation;
-              };
-              // A managed ChatGPT account gets its own CODEX_HOME under the data directory.
-              const providerInstanceMutation = requestedMutation
-                ? withManagedCodexHome(requestedMutation, cachedInfo.dataDir)
-                : undefined;
-              // The daemon's ACP agent list owns provider instances, apart from the UI overlay
-              // kept with the other local settings.
-              const {
-                providerInstances: _providerInstances,
-                outboundNotifications: requestedOutboundNotifications,
-                ...otherSettings
-              } = patch ?? {};
-              const providerOverlays = (() => {
-                if (!providerInstanceMutation) return cachedServerSettings.providerInstances;
-                const { [providerInstanceMutation.instanceId]: _replaced, ...others } =
-                  cachedServerSettings.providerInstances;
-                return (
-                  providerInstanceMutation.operation === "remove"
-                    ? others
-                    : {
-                        ...others,
-                        [providerInstanceMutation.instanceId]: providerInstanceOverlay(
-                          providerInstanceMutation.instance,
+            case WS_METHODS.serverUpdateSettings:
+              return Effect.suspend(() => {
+                const { patch, providerInstanceMutation: requestedMutation } = (payload ?? {}) as {
+                  readonly patch?: ServerSettingsPatch;
+                  readonly providerInstanceMutation?: ProviderInstanceMutation;
+                };
+                // A managed ChatGPT account gets its own CODEX_HOME under the data directory.
+                const providerInstanceMutation = requestedMutation
+                  ? withManagedCodexHome(requestedMutation, cachedInfo.dataDir)
+                  : undefined;
+                // The daemon's ACP agent list owns provider instances, apart from the UI overlay
+                // kept with the other local settings.
+                const {
+                  providerInstances: _providerInstances,
+                  outboundNotifications: requestedOutboundNotifications,
+                  ...otherSettings
+                } = patch ?? {};
+                const providerOverlays = (() => {
+                  if (!providerInstanceMutation) return cachedServerSettings.providerInstances;
+                  const { [providerInstanceMutation.instanceId]: _replaced, ...others } =
+                    cachedServerSettings.providerInstances;
+                  return (
+                    providerInstanceMutation.operation === "remove"
+                      ? others
+                      : {
+                          ...others,
+                          [providerInstanceMutation.instanceId]: providerInstanceOverlay(
+                            providerInstanceMutation.instance,
+                          ),
+                        }
+                  ) as ServerSettings["providerInstances"];
+                })();
+                const configuredAgents = [
+                  ...selectConfiguredAgents(cachedAppSettings, cachedEnvHealth),
+                ];
+                const saveAgents = providerInstanceMutation
+                  ? Effect.try({
+                      try: () =>
+                        applyProviderInstanceMutationToAgents(
+                          configuredAgents,
+                          providerInstanceMutation,
                         ),
-                      }
-                ) as ServerSettings["providerInstances"];
-              })();
-              const saveAgents = providerInstanceMutation
-                ? Effect.try({
-                    try: () =>
-                      applyProviderInstanceMutationToAgents(
-                        selectConfiguredAgents(cachedAppSettings, cachedEnvHealth),
-                        providerInstanceMutation,
+                      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+                    }).pipe(
+                      Effect.flatMap((acpAgents) =>
+                        runDaemonRpc<SystemSettingsSetResult>("system.settings_set", {
+                          settings: { ...cachedAppSettings, acpAgents },
+                          base: { ...cachedAppSettings, acpAgents: configuredAgents },
+                        } satisfies SystemSettingsSetParams),
                       ),
-                    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-                  }).pipe(
-                    Effect.flatMap((acpAgents) =>
-                      runDaemonRpc<SystemSettingsSetResult>("system.settings_set", {
-                        settings: { ...cachedAppSettings, acpAgents },
+                      Effect.flatMap((saved) => {
+                        const agentId = agentIdForInstanceId(providerInstanceMutation.instanceId);
+                        const isLaunchChanged =
+                          agentLaunchKey(cachedAppSettings, agentId) !==
+                          agentLaunchKey(saved.settings, agentId);
+                        if (isLaunchChanged) probesByAgentId.delete(agentId);
+                        cachedAppSettings = saved.settings;
+                        return (
+                          isLaunchChanged
+                            ? signIn.forget(providerInstanceMutation.instanceId)
+                            : Effect.void
+                        ).pipe(
+                          Effect.andThen(refreshEnvHealth),
+                          Effect.andThen(
+                            enabledAgentIds().includes(agentId)
+                              ? probeAgentInBackground(agentId, true)
+                              : Effect.void,
+                          ),
+                        );
+                      }),
+                    )
+                  : Effect.void;
+                // The daemon creates worktrees under its own `worktreesDir`; "Worktree location"
+                // in Settings → Worktrees sets it.
+                const nextWorktreesDir =
+                  typeof otherSettings.worktreesDirectory === "string"
+                    ? otherSettings.worktreesDirectory.trim() || null
+                    : undefined;
+                const saveAppSettings = Effect.suspend(() => {
+                  const updatesWorktrees =
+                    nextWorktreesDir !== undefined &&
+                    nextWorktreesDir !== (cachedAppSettings.worktreesDir ?? null);
+                  if (!updatesWorktrees && requestedOutboundNotifications === undefined) {
+                    return Effect.void;
+                  }
+                  return runDaemonRpc<SystemSettingsSetResult>("system.settings_set", {
+                    settings: {
+                      ...cachedAppSettings,
+                      ...(updatesWorktrees ? { worktreesDir: nextWorktreesDir } : {}),
+                      ...(requestedOutboundNotifications === undefined
+                        ? {}
+                        : { outboundNotifications: requestedOutboundNotifications }),
+                    },
+                    base: cachedAppSettings,
+                  } satisfies SystemSettingsSetParams).pipe(
+                    Effect.tap((saved) =>
+                      Effect.sync(() => {
+                        cachedAppSettings = saved.settings;
                       }),
                     ),
-                    Effect.flatMap((saved) => {
-                      const agentId = agentIdForInstanceId(providerInstanceMutation.instanceId);
-                      const launchKey = (settings: AppSettings) => {
-                        const agent = settings.acpAgents.find((entry) => entry.id === agentId);
-                        return agent
-                          ? JSON.stringify([agent.command, agent.args, agent.env])
-                          : null;
-                      };
-                      // A probe of a removed or replaced command, or one run with other
-                      // variables (such as another CODEX_HOME), describes a different agent.
-                      const isLaunchChanged =
-                        launchKey(cachedAppSettings) !== launchKey(saved.settings);
-                      if (isLaunchChanged) probesByAgentId.delete(agentId);
-                      cachedAppSettings = saved.settings;
-                      return (
-                        isLaunchChanged
-                          ? signIn.forget(providerInstanceMutation.instanceId)
-                          : Effect.void
-                      ).pipe(
-                        Effect.andThen(refreshEnvHealth),
-                        Effect.andThen(
-                          enabledAgentIds().includes(agentId)
-                            ? probeAgentInBackground(agentId, true)
-                            : Effect.void,
+                  );
+                });
+                // Saved before the cache changes, so a failed save leaves the UI on the old values.
+                return saveAgents.pipe(
+                  Effect.andThen(saveAppSettings),
+                  Effect.andThen(() => {
+                    // Merged like the KingsCode server does, so per-project overrides, `null` removals and
+                    // model favorites / hidden / order changes are applied rather than overwritten.
+                    const nextServerSettings: ServerSettings = {
+                      ...applyServerSettingsPatch(
+                        cachedServerSettings,
+                        otherSettings as ServerSettingsPatch,
+                      ),
+                      providerInstances: providerOverlays,
+                    };
+                    return Effect.try({
+                      try: () => ({
+                        settings: encodeUiServerSettings(nextServerSettings),
+                        base: encodeUiServerSettings(cachedServerSettings),
+                      }),
+                      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+                    }).pipe(
+                      Effect.flatMap((params) =>
+                        runDaemonRpc<SystemUiSettingsSetResult>(
+                          "system.ui_settings_set",
+                          params satisfies SystemUiSettingsSetParams,
                         ),
-                      );
-                    }),
-                  )
-                : Effect.void;
-              // The daemon creates worktrees under its own `worktreesDir`; "Worktree location"
-              // in Settings → Worktrees sets it.
-              const nextWorktreesDir =
-                typeof otherSettings.worktreesDirectory === "string"
-                  ? otherSettings.worktreesDirectory.trim() || null
-                  : undefined;
-              const saveAppSettings = Effect.suspend(() => {
-                const updatesWorktrees =
-                  nextWorktreesDir !== undefined &&
-                  nextWorktreesDir !== (cachedAppSettings.worktreesDir ?? null);
-                if (!updatesWorktrees && requestedOutboundNotifications === undefined) {
-                  return Effect.void;
+                      ),
+                      // Includes what other apps saved in the meantime.
+                      Effect.flatMap((saved) => decodeStoredUiServerSettings(saved.settings)),
+                      // The daemon runs one setup script per project, so actions marked "run on
+                      // worktree creation" are folded into it.
+                      Effect.tap((savedServerSettings) =>
+                        patchTouchesProjectScripts(patch)
+                          ? Effect.promise(() => syncProjectSetupScripts(savedServerSettings))
+                          : Effect.void,
+                      ),
+                    );
+                  }),
+                  Effect.flatMap((savedServerSettings) => {
+                    const checksTurnedOn =
+                      savedServerSettings.enableProviderUpdateChecks &&
+                      !cachedServerSettings.enableProviderUpdateChecks;
+                    cachedServerSettings = savedServerSettings;
+                    publishServerConfig();
+                    // Turning checks back on looks for updates now rather than at the next connect.
+                    return (
+                      checksTurnedOn
+                        ? Effect.forkIn(refreshManagedVersions(false), sessionScope)
+                        : Effect.void
+                    ).pipe(Effect.as(latestServerConfig.settings));
+                  }),
+                );
+              }).pipe(settingsLock.withPermits(1));
+            case WS_METHODS.serverUpsertKeybinding:
+              return Effect.suspend(() => {
+                const input = payload as ServerUpsertKeybindingInput;
+                const nextRule: KeybindingRule = {
+                  key: input.key,
+                  command: input.command,
+                  ...(input.when !== undefined ? { when: input.when } : {}),
+                };
+                if (!compileResolvedKeybindingRule(nextRule)) {
+                  return Effect.fail(new Error("Invalid keybinding shortcut or when condition."));
                 }
-                return runDaemonRpc<SystemSettingsSetResult>("system.settings_set", {
-                  settings: {
-                    ...cachedAppSettings,
-                    ...(updatesWorktrees ? { worktreesDir: nextWorktreesDir } : {}),
-                    ...(requestedOutboundNotifications === undefined
-                      ? {}
-                      : { outboundNotifications: requestedOutboundNotifications }),
-                  },
-                }).pipe(
-                  Effect.tap((saved) =>
-                    Effect.sync(() => {
-                      cachedAppSettings = saved.settings;
-                    }),
+                const replaceTarget = input.replace;
+                const nextRules = [
+                  ...cachedKeybindingRules.filter((rule) => {
+                    if (replaceTarget && matchesKeybindingTarget(rule, replaceTarget)) {
+                      return false;
+                    }
+                    if (
+                      matchesKeybindingTarget(rule, nextRule) ||
+                      sameCommandAndWhen(rule, nextRule)
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  }),
+                  nextRule,
+                ].slice(-MAX_KEYBINDINGS_COUNT);
+                return runDaemonRpc<SystemKeybindingsSetResult>("system.keybindings_set", {
+                  rules: nextRules as unknown as Array<JsonValue>,
+                } satisfies SystemKeybindingsSetParams).pipe(
+                  Effect.map((saved): ServerUpsertKeybindingResult =>
+                    storeKeybindingRules(saved.rules),
                   ),
                 );
-              });
-              // Saved before the cache changes, so a failed save leaves the UI on the old values.
-              return saveAgents.pipe(
-                Effect.andThen(saveAppSettings),
-                Effect.andThen(() => {
-                  // Merged like the KingsCode server does, so per-project overrides, `null` removals and
-                  // model favorites / hidden / order changes are applied rather than overwritten.
-                  const nextServerSettings: ServerSettings = {
-                    ...applyServerSettingsPatch(
-                      cachedServerSettings,
-                      otherSettings as ServerSettingsPatch,
-                    ),
-                    providerInstances: providerOverlays,
-                  };
-                  return Effect.try({
-                    try: () => encodeUiServerSettings(nextServerSettings),
-                    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-                  }).pipe(
-                    Effect.flatMap((settings) =>
-                      runDaemonRpc<SystemUiSettingsSetResult>("system.ui_settings_set", {
-                        settings,
-                      }),
-                    ),
-                    // The daemon runs one setup script per project, so actions marked "run on
-                    // worktree creation" are folded into it.
-                    Effect.tap(() =>
-                      patchTouchesProjectScripts(patch)
-                        ? Effect.promise(() => syncProjectSetupScripts(nextServerSettings))
-                        : Effect.void,
-                    ),
-                    Effect.as(nextServerSettings),
-                  );
-                }),
-                Effect.flatMap((nextServerSettings) => {
-                  const checksTurnedOn =
-                    nextServerSettings.enableProviderUpdateChecks &&
-                    !cachedServerSettings.enableProviderUpdateChecks;
-                  cachedServerSettings = nextServerSettings;
-                  publishServerConfig();
-                  // Turning checks back on looks for updates now rather than at the next connect.
-                  return (
-                    checksTurnedOn
-                      ? Effect.forkIn(refreshManagedVersions(false), sessionScope)
-                      : Effect.void
-                  ).pipe(Effect.as(latestServerConfig.settings));
-                }),
-              );
-            }
-            case WS_METHODS.serverUpsertKeybinding: {
-              const input = payload as ServerUpsertKeybindingInput;
-              const nextRule: KeybindingRule = {
-                key: input.key,
-                command: input.command,
-                ...(input.when !== undefined ? { when: input.when } : {}),
-              };
-              if (!compileResolvedKeybindingRule(nextRule)) {
-                return Effect.fail(new Error("Invalid keybinding shortcut or when condition."));
-              }
-              const replaceTarget = input.replace;
-              const nextRules = [
-                ...cachedKeybindingRules.filter((rule) => {
-                  if (replaceTarget && matchesKeybindingTarget(rule, replaceTarget)) {
-                    return false;
-                  }
-                  if (
-                    matchesKeybindingTarget(rule, nextRule) ||
-                    sameCommandAndWhen(rule, nextRule)
-                  ) {
-                    return false;
-                  }
-                  return true;
-                }),
-                nextRule,
-              ].slice(-MAX_KEYBINDINGS_COUNT);
-              return runDaemonRpc<SystemKeybindingsSetResult>("system.keybindings_set", {
-                rules: nextRules as unknown as Array<JsonValue>,
-              } satisfies SystemKeybindingsSetParams).pipe(
-                Effect.map((saved): ServerUpsertKeybindingResult => {
-                  const compiled = compileKeybindingsWithIssues(saved.rules);
-                  cachedKeybindingRules = compiled.rules;
-                  cachedKeybindings = compiled.keybindings;
-                  cachedKeybindingIssues = compiled.issues;
-                  emitKeybindingsUpdated();
-                  return {
-                    keybindings: compiled.keybindings,
-                    issues: compiled.issues,
-                  };
-                }),
-              );
-            }
-            case WS_METHODS.serverRemoveKeybinding: {
-              const input = payload as ServerRemoveKeybindingInput;
-              const nextRules = cachedKeybindingRules.filter(
-                (rule) => !matchesKeybindingTarget(rule, input),
-              );
-              return runDaemonRpc<SystemKeybindingsSetResult>("system.keybindings_set", {
-                rules: nextRules as unknown as Array<JsonValue>,
-              } satisfies SystemKeybindingsSetParams).pipe(
-                Effect.map((saved): ServerRemoveKeybindingResult => {
-                  const compiled = compileKeybindingsWithIssues(saved.rules);
-                  cachedKeybindingRules = compiled.rules;
-                  cachedKeybindings = compiled.keybindings;
-                  cachedKeybindingIssues = compiled.issues;
-                  emitKeybindingsUpdated();
-                  return {
-                    keybindings: compiled.keybindings,
-                    issues: compiled.issues,
-                  };
-                }),
-              );
-            }
+              }).pipe(settingsLock.withPermits(1));
+            case WS_METHODS.serverRemoveKeybinding:
+              return Effect.suspend(() => {
+                const input = payload as ServerRemoveKeybindingInput;
+                const nextRules = cachedKeybindingRules.filter(
+                  (rule) => !matchesKeybindingTarget(rule, input),
+                );
+                return runDaemonRpc<SystemKeybindingsSetResult>("system.keybindings_set", {
+                  rules: nextRules as unknown as Array<JsonValue>,
+                } satisfies SystemKeybindingsSetParams).pipe(
+                  Effect.map((saved): ServerRemoveKeybindingResult =>
+                    storeKeybindingRules(saved.rules),
+                  ),
+                );
+              }).pipe(settingsLock.withPermits(1));
             case WS_METHODS.providerAuthStart:
               return signIn.start(payload as ProviderAuthStartInput);
             case WS_METHODS.providerAuthRespond:
@@ -13057,7 +13211,12 @@ export function createKingsCodeRpcSessionLayer(
             case ORCHESTRATION_V2_WS_METHODS.dispatchCommand:
               return Effect.tryPromise({
                 try: () => dispatchCommand(payload as OrchestrationV2Command),
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+                catch: (cause) =>
+                  (payload as OrchestrationV2Command).type === "message.dispatch"
+                    ? resendableError(cause)
+                    : cause instanceof Error
+                      ? cause
+                      : new Error(String(cause)),
               });
             case ORCHESTRATION_V2_WS_METHODS.getThreadProjection: {
               const { threadId } = payload as { readonly threadId: string };
@@ -13353,7 +13512,7 @@ export function createKingsCodeRpcSessionLayer(
             case ORCHESTRATION_V2_WS_METHODS.launchThread:
               return Effect.tryPromise({
                 try: () => launchThread(payload as OrchestrationV2ThreadLaunchInput),
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+                catch: resendableError,
               });
             case ORCHESTRATION_V2_WS_METHODS.searchThreads: {
               const input = payload as OrchestrationV2SearchThreadsInput;

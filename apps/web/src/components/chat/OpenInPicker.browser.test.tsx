@@ -5,6 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { CLEAR_SPOKEN_AFTER_MS } from "../../lib/announce";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -219,6 +220,22 @@ describe("file manager", () => {
 });
 
 describe("remote editor links", () => {
+  it("opens the paired VPS folder in the laptop's Zed without a local editor grant", async () => {
+    await using fixture = await setup();
+    state.remote = { mode: "remote-links", host: { kind: "direct", host: "vps.example.test" } };
+    state.clientEditors = ["zed"];
+    await fixture.renderPicker([], true, { openInCwd: "/srv/my app" });
+    const button = fixture.byLabel("Open in Zed");
+    expect(button.disabled).toBe(false);
+    using _timers = fakeTimers();
+    await fixture.click(button);
+    await act(async () => vi.advanceTimersByTime(250 + CLEAR_SPOKEN_AFTER_MS));
+    expect(state.openUrl).toHaveBeenCalledExactlyOnceWith(
+      "zed://ssh/vps.example.test/srv/my%20app",
+    );
+    expect(state.run).not.toHaveBeenCalled();
+  });
+
   it("opens the link from the fallback when the picker is not mounted", async () => {
     await using fixture = await setup();
     const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;

@@ -37,6 +37,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
@@ -133,7 +134,18 @@ export const OpenInPicker = memo(function OpenInPicker({
       // Only record hint-seen/preferred when the shell actually accepted
       // the URL (an older desktop build can refuse the editor scheme).
       const opened = await openRemoteEditorUrl(url);
-      if (!opened) return false;
+      if (!opened) {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not open in {editor}", {
+            editor: editorLabelForPlatform(editor, navigator.platform, messages),
+          }),
+          description: gt(
+            "Check that the editor is installed and can open SSH links on this computer.",
+          ),
+        });
+        return false;
+      }
       markRemoteHintSeen();
       setPreferredEditor(editor);
       return true;
@@ -214,14 +226,21 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
+          {remote.mode === "remote-links" && remote.host.kind === "direct" ? (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
+              {gt("Opens {host} using this computer’s SSH settings.", { host: remote.host.host })}
             </MenuItem>
+          ) : (
+            remote.mode === "remote-links" &&
+            !remoteHintSeen && (
+              <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+                {environmentLabel !== null
+                  ? gt("Opens over SSH. Needs your key on {environment}", {
+                      environment: environmentLabel,
+                    })
+                  : gt("Opens over SSH. Needs your key on this machine")}
+              </MenuItem>
+            )
           )}
         </>
       )}
