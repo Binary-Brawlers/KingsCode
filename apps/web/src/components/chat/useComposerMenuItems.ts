@@ -73,6 +73,7 @@ export function useComposerMenuItems({
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
+  scheduleAvailable,
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
@@ -93,6 +94,8 @@ export function useComposerMenuItems({
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  /** Messages can be scheduled here, so `/schedule` is KingsCode's own. */
+  readonly scheduleAvailable: boolean;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
@@ -263,6 +266,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt("Switch response model for this thread"),
         },
+        ...(scheduleAvailable
+          ? ([
+              {
+                id: "slash:schedule",
+                type: "slash-command",
+                command: "schedule",
+                label: "/schedule",
+                description: gt("Send this message later, like “in 45 minutes”"),
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {
@@ -323,6 +337,8 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
+          // KingsCode answers `/schedule` itself, so an agent's command of that name never runs.
+          (item.command.name !== "schedule" || !scheduleAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

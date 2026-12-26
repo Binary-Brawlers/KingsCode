@@ -1857,7 +1857,7 @@ impl ClaudeActor {
                 return false;
             }
         };
-        let turn = match self.store.create_turn(&self.config.thread_id).await {
+        let turn = match self.store.create_turn(&self.config.thread_id, None).await {
             Ok(turn) => turn,
             Err(err) => {
                 warn!(

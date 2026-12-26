@@ -64,6 +64,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  CalendarClockIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -135,6 +136,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useAnyScheduledMessageCapability } from "./scheduled/useScheduledMessages";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
@@ -186,7 +188,10 @@ import {
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { getLatestThreadForProject, sortThreads } from "@kingscode/client-runtime/state/thread-sort";
+import {
+  getLatestThreadForProject,
+  sortThreads,
+} from "@kingscode/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@kingscode/client-runtime/state/thread-settled";
 import {
   cn,
@@ -528,6 +533,7 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const canSchedule = useAnyScheduledMessageCapability();
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1810,6 +1816,19 @@ function OpenCommandPaletteDialog(props: {
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/workflows" });
+      },
+    });
+  }
+
+  if (canSchedule) {
+    actionItems.push({
+      kind: "action",
+      value: "action:scheduled",
+      searchTerms: ["scheduled", "schedule", "send later", "messages", "pending", "missed"],
+      title: gt("Open scheduled messages"),
+      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/scheduled" });
       },
     });
   }

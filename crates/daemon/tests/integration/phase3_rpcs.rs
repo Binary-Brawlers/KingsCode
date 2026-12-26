@@ -864,7 +864,7 @@ async fn thread_tool_output_resolves_spilled_blobs_and_context_usage_updates_tur
     let (_project_id, thread_id) = create_claude_thread(&mut ws, proj_dir.path()).await;
 
     let turn = ok_or_panic(
-        handle.state().store.create_turn(&thread_id).await,
+        handle.state().store.create_turn(&thread_id, None).await,
         "create turn",
     );
     let big_output = (0..2500)

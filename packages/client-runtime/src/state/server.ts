@@ -1864,6 +1864,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    // Every message still waiting, being sent, or needing the user.
+    scheduledMessagesLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:scheduled-messages:live",
+      tag: WS_METHODS.scheduledMessagesSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
@@ -2168,6 +2173,34 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    createScheduledMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:create",
+      tag: WS_METHODS.scheduledMessagesCreate,
+    }),
+    getScheduledMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:get",
+      tag: WS_METHODS.scheduledMessagesGet,
+    }),
+    listScheduledMessages: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:list",
+      tag: WS_METHODS.scheduledMessagesList,
+    }),
+    updateScheduledMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:update",
+      tag: WS_METHODS.scheduledMessagesUpdate,
+    }),
+    cancelScheduledMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:cancel",
+      tag: WS_METHODS.scheduledMessagesCancel,
+    }),
+    sendScheduledMessageNow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:send-now",
+      tag: WS_METHODS.scheduledMessagesSendNow,
+    }),
+    deleteScheduledMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-message:delete",
+      tag: WS_METHODS.scheduledMessagesDelete,
     }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",

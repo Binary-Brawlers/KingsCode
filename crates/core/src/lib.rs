@@ -15,6 +15,7 @@ pub mod queue;
 pub mod reconcile;
 pub mod retention;
 pub mod rules;
+pub mod scheduled_messages;
 pub mod session_import;
 pub mod store;
 pub mod thread_groups;
@@ -67,4 +68,16 @@ pub enum CoreError {
     InvalidInput(String),
     #[error("invalid state: {0}")]
     InvalidState(String),
+    #[error("client request ID reused with different content: {0}")]
+    RequestIdReused(String),
+    #[error("revision conflict: {0}")]
+    RevisionConflict(String),
+    #[error("already claimed: {0}")]
+    AlreadyClaimed(String),
+    #[error("scheduled delivery already started: {0}")]
+    ScheduledDeliveryAlreadyStarted(String),
+    #[error("the thread now lets the agent do more than when this was scheduled")]
+    ScheduledPermissionLoosened,
+    #[error("The device that scheduled this no longer has access.")]
+    ScheduledAccessRevoked,
 }

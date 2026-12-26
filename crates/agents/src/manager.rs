@@ -233,7 +233,7 @@ enum SteerAttempt {
     Delivered(Box<TurnFollowUpResult>),
     /// The actor did not take it (the turn just ended, or stdin failed); the message comes
     /// back so it can be started or queued instead of lost.
-    Rejected(NewQueuedMessage),
+    Rejected(Box<NewQueuedMessage>),
 }
 
 /// The first outcome of `turn.queue_start`, sent while the rest of the start continues.
@@ -1309,6 +1309,58 @@ impl AgentManager {
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
         on_created: Option<&(dyn Fn(&Turn) + Send + Sync)>,
     ) -> Result<Turn, AgentError> {
+        self.send_turn_on_agent_signaled_with_delivery(
+            thread_id,
+            text,
+            attachments,
+            model,
+            config_values,
+            message_id,
+            provider_text,
+            context_json,
+            provider_agent_id,
+            None,
+            start_signal,
+            on_created,
+        )
+        .await
+    }
+
+    /// Whether a scheduled message may still start a turn on `thread` as it was just read.
+    async fn check_scheduled_start(
+        &self,
+        scheduled_delivery_id: Option<&str>,
+        thread: &Thread,
+    ) -> Result<(), AgentError> {
+        let Some(delivery_id) = scheduled_delivery_id else {
+            return Ok(());
+        };
+        match self
+            .store
+            .check_scheduled_delivery(delivery_id, (thread.runtime_mode, thread.interaction_mode))
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(err) => Err(AgentError::Core(err)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_turn_on_agent_signaled_with_delivery(
+        &self,
+        thread_id: &str,
+        text: String,
+        attachments: Vec<AttachmentRef>,
+        model: Option<String>,
+        config_values: Vec<AgentConfigValue>,
+        message_id: Option<String>,
+        provider_text: Option<String>,
+        context_json: Option<serde_json::Value>,
+        provider_agent_id: Option<String>,
+        scheduled_delivery_id: Option<String>,
+        start_signal: Option<mpsc::Sender<TurnStartSignal>>,
+        on_created: Option<&(dyn Fn(&Turn) + Send + Sync)>,
+    ) -> Result<Turn, AgentError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(AgentError::ShuttingDown);
         }
@@ -1322,6 +1374,11 @@ impl AgentManager {
         };
         if is_thread_busy(&thread) {
             return Err(AgentError::ThreadBusy);
+        }
+        // Here, because the turn runs with the modes just read, however long the message waited.
+        let scheduled = scheduled_delivery_id.as_deref();
+        if let Err(err) = self.check_scheduled_start(scheduled, &thread).await {
+            return Err(err);
         }
 
         let mut thread = thread;
@@ -1341,6 +1398,10 @@ impl AgentManager {
                 Err(err) => return Err(AgentError::Core(err)),
             };
             if let Err(err) = self.hand_off_conversation(thread_id).await {
+                return Err(err);
+            }
+            // The turn runs with these modes now, and they may have changed meanwhile.
+            if let Err(err) = self.check_scheduled_start(scheduled, &thread).await {
                 return Err(err);
             }
             handed_off_from = Some(from);
@@ -1410,8 +1471,33 @@ impl AgentManager {
                 .await;
         }
 
-        let turn = match self.store.create_turn(thread_id).await {
+        let turn = match self
+            .store
+            .create_turn(thread_id, scheduled_delivery_id.as_deref())
+            .await
+        {
             Ok(t) => t,
+            Err(CoreError::ScheduledDeliveryAlreadyStarted(delivery_id)) => {
+                // The turn insert lost to the unique delivery index: this attempt already
+                // started its turn, so do not start it a second time.
+                let existing = match self.store.turn_for_scheduled_delivery(&delivery_id).await {
+                    Ok(existing) => existing,
+                    Err(err) => return Err(AgentError::Core(err)),
+                };
+                match existing {
+                    Some(turn) => {
+                        if let Some(signal) = start_signal.as_ref() {
+                            let _ = signal.send(TurnStartSignal::Turn(turn.clone())).await;
+                        }
+                        return Ok(turn);
+                    }
+                    None => {
+                        return Err(AgentError::Core(
+                            CoreError::ScheduledDeliveryAlreadyStarted(delivery_id),
+                        ));
+                    }
+                }
+            }
             Err(err) => return Err(AgentError::Core(err)),
         };
 
@@ -1917,7 +2003,7 @@ impl AgentManager {
                 .await
             {
                 Ok(SteerAttempt::Delivered(result)) => return Ok(*result),
-                Ok(SteerAttempt::Rejected(returned)) => message = returned,
+                Ok(SteerAttempt::Rejected(returned)) => message = *returned,
                 Err(err) => return Err(err),
             }
             let thread = match self.store.get_thread(thread_id).await {
@@ -1988,24 +2074,24 @@ impl AgentManager {
         };
         match tokio::time::timeout(timeout, tx.send(command)).await {
             Ok(Ok(())) => {}
-            Ok(Err(_)) => return Ok(SteerAttempt::Rejected(message)),
+            Ok(Err(_)) => return Ok(SteerAttempt::Rejected(Box::new(message))),
             Err(_) => {
                 warn!(
                     thread_id = %thread_id,
                     "timed out queuing mid-turn steering input; falling back to interrupt"
                 );
-                return Ok(SteerAttempt::Rejected(message));
+                return Ok(SteerAttempt::Rejected(Box::new(message)));
             }
         }
         match tokio::time::timeout(timeout, reply_rx).await {
             Ok(Ok(true)) => {}
-            Ok(Ok(false)) | Ok(Err(_)) => return Ok(SteerAttempt::Rejected(message)),
+            Ok(Ok(false)) | Ok(Err(_)) => return Ok(SteerAttempt::Rejected(Box::new(message))),
             Err(_) => {
                 warn!(
                     thread_id = %thread_id,
                     "timed out waiting for mid-turn steering acknowledgement; falling back to interrupt"
                 );
-                return Ok(SteerAttempt::Rejected(message));
+                return Ok(SteerAttempt::Rejected(Box::new(message)));
             }
         }
         match self.store.get_turn(turn_id).await {
@@ -2025,8 +2111,39 @@ impl AgentManager {
         queued_message_id: Option<&str>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         // The queue moves on by itself here, so only the message's author counts.
-        self.start_queued_signaled(thread_id, queued_message_id, None, true)
-            .await
+        self.start_next(thread_id, queued_message_id, None).await
+    }
+
+    /// Starts a queued message without anyone asking for it. A scheduled one that may no longer go
+    /// out, or that an earlier start already sent, leaves the queue and the next one starts.
+    async fn start_next(
+        &self,
+        thread_id: &str,
+        queued_message_id: Option<&str>,
+        steer: Option<&PendingSteer>,
+    ) -> Result<TurnFollowUpResult, AgentError> {
+        loop {
+            let result = self
+                .start_queued_inner(thread_id, queued_message_id, None, true, steer, false)
+                .await;
+            let left_queue = match &result {
+                Ok(started) => started
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.status != TurnStatus::Running),
+                // Removed by the user while it was starting.
+                Err(AgentError::Core(CoreError::ScheduledDeliveryAlreadyStarted(_))) => true,
+                Err(AgentError::Core(err)) => err.scheduled_hold_code().is_some(),
+                Err(_) => false,
+            };
+            if !left_queue || queued_message_id.is_some() {
+                return result;
+            }
+            match self.store.get_queued_message(thread_id, None).await {
+                Ok(Some(_)) => {}
+                _ => return result,
+            }
+        }
     }
 
     /// [`Self::start_queued`], sending the first outcome through `start_signal` so the RPC can
@@ -2048,6 +2165,7 @@ impl AgentManager {
             start_signal,
             starter_can_operate_computer,
             None,
+            true,
         )
         .await
     }
@@ -2059,6 +2177,8 @@ impl AgentManager {
         start_signal: Option<mpsc::Sender<TurnStartSignal>>,
         starter_can_operate_computer: bool,
         steer: Option<&PendingSteer>,
+        // The user picked this message to go now, and sees the thread it goes to.
+        chosen: bool,
     ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
@@ -2091,6 +2211,47 @@ impl AgentManager {
             Ok(t) => t,
             Err(err) => return Err(AgentError::Core(err)),
         };
+        let scheduled_delivery_id = match self
+            .store
+            .queued_message_scheduled_delivery_id(thread_id, &queued.id)
+            .await
+        {
+            Ok(value) => value,
+            Err(err) => return Err(AgentError::Core(err)),
+        };
+        if let Some(delivery_id) = scheduled_delivery_id.as_deref() {
+            let existing = match self.store.turn_for_scheduled_delivery(delivery_id).await {
+                Ok(value) => value,
+                Err(err) => return Err(AgentError::Core(err)),
+            };
+            if let Some(turn) = existing {
+                if let Err(err) = self
+                    .store
+                    .remove_queued_message(thread_id, &queued.id)
+                    .await
+                {
+                    return Err(AgentError::Core(err));
+                }
+                if let Some(signal) = start_signal.as_ref() {
+                    let _ = signal.send(TurnStartSignal::Turn(turn.clone())).await;
+                }
+                return Ok(TurnFollowUpResult {
+                    turn: Some(turn),
+                    queued: None,
+                });
+            }
+            if chosen
+                && let Err(err) = self
+                    .store
+                    .accept_scheduled_delivery_modes(
+                        delivery_id,
+                        (thread.runtime_mode, thread.interaction_mode),
+                    )
+                    .await
+            {
+                return Err(AgentError::Core(err));
+            }
+        }
 
         if is_thread_busy(&thread) {
             let first_id = match self.store.get_queued_message(thread_id, None).await {
@@ -2137,7 +2298,7 @@ impl AgentManager {
             .filter(|pending| pending.message.id == queued.id)
             .and_then(|pending| pending.on_created.as_ref());
         let turn = match self
-            .send_turn_on_agent_signaled(
+            .send_turn_on_agent_signaled_with_delivery(
                 thread_id,
                 queued.text.clone(),
                 queued.attachments.clone(),
@@ -2147,13 +2308,24 @@ impl AgentManager {
                 queued.provider_text.clone(),
                 queued.context_json.clone(),
                 queued.provider_agent_id.clone(),
-                start_signal,
+                scheduled_delivery_id.clone(),
+                start_signal.clone(),
                 self.computer_use_hook(can_operate_computer, steer_hook),
             )
             .await
         {
             Ok(turn) => turn,
             Err(err) => {
+                if let AgentError::Core(reason) = &err
+                    && reason.scheduled_hold_code().is_some()
+                    && let Some(delivery_id) = scheduled_delivery_id.as_deref()
+                    && let Err(err) = self
+                        .store
+                        .hold_queued_scheduled_message(thread_id, &queued.id, delivery_id, reason)
+                        .await
+                {
+                    return Err(AgentError::Core(err));
+                }
                 // The agent failed to launch after the turn recorded the message. Left queued
                 // too, it would run a second time after the next turn.
                 if let Some(message_id) = queued.message_id.as_deref()
@@ -2250,10 +2422,7 @@ impl AgentManager {
                 return;
             }
         }
-        if let Err(err) = self
-            .start_queued_inner(&thread_id, next_id, None, true, steer.as_ref())
-            .await
-        {
+        if let Err(err) = self.start_next(&thread_id, next_id, steer.as_ref()).await {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
         }
     }
@@ -2265,7 +2434,7 @@ impl AgentManager {
         on_created: Option<TurnCreatedHook>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         match self
-            .send_turn_on_agent_signaled(
+            .send_turn_on_agent_signaled_with_delivery(
                 thread_id,
                 message.text,
                 message.attachments,
@@ -2275,6 +2444,7 @@ impl AgentManager {
                 message.provider_text,
                 message.context_json,
                 message.provider_agent_id,
+                message.scheduled_delivery_id,
                 None,
                 self.computer_use_hook(message.can_operate_computer, on_created.as_ref()),
             )
@@ -2969,7 +3139,7 @@ mod tests {
     use kingscode_core::queue::NewQueuedMessage;
     use kingscode_core::{CoreDb, CoreStore};
     use kingscode_env::EnvResolver;
-    use kingscode_protocol::AcpAgentEnvVar;
+    use kingscode_protocol::{AcpAgentEnvVar, ProjectAddParams, ThreadCreateParams};
     use tokio::sync::mpsc;
 
     use std::time::Instant;
@@ -3208,6 +3378,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_queued_message_whose_delivery_already_started_is_not_started_twice() {
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir failed: {err}"),
+        };
+        let db = match CoreDb::open(dir.path()).await {
+            Ok(db) => db,
+            Err(err) => panic!("CoreDb::open failed: {err}"),
+        };
+        let store = CoreStore::new(db);
+        let project = match store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: dir.path().to_string_lossy().into_owned(),
+                name: None,
+                setup_script: None,
+            })
+            .await
+        {
+            Ok(project) => project,
+            Err(err) => panic!("add_project failed: {err}"),
+        };
+        let thread = match store
+            .create_thread(
+                ThreadCreateParams {
+                    id: None,
+                    project_id: project.id,
+                    title: Some("Target".to_string()),
+                    provider: None,
+                    provider_agent_id: Some("opencode".to_string()),
+                    model: None,
+                    workspace_mode: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: None,
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                    group: None,
+                },
+                "opencode",
+            )
+            .await
+        {
+            Ok(thread) => thread,
+            Err(err) => panic!("create_thread failed: {err}"),
+        };
+        let turn = match store.create_turn(&thread.id, Some("delivery-1")).await {
+            Ok(turn) => turn,
+            Err(err) => panic!("create_turn failed: {err}"),
+        };
+        let queued = match store
+            .enqueue_message(
+                &thread.id,
+                NewQueuedMessage {
+                    text: "already started".to_string(),
+                    scheduled_delivery_id: Some("delivery-1".to_string()),
+                    ..NewQueuedMessage::default()
+                },
+                false,
+            )
+            .await
+        {
+            Ok(queued) => queued,
+            Err(err) => panic!("enqueue failed: {err}"),
+        };
+        let env_resolver = EnvResolver::new(dir.path().to_path_buf(), Vec::new());
+        let manager = AgentManager::new(store.clone(), env_resolver, None);
+        let result = match manager.start_queued(&thread.id, Some(&queued.id)).await {
+            Ok(result) => result,
+            Err(err) => panic!("start_queued failed: {err}"),
+        };
+        assert_eq!(
+            result.turn.as_ref().map(|started| started.id.as_str()),
+            Some(turn.id.as_str())
+        );
+        let turns = match store.list_turns(&thread.id).await {
+            Ok(turns) => turns,
+            Err(err) => panic!("list_turns failed: {err}"),
+        };
+        assert_eq!(turns.len(), 1);
+        let queue = match store.list_queued_messages(&thread.id).await {
+            Ok(queue) => queue,
+            Err(err) => panic!("list_queued_messages failed: {err}"),
+        };
+        assert!(queue.is_empty());
+    }
+
+    #[tokio::test]
     async fn shutdown_sessions_bounds_a_full_channel_without_starving_other_actors() {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("tempdir")
@@ -3272,6 +3533,7 @@ mod tests {
             provider_text: None,
             context_json: None,
             provider_agent_id: None,
+            scheduled_delivery_id: None,
             can_operate_computer: false,
         };
 

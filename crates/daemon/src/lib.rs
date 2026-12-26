@@ -46,6 +46,8 @@ pub mod project_folders;
 mod project_transfer;
 pub mod pty_rpc;
 mod request_locks;
+pub mod scheduled_message_rpc;
+pub mod scheduled_messages;
 pub mod scheduler;
 mod scratch;
 mod settings_sync;
@@ -145,6 +147,8 @@ pub struct DaemonConfig {
     pub runs_in_desktop_app: bool,
     /// KingsCode Cloud, where users sign in to deploy. Tests point it at a server of their own.
     pub cloud_origin: String,
+    /// Waits and caps for scheduled messages. Tests hold the daemon's own loop back with it.
+    pub scheduled_message_timing: scheduled_messages::DispatchTiming,
 }
 
 impl DaemonConfig {
@@ -164,6 +168,7 @@ impl DaemonConfig {
             lan_port_override: None,
             web_dir: None,
             runs_in_desktop_app: false,
+            scheduled_message_timing: scheduled_messages::DispatchTiming::default(),
             cloud_origin: cloud::DEFAULT_ORIGIN.to_string(),
         }
     }
@@ -242,6 +247,8 @@ pub struct DaemonState {
     /// Scheduled tasks and workflows, installed just after the state is built, since they hold
     /// it only weakly.
     pub services: ServiceHooks,
+    /// Scheduled messages being sent right now.
+    pub(crate) scheduled_deliveries: scheduled_messages::DeliveryLanes,
 }
 
 /// The scheduling/automation services, installed after the state exists.
@@ -611,6 +618,19 @@ impl DaemonHandle {
             Ok(stranded) => warn!(stranded, "marked interrupted scheduled runs as failed"),
             Err(err) => warn!(error = %err, "could not reconcile scheduled runs"),
         }
+        let reconciled_messages = match store.reconcile_scheduled_deliveries().await {
+            Ok(ids) => ids,
+            Err(err) => {
+                warn!(error = %err, "could not reconcile scheduled messages");
+                Vec::new()
+            }
+        };
+        if !reconciled_messages.is_empty() {
+            info!(
+                changed = reconciled_messages.len(),
+                "reconciled scheduled message deliveries"
+            );
+        }
         match store.reconcile_automation_runs().await {
             Ok(0) => {}
             Ok(stranded) => info!(stranded, "marked interrupted automation runs as failed"),
@@ -770,6 +790,7 @@ impl DaemonHandle {
             waited_subagents: Mutex::new(HashSet::new()),
             spawn_groups: spawn_group::SpawnGroupRegistry::new(),
             services: ServiceHooks::default(),
+            scheduled_deliveries: scheduled_messages::DeliveryLanes::default(),
         });
         // The services act on the daemon through a weak reference, so the daemon can own them.
         let services = Services {
@@ -795,6 +816,14 @@ impl DaemonHandle {
         peer_listener::resume(&state).await;
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
+        let told = Arc::clone(&state);
+        tokio::spawn(async move {
+            scheduled_messages::notify_changed(&told, &reconciled_messages).await;
+        });
+        scheduled_messages::spawn_dispatch_loop(
+            Arc::clone(&state),
+            config.scheduled_message_timing,
+        );
         workflows::spawn_workflow_loop(Arc::clone(&state));
         automation_events::spawn_automation_event_loops(Arc::clone(&state));
         local_servers::spawn_local_server_poller(Arc::clone(&state));

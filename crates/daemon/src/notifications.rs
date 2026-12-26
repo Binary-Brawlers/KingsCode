@@ -134,6 +134,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_NOTIFICATIONS,
                 |event| {
                     matches!(

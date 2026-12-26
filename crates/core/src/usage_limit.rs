@@ -105,6 +105,22 @@ pub(crate) const CLEAR_LIMIT_FOR_NEW_TURN_SQL: &str = "UPDATE threads SET \
      limit_resume_attempts = CASE WHEN limit_resume_pending = 1 THEN limit_resume_attempts ELSE 0 END, \
      limit_resume_pending = 0 WHERE id = ?";
 
+/// Whether the user scheduled their own message for this thread's limit to reset. It replaces the
+/// generic continuation for as long as it waits; cancelling it brings the continuation back.
+macro_rules! scheduled_for_limit {
+    ($threads:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM scheduled_messages m WHERE m.thread_id = ",
+            $threads,
+            ".id AND m.source_turn_id = ",
+            $threads,
+            ".usage_limit_turn_id AND m.trigger_type = 'usage_reset' \
+             AND m.status IN ('pending', 'dispatching', 'queued'))"
+        )
+    };
+}
+pub(crate) use scheduled_for_limit;
+
 impl CoreStore {
     /// Applies the user's recovery choice for the thread's current limit and broadcasts the
     /// updated thread. Choosing to resume restarts the attempt count.
@@ -204,10 +220,11 @@ impl CoreStore {
         thread_id: &str,
         turn_id: &str,
     ) -> Result<bool, CoreError> {
-        match sqlx::query(
+        match sqlx::query(concat!(
             "UPDATE threads SET limit_resume_attempts = limit_resume_attempts + 1, \
-             limit_resume_pending = 1 WHERE id = ? AND usage_limit_turn_id = ?",
-        )
+             limit_resume_pending = 1 WHERE id = ? AND usage_limit_turn_id = ? AND NOT ",
+            scheduled_for_limit!("threads")
+        ))
         .bind(thread_id)
         .bind(turn_id)
         .execute(self.db().writer())

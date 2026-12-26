@@ -959,7 +959,7 @@ mod tests {
         let Ok(thread) = state.store.create_thread(params, "opencode").await else {
             panic!("create thread");
         };
-        let Ok(turn) = state.store.create_turn(&thread.id).await else {
+        let Ok(turn) = state.store.create_turn(&thread.id, None).await else {
             panic!("create turn");
         };
 

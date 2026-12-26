@@ -31,6 +31,11 @@ pub struct BlobRecord {
     pub created_at_ms: i64,
 }
 
+/// Uploads an unsent scheduled message still needs; deleting them would send it without them.
+const NOT_HELD_BY_SCHEDULED_MESSAGE: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_blobs h \
+     JOIN scheduled_messages m ON m.id = h.scheduled_message_id WHERE h.blob_id = blobs.id \
+     AND m.status IN ('pending', 'missed', 'needs_review', 'dispatching'))";
+
 fn now_epoch_ms() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(dur) => match i64::try_from(dur.as_millis()) {
@@ -639,10 +644,13 @@ impl CoreStore {
         };
         let abs_path = self.blob_abs_path(&record).ok();
 
-        let res = match sqlx::query("DELETE FROM blobs WHERE id = ? AND thread_id IS NULL")
-            .bind(blob_id)
-            .execute(self.db().writer())
-            .await
+        let res = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM blobs WHERE id = ? AND thread_id IS NULL \
+             AND {NOT_HELD_BY_SCHEDULED_MESSAGE}"
+        )))
+        .bind(blob_id)
+        .execute(self.db().writer())
+        .await
         {
             Ok(r) => r,
             Err(err) => return Err(CoreError::Database(format!("delete blob row: {err}"))),
@@ -705,9 +713,10 @@ impl CoreStore {
         remove_all_temps: bool,
     ) -> Result<usize, CoreError> {
         let cutoff = now_ms.saturating_sub(max_unbound_age_ms);
-        let expired_rows = match sqlx::query(
-            "SELECT storage_relpath FROM blobs WHERE thread_id IS NULL AND created_at_ms < ?",
-        )
+        let expired_rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT storage_relpath FROM blobs WHERE thread_id IS NULL AND created_at_ms < ? \
+             AND {NOT_HELD_BY_SCHEDULED_MESSAGE}"
+        )))
         .bind(cutoff)
         .fetch_all(self.db().reader())
         .await
@@ -718,9 +727,10 @@ impl CoreStore {
 
         let mut removed_count: usize = 0;
         if !expired_rows.is_empty() {
-            let res = match sqlx::query(
-                "DELETE FROM blobs WHERE thread_id IS NULL AND created_at_ms < ?",
-            )
+            let res = match sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM blobs WHERE thread_id IS NULL AND created_at_ms < ? \
+                 AND {NOT_HELD_BY_SCHEDULED_MESSAGE}"
+            )))
             .bind(cutoff)
             .execute(self.db().writer())
             .await

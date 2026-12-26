@@ -41,6 +41,8 @@ pub enum HubEvent {
     },
     /// A bot was created, changed or deleted.
     BotsChanged,
+    /// A scheduled message was created, changed, delivered or removed.
+    ScheduledMessagesChanged,
 }
 
 /// What the automation engine reacts to, with the identity that makes a run idempotent.

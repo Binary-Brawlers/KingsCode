@@ -1724,7 +1724,7 @@ async fn peer_scoped_thread_routes_hide_other_projects_and_stop_a_pending_stream
     let allowed = add_peer_test_thread(&state, data_dir.path(), "allowed").await;
     let denied = add_peer_test_thread(&state, data_dir.path(), "denied").await;
     let turn = ok_or_panic(
-        state.store.create_turn(&allowed.id).await,
+        state.store.create_turn(&allowed.id, None).await,
         "create test turn",
     );
 
