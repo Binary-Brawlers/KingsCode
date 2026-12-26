@@ -1,3 +1,4 @@
+import type { ConnectionRoute, ConnectionTarget } from "@kingscode/client-runtime/connection";
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
@@ -27,6 +28,7 @@ import {
   type DesktopBridge,
   type DesktopServerExposureState,
   type DesktopSshEnvironmentTarget,
+  type DesktopSshServiceStatus,
   type DesktopUpdateState,
   type DesktopWslState,
   type EnvironmentId,
@@ -190,6 +192,61 @@ export function formatAccessTimestamp(value: string): string {
   return accessTimestampFormatter.format(parsed);
 }
 
+/** A saved machine can have multiple SSH aliases or be using a different transport. */
+export function activeSshTarget(
+  routes: readonly ConnectionRoute[],
+  active: ConnectionTarget | null,
+): DesktopSshEnvironmentTarget | null {
+  if (active?._tag !== "SshConnectionTarget") return null;
+  const profile = routes.find(
+    ({ target }) =>
+      target._tag === "SshConnectionTarget" && target.connectionId === active.connectionId,
+  )?.profile;
+  return profile?._tag === "Some" &&
+    profile.value._tag === "SshConnectionProfile" &&
+    profile.value.environmentId === active.environmentId &&
+    profile.value.connectionId === active.connectionId
+    ? profile.value.target
+    : null;
+}
+
+/** Only an unoccupied, available user service manager can accept an installation. */
+export function canInstallSshService(
+  status: Pick<DesktopSshServiceStatus, "supported" | "installed" | "state" | "enabled">,
+): boolean {
+  return (
+    status.supported && !status.installed && status.state === "inactive" && status.enabled !== false
+  );
+}
+
+export function sshServiceSummary(status: DesktopSshServiceStatus, resolve: MessageResolver = m) {
+  if (!status.supported) return resolve(msg("User services unavailable"));
+  const label = !status.installed
+    ? canInstallSshService(status)
+      ? resolve(msg("Service not installed"))
+      : resolve(msg("Service installation unavailable"))
+    : status.dataDirMatches === false
+      ? resolve(msg("Service uses another data directory"))
+      : status.enabled === false
+        ? resolve(msg("Service disabled"))
+        : resolve(msg("Service {state}", { state: status.state }));
+  return [status.manager, label].filter(Boolean).join(" · ");
+}
+
+/** A restart or failed rollback can invalidate the current port forward. */
+export async function runSshMaintenance<T>(
+  confirm: () => Promise<boolean> | undefined,
+  apply: () => Promise<T>,
+  reconnect: () => void,
+): Promise<T | undefined> {
+  if ((await confirm()) !== true) return;
+  try {
+    return await apply();
+  } finally {
+    reconnect();
+  }
+}
+
 export function parseManualDesktopSshTarget(
   input: {
     readonly host: string;
@@ -313,7 +370,7 @@ export function formatDesktopSshConnectionError(
 ): string {
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
-    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
+    error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
   const withoutIpcPrefix = rawMessage.replace(
     /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
     "",

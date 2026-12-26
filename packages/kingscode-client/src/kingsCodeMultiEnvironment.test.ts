@@ -9,6 +9,7 @@ import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   PrimaryConnectionTarget,
+  SshConnectionTarget,
   type PreparedConnection,
 } from "@kingscode/client-runtime/connection";
 import { RpcSessionFactory } from "@kingscode/client-runtime/rpc";
@@ -285,6 +286,7 @@ describe("multi-environment KingsCode sessions", () => {
 
     const healthA = makeEnvHealth("/bin/zsh");
     const healthB = makeEnvHealth("/bin/bash");
+    let beforeFirstReply: string[] | undefined;
 
     MultiDaemonWebSocket.handlersByWsPrefix.set("ws://127.0.0.1:43123/ws", {
       environmentId: ENV_A,
@@ -301,6 +303,12 @@ describe("multi-environment KingsCode sessions", () => {
       projects: [makeProject("proj-b", "Beta", "/srv/beta")],
       threads: [],
       envHealth: healthB,
+      onRequest(method, _, socket) {
+        beforeFirstReply ??= socket.rpcMethods.map((call) => call.method);
+        if (method === "system.keybindings_get") {
+          return { __rpcError: { code: "unsupported", message: "No keybindings" } };
+        }
+      },
     });
 
     const connA: PreparedConnection = {
@@ -320,9 +328,9 @@ describe("multi-environment KingsCode sessions", () => {
       environmentId: ENV_B,
       label: "Linux GPU Box",
       httpBaseUrl: "http://127.0.0.1:43124",
-      socketUrl: "ws://127.0.0.1:43124/ws?orchestrationProtocol=2",
+      socketUrl: "ws://127.0.0.1:43124/ws?connectionMethod=ssh&orchestrationProtocol=2",
       httpAuthorization: { _tag: "Bearer", token: "token-remote-b" },
-      target: BearerConnectionTarget.make({
+      target: SshConnectionTarget.make({
         environmentId: ENV_B,
         label: "Linux GPU Box",
         connectionId: "conn-b",
@@ -340,6 +348,7 @@ describe("multi-environment KingsCode sessions", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const factory = yield* RpcSessionFactory;
+        expect(factory.bearerAuth).toBe("first-frame");
         const scopeA = yield* Scope.make();
         const scopeB = yield* Scope.make();
 
@@ -410,9 +419,17 @@ describe("multi-environment KingsCode sessions", () => {
     expect(MultiDaemonWebSocket.instances).toHaveLength(2);
     const [wsA, wsB] = MultiDaemonWebSocket.instances;
     expect(wsA!.url).toBe("ws://127.0.0.1:43123/ws");
-    expect(wsB!.url).toBe("ws://127.0.0.1:43124/ws?orchestrationProtocol=2");
+    expect(wsB!.url).toBe("ws://127.0.0.1:43124/ws?connectionMethod=ssh&orchestrationProtocol=2");
     expect(wsA!.sentFrames[0]).toEqual({ type: "auth", token: "token-local" });
     expect(wsB!.sentFrames[0]).toEqual({ type: "auth", token: "token-remote-b" });
+    expect(beforeFirstReply).toEqual([
+      "system.info",
+      "system.env_health",
+      "system.settings_get",
+      "system.ui_settings_get",
+      "system.keybindings_get",
+    ]);
+    expect(wsB!.rpcMethods.filter(({ method }) => method === "threads.subscribe")).toHaveLength(1);
     expect(wsB!.closeCalls).toBeGreaterThanOrEqual(1);
 
     // Each server config & lifecycle stream carries its own environmentId and metadata.
@@ -751,7 +768,7 @@ describe("multi-environment KingsCode sessions", () => {
     expect(outcome.forbiddenError.message).toBe("Missing access:read scope.");
   });
 
-  it("maps WebSocket auth_err on handshake and live revocation to ConnectionBlockedError(authentication)", async () => {
+  it("blocks authentication failures during handshake, startup and live sessions", async () => {
     vi.stubGlobal("WebSocket", MultiDaemonWebSocket);
     setKingsCodeDaemonBootstrap({
       httpUrl: "http://127.0.0.1:43123",
@@ -759,6 +776,7 @@ describe("multi-environment KingsCode sessions", () => {
       token: "token-local",
     });
 
+    let revokeDuringStartup = false;
     MultiDaemonWebSocket.handlersByWsPrefix.set("ws://127.0.0.1:43124/ws", {
       environmentId: ENV_B,
       label: "Linux GPU Box",
@@ -766,6 +784,11 @@ describe("multi-environment KingsCode sessions", () => {
       projects: [],
       threads: [],
       envHealth: makeEnvHealth("/bin/bash"),
+      onRequest(method, _, socket) {
+        if (revokeDuringStartup && method === "system.info") {
+          socket.emitServerFrame({ type: "auth_err", message: "Session revoked" });
+        }
+      },
     });
 
     const baseRemote: Omit<PreparedConnection, "httpAuthorization"> = {
@@ -780,18 +803,30 @@ describe("multi-environment KingsCode sessions", () => {
       }),
     };
 
-    const handshakeError = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const factory = yield* RpcSessionFactory;
-          return yield* factory
-            .connect({ ...baseRemote, httpAuthorization: { _tag: "Bearer", token: "revoked" } })
-            .pipe(Effect.flip);
-        }),
-      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(platform))),
-    );
-    expect(handshakeError).toBeInstanceOf(ConnectionBlockedError);
-    expect(handshakeError.reason).toBe("authentication");
+    const rejected = (token: string) =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const factory = yield* RpcSessionFactory;
+            return yield* factory
+              .connect({ ...baseRemote, httpAuthorization: { _tag: "Bearer", token } })
+              .pipe(Effect.flip);
+          }),
+        ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(platform))),
+      );
+    const blocked = {
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      hop: "server",
+      via: "direct",
+    };
+    expect(await rejected("revoked")).toMatchObject(blocked);
+    expect(MultiDaemonWebSocket.instances[0]?.sentFrames).toEqual([
+      { type: "auth", token: "revoked" },
+    ]);
+    revokeDuringStartup = true;
+    expect(await rejected("token-valid")).toMatchObject(blocked);
+    revokeDuringStartup = false;
 
     const liveRevocationError = await Effect.runPromise(
       Effect.scoped(

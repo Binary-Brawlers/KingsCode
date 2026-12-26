@@ -1,8 +1,17 @@
+import {
+  BearerConnectionTarget,
+  SshConnectionTarget,
+  SshConnectionProfile,
+} from "@kingscode/client-runtime/connection";
+import * as Option from "effect/Option";
 import { type AdvertisedEndpoint, type DesktopWslState, EnvironmentId } from "@kingscode/contracts";
 import { buildPairingAppLink, resolveRemotePairingTarget } from "@kingscode/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  activeSshTarget,
   applyWslEnableSelection,
+  canInstallSshService,
+  runSshMaintenance,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
   parsePairingUrlFields,
@@ -46,6 +55,84 @@ describe("togglePairingScopeSelection", () => {
     },
   ] as const)("$label", ({ current, scope, checked, expected }) => {
     expect(togglePairingScopeSelection(current, scope, checked)).toEqual(expected);
+  });
+});
+
+describe("SSH maintenance", () => {
+  it("only manages the SSH profile for the connected route and environment", () => {
+    const base = { environmentId: EnvironmentId.make("machine"), label: "Machine" };
+    const route = (connectionId: string) => ({
+      target: new SshConnectionTarget({ ...base, connectionId }),
+      profile: Option.some(
+        new SshConnectionProfile({
+          ...base,
+          connectionId,
+          target: { alias: connectionId, hostname: "host", username: null, port: null },
+        }),
+      ),
+    });
+    const first = route("primary");
+    const second = route("backup");
+    const routes = [first, second];
+    expect(activeSshTarget(routes, second.target)?.alias).toBe("backup");
+    expect(
+      activeSshTarget(routes, new BearerConnectionTarget({ ...base, connectionId: "primary" })),
+    ).toBeNull();
+    expect(activeSshTarget(routes, null)).toBeNull();
+    expect(
+      activeSshTarget(
+        routes,
+        new SshConnectionTarget({
+          ...base,
+          connectionId: "primary",
+          environmentId: EnvironmentId.make("another"),
+        }),
+      ),
+    ).toBeNull();
+    expect(activeSshTarget([{ ...first, profile: second.profile }], first.target)).toBeNull();
+  });
+
+  it("only offers installation on a verified inactive user manager", () => {
+    const available = { supported: true, installed: false, state: "inactive", enabled: null };
+    expect(canInstallSshService(available)).toBe(true);
+    for (const change of [
+      { installed: true },
+      { supported: false },
+      { state: "unknown" },
+      { state: "active" },
+      { enabled: false },
+    ]) {
+      expect(canInstallSshService({ ...available, ...change })).toBe(false);
+    }
+  });
+
+  it("requires explicit confirmation, including when no confirmation host is available", async () => {
+    const apply = vi.fn(async () => "version");
+    const reconnect = vi.fn();
+    await runSshMaintenance(() => undefined, apply, reconnect);
+    await runSshMaintenance(async () => false, apply, reconnect);
+    expect(apply).not.toHaveBeenCalled();
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
+  it("reconnects after the command settles even when a restart fails", async () => {
+    const reconnect = vi.fn();
+    const apply = vi.fn(async () => {
+      expect(reconnect).not.toHaveBeenCalled();
+      throw new Error("restart failed");
+    });
+    await expect(runSshMaintenance(async () => true, apply, reconnect)).rejects.toThrow(
+      "restart failed",
+    );
+    expect(reconnect).toHaveBeenCalledOnce();
+    expect(
+      await runSshMaintenance(
+        async () => true,
+        async () => "1.2.3",
+        reconnect,
+      ),
+    ).toBe("1.2.3");
+    expect(reconnect).toHaveBeenCalledTimes(2);
   });
 });
 

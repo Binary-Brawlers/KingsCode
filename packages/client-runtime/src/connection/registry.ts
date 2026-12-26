@@ -62,12 +62,13 @@ const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
-): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired"> {
+): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired" | "sshUpdate"> {
   return {
     ...(entry.unsupportedReason === undefined
       ? {}
       : { unsupportedReason: entry.unsupportedReason }),
     ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
+    ...(entry.sshUpdate ? { sshUpdate: entry.sshUpdate } : {}),
   };
 }
 
@@ -539,7 +540,12 @@ export const make = Effect.gen(function* () {
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
-    const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = next;
+    const {
+      unsupportedReason: _reason,
+      serverUpdateRequired: _update,
+      sshUpdate: _ssh,
+      ...rest
+    } = next;
     return { entry: rest, addressesChanged: true };
   };
 
@@ -1073,7 +1079,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
         const retryUnsupported = enabled && entry.unsupportedReason !== undefined;
-        if (retryUnsupported && !hasSavedBearerRoute(entry)) {
+        if (retryUnsupported && !hasSavedBearerRoute(entry) && !entry.sshUpdate) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: entry.unsupportedReason,
@@ -1086,7 +1092,12 @@ export const make = Effect.gen(function* () {
           yield* registrations.setEnabled(environmentId, enabled);
         }
         // A cached rejection can outlive a server update.
-        const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
+        const {
+          unsupportedReason: _reason,
+          serverUpdateRequired: _update,
+          sshUpdate: _ssh,
+          ...rest
+        } = entry;
         const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
@@ -1162,12 +1173,15 @@ export const make = Effect.gen(function* () {
         if (
           entry === undefined ||
           (entry.unsupportedReason === (error?.message ?? undefined) &&
-            entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
+            entry.serverUpdateRequired === error?.serverUpdateRequired &&
+            entry.sshUpdate?.connectionId === error?.sshUpdate?.connectionId &&
+            entry.sshUpdate?.serverVersion === error?.sshUpdate?.serverVersion)
         )
           return;
         const {
           unsupportedReason: _previousReason,
           serverUpdateRequired: _previousUpdateRequired,
+          sshUpdate: _previousSshUpdate,
           ...rest
         } = entry;
         // Compatibility pauses connections without changing the user's saved on/off choice.
@@ -1178,6 +1192,7 @@ export const make = Effect.gen(function* () {
                 ...rest,
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
+                ...(error.sshUpdate ? { sshUpdate: error.sshUpdate } : {}),
               };
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (lease !== undefined) {

@@ -207,6 +207,8 @@ export class KingsCodeDaemonClient {
   private authTimeout: ReturnType<typeof setTimeout> | null = null;
   private lastInboundAtMs = 0;
   private pingCounter = 0;
+  private pendingPing: { id: string; sentAt: number } | null = null;
+  private latencyMs: number | null = null;
   private disposed = false;
   private readonly reconnectOnRequest: boolean;
   private readonly threadsSubscribeParams: ThreadsSubscribeParams;
@@ -226,6 +228,18 @@ export class KingsCodeDaemonClient {
 
   getState(): DaemonConnectionState {
     return this.connectionState;
+  }
+
+  getHeartbeatLatency(): number | null {
+    return this.latencyMs;
+  }
+
+  private setHeartbeatLatency(value: number | null): void {
+    if (this.latencyMs === value) return;
+    this.latencyMs = value;
+    for (const [id, client] of environmentClients) {
+      if (client === this) notifyLatencyListeners(id);
+    }
   }
 
   getInboundFrameCount(): number {
@@ -785,6 +799,12 @@ export class KingsCodeDaemonClient {
   private handleServerFrame(frame: ServerFrame): void {
     switch (frame.type) {
       case "res": {
+        if (frame.id === this.pendingPing?.id) {
+          const elapsed = performance.now() - this.pendingPing.sentAt;
+          this.pendingPing = null;
+          this.setHeartbeatLatency(frame.ok ? Math.max(1, Math.round(elapsed)) : null);
+          return;
+        }
         const pending = this.pendingRpcs.get(frame.id);
         if (!pending) {
           return;
@@ -1105,6 +1125,8 @@ export class KingsCodeDaemonClient {
   }
 
   private stopHeartbeat(): void {
+    this.pendingPing = null;
+    this.setHeartbeatLatency(null);
     if (this.heartbeatTimer !== null) {
       globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -1120,6 +1142,10 @@ export class KingsCodeDaemonClient {
       params: null,
     };
     try {
+      // Only the most recent heartbeat can describe this socket. Don't show a
+      // stale sample if other inbound traffic is keeping a hung ping alive.
+      if (this.pendingPing !== null) this.setHeartbeatLatency(null);
+      this.pendingPing = { id: frame.id, sentAt: performance.now() };
       ws.send(JSON.stringify(frame));
     } catch {
       // A failed send is followed by the socket's close event, which drops the connection.
@@ -1151,14 +1177,38 @@ export class KingsCodeDaemonClient {
 
 const environmentClients = new Map<EnvironmentId, KingsCodeDaemonClient>();
 
+const latencyListeners = new Map<EnvironmentId, Set<() => void>>();
+
+function notifyLatencyListeners(id: EnvironmentId): void {
+  for (const listener of latencyListeners.get(id) ?? []) listener();
+}
+
+/** Round-trip time of the active daemon socket's last successful system.ping. */
+export function getEnvironmentLatency(id: EnvironmentId): number | null {
+  return environmentClients.get(id)?.getHeartbeatLatency?.() ?? null;
+}
+
+export function subscribeEnvironmentLatency(id: EnvironmentId, onChange: () => void): () => void {
+  const listeners = latencyListeners.get(id) ?? new Set<() => void>();
+  latencyListeners.set(id, listeners);
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+    if (listeners.size === 0) latencyListeners.delete(id);
+  };
+}
+
 /** Registers an authenticated session and returns its scoped cleanup. */
 export function registerKingsCodeDaemonClient(
   environmentId: EnvironmentId,
   client: KingsCodeDaemonClient,
 ): () => void {
   environmentClients.set(environmentId, client);
+  notifyLatencyListeners(environmentId);
   return () => {
-    if (environmentClients.get(environmentId) === client) environmentClients.delete(environmentId);
+    if (environmentClients.get(environmentId) !== client) return;
+    environmentClients.delete(environmentId);
+    notifyLatencyListeners(environmentId);
   };
 }
 

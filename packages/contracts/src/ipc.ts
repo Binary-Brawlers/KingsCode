@@ -432,6 +432,8 @@ export interface DesktopSshEnvironmentBootstrap {
   pairingToken: string | null;
   remotePort?: number;
   remoteServerKind?: "external" | "managed";
+  environmentDescriptor?: unknown;
+  remoteVersion?: string;
 }
 
 export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
@@ -441,7 +443,32 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   pairingToken: Schema.NullOr(Schema.String),
   remotePort: Schema.optionalKey(Schema.Number),
   remoteServerKind: Schema.optionalKey(Schema.Literals(["external", "managed"])),
+  environmentDescriptor: Schema.optionalKey(Schema.Unknown),
+  remoteVersion: Schema.optionalKey(Schema.String),
 });
+
+export interface DesktopSshServiceStatus {
+  readonly schema: number;
+  readonly supported: boolean;
+  readonly manager: string | null;
+  readonly installed: boolean;
+  readonly enabled: boolean | null;
+  readonly state: string;
+  readonly dataDir: string | null;
+  readonly dataDirMatches: boolean | null;
+  readonly executable: string | null;
+  readonly executableStable: boolean | null;
+  readonly definitionPath: string | null;
+  readonly linger: boolean | null;
+  readonly detail: string | null;
+}
+
+export interface DesktopSshServiceInstallResult {
+  readonly ok: boolean;
+  readonly code: string;
+  readonly message: string;
+  readonly lingerEnabled: boolean | null;
+}
 
 export interface DesktopSshPasswordPromptRequest {
   requestId: string;
@@ -460,6 +487,7 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
+  compression: Schema.optionalKey(Schema.Boolean),
 });
 
 export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
@@ -470,6 +498,11 @@ export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureResultSchema = Schema.Union([
   DesktopSshEnvironmentBootstrapSchema,
   DesktopSshPasswordPromptCancelledResultSchema,
+  Schema.Struct({
+    type: Schema.Literal("ssh-environment-failed"),
+    code: Schema.String,
+    message: Schema.String,
+  }),
 ]);
 
 export const DesktopSshHttpBaseUrlInputSchema = Schema.Struct({
@@ -1172,8 +1205,17 @@ export interface DesktopBridge {
   acknowledgeSnapShot: (id: string) => Promise<void>;
   ensureSshEnvironment: (
     target: DesktopSshEnvironmentTarget,
-    options?: { issuePairingToken?: boolean },
+    options?: typeof DesktopSshEnvironmentEnsureOptionsSchema.Type,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
+  getSshServiceStatus?: (target: DesktopSshEnvironmentTarget) => Promise<DesktopSshServiceStatus>;
+  installSshService?: (
+    target: DesktopSshEnvironmentTarget,
+    expectedEnvironmentId: string,
+  ) => Promise<DesktopSshServiceInstallResult>;
+  updateSshEnvironment?: (
+    target: DesktopSshEnvironmentTarget,
+    expectedEnvironmentId: string,
+  ) => Promise<string>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   /**
    * Lets `source` reach `target`'s peer listener at `http://127.0.0.1:<targetPort>`; null is this
@@ -1196,12 +1238,20 @@ export interface DesktopBridge {
     readonly tunnelPath: string;
   }) => Promise<{ localPort: number }>;
   closePreviewTunnelProxy: (localPort: number) => Promise<void>;
-  fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
+  fetchSshEnvironmentDescriptor: (
+    httpBaseUrl: string,
+    signal?: AbortSignal,
+  ) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,
     credential: string,
+    signal?: AbortSignal,
   ) => Promise<AuthAccessTokenResult>;
-  fetchSshSessionState: (httpBaseUrl: string, bearerToken: string) => Promise<AuthSessionState>;
+  fetchSshSessionState: (
+    httpBaseUrl: string,
+    bearerToken: string,
+    signal?: AbortSignal,
+  ) => Promise<AuthSessionState>;
   onSshPasswordPrompt: (listener: (request: DesktopSshPasswordPromptRequest) => void) => () => void;
   /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
@@ -1280,7 +1330,8 @@ export interface DesktopBridge {
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER = "__kingsCodeDesktopPreviewRecordingCapture";
+export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER =
+  "__kingsCodeDesktopPreviewRecordingCapture";
 
 /**
  * Dictation for the annotation editor drawn inside a preview guest. The guest only shows

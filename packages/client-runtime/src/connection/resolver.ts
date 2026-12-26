@@ -1,8 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type {
-  AuthClientPresentationMetadata,
-  ExecutionEnvironmentDescriptor,
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type AuthClientPresentationMetadata,
+  type ExecutionEnvironmentDescriptor,
 } from "@kingscode/contracts";
 import { withRelayClientTracing } from "@kingscode/shared/relayTracing";
 import * as Context from "effect/Context";
@@ -38,6 +39,7 @@ import {
 } from "./pullRequestRoutingPermissions.ts";
 import type {
   BearerConnectionTarget,
+  BearerSocketAuth,
   ConnectionTarget,
   PreparedConnection,
   PrimaryConnectionTarget,
@@ -58,6 +60,7 @@ export class ConnectionResolver extends Context.Service<
   {
     readonly prepare: (
       entry: ConnectionCatalogEntry,
+      bearerAuth?: BearerSocketAuth,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
@@ -97,6 +100,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
+    bearerAuth: BearerSocketAuth,
   ) {
     const bearerToken = yield* auth.bearerToken;
     if (Option.isNone(bearerToken)) {
@@ -111,6 +115,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     }
 
     const authorized = yield* remote.authorizeBearer({
+      bearerAuth,
       expectedEnvironmentId: target.environmentId,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
@@ -130,6 +135,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    bearerAuth: BearerSocketAuth,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -175,6 +181,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             wsBaseUrl: profile.wsBaseUrl,
           })
         : yield* remote.authorizeBearer({
+            bearerAuth,
             expectedEnvironmentId: target.environmentId,
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
@@ -214,6 +221,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
 
   return Effect.fn("clientRuntime.connection.broker.ssh")(function* (
     entry: ConnectionCatalogEntry & { readonly target: SshConnectionTarget },
+    bearerAuth: BearerSocketAuth,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -265,15 +273,20 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
     }
     yield* profiles.put(preparedProfile);
     const authorized = yield* remote.authorizeBearer({
+      bearerAuth,
       expectedEnvironmentId: target.environmentId,
       httpBaseUrl: prepared.bootstrap.httpBaseUrl,
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      ...(prepared.checkedDescriptor === undefined
+        ? {}
+        : { checkedDescriptor: prepared.checkedDescriptor }),
     });
     return {
       ...authorized,
       target,
+      ...(prepared.maintenanceGranted ? { sshMaintenanceGranted: true as const } : {}),
     } satisfies PreparedConnection;
   });
 });
@@ -288,6 +301,7 @@ export const make = Effect.gen(function* () {
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    bearerAuth: BearerSocketAuth = "ticket",
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -299,13 +313,13 @@ export const make = Effect.gen(function* () {
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target);
+          return primary(target, bearerAuth);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, bearerAuth);
         case "RelayConnectionTarget":
           return relay(target);
         case "SshConnectionTarget":
-          return ssh({ ...entry, target });
+          return ssh({ ...entry, target }, bearerAuth);
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
@@ -328,10 +342,26 @@ export const make = Effect.gen(function* () {
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
+    bearerAuth: BearerSocketAuth = "ticket",
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
+    const { prepared, descriptor } = yield* authorize(entry, bearerAuth);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
+      // The manager can update a verified SSH host without opening an incompatible
+      // WebSocket. Remember only this route and version, never the credential.
+      if (
+        prepared.target._tag === "SshConnectionTarget" &&
+        prepared.sshMaintenanceGranted &&
+        (descriptor.orchestrationProtocolVersion ?? 1) < ORCHESTRATION_PROTOCOL_VERSION
+      ) {
+        return yield* new ConnectionBlockedError({
+          ...compatibilityError,
+          sshUpdate: {
+            connectionId: prepared.target.connectionId,
+            serverVersion: descriptor.serverVersion,
+          },
+        });
+      }
       return yield* compatibilityError;
     }
     return {

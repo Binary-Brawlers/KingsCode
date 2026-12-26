@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DaemonBootstrap, DurableEvent, ThreadSubscribeResult } from "@kingscode/protocol";
 
-import { KingsCodeDaemonClient } from "./daemonClient.ts";
+import { EnvironmentId } from "@kingscode/contracts";
+import {
+  KingsCodeDaemonClient,
+  getEnvironmentLatency,
+  registerKingsCodeDaemonClient,
+  subscribeEnvironmentLatency,
+} from "./daemonClient.ts";
 
 type EventListener = (event: unknown) => void;
 
@@ -255,6 +261,40 @@ describe("KingsCodeDaemonClient", () => {
     expect(client.getState()).toBe("connected");
 
     client.dispose();
+  });
+
+  it("measures only the active environment heartbeat and clears the sample on replacement", async () => {
+    vi.useFakeTimers();
+    const id = EnvironmentId.make("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    const replacement = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    const connect = client.ensureConnected();
+    const socket = FakeWebSocket.instances[0]!;
+    authenticateSocket(socket);
+    await connect;
+    const release = registerKingsCodeDaemonClient(id, client);
+    const observed: Array<number | null> = [];
+    const unsubscribe = subscribeEnvironmentLatency(id, () =>
+      observed.push(getEnvironmentLatency(id)),
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(5_000);
+      const ping = JSON.parse(String(socket.sent.at(-1))) as { id: string };
+      await vi.advanceTimersByTimeAsync(231);
+      socket.emitMessage(JSON.stringify({ type: "res", id: "ping-old", ok: true }));
+      expect(getEnvironmentLatency(id)).toBeNull();
+      socket.emitMessage(JSON.stringify({ type: "res", id: ping.id, ok: true }));
+      expect(getEnvironmentLatency(id)).toBe(231);
+      const unregister = registerKingsCodeDaemonClient(id, replacement);
+      release();
+      expect(observed).toEqual([231, null]);
+      unregister();
+    } finally {
+      unsubscribe();
+      release();
+      client.dispose();
+      replacement.dispose();
+    }
   });
 
   it("drops the connection and rejects pending requests when the daemon stops answering", async () => {

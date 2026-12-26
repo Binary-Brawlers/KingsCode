@@ -11,6 +11,7 @@ import {
   type GhosttySnapshot,
   type GhosttyTheme,
 } from "./core";
+import { PredictiveEcho } from "./predictiveEcho";
 import {
   measureGhosttyCell,
   renderGhosttySnapshot,
@@ -550,7 +551,7 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly font?: GhosttyTerminalFont;
   /** Read after font and WASM loading. */
   readonly visible?: boolean;
-  readonly onData: (data: string) => void;
+  readonly onData: (data: string, source?: "typing") => void;
   /** Input bytes that are not UTF-8, one UTF-16 code unit per byte. */
   readonly onBinary: (data: string) => void;
   /** The terminal's own answers to queries from the PTY (DA, DSR, DECRQM), never typed input. */
@@ -596,6 +597,8 @@ export class GhosttyTerminalSurface {
   private readonly stopObservingResize: () => void;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
+  private prediction: PredictiveEcho | null = null;
+  private awaitingPrompt = false;
   private frame = 0;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
@@ -803,6 +806,7 @@ export class GhosttyTerminalSurface {
   setVisible(visible: boolean): void {
     if (this.disposed || this.visible === visible) return;
     this.visible = visible;
+    if (!visible) this.clearPrediction();
     this.cursorOn = true;
     this.forceFullRender = true;
     this.scrollbarDirty = true;
@@ -817,14 +821,61 @@ export class GhosttyTerminalSurface {
     this.fit();
   }
 
+  clearPrediction(): void {
+    if (!this.prediction) return;
+    this.prediction.dispose();
+    this.prediction = null;
+    this.requestRender();
+  }
+
+  previewInput(key: string): void {
+    // A delayed echo from the submitted command could match the first byte
+    // typed into a password prompt before the old prompt has left the screen.
+    if (key === "\r" || key === "\n") this.awaitingPrompt = true;
+    if (
+      this.awaitingPrompt ||
+      this.disposed ||
+      !this.visible ||
+      !this.focused ||
+      this.input.readOnly ||
+      !this.snapshot?.cursorVisible ||
+      !this.core.isBracketedPasteEnabled() ||
+      this.core.isAlternateScreen() ||
+      this.core.isMouseTracking() ||
+      this.core.isSynchronizedOutput() ||
+      !this.isAtBottom() ||
+      this.getSelectionCellCount() > 0
+    ) {
+      this.clearPrediction();
+      return;
+    }
+    this.prediction ??= PredictiveEcho.start(this.snapshot, key, () => this.clearPrediction());
+    if (!this.prediction) return;
+    if (!this.prediction.enqueue(key, this.cols)) {
+      this.clearPrediction();
+      return;
+    }
+    this.cursorOn = true;
+    this.requestRender();
+  }
+
   write(data: string): void {
     if (this.disposed) return;
+    if (this.prediction && !this.prediction.reconcile(data)) this.clearPrediction();
     this.core.write(
       data,
       this.synchronizedRenderTimer === null
         ? undefined
         : () => this.cancelSynchronizedRenderTimer(),
     );
+    // Readline disables bracketed paste on submit and enables it on the
+    // next prompt. A single PTY frame can contain both transitions.
+    if (
+      this.awaitingPrompt &&
+      (!this.core.isBracketedPasteEnabled() || data.includes("\x1b[?2004h"))
+    ) {
+      this.awaitingPrompt = false;
+    }
     this.synchronizeMouseTrackingState();
     this.cursorOn = true;
     this.scrollbarDirty = true;
@@ -833,6 +884,8 @@ export class GhosttyTerminalSurface {
 
   resetAndWrite(data: string): void {
     if (this.disposed) return;
+    this.clearPrediction();
+    this.awaitingPrompt = false;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
     this.core.resetAndWrite(data);
@@ -988,6 +1041,7 @@ export class GhosttyTerminalSurface {
     const cols = Math.min(this.sharedGrid?.cols ?? this.measuredCols, this.measuredCols);
     const rows = Math.min(this.sharedGrid?.rows ?? this.measuredRows, this.measuredRows);
     if (cols === this.cols && rows === this.rows) return false;
+    this.clearPrediction();
     this.cols = cols;
     this.rows = rows;
     this.core.resize(cols, rows, this.metrics.width, this.metrics.height);
@@ -1117,6 +1171,7 @@ export class GhosttyTerminalSurface {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPrediction();
     this.clearHoveredLink();
     this.stopObservingResize();
     this.stopObservingI18n();
@@ -1266,7 +1321,7 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
-    this.options.onData(data);
+    this.options.onData(data, "typing");
   };
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
@@ -1309,6 +1364,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onBlur = () => {
+    this.clearPrediction();
     this.setFocused(false);
     this.pasteShortcutGesture = null;
     this.refreshHoveredLink();
@@ -1381,6 +1437,7 @@ export class GhosttyTerminalSurface {
   private readonly onCompositionStart = () => {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
+    this.clearPrediction();
     this.composing = true;
   };
 
@@ -1406,7 +1463,10 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.clearCompositionInputSuppression();
-    if (data.length > 0) this.options.onData(data);
+    if (data.length > 0) {
+      if (inputEvent.inputType === "insertText") this.options.onData(data, "typing");
+      else this.options.onData(data);
+    }
     this.input.value = "";
   };
 
@@ -1995,6 +2055,7 @@ export class GhosttyTerminalSurface {
       this.scrollbarState = { ...state, offset };
     }
     if (delta === 0) return;
+    this.clearPrediction();
     this.core.scroll(delta);
     this.forceFullRender = true;
     this.scrollbarDirty = true;
@@ -2137,9 +2198,14 @@ export class GhosttyTerminalSurface {
     }
     this.updateLinkRowStability(geometryChanged);
     this.refreshHoveredLink();
+    const preview =
+      this.prediction && this.getSelectionCellCount() === 0
+        ? this.prediction.project(this.snapshot)
+        : null;
+    if (this.prediction && !preview) this.clearPrediction();
     renderGhosttySnapshot({
       context: this.context,
-      snapshot: this.snapshot,
+      snapshot: preview ?? this.snapshot,
       metrics: this.metrics,
       fontSize: this.fontSize,
       fontFamily: this.fontFamily,
