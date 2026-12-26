@@ -11,6 +11,8 @@ const KEPT_ENV = new Set([
   "KINGSCODE_TRANSFER_BUDGET_SCENARIOS_PATH",
   // Opt-in: points the HtmlRender tests at a headless browser, which they skip without.
   "KINGSCODE_TEST_HEADLESS_SHELL",
+  // Opt-in: the debug daemon that kingsCodeServerUpdate.e2e.test.ts updates and rolls back.
+  "KINGSCODE_TEST_DAEMON_BIN",
 ]);
 
 if (process.env.KINGSCODE_TEST_KEEP_PROVIDER_ENV !== "1") {

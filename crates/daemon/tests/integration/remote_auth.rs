@@ -173,7 +173,7 @@ async fn connect_ws_expect_result(
     (ws, parsed)
 }
 
-async fn connect_ws_authenticated(
+pub(crate) async fn connect_ws_authenticated(
     ws_url: &str,
     token: &str,
 ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
@@ -185,7 +185,7 @@ async fn connect_ws_authenticated(
     ws
 }
 
-async fn ws_rpc_raw(
+pub(crate) async fn ws_rpc_raw(
     ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
@@ -698,6 +698,22 @@ async fn read_only_client_enforces_ws_and_http_scopes_and_instant_revoke_kills_s
             );
         }
         Ok(val) => panic!("expected forbidden error on turn.send, got {val:?}"),
+    }
+
+    // It may see how the last server update ended, but not start one.
+    let status = ws_rpc_raw(&mut ro_ws, "ro-3", "server.update_status", json!({})).await;
+    assert!(status.is_ok(), "update_status should succeed: {status:?}");
+    let start = json!({ "targetVersion": "99.0.0" });
+    match ws_rpc_raw(&mut ro_ws, "ro-4", "server.update_start", start).await {
+        Err(err) => {
+            assert_eq!(err.code, "forbidden");
+            assert!(
+                err.message.contains("environment:maintain"),
+                "unexpected message: {}",
+                err.message
+            );
+        }
+        Ok(val) => panic!("expected forbidden error on update_start, got {val:?}"),
     }
 
     // Owner revokes the client -> open WS receives AuthErr("Session revoked") and closes within 1s.

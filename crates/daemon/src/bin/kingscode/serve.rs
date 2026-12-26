@@ -16,6 +16,7 @@ use kingscode_daemon::auth::AuthContext;
 use kingscode_daemon::auth_http::{CreatePairingTokenInput, create_pairing_token};
 use kingscode_daemon::auth_scope::AuthScope;
 use kingscode_daemon::exposure::{ExposureMode, dispatch as dispatch_exposure};
+use kingscode_daemon::server_update::{ServerUpdateConfig, database};
 use kingscode_daemon::web_ui::resolve_default_web_dir;
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, MachineKind};
 use serde_json::{Value, json};
@@ -218,7 +219,7 @@ pub async fn run(args: ServeArgs) -> i32 {
             return 1;
         }
     };
-    let mut config = DaemonConfig::new(args.data_dir.clone(), env!("CARGO_PKG_VERSION"));
+    let mut config = DaemonConfig::new(args.data_dir.clone(), crate::version());
     config.machine_kind = MachineKind::Server;
     config.label = args.label.clone();
     config.public_hosts = args.public_hosts.clone();
@@ -228,6 +229,11 @@ pub async fn run(args: ServeArgs) -> i32 {
         config.lan_port_override = Some(args.port);
     }
     config.web_dir = resolve_web_dir(args.no_web, args.web_dir.as_deref());
+    config.server_update = Some(ServerUpdateConfig {
+        download_base: std::env::var("KINGSCODE_DOWNLOAD_BASE")
+            .ok()
+            .filter(|base| !base.is_empty()),
+    });
 
     let daemon = match DaemonHandle::start(listener, config).await {
         Ok(handle) => handle,
@@ -237,6 +243,12 @@ pub async fn run(args: ServeArgs) -> i32 {
         }
     };
     let state = daemon.state();
+    // Clients can save work from here on, so a failed update must no longer restore its backup.
+    if let Err(err) = database::record_healthy(&args.data_dir) {
+        eprintln!("Error: {err}");
+        daemon.shutdown().await;
+        return 1;
+    }
 
     if effective_exposure == ExposureMode::Lan {
         eprintln!(

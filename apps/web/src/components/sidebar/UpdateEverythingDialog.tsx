@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
-import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
@@ -16,7 +15,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
@@ -222,26 +220,24 @@ function UpdateEverythingDialogContent({
             ))}
           </div>
           {skipped.length > 0 ? (
-            <Collapsible>
-              <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
-                <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
-                {gt("{count, plural, one {{count} skipped} other {{count} skipped}}", {
-                  count: skipped.length,
-                })}
-              </CollapsibleTrigger>
-              <CollapsiblePanel>
-                <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground text-xs">
-                  {skipped.map((row) => (
-                    <Fragment key={row.environmentId ?? "this-app"}>
-                      <span className="max-w-32 min-w-0">
-                        <MiddleTruncate value={row.label} />
-                      </span>
-                      <span className="wrap-anywhere">{row.skipped}</span>
-                    </Fragment>
-                  ))}
-                </div>
-              </CollapsiblePanel>
-            </Collapsible>
+            <div className="text-xs">
+              <p>
+                {gt(
+                  "{count, plural, one {{count} will not be updated} other {{count} will not be updated}}",
+                  { count: skipped.length },
+                )}
+              </p>
+              <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1 text-muted-foreground">
+                {skipped.map((row) => (
+                  <Fragment key={row.environmentId ?? "this-app"}>
+                    <span className="max-w-32 min-w-0">
+                      <MiddleTruncate value={row.label} />
+                    </span>
+                    <span className="wrap-anywhere">{row.skipped}</span>
+                  </Fragment>
+                ))}
+              </div>
+            </div>
           ) : null}
         </div>
       </ScrollArea>

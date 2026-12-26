@@ -43,7 +43,11 @@ import {
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
-import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
+import {
+  skippedLines,
+  type UpdateEverythingRun,
+  type UpdateRunLocalState,
+} from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
   saveUpdateEverythingResult,
@@ -241,7 +245,10 @@ function SidebarUpdateControl() {
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
-  const runsEverything = everything.hasUpdates && !isDownloading;
+  // Updating only this app while servers stay behind goes through the dialog, which names them.
+  const runsEverything =
+    (everything.hasUpdates || (action !== "none" && everything.behind.length > 0)) &&
+    !isDownloading;
   const run = useUpdateEverythingRun();
   const isRunningEverything = run !== null;
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
@@ -258,7 +265,15 @@ function SidebarUpdateControl() {
   });
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
-      ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
+      ? everything.behind.length > 0
+        ? {
+            title: gt(
+              "{count, plural, one {{count} server needs an update} other {{count} servers need an update}}",
+              { count: everything.behind.length },
+            ),
+            detail: skippedLines(everything.behind).join("\n"),
+          }
+        : getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
   const tooltip = runsEverything
     ? everything.summary
@@ -457,6 +472,7 @@ function SidebarUpdateControl() {
                     updatedProviders: 0,
                     failures: [],
                     restarting: [],
+                    skipped: skippedLines(everything.behind),
                   });
                   if (!(await installLocalUpdate(window.desktopBridge!))) {
                     clearSavedUpdateEverythingResult();
@@ -565,7 +581,9 @@ function SidebarUpdateControl() {
               {idleTooltip?.detail ? (
                 <div className="text-left">
                   <div className="font-medium">{idleTooltip.title}</div>
-                  <div className="text-muted-foreground">{idleTooltip.detail}</div>
+                  <div className="whitespace-pre-line text-muted-foreground">
+                    {idleTooltip.detail}
+                  </div>
                 </div>
               ) : (
                 <span className="whitespace-pre-line">{tooltip}</span>

@@ -6,9 +6,9 @@ KingsCode runs the KingsCode web UI against its own Rust daemon. `apps/web/src/c
 
 | Status          | Meaning                                                                                                                                                                                                                                                                          | Count |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| **wired**       | The adapter does the work, through the daemon or Tauri. It may cover only part of what KingsCode's server does.                                                                                                                                                                         | 100   |
+| **wired**       | The adapter does the work, through the daemon or Tauri. It may cover only part of what KingsCode's server does.                                                                                                                                                                         | 102   |
 | **empty**       | Returns a schema-correct empty value because "there is nothing" is true. A subscription sends it once and stays open. Two background reports with no result (`server.reportClientActivity`, `pullRequests.invalidate`) are accepted, since KingsCode has nothing to do for them. | 30    |
-| **unavailable** | Fails with "&lt;Feature&gt; isn't available in KingsCode yet." Used for actions, and for reads where an empty answer would be false (a diff, a search, a usage total).                                                                                                           | 127   |
+| **unavailable** | Fails with "&lt;Feature&gt; isn't available in KingsCode yet." Used for actions, and for reads where an empty answer would be false (a diff, a search, a usage total).                                                                                                           | 125   |
 | **stream-idle** | An event feed with nothing to report: it stays open and never emits.                                                                                                                                                                                                             | 4     |
 
 Total: 261 methods (`WS_METHODS` and `ORCHESTRATION_V2_WS_METHODS`).
@@ -106,8 +106,8 @@ This table is per method, so it doesn't show these:
 | `subscribeServerConfig`              | stream   | **wired**       | Live config, providers and settings                                        |
 | `subscribeServerLifecycle`           | stream   | **wired**       | Welcome and ready events                                                   |
 | `server.getNpmRelease`               | query    | **empty**       | Looking up a package release before an update                              |
-| `server.updateServer`                | mutation | **unavailable** | Updating a host. Fails as "Updating the server"                            |
-| `server.updateServerWithProgress`    | stream   | **unavailable** | Updating a host with progress. Fails as "Updating the server"              |
+| `server.updateServer`                | mutation | **wired**       | Updating a host (`server.update_start`)                                    |
+| `server.updateServerWithProgress`    | stream   | **wired**       | Updating a host with progress (`server.update_status`)                     |
 | `server.commitDesktopUpdate`         | mutation | **unavailable** | Applying a desktop update. Fails as "Installing desktop updates"           |
 | `server.upsertKeybinding`            | mutation | **wired**       | Saving a keyboard shortcut (`system.keybindings_set`)                      |
 | `server.removeKeybinding`            | mutation | **wired**       | Removing a keyboard shortcut (`system.keybindings_set`)                    |

@@ -63,6 +63,8 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   WS_METHODS.serverCloudUnlinkApp,
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.subscribeServerLifecycle,
+  WS_METHODS.serverUpdateServer,
+  WS_METHODS.serverUpdateServerWithProgress,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
   WS_METHODS.providerAuthSubscribe,
@@ -278,8 +280,6 @@ export const UNAVAILABLE_RPC_FEATURES: ReadonlyMap<string, string> = new Map<str
   [WS_METHODS.serverListTextGeneratorModels, "Custom text generation models"],
 
   // Server, settings and diagnostics
-  [WS_METHODS.serverUpdateServer, "Updating the server"],
-  [WS_METHODS.serverUpdateServerWithProgress, "Updating the server"],
   [WS_METHODS.serverCommitDesktopUpdate, "Installing desktop updates"],
   [WS_METHODS.serverReclaimDatabaseSpace, "Reclaiming database space"],
   [WS_METHODS.serverCheckSecretSource, "Checking secret sources"],

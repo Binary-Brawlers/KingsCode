@@ -1,31 +1,59 @@
 # Runs between the bootstrap function definitions and dispatch in an isolated HOME.
 # Stub both the service manager and process identity. Never touch real services.
-uname() { echo Linux; }
+uname() { case "$MODE" in macos-*) echo Darwin ;; *) echo Linux ;; esac; }
+# GNU and BSD spell "replace this link" differently, and MODE may not match this machine.
 mv() {
-    if [ "$1" = -fT ] && [ "$(command uname -s)" = Darwin ]; then
-        shift
-        command mv -fh "$@"
-    else
-        command mv "$@"
-    fi
+    case "$1" in
+        -fT | -fh)
+            shift
+            if [ "$(command uname -s)" = Darwin ]; then
+                command mv -fh "$@"
+            else
+                command mv -fT "$@"
+            fi
+            ;;
+        *) command mv "$@" ;;
+    esac
+}
+started() {
+    active=$(readlink "$root/current")
+    echo "${active##*/}" >> "$HOME/restarts"
+    echo 456 > "$HOME/pid"
+}
+launchctl() {
+    case "$1 $2" in
+        "print gui/$(id -u)/com.kingscode.daemon")
+            [ "$(cat "$HOME/pid")" != 0 ] || return 113
+            printf '\tstate = running\n\truns = 1\n\tpid = %s\n' "$(cat "$HOME/pid")"
+            ;;
+        "bootout gui/$(id -u)/com.kingscode.daemon")
+            # It can fail to wait for the job and still have stopped it.
+            echo 0 > "$HOME/pid"
+            return 36
+            ;;
+        "bootstrap gui/$(id -u)") [ "$3" = "$UNIT" ] && started ;;
+        *) exit 1 ;;
+    esac
 }
 matches_executable() { [ "$1" = 123 ]; }
 systemctl() {
     [ "$1" = --user ] || exit 1
     case "$2" in
-        show) cat "$HOME/pid" ;;
-        restart)
-            active=$(readlink "$root/current")
-            echo "${active##*/}" >> "$HOME/restarts"
-            echo 456 > "$HOME/pid"
+        show)
+            case "$*" in
+                *NRestarts*) echo 0 ;;
+                *) cat "$HOME/pid" ;;
+            esac
             ;;
+        stop) echo 0 > "$HOME/pid" ;;
+        start) started ;;
         daemon-reload | reset-failed) : ;;
         *) exit 1 ;;
     esac
 }
 # Expire health polls immediately on a mismatch.
 date() {
-    if [ -e "$HOME/polled" ]; then echo 100; else touch "$HOME/polled"; echo 0; fi
+    if [ -e "$HOME/polled" ]; then echo 1000; else touch "$HOME/polled"; echo 0; fi
 }
 
 export KINGSCODE_VERSION=0.4.0 KINGSCODE_SSH_PREVIOUS=0.3.7
@@ -34,7 +62,11 @@ export KINGSCODE_SSH_SERVICE_STATUS='fixture'
 export KINGSCODE_SSH_ENVIRONMENT_JSON='"expected"'
 export KINGSCODE_INSTALL_DIR="$HOME/custom install"
 export KINGSCODE_SSH_SERVICE_BIN="$KINGSCODE_INSTALL_DIR/versions/0.3.7/bin/kingscode"
-export UNIT="$HOME/.config/systemd/user/kingscode.service"
+case "$MODE" in
+    macos-*) UNIT="$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ;;
+    *) UNIT="$HOME/.config/systemd/user/kingscode.service" ;;
+esac
+export UNIT
 mkdir -p "$HOME/.local/bin" "${UNIT%/*}"
 echo 123 > "$HOME/pid"
 echo 'pinned --label custom' > "$UNIT"
@@ -61,11 +93,26 @@ case "$1" in
             *) exit 1 ;;
         esac
         ;;
+    update-database)
+        case "$2" in
+            check) [ "$MODE" != no-space ] ;;
+            # Copying underneath a running daemon could miss its last writes.
+            backup) [ "$(cat "$HOME/pid")" = 0 ] || [ "$MODE" = detached-failure ] ;;
+            state)
+                case "$MODE" in
+                    migrated | in-use) echo "$MODE" ;;
+                    restore-failure) echo migrated ;;
+                    *) echo unchanged ;;
+                esac
+                ;;
+            restore) [ "$MODE" != restore-failure ] && touch "$HOME/restored" ;;
+        esac
+        ;;
     info)
         healthy=true
         if [ "$version" = 0.4.0 ]; then
             case "$MODE" in
-                unhealthy | dropped-unhealthy | detached-failure) healthy=false ;;
+                *unhealthy | detached-failure | migrated | in-use | restore-failure) healthy=false ;;
                 wrong-version) version=0.3.7 ;;
             esac
         fi

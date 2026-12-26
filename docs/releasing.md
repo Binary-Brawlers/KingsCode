@@ -106,10 +106,15 @@ OS/arch, downloads the matching tarball plus `SHA256SUMS.txt`, verifies SHA-256,
 | `KINGSCODE_INSTALL_DIR`   | `$HOME/.local/lib/kingscode`                                                | Versioned install root                                                                                                  |
 | `KINGSCODE_BIN_DIR`       | `$HOME/.local/bin`                                                          | Where the `kingscode` symlink goes                                                                                      |
 
-The SSH updater uses `KINGSCODE_STAGE_ONLY=1` to verify and unpack a release before switching
+Both server updaters, the sidebar's and SSH's, use `KINGSCODE_STAGE_ONLY=1` to verify and unpack a release before switching
 `current`. In this mode the installer leaves the active release, command link and service alone.
 A normal upgrade attempts to repair a version-pinned service without restarting it.
 See [remote environments](remote-environments.md) for restart and rollback details.
+
+A server is updated by the script inside the release it already runs (`crates/ssh/src/update.sh`),
+which calls the new release's `kingscode`. So every release must keep `--version`, `info --json`,
+`service repair` and the hidden `update-database <check|backup|state|restore>` working as they do
+now, or older servers cannot update to it.
 
 After a first install, run `kingscode service install` (systemd user unit on Linux, launchd agent on
 macOS) and then `kingscode pair`.

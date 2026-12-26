@@ -327,7 +327,8 @@ impl<'a> Remote<'a> {
                     ("KINGSCODE_SSH_SERVICE_STATUS", &snapshot),
                     ("KINGSCODE_SSH_SERVICE_BIN", executable),
                 ],
-                Duration::from_secs(180),
+                // Stopping, backing up and migrating a large database, then rolling back.
+                Duration::from_secs(900),
             )
             .await
         {
@@ -1236,6 +1237,12 @@ mod tests {
             ("wrong-version", "0.3.7", "0.4.0\n0.3.7\n"),
             ("dropped-success", "0.4.0", "0.4.0\n"),
             ("dropped-unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("macos-success", "0.4.0", "0.4.0\n"),
+            ("macos-unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("migrated", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("in-use", "0.4.0", "0.4.0\n0.4.0\n"),
+            ("restore-failure", "0.4.0", "0.4.0\n"),
+            ("no-space", "0.3.7", ""),
             ("wrong-owner", "0.3.7", ""),
             ("custom-bin", "0.3.7", ""),
         ] {
@@ -1244,7 +1251,7 @@ mod tests {
             };
             let output = run_service_fixture(home.path(), "update", mode).await;
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let succeeds = matches!(mode, "success" | "dropped-success");
+            let succeeds = mode.ends_with("success");
             assert_eq!(output.status.success(), succeeds, "{mode}: {stderr}");
             let root = home.path().join("custom install");
             assert_eq!(
@@ -1253,14 +1260,21 @@ mod tests {
                 "{mode}: {stderr}"
             );
             assert!(!root.join(".ssh-update").exists());
-            let service =
-                fs::read_to_string(home.path().join(".config/systemd/user/kingscode.service"));
+            let definition = if mode.starts_with("macos") {
+                "Library/LaunchAgents/com.kingscode.daemon.plist"
+            } else {
+                ".config/systemd/user/kingscode.service"
+            };
+            let service = fs::read_to_string(home.path().join(definition));
             let expected_unit = match mode {
-                "success" | "dropped-success" => Some("stable --label custom\n"),
+                "in-use" | "restore-failure" => Some("stable --label custom\n"),
+                _ if succeeds => Some("stable --label custom\n"),
                 "detached-failure" => None,
                 _ => Some("pinned --label custom\n"),
             };
             assert_eq!(service.as_deref().ok(), expected_unit, "{mode}: {stderr}");
+            assert_eq!(home.path().join("restored").exists(), mode == "migrated");
+            assert_eq!(stderr.contains("was kept because"), mode == "in-use");
             let calls = fs::read_to_string(home.path().join("restarts"));
             if restarts.is_empty() {
                 assert!(calls.is_err());
@@ -1268,7 +1282,7 @@ mod tests {
                 assert_eq!(calls.as_deref().ok(), Some(restarts), "{mode}: {stderr}");
                 assert_eq!(
                     stderr.contains("Restored KingsCode 0.3.7"),
-                    !succeeds && !mode.starts_with("dropped-")
+                    expected == "0.3.7" && !mode.starts_with("dropped-")
                 );
             }
         }

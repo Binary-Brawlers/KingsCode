@@ -1,7 +1,8 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionErrorText } from "@kingscode/client-runtime/connection";
+import { connectionErrorText, connectionRoutes } from "@kingscode/client-runtime/connection";
 import { PROVIDER_DISPLAY_NAMES } from "@kingscode/contracts";
+import * as Option from "effect/Option";
 
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -9,10 +10,11 @@ import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
-import { environmentSessionStatesAtom } from "~/state/session";
+import { environmentSessionStatesAtom, preparedConnectionsAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
+import { activeSshTarget } from "../settings/ConnectionsSettings.logic";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
   type ChannelSwitchRelease,
@@ -61,12 +63,21 @@ export function useUpdateEverything(
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const updateStates = useAtomValue(environmentUpdateStatesAtom(environmentIds));
+  const preparedConnections = useAtomValue(preparedConnectionsAtom(environmentIds));
+  const canUpdateOverSsh =
+    typeof window !== "undefined" && !!window.desktopBridge?.updateSshEnvironment;
   const machines = environments.map((environment, index) => ({
     environmentId: environment.environmentId,
     label: environment.label,
     serverConfig: environment.serverConfig,
     connected: environment.connection.phase === "connected",
     connectionError: connectionErrorText(environment.connection, resolve),
+    updatesOverSsh:
+      canUpdateOverSsh &&
+      activeSshTarget(
+        connectionRoutes(environment.entry),
+        Option.getOrNull(preparedConnections[index]!)?.target ?? null,
+      ) !== null,
     turnedOff: !environment.entry.enabled,
     hostedByThisApp: isHostedByThisApp(environment),
     canMaintain: canUpdateServer(sessionStates[index]!),
@@ -103,7 +114,11 @@ export function useUpdateEverything(
     resolve,
   );
 
+  const behind = skipped.filter((machine) => machine.behind);
+
   return {
+    /** Connected servers an update from here leaves out, each with its reason. */
+    behind,
     hasUpdates: servers.length > 0 || providers.machines.length > 0,
     machines,
     ...view,
@@ -155,6 +170,7 @@ export function useUpdateEverything(
         phase: "providers",
         restartAt: null,
         machines: Array.from(machinesById.values()),
+        skipped: behind,
       }));
       const providerFailures = new Map<UpdateRunMachine["environmentId"], string>();
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
@@ -248,6 +264,7 @@ export function useUpdateEverything(
             localFailures,
             servers: finished,
             providers: outcome.providers,
+            skipped: behind,
           });
         if (outcome.localReady && installLocal) {
           if (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS)) {
