@@ -196,6 +196,12 @@ export function DownloadHub() {
                       <li><a href={RELEASES_ALL_URL}>Older versions <ArrowUpRight size={13} /></a></li>
                       <li><a href={release.assets["SHA256SUMS.txt"] ?? release.htmlUrl}>Checksums <ArrowUpRight size={13} /></a></li>
                     </ul>
+                    {platform?.terminalInstallCommand && (
+                      <>
+                        <p>Or install the stable version from {system === "mac" ? "Terminal" : "PowerShell"}:</p>
+                        <CopyCommand command={platform.terminalInstallCommand} />
+                      </>
+                    )}
                     {system === "mac" && (
                       <>
                         <p>If your Mac won’t open the app, run this in Terminal:</p>

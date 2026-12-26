@@ -1,5 +1,6 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
 fn empty_destination(path: &Path) -> Result<bool> {
@@ -15,6 +16,13 @@ fn empty_destination(path: &Path) -> Result<bool> {
         }
         Ok(_) => Err("The destination exists. Choose an empty folder or a new path.".into()),
     }
+}
+
+fn space(path: &Path, needed: u64) -> Result<()> {
+    if checked!(fs4::available_space(path)) < needed {
+        return Err("Insufficient free disk space on the destination machine".into());
+    }
+    Ok(())
 }
 
 fn mkdir(path: &Path) -> Result<()> {
@@ -84,7 +92,14 @@ pub(super) struct Receiver {
     mode: u32,
     total: Totals,
     pub progress: Totals,
-    entries: Vec<Entry>,
+    /// Everything received so far, parents before children.
+    entries: BTreeMap<String, Entry>,
+    /// What arrived since the start or the last amendment, in order, and the hash before it.
+    round: Vec<Entry>,
+    round_hash: Sha256,
+    /// The next batch to apply, and the ones that overtook it.
+    pub next: u64,
+    waiting: BTreeMap<u64, Batch>,
     pending: Option<fs::File>,
     offset: u64,
     hash: Sha256,
@@ -100,7 +115,7 @@ impl Drop for Receiver {
             #[cfg(unix)]
             if plain_directory(&self.stage).is_ok() {
                 let _ = permissions(&self.stage, 0o700);
-                for entry in &self.entries {
+                for entry in self.entries.values() {
                     if entry.kind == Kind::Directory
                         && let Ok(path) = entry_path(&self.stage, &entry.path)
                         && plain_directory(&path).is_ok()
@@ -113,7 +128,7 @@ impl Drop for Receiver {
             if plain_directory(&self.stage).is_ok()
                 && let Ok(dir) = TransferDir::open(&self.stage)
             {
-                for entry in &self.entries {
+                for entry in self.entries.values() {
                     if entry.kind == Kind::File
                         && entry.mode & 0o200 == 0
                         && let Ok(path) = entry_path(&self.stage, &entry.path)
@@ -140,9 +155,7 @@ impl Receiver {
         };
         checked!(plain_directory(parent));
         checked!(empty_destination(&destination));
-        if checked!(fs4::available_space(parent)) < total.bytes {
-            return Err("Insufficient free disk space on the destination machine".into());
-        }
+        checked!(space(parent, total.bytes));
         let stage = parent.join(format!(".kingscode-transfer-{}", Uuid::new_v4()));
         checked!(mkdir(&stage));
         let mut hash = Sha256::new();
@@ -153,7 +166,11 @@ impl Receiver {
             mode,
             total,
             progress: Totals::default(),
-            entries: Vec::new(),
+            entries: BTreeMap::new(),
+            round: Vec::new(),
+            round_hash: hash.clone(),
+            next: 0,
+            waiting: BTreeMap::new(),
             pending: None,
             offset: 0,
             hash,
@@ -163,6 +180,61 @@ impl Receiver {
     }
 
     pub fn write(&mut self, batch: Batch) -> Result<()> {
+        // Older sources send one batch at a time and don't number them.
+        let seq = match batch.seq {
+            Some(seq) => seq,
+            None => self.next,
+        };
+        if seq < self.next || seq - self.next >= WINDOW || self.waiting.insert(seq, batch).is_some()
+        {
+            return Err("Unexpected transfer batch".into());
+        }
+        while let Some(batch) = self.waiting.remove(&self.next) {
+            self.next += 1;
+            checked!(self.apply(batch));
+        }
+        Ok(())
+    }
+
+    /// Drops what changed on the source after it was copied. The new versions follow in batches.
+    pub fn amend(&mut self, amendment: Amendment) -> Result<()> {
+        if !self.done || !self.waiting.is_empty() {
+            return Err("Unexpected transfer amendment".into());
+        }
+        checked!(host_path(&self.stage.to_string_lossy()));
+        checked!(plain_directory(&self.stage));
+        let dir = checked!(TransferDir::open(&self.stage));
+        checked!(update_amendment(&mut self.hash, &amendment));
+        let remove: BTreeSet<_> = amendment.remove.into_iter().collect();
+        // Children sort after their parent, so a folder is empty by its turn.
+        for path in remove.iter().rev() {
+            let Some(entry) = self.entries.remove(path) else {
+                return Err("Unexpected transfer removal".into());
+            };
+            checked!(entry_path(&self.stage, path));
+            match entry.kind {
+                Kind::Directory => checked!(dir.remove_dir(path)),
+                // Links are only created when publishing.
+                Kind::Link { .. } => self.progress.files -= 1,
+                Kind::File => {
+                    checked!(dir.remove_file(path));
+                    self.progress.files -= 1;
+                    self.progress.bytes -= entry.size;
+                }
+            }
+        }
+        self.total = amendment.total;
+        checked!(space(
+            &self.stage,
+            self.total.bytes.saturating_sub(self.progress.bytes)
+        ));
+        self.round.clear();
+        self.round_hash = self.hash.clone();
+        self.done = false;
+        Ok(())
+    }
+
+    fn apply(&mut self, batch: Batch) -> Result<()> {
         checked!(host_path(&self.stage.to_string_lossy()));
         if self.done || batch.records.len() > RECORDS {
             return Err("Unexpected transfer batch".into());
@@ -192,13 +264,18 @@ impl Receiver {
             remaining -= bytes.len();
             if offset == 0 {
                 checked!(entry_path(&self.stage, &entry.path));
+                let known = self.entries.get(&entry.path).map(|known| &known.kind);
                 match entry.kind {
+                    // An amendment repeats a folder to change its permissions.
+                    Kind::Directory if known == Some(&Kind::Directory) => {}
+                    _ if known.is_some() => return Err("Duplicate transfer entry".into()),
                     Kind::Directory => checked!(dir.create_dir(&entry.path)),
                     Kind::Link { .. } => {}
                     Kind::File => self.pending = Some(checked!(dir.create_file(&entry.path))),
                 }
-                self.entries.push(entry.clone());
-            } else if self.entries.last() != Some(&entry) {
+                self.entries.insert(entry.path.clone(), entry.clone());
+                self.round.push(entry.clone());
+            } else if self.round.last() != Some(&entry) {
                 return Err("Unexpected file continuation".into());
             }
             if let Some(file) = &mut self.pending {
@@ -228,12 +305,12 @@ impl Receiver {
         Ok(())
     }
 
-    // Hash the actual staged bytes, independently of the relay and write buffer.
+    // Hash the actual staged bytes, independently of the relay and write buffer. Earlier rounds
+    // were verified when they finished.
     fn verify(&self, dir: &TransferDir, expected: &str) -> Result<()> {
-        let mut hash = Sha256::new();
-        hash.update(self.mode.to_le_bytes());
+        let mut hash = self.round_hash.clone();
         let mut buffer = vec![0; BYTES];
-        for entry in &self.entries {
+        for entry in &self.round {
             let path = checked!(entry_path(&self.stage, &entry.path));
             checked!(update(&mut hash, entry, 0, &[]));
             match entry.kind {
@@ -265,6 +342,7 @@ impl Receiver {
 
     pub fn commit(mut self, expected: &str) -> Result<PathBuf> {
         if !self.done
+            || !self.waiting.is_empty()
             || self.pending.is_some()
             || self.progress != self.total
             || checksum(&self.hash) != expected
@@ -275,10 +353,10 @@ impl Receiver {
         checked!(host_path(&self.stage.to_string_lossy()));
         checked!(plain_directory(&self.stage));
         let dir = checked!(TransferDir::open(&self.stage));
-        for entry in &self.entries {
+        for entry in self.entries.values() {
             checked!(link(&dir, &self.stage, entry));
         }
-        for entry in self.entries.iter().rev() {
+        for entry in self.entries.values().rev() {
             if !matches!(entry.kind, Kind::Link { .. }) {
                 let path = checked!(entry_path(&self.stage, &entry.path));
                 if is_link(&checked!(fs::symlink_metadata(&path))) {

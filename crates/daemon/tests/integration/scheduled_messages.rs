@@ -54,7 +54,11 @@ fn now_ms() -> i64 {
 
 /// A daemon whose Claude Code agent is `fake-claude-cli`.
 async fn start_daemon() -> (tempfile::TempDir, Arc<DaemonHandle>) {
-    start_daemon_with(DispatchTiming::default()).await
+    start_daemon_with(DispatchTiming {
+        startup_delay_ms: 0,
+        ..DispatchTiming::default()
+    })
+    .await
 }
 
 async fn start_daemon_with(timing: DispatchTiming) -> (tempfile::TempDir, Arc<DaemonHandle>) {

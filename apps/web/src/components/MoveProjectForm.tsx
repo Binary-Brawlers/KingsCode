@@ -50,10 +50,11 @@ export function MoveProjectForm({
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const [scan, setScan] = useState<ProjectScan | null>(null);
   const [generation, rescan] = useState(0);
-  const [include, setInclude] = useState<string[]>([]);
+  // Folders the user switched away from their default.
+  const [switched, setSwitched] = useState<string[]>([]);
   const [remove, setRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<Counts | null>(null);
+  const [progress, setProgress] = useState<{ done: Counts; total: Counts } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -88,14 +89,26 @@ export function MoveProjectForm({
     };
   }, [source, projectId, generation]);
 
-  const skip = Object.keys(scan?.folders ?? {}).filter((path) => !include.includes(path));
+  const folders = [
+    ...Object.entries(scan?.folders ?? {}).map(([path, counts]) => ({
+      path,
+      counts,
+      copied: switched.includes(path),
+    })),
+    ...Object.entries(scan?.optional ?? {}).map(([path, counts]) => ({
+      path,
+      counts,
+      copied: !switched.includes(path),
+    })),
+  ];
+  const skip = folders.filter((folder) => !folder.copied).map((folder) => folder.path);
   const total = scan && includedCounts(scan, skip);
 
   async function submit(path: string) {
-    if (!scan || controller.current || !path) return;
+    if (!scan || !total || controller.current || !path) return;
     const abort = new AbortController();
     controller.current = abort;
-    setProgress({ files: 0, bytes: 0 });
+    setProgress({ done: { files: 0, bytes: 0 }, total });
     onBusy(true);
     setError(null);
     let published: string | null = null;
@@ -107,7 +120,7 @@ export function MoveProjectForm({
         skip,
         path,
         signal: abort.signal,
-        progress: setProgress,
+        progress: (done, total) => setProgress({ done, total }),
         publishing: () => setPublishing(true),
       });
       published = result.root;
@@ -174,26 +187,27 @@ export function MoveProjectForm({
       }}
     >
       <DialogPanel>
-        {progress && total ? (
+        {progress ? (
           <div role="status" className="grid gap-2 text-sm">
             {publishing
               ? gt("Opening project…")
               : cancelled
                 ? gt("Cancelling…")
-                : progress.files === total.files && progress.bytes === total.bytes
+                : progress.done.files === progress.total.files &&
+                    progress.done.bytes === progress.total.bytes
                   ? gt("Verifying copy…")
                   : gt("Copying to {machine}…", { machine: target.label })}
             <progress
               className="w-full"
               aria-label={gt("Transfer progress")}
-              value={progress.bytes + progress.files}
-              max={Math.max(1, total.bytes + total.files)}
+              value={progress.done.bytes + progress.done.files}
+              max={Math.max(1, progress.total.bytes + progress.total.files)}
             />
             {gt("{done} of {files} files · {bytesDone} of {bytes}", {
-              done: progress.files,
-              files: total.files,
-              bytesDone: formatBytes(progress.bytes),
-              bytes: formatBytes(total.bytes),
+              done: progress.done.files,
+              files: progress.total.files,
+              bytesDone: formatBytes(progress.done.bytes),
+              bytes: formatBytes(progress.total.bytes),
             })}
           </div>
         ) : (
@@ -229,21 +243,21 @@ export function MoveProjectForm({
                     size: formatBytes(total.bytes),
                   })}
                 </strong>
-                {Object.keys(scan.folders).length > 0 ? (
+                {folders.length > 0 ? (
                   <>
                     <p className="text-muted-foreground text-xs">
-                      <T>Ignored build folders are skipped unless checked.</T>
+                      <T>Only checked folders are copied. Build folders start unchecked.</T>
                     </p>
                     <div className="max-h-28 overflow-auto rounded-md border">
-                      {Object.entries(scan.folders).map(([path, counts]) => (
+                      {folders.map(({ path, counts, copied }) => (
                         <label className="flex items-center gap-2 p-2 text-xs" key={path}>
                           <Checkbox
-                            checked={include.includes(path)}
-                            onCheckedChange={(checked) =>
-                              setInclude(
-                                checked
-                                  ? [...include, path]
-                                  : include.filter((item) => item !== path),
+                            checked={copied}
+                            onCheckedChange={() =>
+                              setSwitched(
+                                switched.includes(path)
+                                  ? switched.filter((item) => item !== path)
+                                  : [...switched, path],
                               )
                             }
                           />

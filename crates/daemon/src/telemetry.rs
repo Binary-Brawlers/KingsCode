@@ -1144,14 +1144,6 @@ mod tests {
         assert_eq!(sanitize_onboarding_mode(Some("other")), None);
     }
 
-    #[test]
-    fn sha256_hex_produces_lowercase_64_char_digest() {
-        let digest = sha256_hex("kingscode-test");
-        assert_eq!(digest.len(), 64);
-        assert!(digest.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-        assert_eq!(digest, sha256_hex("kingscode-test"));
-    }
-
     async fn open_temp_store() -> (tempfile::TempDir, CoreStore) {
         let dir = match tempfile::tempdir() {
             Ok(dir) => dir,

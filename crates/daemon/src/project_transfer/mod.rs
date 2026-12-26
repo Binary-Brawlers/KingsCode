@@ -1,6 +1,6 @@
 //! A connection owns both ends of its transfers. No file contents are cached in the
 //! app or sent to a peer directly. Dropping the last connection guard drops staging.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::ws::RawRpcResponseJson;
 use receiver::Receiver;
-use source::Source;
+use source::{Checked, Source};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -36,6 +36,9 @@ mod tests;
 // Many small files share one round trip. Large files continue in the next batch.
 const BYTES: usize = 512 * 1024;
 const RECORDS: usize = 128;
+/// How many batches may be on their way at once. Both ends report it, and an app that sees it on
+/// both also resends files that changed during the copy. Older ends move one batch at a time.
+const WINDOW: u64 = 8;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -66,12 +69,31 @@ struct Batch {
     records: Vec<Record>,
     checksum: String,
     done: bool,
+    /// Requests on one socket run concurrently, so batches can reach the destination out of order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seq: Option<u64>,
 }
 
-#[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+/// What the destination must drop before the source sends the files that changed.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Amendment {
+    remove: Vec<String>,
+    total: Totals,
+}
+
+#[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 struct Totals {
     files: u64,
     bytes: u64,
+}
+
+impl Totals {
+    fn add(&mut self, entry: &Entry) {
+        if entry.kind != Kind::Directory {
+            self.files += 1;
+            self.bytes += entry.size;
+        }
+    }
 }
 
 fn checksum(hash: &Sha256) -> String {
@@ -84,6 +106,11 @@ fn update(hash: &mut Sha256, entry: &Entry, offset: u64, bytes: &[u8]) -> Result
         hash.update(checked!(serde_json::to_vec(entry)));
     }
     hash.update(bytes);
+    Ok(())
+}
+
+fn update_amendment(hash: &mut Sha256, amendment: &Amendment) -> Result<()> {
+    hash.update(checked!(serde_json::to_vec(amendment)));
     Ok(())
 }
 
@@ -170,10 +197,71 @@ fn error(message: impl Into<String>) -> RpcError {
     }
 }
 
+/// Transfers by ID. A failed one is dropped at once, which cleans up its staging, and leaves its
+/// message for the requests that were already on their way.
+struct Slots<T>(Mutex<HashMap<String, Arc<Mutex<Result<T>>>>>);
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Slots<T> {
+    fn insert(&self, value: T) -> String {
+        let id = Uuid::new_v4().to_string();
+        self.0
+            .lock()
+            .insert(id.clone(), Arc::new(Mutex::new(Ok(value))));
+        id
+    }
+
+    fn remove(&self, id: &str) {
+        let slot = self.0.lock().remove(id);
+        drop(slot);
+    }
+
+    fn with<R>(&self, id: &str, run: impl FnOnce(&mut T) -> Result<R>) -> Result<R> {
+        let Some(slot) = self.0.lock().get(id).map(Arc::clone) else {
+            return Err("This transfer expired".into());
+        };
+        let mut slot = slot.lock();
+        let result = match &mut *slot {
+            Ok(value) => run(value),
+            Err(message) => return Err(message.clone()),
+        };
+        if let Err(message) = &result {
+            *slot = Err(message.clone());
+        }
+        result
+    }
+
+    /// Takes the transfer out for its last step.
+    fn take(&self, id: &str) -> Result<T> {
+        const BUSY: &str = "This transfer is still copying files";
+        let mut slots = self.0.lock();
+        // Nobody else can get hold of it while the map is locked.
+        if slots
+            .get(id)
+            .is_some_and(|slot| Arc::strong_count(slot) > 1)
+        {
+            return Err(BUSY.into());
+        }
+        let Some(slot) = slots.remove(id) else {
+            return Err("This transfer expired".into());
+        };
+        drop(slots);
+        match Arc::into_inner(slot) {
+            Some(slot) => slot.into_inner(),
+            None => Err(BUSY.into()),
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Transfers {
-    sources: Arc<Mutex<HashMap<String, Source>>>,
-    receivers: Arc<Mutex<HashMap<String, Receiver>>>,
+    sources: Arc<Slots<Source>>,
+    receivers: Arc<Slots<Receiver>>,
 }
 
 fn field<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
@@ -228,9 +316,16 @@ impl Transfers {
                     return Err("Missing project".into());
                 };
                 let source = checked!(Source::scan(checked!(host_path(&root))));
-                let id = Uuid::new_v4().to_string();
-                let summary = json!({"id":id,"total":source.total,"folders":source.folders,"mode":source.mode});
-                self.sources.lock().insert(id, source);
+                let mut summary = json!({
+                    "total": source.total,
+                    "folders": source.folders,
+                    "optional": source.optional,
+                    "mode": source.mode,
+                    "window": WINDOW,
+                });
+                if let Some(summary) = summary.as_object_mut() {
+                    summary.insert("id".into(), json!(self.sources.insert(source)));
+                }
                 return Ok(summary);
             }
             "filesystem.transfer.begin" => {
@@ -238,68 +333,70 @@ impl Transfers {
                 let total = checked!(serde_json::from_value(checked!(take(&mut params, "total"))));
                 let mode = checked!(serde_json::from_value(checked!(take(&mut params, "mode"))));
                 let receiver = checked!(Receiver::begin(path, total, mode));
-                let id = Uuid::new_v4().to_string();
-                self.receivers.lock().insert(id.clone(), receiver);
-                return Ok(json!({"id":id}));
+                return Ok(json!({"id": self.receivers.insert(receiver), "window": WINDOW}));
             }
-            _ => {
+            "filesystem.transfer.release" => self.sources.remove(checked!(field(&params, "id"))),
+            "filesystem.transfer.cancel" => self.receivers.remove(checked!(field(&params, "id"))),
+            "filesystem.transfer.read" => {
                 let id = checked!(field(&params, "id")).to_owned();
-                match method {
-                    "filesystem.transfer.release" => {
-                        self.sources.lock().remove(&id);
+                let resend = params.get("resend").and_then(Value::as_bool) == Some(true);
+                let skip = params.get_mut("skip").map(Value::take);
+                return self.sources.with(&id, |source| {
+                    if let Some(skip) = skip {
+                        checked!(source.exclude(checked!(serde_json::from_value(skip))));
+                        source.resend = resend;
                     }
-                    "filesystem.transfer.cancel" => {
-                        self.receivers.lock().remove(&id);
+                    // An app that keeps several reads going asks past the last batch.
+                    if source.done {
+                        return Ok(json!({"end": true}));
                     }
-                    "filesystem.transfer.read"
-                    | "filesystem.transfer.check"
-                    | "filesystem.transfer.trash" => {
-                        let Some(mut source) = self.sources.lock().remove(&id) else {
-                            return Err("Source transfer expired".into());
-                        };
-                        if method == "filesystem.transfer.check" {
-                            let checksum = checked!(source.check());
-                            self.sources.lock().insert(id, source);
-                            return Ok(json!({"checksum":checksum}));
-                        }
-                        if method == "filesystem.transfer.trash" {
-                            if params.get("confirmed").and_then(Value::as_bool) != Some(true) {
-                                return Err("Confirm removal of the original first".into());
-                            }
-                            checked!(source.trash(checked!(field(&params, "checksum"))));
-                        } else {
-                            if let Some(skip) = params.get_mut("skip") {
-                                checked!(
-                                    source.exclude(checked!(serde_json::from_value(skip.take())))
-                                );
-                            }
-                            let batch = checked!(source.read());
-                            self.sources.lock().insert(id, source);
-                            return Ok(json!(batch));
-                        }
-                    }
-                    "filesystem.transfer.write" | "filesystem.transfer.commit" => {
-                        let Some(mut receiver) = self.receivers.lock().remove(&id) else {
-                            return Err("Destination transfer expired".into());
-                        };
-                        if method == "filesystem.transfer.commit" {
-                            let checksum = checked!(field(&params, "checksum"));
-                            let root = checked!(receiver.commit(checksum));
-                            return Ok(json!({"root":root,"checksum":checksum}));
-                        }
-                        let Ok(batch) =
-                            serde_json::from_value(checked!(take(&mut params, "batch")))
-                        else {
-                            return Err("Invalid transfer batch".into());
-                        };
-                        checked!(receiver.write(batch));
-                        let progress = json!(receiver.progress);
-                        self.receivers.lock().insert(id, receiver);
-                        return Ok(progress);
-                    }
-                    _ => return Err("Unknown transfer command".into()),
-                }
+                    Ok(json!(checked!(source.read())))
+                });
             }
+            "filesystem.transfer.check" => {
+                return self.sources.with(checked!(field(&params, "id")), |source| {
+                    Ok(match checked!(source.check()) {
+                        Checked::Unchanged(checksum) => json!({"checksum": checksum}),
+                        Checked::Changed(amendment) => json!({"changed": amendment}),
+                    })
+                });
+            }
+            "filesystem.transfer.trash" => {
+                if params.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return Err("Confirm removal of the original first".into());
+                }
+                let source = checked!(self.sources.take(checked!(field(&params, "id"))));
+                checked!(source.trash(checked!(field(&params, "checksum"))));
+            }
+            "filesystem.transfer.write" => {
+                let Ok(batch) = serde_json::from_value(checked!(take(&mut params, "batch"))) else {
+                    return Err("Invalid transfer batch".into());
+                };
+                return self
+                    .receivers
+                    .with(checked!(field(&params, "id")), |receiver| {
+                        checked!(receiver.write(batch));
+                        let Totals { files, bytes } = receiver.progress;
+                        Ok(json!({"files": files, "bytes": bytes, "next": receiver.next}))
+                    });
+            }
+            "filesystem.transfer.amend" => {
+                let changed = checked!(take(&mut params, "changed"));
+                let amendment = checked!(serde_json::from_value(changed));
+                return self
+                    .receivers
+                    .with(checked!(field(&params, "id")), |receiver| {
+                        checked!(receiver.amend(amendment));
+                        Ok(json!(receiver.progress))
+                    });
+            }
+            "filesystem.transfer.commit" => {
+                let checksum = checked!(field(&params, "checksum"));
+                let receiver = checked!(self.receivers.take(checked!(field(&params, "id"))));
+                let root = checked!(receiver.commit(checksum));
+                return Ok(json!({"root": root, "checksum": checksum}));
+            }
+            _ => return Err("Unknown transfer command".into()),
         }
         Ok(json!({}))
     }

@@ -9,9 +9,11 @@ From the machine picker, choose **Add to another machine**. Select the destinati
 
 Browse to a parent folder or enter the full destination path. Check the final path before starting. Move accepts a new folder or an empty directory. It never merges two checkouts.
 
-For Move, review the file count, size, and list of ignored build directories. Check a directory to include it. Stop agents and build processes that are changing the checkout. If the source changes during transfer, retry after it settles.
+For Move, review the file count, size, and list of ignored directories. Only checked directories are copied. Directories that tools recreate, such as `node_modules`, `target`, `dist`, `build`, and `.venv`, start unchecked. Other ignored directories of 10 MB or more start checked, because KingsCode can't tell whether you can recreate them.
 
-The app relays bounded chunks between the machines. Keep the app open and both machines connected. The destination checks disk space, writes to a private staging directory, rereads the files to verify their SHA-256 checksum, and renames the directory into place. You can cancel until publication starts.
+Files that change during the transfer are sent again before the copy is published. Changes in directories you left out don't matter. Stop agents and build processes that keep changing the rest of the checkout: after five rounds of changes, the transfer stops and asks you to retry.
+
+The app relays bounded chunks between the machines, several at a time, so its connection to both machines limits the speed. Keep the app open and both machines connected. The destination checks disk space, writes to a private staging directory, rereads the files to verify their SHA-256 checksum, and renames the directory into place. You can cancel until publication starts.
 
 ## Keeping the original
 
@@ -19,7 +21,7 @@ The original stays by default. If you select removal, KingsCode asks again after
 
 ## Compatibility
 
-Both machines need a version of KingsCode that supports Move. The source needs filesystem read access, the destination needs write access and permission to add projects, and removal also needs source write access.
+Both machines need a version of KingsCode that supports Move. If either one runs 0.4.0 or older, the transfer sends one chunk at a time and stops when a file changes, so update both for the best speed. The source needs filesystem read access, the destination needs write access and permission to add projects, and removal also needs source write access.
 
 Use a standalone checkout. Linked worktrees, separate Git directories, and repositories that share Git objects may depend on paths outside the folder. Move refuses these layouts. It also rejects external or absolute symlink targets, unsupported filenames, sockets, devices, and pipes.
 

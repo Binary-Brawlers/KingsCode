@@ -587,6 +587,8 @@ async fn codex_uses_experimental_fields_for_tracked_folders_and_plan_mode() {
 #[tokio::test]
 async fn codex_stop_on_an_idle_thread_leaves_the_next_turn_alone() {
     let fx = setup().await;
+    let interrupt_grace = Duration::from_millis(500);
+    fx.manager.set_interrupt_grace(interrupt_grace);
     let mut sub = ok_or_panic(
         fx.store.subscribe_thread(&fx.thread_id, 0).await,
         "subscribe",
@@ -603,8 +605,8 @@ async fn codex_stop_on_an_idle_thread_leaves_the_next_turn_alone() {
         matches!(event, DurableEvent::ThinkingCompleted { .. })
     })
     .await;
-    // Longer than the interrupt grace period.
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    // A deadline left over from the idle stop would end the turn within this time.
+    tokio::time::sleep(interrupt_grace * 3).await;
     assert_eq!(fx.thread_status().await, ThreadStatus::Running);
     assert!(ok_or_panic(
         fx.manager.interrupt_turn(&fx.thread_id).await,

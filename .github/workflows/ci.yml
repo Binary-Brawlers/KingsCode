@@ -49,7 +49,9 @@ jobs:
       - name: Select checks from changed paths
         id: plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha }}
+          # A pull request checks out its merge commit, whose first parent is the base it was
+          # merged into. The event's own base SHA can be older, outside the shallow clone.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || steps.baseline.outputs.sha }}
         run: node scripts/ci-jobs.mjs | tee -a "$GITHUB_OUTPUT"
         shell: bash
 

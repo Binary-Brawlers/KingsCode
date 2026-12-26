@@ -32,6 +32,7 @@ const request = vi.fn(async (_machine: string, method: string, _params: unknown)
         mode: 448,
         total: { files: 12, bytes: 8192 },
         folders: { target: { files: 4, bytes: 4096 } },
+        optional: { uploads: { files: 2, bytes: 1024 } },
       };
     case "filesystem.transfer.begin":
       return { id: "receive" };
@@ -142,11 +143,15 @@ it("offers both methods, browses on the destination, and leaves source removal o
   await expect
     .element(page.getByRole("checkbox", { name: /Remove the original/ }))
     .not.toBeChecked();
+  await expect.element(page.getByRole("checkbox", { name: /^target/ })).not.toBeChecked();
+  await expect.element(page.getByRole("checkbox", { name: /^uploads/ })).toBeChecked();
+  await userEvent.click(page.getByRole("checkbox", { name: /^uploads/ }));
+  await expect.element(page.getByText(/^6 files/)).toBeVisible();
   await userEvent.click(button("Move to VPS"));
   await vi.waitFor(() => expect(open).toHaveBeenCalled());
   expect(request).toHaveBeenCalledWith(source, "filesystem.transfer.read", {
     id: "scan",
-    skip: ["target"],
+    skip: ["target", "uploads"],
   });
   expect(request).not.toHaveBeenCalledWith(source, "filesystem.transfer.trash", expect.anything());
   expect(create).toHaveBeenCalledWith(
