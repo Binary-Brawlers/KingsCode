@@ -9,14 +9,14 @@ const MAX_MACHINE_HEADER_CHARS = 4096;
 export const PRINCIPAL_HEADER = "X-KC-Principal";
 
 const HEX_64 = /^[0-9a-f]{64}$/;
-const STREAM_ID = /^[0-9a-f]{32}$/;
-const ENVIRONMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const STREAM_ID = /^(?:mcp:)?[0-9a-f]{32}$/;
+export const ENVIRONMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 // 32 bytes as unpadded base64url. The last character carries two bits that must be zero.
 const PUBLIC_KEY = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-const ROUTE = /^\/v1\/([0-9a-f]{64})\/(devices|machines|host|join)(?:\/([^/]+))?$/;
+const ROUTE = /^\/v1\/([0-9a-f]{64})\/(devices|machines|host|join|mcp)(?:\/([^/]+))?$/;
 
 export type Route =
-  | { account: string; action: "devices" | "machines" | "host" }
+  | { account: string; action: "devices" | "machines" | "host" | "mcp" }
   | { account: string; action: "device"; deviceId: string }
   | { account: string; action: "machine"; environmentId: string }
   | { account: string; action: "join"; environmentId: string };
@@ -31,6 +31,7 @@ export const ROUTE_METHODS: Record<Route["action"], readonly string[]> = {
   machines: ["GET"],
   machine: ["DELETE"],
   host: ["GET"],
+  mcp: ["POST"],
   join: ["GET"],
 };
 
@@ -41,7 +42,7 @@ export function parseRoute(pathname: string): Route | null {
   const id = match?.[3];
   if (account === undefined) return null;
   if (id === undefined) {
-    return action === "devices" || action === "machines" || action === "host"
+    return action === "devices" || action === "machines" || action === "host" || action === "mcp"
       ? { account, action }
       : null;
   }
@@ -120,7 +121,7 @@ function isText(value: unknown, max: number): value is string {
   );
 }
 
-async function readBody(request: Request): Promise<string | null> {
+export async function readBody(request: Request, limit = MAX_BODY_BYTES): Promise<string | null> {
   if (!request.body) return null;
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -131,7 +132,7 @@ async function readBody(request: Request): Promise<string | null> {
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         await reader.cancel();
         return null;
       }

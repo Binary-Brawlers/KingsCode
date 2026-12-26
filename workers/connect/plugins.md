@@ -1,0 +1,69 @@
+# KingsCode agent plugins
+
+Use one Connect server to share selected projects with Claude Duet, Grok Bot, ChatGPT or another client that supports remote MCP over Streamable HTTP and OAuth with PKCE. Each sign-in reaches one machine. That machine must be online. The settings label helps you identify a grant and does not verify the client. Always check the destination shown during sign-in.
+
+## Enable the gateway
+
+1. Set up [KingsCode Connect](README.md) with an explicit account allowlist and a dedicated public HTTPS hostname on port 443. The gateway is off until both bindings below are configured.
+2. From `workers/connect`, run `npx wrangler kv namespace create OAUTH_KV`. Give this deployment its own namespace. Set `MCP_ORIGIN` in the existing `[vars]` section of `wrangler.toml` to the exact Connect origin without a trailing slash. Add the KV binding at the end of the file.
+
+   ```toml
+   # Under the existing [vars]
+   MCP_ORIGIN = "https://connect.example.org"
+
+   # At the end
+   [[kv_namespaces]]
+   binding = "OAUTH_KV"
+   id = "replace-with-the-namespace-id"
+   ```
+
+3. Review the operator’s privacy and retention practices, restrict access to Worker logs and storage, disable request body logging and rate-limit registration, authorization, token and MCP requests. Deploy with `npx wrangler deploy`. Check that `GET /.well-known/oauth-protected-resource/mcp` advertises the right URL and an unauthenticated `POST /mcp` returns 401.
+4. In KingsCode **Settings → Environments**, share the machine using that exact Connect origin, then expand **Agent plugins**. Upgrade both the daemon and Worker before creating codes. Creating or revoking a grant reconnects the host socket, briefly interrupting existing relay streams.
+
+![Agent plugin settings with an example project and a custom client](agent-plugins.png)
+
+## Connect an app
+
+Copy the MCP URL from KingsCode. Use a separate code for each installation.
+
+| Client | Setup |
+| --- | --- |
+| [Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) | In Claude, add a [custom web connector](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) with OAuth. Use automatic registration or Claude’s published identity. Enable the connector in your account and check Duet. |
+| [Grok Bot](https://docs.grok.com/grok-bot/mcp) | In Connect apps, add a custom connector using Remote HTTPS. Enter the URL, add the plugin and sign in. |
+| [ChatGPT and Codex](https://developers.openai.com/api/docs/guides/custom-mcp-server) | Add a custom MCP server in ChatGPT Plugins, choose OAuth, create a plugin and install it. [Dots](https://learn.chatgpt.com/docs/dots/computers-and-apps) can use supported account plugins. Check whether the installed plugin appears for your dot. |
+| Other MCP clients | Choose **Other MCP client** and name it. Copy the URL, or use **Copy MCP JSON** for clients that accept the `mcpServers` configuration format. |
+
+Check the callback and server address before entering a code. Select one to 64 local projects. Start with read-only access. Generate the code and paste it only into the Connect authorization page. It can be redeemed once within five minutes. Never enter a device link, an account secret or an agent token. A code grants whoever redeems it the access you selected.
+
+Try asking the assistant to list shared projects, summarize a thread and identify unresolved questions. Read-only grants expose `project_list`, `thread_list` and `thread_read`. With agent access, `thread_launch` starts work in a Git worktree with approval-required permissions. `thread_send` only accepts follow-ups to threads created by this grant. A worktree separates changes but is not a security sandbox. Agent runs may incur provider charges. If a write times out, inspect the thread list before retrying.
+
+Use **Revoke** to stop a connection, including one whose sign-in you abandoned. Grants expire after 90 days. Revocation blocks further calls, but existing work continues and previously shared messages may remain in the assistant’s history. Disconnect in the assistant too.
+
+### Headless setup
+
+On an enrolled host, replace the example project ID with an existing project ID. Keep the returned code private.
+
+```sh
+echo '{"label":"Team assistant","projectIds":["project-id"],"access":"read-only"}' | kingscode connect mcp-invite | jq -r .mcpCode
+kingscode connect status | jq .mcpClients
+kingscode connect mcp-revoke CLIENT_ID
+```
+
+Use `approval-required` to enable agent work. Other access levels and empty project lists are refused.
+
+## Discovery and distribution
+
+The public [AI Catalog and Server Card](https://ts.sdk.modelcontextprotocol.io/v2/servers/server-card.html) at `/.well-known/ai-catalog.json` and `/mcp/server-card` advertise the endpoint. This discovery convention is experimental. Clients without discovery can enter `/mcp` on the same origin. OAuth discovery, dynamic client registration and client ID metadata documents work independently of the app name. Clients need S256 PKCE and HTTPS or loopback callbacks. Only authenticated clients can discover the granted tools with `tools/list`. Clients that only support stdio or proprietary plugins require separate integration.
+
+The Claude bundle adds four skills for delegation, monitoring, reviewing agent reports and briefings. To build a directory for your deployment, run from the repository root with a new output path.
+
+```sh
+node scripts/build-claude-plugin.mjs https://connect.example.org ./dist-plugin
+claude plugin validate --profile directory ./dist-plugin
+```
+
+Review the deployed `/privacy` notice for your own service, test with a real account and follow [Anthropic’s submission process](https://claude.com/resources/articles/build-plugins-for-claude) if publishing. Installation, marketplace review, account eligibility and background scheduling are controlled by each platform.
+
+## Trust boundary
+
+Ordinary Connect device streams remain end-to-end encrypted. Plugin traffic is different. The assistant and the Connect Worker process prompts, tool results and authorized project conversations in plaintext at their respective endpoints. Only enable plugins with a trusted operator. The Worker stores OAuth records in KV and short-lived code hashes in the account object. The daemon retains the peer grant, derives its local credential and rechecks authorization on every request. OAuth access to the gateway does not confer general device access. No daemon port needs to be made public.

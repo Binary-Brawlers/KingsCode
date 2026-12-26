@@ -1,11 +1,13 @@
 name = "kingscode-connect"
-main = "src/index.ts"
+main = "src/gateway.ts"
+compatibility_flags = ["global_fetch_strictly_public"]
 compatibility_date = "2026-10-01"
 
 [vars]
 # Comma-separated account IDs (SHA-256 of each admin token, lowercase hex) this relay serves.
 # Empty denies all registrations and connections.
 ALLOWED_ACCOUNTS = ""
+# Optional MCP gateway requires MCP_ORIGIN and an OAUTH_KV binding. See plugins.md.
 
 [[durable_objects.bindings]]
 name = "CONNECT_ACCOUNTS"

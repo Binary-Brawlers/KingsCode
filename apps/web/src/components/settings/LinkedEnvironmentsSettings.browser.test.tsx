@@ -23,6 +23,7 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../test/render";
 import { LinkRequestCard } from "../chat/LinkRequestCard";
 import { LinkEnvironmentDialog, LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
+import { PluginAccess } from "./ConnectSettings";
 import { PairPeerAction } from "./ConnectionsSettings";
 
 const hostId = EnvironmentId.make("mac");
@@ -85,6 +86,10 @@ vi.mock(import("~/state/entities"), async (original) => ({
       projectId: ProjectId.make("other"),
     },
   ]) as never,
+}));
+vi.mock(import("@kingscode/client/daemonBootstrap"), async (original) => ({
+  ...(await original()),
+  getKingsCodeLocalEnvironmentId: () => hostId,
 }));
 const openRoute = vi.hoisted(() => vi.fn());
 vi.mock(import("~/state/peerRoutes"), async (original) => ({
@@ -542,5 +547,32 @@ describe("LinkedEnvironmentsSettings", () => {
     answer();
     await expect.element(screen.getByRole("heading", { name: "boat-task" })).toBeVisible();
     expect(server).toMatchObject({ started: 1, interrupted: 0 });
+  });
+});
+
+it("limits a custom MCP plugin to selected local projects and defaults to read-only", async () => {
+  const send = vi.fn(async () => null);
+  const origin = "https://connect.example.org";
+  await using screen = await render(
+    <PluginAccess
+      status={{ enabled: true, origin, label: "Studio", routes: [], devices: [], mcpClients: [] }}
+      origin={origin}
+      busy={false}
+      send={send}
+    />,
+  );
+  await screen.getByText("Agent plugins · Connect a remote MCP client").click();
+  await screen.getByText("Other MCP client").click();
+  await screen.getByLabelText("App name").fill("Team assistant");
+  const create = screen.getByRole("button", { name: "Create read-only code" });
+  await expect.element(create).toBeDisabled();
+  expect(screen.getByText("Build tools", { exact: true }).query()).toBeNull();
+  await screen.getByText("Build logs", { exact: true }).click();
+  await create.click();
+  expect(send).toHaveBeenCalledWith({
+    action: "mcp-invite",
+    label: "Team assistant",
+    projectIds: ["build"],
+    access: "read-only",
   });
 });

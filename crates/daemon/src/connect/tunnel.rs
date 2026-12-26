@@ -211,6 +211,23 @@ where
                     streams.remove(&stream);
                     continue;
                 };
+                // Normal device streams are hex. Only the gateway can set this prefix.
+                if stream.starts_with("mcp:") {
+                    if stream.len() != 36 || tasks.len() >= MAX_STREAMS {
+                        continue;
+                    }
+                    let (state, cfg, tx) = (state.clone(), cfg.clone(), tx.clone());
+                    tasks.spawn(async move {
+                        let reply = mcp::call(&state, &cfg, &device_id, &data).await.to_string();
+                        let mut response = frame(&stream, Some(reply));
+                        if response.len() > 1024 * 1024 {
+                            response = frame(&stream, Some(json!({"status":413}).to_string()));
+                        }
+                        let _ = tx.send(response).await;
+                        stream
+                    });
+                    continue;
+                }
                 if let Some(queue) = streams.get(&stream) {
                     if data=="ack" {
                         if let Some(window)=&queue.window && window.available_permits()<WINDOW {
@@ -1054,6 +1071,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_authorizes_mcp_by_project_and_honors_revocation() {
+        let dir = ok(tempfile::tempdir());
+        let listener = ok(TcpListener::bind("127.0.0.1:0").await);
+        let handle = ok(DaemonHandle::start(
+            listener,
+            DaemonConfig::new(dir.path().to_path_buf(), "test"),
+        )
+        .await);
+        let state = handle.state();
+        let secret = "d".repeat(64);
+        let mut cfg = Config {
+            origin: "https://connect.example".into(),
+            secret: "c".repeat(64),
+            label: "Test".into(),
+            routes: vec![],
+            mcp_clients: vec![],
+            grants: HashMap::new(),
+        };
+        for name in ["shared", "private"] {
+            ok(std::fs::create_dir(dir.path().join(name)));
+            ok(state
+                .store
+                .add_project(kingscode_protocol::ProjectAddParams {
+                    id: Some(name.into()),
+                    root_path: dir.path().join(name).display().to_string(),
+                    name: Some(name.into()),
+                    setup_script: None,
+                })
+                .await);
+        }
+        for access in ["full-access", "auto", "read-only"] {
+            let input = Input {
+                label: "Claude".into(),
+                access: access.into(),
+                project_ids: vec![],
+                ..Input::default()
+            };
+            assert_eq!(
+                mcp::invite(state, &mut cfg, &input).await,
+                Err(StatusCode::BAD_REQUEST)
+            );
+        }
+        let now = now_ms();
+        ok(state.store.insert_auth_client(NewAuthClient{
+            id:"plugin".into(),label:"Claude".into(),client_surface:"peer".into(),
+            token_hash:sha256_hex(&mac(&cfg.secret,&format!("kc-mcp-v1:{secret}"))),
+            scopes_json:json!(["orchestration:read"]).to_string(),peer_environment_id:Some("mcp-plugin".into()),
+            mcp_access_json:Some(json!({"access":"read-only","projectIds":["shared"],"workspace":"worktree-only","allowClientPairing":false}).to_string()),
+            created_at_ms:now,expires_at_ms:Some(now+60_000)
+        }).await);
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
+        assert_eq!(
+            mcp::call(state, &cfg, &secret, &list).await,
+            json!({"status":403})
+        );
+        cfg.mcp_clients.push("plugin".into());
+        let (mut peer, done) = relay_peer(state, &cfg).await;
+        let stream = "mcp:0123456789abcdef0123456789abcdef";
+        deliver(&mut peer, stream, &secret, &list).await;
+        let value: Value = ok(serde_json::from_str(&some(reply(&mut peer, stream).await)));
+        let tools = some(
+            value
+                .pointer("/body/result/tools")
+                .and_then(Value::as_array),
+        );
+        assert_eq!(tools.len(), 3);
+        assert!(
+            tools
+                .iter()
+                .all(|t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true)))
+        );
+        for name in [
+            "project_list",
+            "thread_launch",
+            "thread_group",
+            "request_secret",
+        ] {
+            let request =
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name}});
+            deliver(&mut peer, stream, &secret, &request.to_string()).await;
+            let response: Value = ok(serde_json::from_str(&some(reply(&mut peer, stream).await)));
+            if name == "project_list" {
+                let text = some(
+                    response
+                        .pointer("/body/result/content/0/text")
+                        .and_then(Value::as_str),
+                );
+                assert!(text.contains("shared") && !text.contains("private"));
+            } else {
+                assert!(response.pointer("/body/error").is_some());
+            }
+        }
+        assert!(revoke_session(state, "plugin").await);
+        deliver(&mut peer, stream, &secret, &list).await;
+        assert_eq!(
+            reply(&mut peer, stream).await,
+            Some(json!({"status":403}).to_string())
+        );
+        drop(peer);
+        ok(soon(done).await);
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn relay_authorizes_devices_limits_streams_and_obeys_close_codes() {
         let dir = ok(tempfile::tempdir());
         let listener = ok(TcpListener::bind("127.0.0.1:0").await);
@@ -1066,6 +1187,7 @@ mod tests {
             secret: "c".repeat(64),
             label: "Test".into(),
             routes: vec!["https://direct.example".into()],
+            mcp_clients: vec![],
             grants: HashMap::from([(approved.clone(), "client-1".into())]),
         };
         ok(state

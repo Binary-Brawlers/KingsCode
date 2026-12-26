@@ -16,6 +16,13 @@ export type ConnectDaemonRequest =
       readonly routes?: ReadonlyArray<string>;
       readonly secret?: string;
     }
+  | {
+      readonly action: "mcp-invite";
+      readonly label: string;
+      readonly projectIds: readonly string[];
+      readonly access: "read-only" | "approval-required";
+    }
+  | { readonly action: "mcp-revoke"; readonly deviceId: string }
   | { readonly action: "invite"; readonly label: string }
   | { readonly action: "approve" | "revoke" | "remove"; readonly deviceId: string };
 
@@ -26,8 +33,18 @@ const ConnectDevice = Schema.Struct({
 });
 export type ConnectDevice = typeof ConnectDevice.Type;
 
+const McpClient = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  access: Schema.String,
+  projectIds: Schema.Array(Schema.String),
+  expiresAt: Schema.Number,
+});
+
 const ConnectDaemonResponse = Schema.Struct({
   enabled: Schema.Boolean,
+  mcpCode: Schema.optionalKey(Schema.String),
+  mcpClients: Schema.optionalKey(Schema.Array(McpClient)),
   origin: Schema.optionalKey(Schema.NullOr(Schema.String)),
   label: Schema.optionalKey(Schema.NullOr(Schema.String)),
   routes: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
@@ -48,6 +65,7 @@ const decodeResponse = Schema.decodeUnknownOption(ConnectDaemonResponse);
 
 export interface ConnectHostStatus {
   readonly enabled: boolean;
+  readonly mcpClients: ReadonlyArray<typeof McpClient.Type>;
   readonly origin: string | null;
   readonly label: string | null;
   readonly routes: ReadonlyArray<string>;
@@ -56,6 +74,7 @@ export interface ConnectHostStatus {
 
 export interface ConnectDaemonResult {
   readonly status: ConnectHostStatus;
+  readonly mcpCode: string | null;
   /** Only on `invite`. Not kept with the status. */
   readonly link: ConnectLink | null;
   /** Only on `enable`, once. Not kept with the status. */
@@ -104,11 +123,13 @@ export async function requestConnectDaemon(
   return {
     status: {
       enabled,
+      mcpClients: decoded.value.mcpClients ?? [],
       origin: origin ?? null,
       label: label ?? null,
       routes: routes ?? [],
       devices: devices ?? [],
     },
+    mcpCode: decoded.value.mcpCode ?? null,
     link: link ?? null,
     secret: secret ?? null,
   };

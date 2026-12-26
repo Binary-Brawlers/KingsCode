@@ -81,15 +81,17 @@ async fn main() {
 // Read secrets on stdin to avoid leaking enrollment credentials via process listings.
 async fn connect(data_dir: &Path, action: &str, value: Option<String>) -> i32 {
     let mut request = match action {
-        "enable" => match serde_json::from_reader::<_, serde_json::Value>(std::io::stdin()) {
-            Ok(v) if v.is_object() => v,
-            _ => {
-                eprintln!(
-                    "Pass a JSON object with origin, label and optional secret and routes on stdin"
-                );
-                return 2;
+        "enable" | "mcp-invite" => {
+            match serde_json::from_reader::<_, serde_json::Value>(std::io::stdin()) {
+                Ok(v) if v.is_object() => v,
+                _ => {
+                    eprintln!(
+                        "Pass JSON on stdin with origin and label for enable, or label, access and projectIds for mcp-invite"
+                    );
+                    return 2;
+                }
             }
-        },
+        }
         "invite" => serde_json::json!({"label":value}),
         _ => serde_json::json!({"deviceId":value.as_deref().map_or("",|v|v)}),
     };
