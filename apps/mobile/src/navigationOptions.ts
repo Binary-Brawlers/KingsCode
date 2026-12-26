@@ -1,36 +1,26 @@
-// Native header presets. iOS 26 makes stack headers transparent by default, so every screen
-// either opts into that (and lets its scroll view inset content) or asks for an opaque bar.
 import type { NativeStackNavigationOptions } from "expo-router/native-stack";
+import { Platform } from "react-native";
 
-/** Hides the previous screen's title, which for the tab root would read "(tabs)". */
 const sharedOptions: NativeStackNavigationOptions = {
   headerBackButtonDisplayMode: "minimal",
   headerShadowVisible: false,
+  headerTransparent: false,
 };
 
-/**
- * Liquid Glass header with a large title that collapses on scroll. The screen's first scroll
- * view must set `contentInsetAdjustmentBehavior="automatic"` so content starts below the bar.
- */
+// Only iOS scroll views adjust their content under a transparent native header.
+// On Android the navigator must reserve the full height of the status bar and toolbar.
+export const glassHeaderOptions: NativeStackNavigationOptions =
+  Platform.OS === "ios"
+    ? { ...sharedOptions, headerTransparent: true, scrollEdgeEffects: { top: "soft" } }
+    : sharedOptions;
+
 export const largeTitleHeaderOptions: NativeStackNavigationOptions = {
-  ...sharedOptions,
-  headerTransparent: true,
-  headerLargeTitleEnabled: true,
+  ...glassHeaderOptions,
+  headerLargeTitleEnabled: Platform.OS === "ios",
   headerLargeTitleShadowVisible: false,
-  scrollEdgeEffects: { top: "soft" },
 };
 
-/** Transparent glass header with a standard title, for list screens pushed inside a tab. */
-export const glassHeaderOptions: NativeStackNavigationOptions = {
-  ...sharedOptions,
-  headerTransparent: true,
-  scrollEdgeEffects: { top: "soft" },
-};
-
-/**
- * Opaque header for detail screens whose layout (composers, terminals, web views) is not a
- * single inset-adjusting scroll view; content is laid out below the bar.
- */
+/** Detail screens with composers, terminals or web views always sit below the bar. */
 export function solidHeaderOptions(backgroundColor: string): NativeStackNavigationOptions {
-  return { ...sharedOptions, headerTransparent: false, headerStyle: { backgroundColor } };
+  return { ...sharedOptions, headerStyle: { backgroundColor } };
 }

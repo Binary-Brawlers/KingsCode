@@ -1,3 +1,4 @@
+import { HeaderAction } from "../../../../src/HeaderAction.tsx";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -31,14 +32,13 @@ export default function ProjectsScreen() {
     >
       <Stack.Screen options={{ title: environment?.label ?? "Projects" }} />
       {!!projects?.length && (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="square.and.pencil"
-            accessibilityLabel={`New thread on ${environment?.label ?? "this machine"}`}
-            disabled={!connection?.threadSession}
-            onPress={() => router.navigate({ pathname: "/new-thread", params: { environmentId } })}
-          />
-        </Stack.Toolbar>
+        <HeaderAction
+          placement="right"
+          icon="square.and.pencil"
+          accessibilityLabel={`New thread on ${environment?.label ?? "this machine"}`}
+          disabled={!connection?.threadSession}
+          onPress={() => router.navigate({ pathname: "/new-thread", params: { environmentId } })}
+        />
       )}
       {environment && (
         <View style={styles.status}>

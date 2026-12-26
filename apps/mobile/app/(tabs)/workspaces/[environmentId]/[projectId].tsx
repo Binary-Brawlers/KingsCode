@@ -1,3 +1,4 @@
+import { HeaderAction } from "../../../../src/HeaderAction.tsx";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";
 
@@ -58,19 +59,18 @@ export default function ProjectThreadsScreen() {
     <ThreadSplitView wide={wide} selected={selected}>
       <Stack.Screen options={{ title: project?.title ?? "Threads" }} />
       {project && (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="square.and.pencil"
-            accessibilityLabel={`New thread in ${project.title}`}
-            disabled={!connection?.threadSession}
-            onPress={() =>
-              router.navigate({
-                pathname: "/new-thread",
-                params: { environmentId, projectId, sourceProjectId: projectId },
-              })
-            }
-          />
-        </Stack.Toolbar>
+        <HeaderAction
+          placement="right"
+          icon="square.and.pencil"
+          accessibilityLabel={`New thread in ${project.title}`}
+          disabled={!connection?.threadSession}
+          onPress={() =>
+            router.navigate({
+              pathname: "/new-thread",
+              params: { environmentId, projectId, sourceProjectId: projectId },
+            })
+          }
+        />
       )}
       <FlatList
         contentInsetAdjustmentBehavior="automatic"

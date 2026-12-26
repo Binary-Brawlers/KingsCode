@@ -72,7 +72,7 @@ export function ThreadSplitView({
           // The list scroll view insets itself under the glass header and tab bar.
           // Android NativeTabs already insets the whole tab at the bottom.
           edges={{ right: true, bottom: Platform.OS === "ios" }}
-          style={{ paddingTop: headerHeight }}
+          style={Platform.OS === "ios" ? { paddingTop: headerHeight } : undefined}
         >
           {selected ? (
             // Keyed so switching threads starts a fresh screen: its stream refs, offline

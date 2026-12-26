@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isRunningInExpoGo, PermissionStatus } from "expo";
+import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -23,7 +24,7 @@ const platform = isRunningInExpoGo()
   ? null
   : Platform.OS === "ios"
     ? "apns"
-    : Platform.OS === "android"
+    : Platform.OS === "android" && Constants.expoConfig?.extra?.androidPushConfigured === true
       ? "fcm"
       : null;
 

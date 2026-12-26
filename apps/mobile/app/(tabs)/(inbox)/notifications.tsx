@@ -1,5 +1,6 @@
+import { HeaderAction } from "../../../src/HeaderAction.tsx";
 import { httpUrlOrNull } from "@kingscode/client/notificationActions";
-import { Stack, useNavigation, useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { FlatList, Linking, Text } from "react-native";
 
@@ -115,17 +116,14 @@ export default function NotificationsScreen() {
 
   return (
     <>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button
-          accessibilityLabel={
-            unavailable.length ? "Mark all read on online machines" : "Mark all read"
-          }
-          disabled={markable.length === 0 || busy !== undefined}
-          onPress={markAllRead}
-        >
-          Mark all read
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      <HeaderAction
+        icon="checklist"
+        accessibilityLabel={
+          unavailable.length ? "Mark all read on online machines" : "Mark all read"
+        }
+        disabled={markable.length === 0 || busy !== undefined}
+        onPress={markAllRead}
+      />
       <FlatList
         data={rows}
         keyExtractor={({ environmentId, notification }) =>

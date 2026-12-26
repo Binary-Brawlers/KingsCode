@@ -20,7 +20,7 @@ import type {
 } from "@kingscode/contracts";
 import { threadLinkRefs } from "@kingscode/shared/threadLinks";
 import { useRouter } from "expo-router";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -67,7 +67,7 @@ type PeerReferences = {
 const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
 const OUTPUT_PREVIEW_CHARACTERS = 4_000;
 
-const TOOL_ICONS: Record<ToolRow["type"], SFSymbol> = {
+const TOOL_ICONS: Record<ToolRow["type"], SymbolName> = {
   command_execution: "terminal",
   dynamic_tool: "wrench.and.screwdriver",
   file_change: "pencil",
@@ -417,7 +417,7 @@ function WorkRow({
   accessibilityHint,
   expanded,
 }: {
-  readonly icon: SFSymbol;
+  readonly icon: SymbolName;
   readonly iconColor: string;
   readonly title: string;
   readonly titleColor?: string;

@@ -43,34 +43,41 @@ export default function SettingsScreen() {
         </Text>
       )}
       {isLoading && <ActivityIndicator accessibilityLabel="Loading saved machines" />}
-      {environments.map((environment) => {
-        const connection = connections[environment.id];
-        const projectCount =
-          connection?.status === "connected" ? connection.shell?.projects.length : undefined;
-        return (
-          <BrowserRow
-            key={environment.id}
-            icon="desktopcomputer"
-            title={environment.label}
-            href={{ pathname: "/settings/authorized-clients/[id]", params: { id: environment.id } }}
-          >
-            <View style={styles.status}>
-              <ConnectionIndicator status={connection?.status} />
-              {projectCount !== undefined && (
-                <Text style={[styles.detail, { color: colors.muted }]}>
-                  · {projectCount} {projectCount === 1 ? "project" : "projects"}
-                </Text>
-              )}
-            </View>
-          </BrowserRow>
-        );
-      })}
-      <BrowserRow
-        icon="plus"
-        title="Connect a computer"
-        href="/pair"
-        disabled={isLoading || storageError !== null}
-      />
+      <View style={[styles.group, { backgroundColor: colors.line }]}>
+        {environments.map((environment) => {
+          const connection = connections[environment.id];
+          const projectCount =
+            connection?.status === "connected" ? connection.shell?.projects.length : undefined;
+          return (
+            <BrowserRow
+              grouped
+              key={environment.id}
+              icon="desktopcomputer"
+              title={environment.label}
+              href={{
+                pathname: "/settings/authorized-clients/[id]",
+                params: { id: environment.id },
+              }}
+            >
+              <View style={styles.status}>
+                <ConnectionIndicator status={connection?.status} />
+                {projectCount !== undefined && (
+                  <Text style={[styles.detail, { color: colors.muted }]}>
+                    · {projectCount} {projectCount === 1 ? "project" : "projects"}
+                  </Text>
+                )}
+              </View>
+            </BrowserRow>
+          );
+        })}
+        <BrowserRow
+          grouped
+          icon="plus"
+          title="Connect a computer"
+          href="/pair"
+          disabled={isLoading || storageError !== null}
+        />
+      </View>
       <Text style={[styles.note, { color: colors.muted }]}>
         Tap a computer to manage its authorized devices or see connection details.
       </Text>
@@ -80,7 +87,7 @@ export default function SettingsScreen() {
           <Text accessibilityRole="header" style={[browserStyles.heading, { color: colors.muted }]}>
             Notifications
           </Text>
-          <View style={[styles.notificationRows, { backgroundColor: colors.line }]}>
+          <View style={[styles.group, { backgroundColor: colors.line }]}>
             <BrowserRow
               grouped
               icon={pushEnabled ? "bell.slash" : "bell"}
@@ -118,12 +125,15 @@ export default function SettingsScreen() {
       <Text accessibilityRole="header" style={[browserStyles.heading, { color: colors.muted }]}>
         Automations
       </Text>
-      <BrowserRow icon="clock" title="Scheduled tasks" href="/settings/scheduled-tasks" />
-      <BrowserRow
-        icon="point.3.connected.trianglepath.dotted"
-        title="Workflows"
-        href="/settings/workflows"
-      />
+      <View style={[styles.group, { backgroundColor: colors.line }]}>
+        <BrowserRow grouped icon="clock" title="Scheduled tasks" href="/settings/scheduled-tasks" />
+        <BrowserRow
+          grouped
+          icon="point.3.connected.trianglepath.dotted"
+          title="Workflows"
+          href="/settings/workflows"
+        />
+      </View>
 
       <Text accessibilityRole="header" style={[browserStyles.heading, { color: colors.muted }]}>
         Storage
@@ -169,16 +179,16 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   status: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   detail: { fontSize: 14 },
-  note: { fontSize: 13, paddingHorizontal: spacing.xs, paddingTop: spacing.xs },
-  notificationRows: {
-    borderRadius: 18,
+  note: { fontSize: 13, paddingHorizontal: spacing.xs, paddingTop: spacing.sm },
+  group: {
+    borderRadius: 14,
     borderCurve: "continuous",
     overflow: "hidden",
     gap: StyleSheet.hairlineWidth,
   },
   aboutRow: {
     minHeight: 52,
-    borderRadius: 18,
+    borderRadius: 14,
     borderCurve: "continuous",
     flexDirection: "row",
     alignItems: "center",

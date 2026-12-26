@@ -16,7 +16,7 @@ import { draftModelPickMatchesThread } from "@kingscode/shared/model";
 import { randomUUID } from "expo-crypto";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import * as Haptics from "expo-haptics";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -535,7 +535,7 @@ export function CircleButton({
   isLoading,
   onPress,
 }: {
-  readonly icon: SFSymbol;
+  readonly icon: SymbolName;
   readonly accessibilityLabel: string;
   readonly color: string;
   readonly disabled: boolean;

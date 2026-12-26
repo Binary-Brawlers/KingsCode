@@ -14,7 +14,16 @@ type ThreadSummary = ThreadActivity &
     OrchestrationV2ThreadShell,
     "id" | "title" | "projectId" | "archivedAt" | "deletedAt" | "updatedAt" | "lineage"
   > &
-  Partial<Pick<OrchestrationV2ThreadShell, "delegatedFrom" | "group">>;
+  Partial<
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "delegatedFrom"
+      | "group"
+      | "latestUserMessageAt"
+      | "latestRunStartedAt"
+      | "latestRunCompletedAt"
+    >
+  >;
 type ShellRows = {
   readonly projects: ReadonlyArray<
     Pick<OrchestrationV2ShellSnapshot["projects"][number], "id" | "title">
@@ -116,6 +125,15 @@ function indexChildrenNeedingAction(threads: readonly ThreadSummary[]) {
   const childrenByParentId = new Map<string, ThreadSummary[]>();
   for (const child of threads) {
     if (!isLiveThread(child) || getThreadStatus(child).section !== "Needs Action") continue;
+    // A completed agent can retain an unanswered async question or a usage-limit error.
+    // As on desktop, only roll up requests from a live child run.
+    if (!child.pendingRuntimeRequest || child.pendingRuntimeRequest.kind === "auth_refresh")
+      continue;
+    const live =
+      child.activityRunStatus !== undefined
+        ? child.activityRunStatus !== null
+        : ["preparing", "starting", "running", "waiting"].includes(child.status);
+    if (!live) continue;
     // A delegated child can name the same parent twice.
     const parentIds = new Set([child.lineage.parentThreadId, child.delegatedFrom?.threadId]);
     for (const parentId of parentIds) {
@@ -184,7 +202,12 @@ export function listEnvironmentThreads(
       projectTitle: projectTitles.get(thread.projectId) ?? "Unknown project",
       environmentId: environment.id,
       environmentLabel: environment.label,
-      updatedAtMs: thread.updatedAt.epochMilliseconds,
+      updatedAtMs: Math.max(
+        thread.updatedAt.epochMilliseconds,
+        thread.latestUserMessageAt?.epochMilliseconds ?? 0,
+        thread.latestRunStartedAt?.epochMilliseconds ?? 0,
+        thread.latestRunCompletedAt?.epochMilliseconds ?? 0,
+      ),
       activity: thread,
       ...(thread.group ? { group: thread.group } : {}),
       childNeedsAction: childrenNeedingAction.has(thread.id),
@@ -195,9 +218,25 @@ export function listEnvironmentThreads(
 export interface InboxGroup {
   readonly key: string;
   readonly title: string;
-  readonly tone: "action" | "active" | "group" | "project";
+  readonly tone: "action" | "active" | "group" | "project" | "recent";
   readonly group?: ThreadGroup;
   readonly data: ThreadRowData[];
+}
+
+/** Keep live work visible and order all other conversations across projects and groups by time. */
+export function recentInboxThreads(threads: readonly ThreadRowData[]): InboxGroup[] {
+  const running: ThreadRowData[] = [];
+  const recent: ThreadRowData[] = [];
+  for (const thread of [...threads].sort(compareNewest)) {
+    if (getThreadStatus(thread.activity).section === "Active Now") running.push(thread);
+    else recent.push(thread);
+  }
+  const sections: InboxGroup[] = [];
+  if (running.length)
+    sections.push({ key: "active", title: "Running now", tone: "active", data: running });
+  if (recent.length)
+    sections.push({ key: "recent", title: "Recent chats", tone: "recent", data: recent });
+  return sections;
 }
 
 /**

@@ -1,6 +1,6 @@
 // A native page sheet listing choices in grouped rounded cards, with optional search, like the
 // context pickers in KingsCode's new-task screen. Used for machine, project, model, effort and branch.
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useMemo, useState } from "react";
 import { Modal, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -11,7 +11,7 @@ export interface PickerOption {
   readonly id: string;
   readonly title: string;
   readonly subtitle?: string;
-  readonly icon?: SFSymbol;
+  readonly icon?: SymbolName;
   readonly disabled?: boolean;
 }
 
