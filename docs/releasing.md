@@ -84,6 +84,9 @@ tarball contains `bin/kingscode`, the built web app in `share/kingscode/web`, `L
 `README.txt`. The daemon serves the web app from `<exe dir>/../share/kingscode/web` (it resolves
 symlinks first, so the installer's `current` link works).
 
+The macOS CLI needs macOS 13.3 or later, like the desktop app: the same job builds both, and sharing
+compiled code requires the same deployment target.
+
 ### One-line install
 
 ```sh
