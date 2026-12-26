@@ -48,8 +48,9 @@ sideChat: boolean,
  */
 botId?: string | null, 
 /**
- * The user lets this thread's agent create and manage bots. Missing from servers that
- * cannot do it.
+ * Whether the user lets this thread's agent create and manage bots. Missing for a thread that
+ * never can (a bot's chat, a delegated subagent or a linked machine's thread) and from servers
+ * that cannot do it.
  */
 canManageBots?: boolean, 
 /**

@@ -173,15 +173,18 @@ impl Server {
         }
     }
 
-    fn assert_installed(&self, version: &str) {
+    async fn assert_installed(&self, version: &str) {
         assert_eq!(
             fs::read_link(self.root().join("current")).ok(),
             Some(self.root().join("versions").join(version))
         );
-        assert!(
-            !self.root().join(".ssh-update").exists(),
-            "lock left behind"
-        );
+        // The updater reports the outcome first, then releases the lock as its last step.
+        let lock = self.root().join(".ssh-update");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while lock.exists() {
+            assert!(Instant::now() < deadline, "lock left behind");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 
@@ -239,7 +242,7 @@ async fn updates_itself_to_the_requested_version_once() {
     assert_eq!(text(&server.outcome(&id).await, "status"), "committed");
     assert_eq!(environment_id(&before), environment_id(&after));
     assert_eq!(server.worktrees_dir().await.as_deref(), Some("/kept"));
-    server.assert_installed("1.1.0");
+    server.assert_installed("1.1.0").await;
     let unit = server.unit();
     assert!(!unit.contains("/versions/"), "still pinned: {unit}");
     assert!(unit.contains("--no-web"), "lost its options: {unit}");
@@ -296,7 +299,7 @@ async fn a_broken_release_leaves_the_old_version_and_its_data() {
             .and_then(|runtime| runtime.get("pid").cloned()),
         pid
     );
-    server.assert_installed("1.0.0");
+    server.assert_installed("1.0.0").await;
 
     for (kept, migrates) in [("/before", false), ("/before-migration", true)] {
         if migrates {
@@ -318,7 +321,7 @@ async fn a_broken_release_leaves_the_old_version_and_its_data() {
         assert_eq!(text(&before, "label"), text(&after, "label"));
         assert_eq!(server.worktrees_dir().await.as_deref(), Some(kept));
         assert_eq!(server.unit(), unit);
-        server.assert_installed("1.0.0");
+        server.assert_installed("1.0.0").await;
     }
 }
 

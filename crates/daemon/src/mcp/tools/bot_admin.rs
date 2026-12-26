@@ -57,7 +57,7 @@ const BOT_CHANGED: &str = "The bot changed while waiting for the user. Nothing w
 
 /// Whether `thread` may use these tools at all.
 pub(super) fn is_manager(thread: &Thread) -> bool {
-    thread.can_manage_bots && thread.bot_id.is_none() && thread.subagent.is_none()
+    thread.can_manage_bots == Some(true) && thread.bot_id.is_none() && thread.subagent.is_none()
 }
 
 fn bot_id_schema() -> Value {

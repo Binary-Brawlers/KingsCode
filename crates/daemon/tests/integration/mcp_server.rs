@@ -1551,13 +1551,13 @@ async fn only_a_thread_the_user_allowed_can_manage_bots() {
         }
     };
 
-    assert!(!thread.can_manage_bots);
+    assert_eq!(thread.can_manage_bots, Some(false));
     assert!(!offers_bots(token.clone()).await);
     let (is_error, text) = h.call_tool(&token, "bots_list", json!({})).await;
     assert!(is_error, "{text}");
 
     let allowed = ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
-    assert!(allowed.can_manage_bots);
+    assert_eq!(allowed.can_manage_bots, Some(true));
     assert!(offers_bots(token.clone()).await);
     let (is_error, listed) = h.call_tool(&token, "bots_list", json!({})).await;
     assert!(!is_error, "{listed}");
@@ -1579,7 +1579,7 @@ async fn only_a_thread_the_user_allowed_can_manage_bots() {
             .await,
         "fork",
     );
-    assert!(!fork.thread.can_manage_bots);
+    assert_eq!(fork.thread.can_manage_bots, Some(false));
 
     // Plan mode looks but does not touch.
     let set_mode = |mode| {
