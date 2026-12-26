@@ -26,7 +26,8 @@ Linux x64/arm64 and macOS arm64/x64. Nothing is built on a developer machine.
       - stable: promotes the version of the newest beta (`0.2.0-beta.4` → `0.2.0`);
    2. writes the release notes (`scripts/release/notes.mjs`) and creates a **draft** release;
    3. builds all four desktop platforms and all four headless targets in parallel and uploads
-      their installers/tarballs to the draft;
+      their installers/tarballs to the draft (each macOS job builds both the app and the headless
+      CLI, because macOS runners are scarce);
    4. once every build succeeded: uploads `SHA256SUMS.txt` and the update feed `latest.json`,
       publishes the release (which creates the tag), and updates the Beta update feed.
 
@@ -57,6 +58,24 @@ The `*.app.tar.gz`, `*.sig` and `latest.json` files are for the in-app updater. 
 are produced by `node scripts/release/release.mjs package-headless` and recorded as `kind:
 "headless"` build fragments by `release.mjs fragment`; `finalize` requires one fragment for every
 desktop and headless target, but only desktop fragments feed `latest.json`.
+
+### Desktop install from a terminal
+
+```sh
+curl -fsSL https://kingscode.dev/install-desktop.sh | sh    # macOS
+irm https://kingscode.dev/install-desktop.ps1 | iex         # Windows (PowerShell)
+```
+
+These install the latest stable desktop app from the files above: `*.app.tar.gz` on macOS and
+`*-setup.exe` on Windows, from the updates CDN with GitHub as the fallback. Both check the file
+against `SHA256SUMS.txt` before touching the installed app, stop if KingsCode is open, and need no
+admin rights. Set `KINGSCODE_VERSION` to install another version. The builds aren't notarized or
+code-signed, but the first-launch warnings mostly come from the mark browsers put on downloads,
+which these commands don't add.
+
+`scripts/install-desktop.sh` and `scripts/install-desktop.ps1` are published verbatim from
+`apps/marketing/public/`; a unit test keeps the copies byte-identical. They go live when the
+marketing site is deployed.
 
 ## Headless CLI
 

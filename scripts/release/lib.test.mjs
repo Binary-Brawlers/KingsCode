@@ -601,3 +601,126 @@ exit 1
     }
   });
 });
+
+describe("desktop install scripts", () => {
+  const version = "9.9.9";
+  const macAsset = `KingsCode-${version}-macos-arm64.app.tar.gz`;
+  const windowsAsset = `KingsCode-${version}-windows-x64-setup.exe`;
+  const posixOnly = process.platform === "win32" ? "needs a POSIX shell" : false;
+  const hasPwsh = spawnSync("pwsh", ["-Version"]).status === 0;
+
+  /** A temp folder with a fake release, and command stubs so the macOS script runs anywhere. */
+  function withFixture(run) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kingscode-desktop-install-"));
+    const assets = path.join(root, "assets");
+    const stubs = path.join(root, "stubs");
+    const appDir = path.join(root, "Applications");
+    const app = path.join(appDir, "KingsCode.app");
+    const executable = path.join(app, "Contents", "MacOS", "kingscode-desktop");
+    const writeApp = (parent, content) => {
+      const dir = path.join(parent, "KingsCode.app", "Contents", "MacOS");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "kingscode-desktop"), content);
+    };
+    const stub = (name, body) =>
+      fs.writeFileSync(path.join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const writeChecksum = (name, digest) =>
+      fs.writeFileSync(path.join(assets, "SHA256SUMS.txt"), `${digest}  ${name}\n`);
+    try {
+      for (const dir of [assets, stubs, appDir]) fs.mkdirSync(dir);
+      writeApp(path.join(root, "stage"), "new");
+      const archive = path.join(assets, macAsset);
+      execFileSync("tar", ["-czf", archive, "-C", path.join(root, "stage"), "KingsCode.app"]);
+      writeChecksum(macAsset, createHash("sha256").update(fs.readFileSync(archive)).digest("hex"));
+      stub("uname", 'if [ "$1" = "-s" ]; then echo Darwin; else echo arm64; fi');
+      stub("sw_vers", "echo 14.5");
+      stub("pgrep", "exit 1");
+      stub("shasum", 'shift 2\nexec sha256sum "$@" 2>/dev/null || exec /usr/bin/shasum -a 256 "$@"');
+      const install = () =>
+        spawnSync("sh", [path.join(repoRoot, "scripts/install-desktop.sh")], {
+          env: {
+            ...process.env,
+            PATH: `${stubs}${path.delimiter}${process.env.PATH}`,
+            KINGSCODE_VERSION: version,
+            KINGSCODE_DOWNLOAD_BASE: `file://${assets}`,
+            KINGSCODE_APP_DIR: appDir,
+          },
+          encoding: "utf8",
+        });
+      run({ root, assets, appDir, executable, writeApp, stub, writeChecksum, install });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("keeps the marketing copies byte-identical", () => {
+    for (const name of ["install-desktop.sh", "install-desktop.ps1"]) {
+      assert.equal(
+        fs.readFileSync(path.join(repoRoot, "scripts", name), "utf8"),
+        fs.readFileSync(path.join(repoRoot, "apps/marketing/public", name), "utf8"),
+        name,
+      );
+    }
+  });
+
+  it("downloads files the release publishes", () => {
+    for (const [label, suffix] of [
+      ["macos-arm64", ".app.tar.gz"],
+      ["macos-x64", ".app.tar.gz"],
+      ["windows-x64", "-setup.exe"],
+    ]) {
+      assert.ok(BUILD_TARGETS[label].assets.some(({ name }) => name === suffix), label);
+    }
+  });
+
+  it("replaces the macOS app and leaves nothing else behind", { skip: posixOnly }, () => {
+    withFixture(({ appDir, executable, writeApp, install }) => {
+      writeApp(appDir, "old");
+      const result = install();
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(fs.readFileSync(executable, "utf8"), "new");
+      assert.deepEqual(fs.readdirSync(appDir), ["KingsCode.app"]);
+    });
+  });
+
+  it("keeps the current macOS app when it can't install", { skip: posixOnly }, () => {
+    const cases = [
+      [/checksum mismatch/, ({ writeChecksum }) => writeChecksum(macAsset, "0".repeat(64))],
+      [/KingsCode is open/, ({ stub }) => stub("pgrep", "exit 0")],
+      [/needs macOS 13\.3/, ({ stub }) => stub("sw_vers", "echo 13.2.1")],
+      // Fails only the rename that puts the new app in place.
+      [
+        /could not install/,
+        ({ stub }) =>
+          stub("mv", 'case "$1" in */.kingscode-install.*/KingsCode.app) exit 1 ;; esac\nexec /bin/mv "$@"'),
+      ],
+    ];
+    for (const [message, arrange] of cases) {
+      withFixture((fixture) => {
+        fixture.writeApp(fixture.appDir, "old");
+        arrange(fixture);
+        const result = fixture.install();
+        assert.notEqual(result.status, 0, String(message));
+        assert.match(result.stderr, message);
+        assert.equal(fs.readFileSync(fixture.executable, "utf8"), "old", String(message));
+        assert.deepEqual(fs.readdirSync(fixture.appDir), ["KingsCode.app"], String(message));
+      });
+    }
+  });
+
+  it("never runs a Windows installer whose checksum is wrong", { skip: !hasPwsh && "needs pwsh" }, () => {
+    withFixture(({ root, assets, writeChecksum }) => {
+      const ran = path.join(root, "ran");
+      fs.writeFileSync(path.join(assets, windowsAsset), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+      writeChecksum(windowsAsset, "0".repeat(64));
+      const script = path.join(repoRoot, "scripts/install-desktop.ps1");
+      const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", script], {
+        env: { ...process.env, KINGSCODE_VERSION: version, KINGSCODE_DOWNLOAD_BASE: assets },
+        encoding: "utf8",
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(`${result.stdout}${result.stderr}`, /Checksum mismatch/);
+      assert.equal(fs.existsSync(ran), false);
+    });
+  });
+});
