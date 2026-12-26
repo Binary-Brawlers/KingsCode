@@ -88,7 +88,7 @@ lto = "thin"
 codegen-units = 1
 
 # Releases reuse compiled dependencies from a cache, so our own crates are most of the build. Splitting
-# only those makes it 13-19% faster on Windows and macOS, for a desktop download about 2-3% bigger.
+# only those makes it 13-19% faster on Windows and macOS, for downloads about 2 MB bigger.
 [profile.release.package.kingscode-agents]
 codegen-units = 4
 
