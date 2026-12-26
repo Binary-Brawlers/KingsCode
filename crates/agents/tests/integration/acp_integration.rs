@@ -1508,6 +1508,8 @@ fn is_user_message(event: &DurableEvent, expected: &str) -> bool {
 #[tokio::test]
 async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
     let (_data_dir, proj_dir, store, manager) = setup_manager().await;
+    // Long enough to edit the steer in step 5 before the hanging turn is stopped.
+    manager.set_interrupt_grace(Duration::from_millis(750));
     let project = ok_or_panic(
         store
             .add_project(ProjectAddParams {

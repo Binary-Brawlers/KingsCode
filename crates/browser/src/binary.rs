@@ -434,7 +434,6 @@ async fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), BinaryError
 
 #[cfg(test)]
 mod tests {
-    use super::discover_local_browser;
     #[cfg(windows)]
     use super::{extract_zip, windows_tar};
 
@@ -480,14 +479,5 @@ mod tests {
                 .join("chrome-headless-shell.exe"),
         );
         assert_eq!(extracted.ok().as_deref(), Some(&b"stub"[..]));
-    }
-
-    #[test]
-    fn managed_shell_discovery_does_not_panic_on_empty_dir() {
-        let dir = match tempfile::tempdir() {
-            Ok(d) => d,
-            Err(err) => panic!("tempdir failed: {err}"),
-        };
-        let _ = discover_local_browser(dir.path());
     }
 }

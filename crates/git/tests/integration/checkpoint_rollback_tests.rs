@@ -15,8 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(unix)]
 use kingscode_git::checkpoint::worktree_entry_matches_blob;
 use kingscode_git::checkpoint::{
-    DEFAULT_CHECKPOINT_DIFF_MAX_BYTES, MAX_UNTRACKED_FILE_COUNT, ROLLBACK_DELETE_CONFIRM_THRESHOLD,
-    TRASH_RETENTION_MS,
+    DEFAULT_CHECKPOINT_DIFF_MAX_BYTES, ROLLBACK_DELETE_CONFIRM_THRESHOLD, TRASH_RETENTION_MS,
 };
 #[cfg(unix)]
 use kingscode_git::fetch_pr_status;
@@ -751,12 +750,13 @@ async fn too_many_untracked_files_abort_capture_and_gate_rollback() {
     let repo = init_repo();
     let root = repo.path();
     let trash = ok_or_panic(tempfile::tempdir(), "trash tempdir");
-    let runner = GitRunner::new();
+    let max_untracked = 20;
+    let runner = GitRunner::new().with_max_untracked_files(max_untracked);
     let pre = capture(&runner, root, "pre").await;
     write(&root.join("README.md"), "# Edited\n");
     let many = root.join("many");
     ok_or_panic(fs::create_dir_all(&many), "mkdir many");
-    let total = MAX_UNTRACKED_FILE_COUNT + 1;
+    let total = max_untracked + 1;
     for i in 0..total {
         ok_or_panic(fs::write(many.join(format!("f{i}.txt")), "x"), "write many");
     }
