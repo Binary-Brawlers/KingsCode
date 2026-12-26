@@ -6,9 +6,11 @@
 //! before anything happens.
 //!
 //! [`list`] is async because some tools are offered only to some chats: the bot tools appear
-//! only when the calling thread is a bot's chat.
+//! only when the calling thread is a bot's chat, and the tools that manage bots only in a thread the
+//! user allowed to.
 
 mod background_tasks;
+mod bot_admin;
 mod bots;
 mod cloud;
 mod computer;
@@ -101,14 +103,15 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     }
     // Bot-only tools stay off the list for ordinary chats, so their agents never try them. A
     // thread that cannot be read is treated as an ordinary one.
-    let (is_bot_chat, peer_writes, computer_tools) =
+    let (is_bot_chat, manages_bots, peer_writes, computer_tools) =
         match ctx.state.store.get_thread(&ctx.session.thread_id).await {
             Ok(thread) => (
                 thread.bot_id.is_some(),
+                bot_admin::is_manager(&thread),
                 thread.interaction_mode != kingscode_protocol::InteractionMode::Plan,
                 thread.bot_id.is_none() && thread.subagent.is_none(),
             ),
-            Err(_) => (false, false, false),
+            Err(_) => (false, false, false, false),
         };
     // A bot's chat stays in its own project, so it never reaches another machine.
     if is_bot_chat {
@@ -116,6 +119,9 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     } else {
         specs.push(projects::spec());
         specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
+    }
+    if manages_bots {
+        specs.extend(bot_admin::specs());
     }
     // Providers can cache this list for the whole session. Turn authority and Plan mode
     // can change mid-session, so enforce them on each call, including computer_apps.
@@ -185,6 +191,7 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "bot_schedule_delete" => bots::bot_schedule_delete(ctx, &args).await,
         "bot_list" => bots::bot_list(ctx, &args).await,
         "bot_chats" => bots::bot_chats(ctx, &args).await,
+        name if name.starts_with("bots_") => return bot_admin::call(ctx, name, &args).await,
         _ => return peers::outbound_call(ctx, name, &args).await,
     })
 }

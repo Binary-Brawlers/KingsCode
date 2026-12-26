@@ -1,6 +1,7 @@
 import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@kingscode/contracts";
 import {
   ArchiveIcon,
+  BotIcon,
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
@@ -32,6 +33,7 @@ import type { ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
   archive: ArchiveIcon,
+  bot: BotIcon,
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,
   copy: CopyIcon,

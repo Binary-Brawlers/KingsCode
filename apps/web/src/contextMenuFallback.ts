@@ -53,6 +53,14 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "circle", attrs: { cx: "6", cy: "18", r: "3" } },
     { tag: "path", attrs: { d: "M18 9a9 9 0 0 1-9 9" } },
   ],
+  bot: [
+    { tag: "path", attrs: { d: "M12 8V4H8" } },
+    { tag: "rect", attrs: { width: "16", height: "12", x: "4", y: "8", rx: "2" } },
+    { tag: "path", attrs: { d: "M2 14h2" } },
+    { tag: "path", attrs: { d: "M20 14h2" } },
+    { tag: "path", attrs: { d: "M15 13v2" } },
+    { tag: "path", attrs: { d: "M9 13v2" } },
+  ],
   hash: [
     { tag: "line", attrs: { x1: "4", x2: "20", y1: "9", y2: "9" } },
     { tag: "line", attrs: { x1: "4", x2: "20", y1: "15", y2: "15" } },

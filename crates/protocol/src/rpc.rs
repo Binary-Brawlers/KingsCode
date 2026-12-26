@@ -670,6 +670,21 @@ pub struct ThreadSetRuntimeModeResult {
     pub thread: Thread,
 }
 
+/// Parameters for `thread.set_bot_manager`: whether the thread's agent may manage bots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSetBotManagerParams {
+    pub thread_id: String,
+    pub enabled: bool,
+}
+
+/// Result of `thread.set_bot_manager`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSetBotManagerResult {
+    pub thread: Thread,
+}
+
 /// Parameters for `thread.set_interaction_mode`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

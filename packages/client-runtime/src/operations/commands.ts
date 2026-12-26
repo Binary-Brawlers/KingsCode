@@ -637,6 +637,20 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
   });
 });
 
+export interface SetThreadBotManagerInput extends ThreadCommandInput {
+  readonly enabled: boolean;
+}
+export const setThreadBotManager = Effect.fn("EnvironmentCommands.setThreadBotManager")(function* (
+  input: SetThreadBotManagerInput,
+) {
+  return yield* dispatch({
+    type: "thread.bot-manager.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {

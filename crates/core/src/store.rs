@@ -526,7 +526,7 @@ macro_rules! select_threads {
         concat!(
             "SELECT t.id, t.project_id, t.title, t.provider, t.provider_agent_id, t.model, t.config_values_json, \
              t.provider_session_id, t.workspace_mode, t.runtime_mode, t.interaction_mode, t.branch, t.base_ref, t.worktree_path, \
-             t.forked_from_thread_id, t.forked_from_turn_id, t.side_chat, t.bot_id, \
+             t.forked_from_thread_id, t.forked_from_turn_id, t.side_chat, t.bot_id, t.can_manage_bots, \
              t.parent_thread_id, t.relationship_to_parent, t.delegated_task_id, \
              t.delegated_by_turn_id, t.delegated_prompt, t.delegated_role, \
              t.delegated_result_summary, \
@@ -695,6 +695,10 @@ fn row_to_thread(row: &SqliteRow) -> Result<Thread, CoreError> {
         },
         bot_id: match row_opt_str(row, "bot_id") {
             Ok(v) => v,
+            Err(e) => return Err(e),
+        },
+        can_manage_bots: match row_i64(row, "can_manage_bots") {
+            Ok(v) => v != 0,
             Err(e) => return Err(e),
         },
         organization: match crate::organize::row_to_thread_organization(row) {
@@ -2378,6 +2382,7 @@ impl CoreStore {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
+            can_manage_bots: false,
             organization: initial_organization,
             links: None,
             usage_limit: None,
@@ -2970,6 +2975,46 @@ impl CoreStore {
             Ok(t) => t,
             Err(err) => return Err(err),
         };
+        self.bus.publish_global(DurableEvent::ThreadUpdated {
+            thread: thread.clone(),
+        });
+        Ok(thread)
+    }
+
+    /// Lets a thread's agent manage bots, or stops it, and broadcasts `ThreadUpdated`.
+    ///
+    /// # Errors
+    /// `NotFound` for an unknown thread; `InvalidInput` when it is a bot's chat, a delegated
+    /// subagent or a linked machine's thread, which can never manage bots.
+    pub async fn set_thread_can_manage_bots(
+        &self,
+        thread_id: &str,
+        enabled: bool,
+    ) -> Result<Thread, CoreError> {
+        let res = match sqlx::query(
+            // The write itself is guarded, so a thread that just became a bot's chat is refused.
+            "UPDATE threads SET can_manage_bots = ?1, updated_at_ms = ?2 WHERE id = ?3 \
+             AND (?1 = 0 OR (bot_id IS NULL AND peer_client_id IS NULL \
+               AND COALESCE(relationship_to_parent, '') <> 'subagent'))",
+        )
+        .bind(i64::from(enabled))
+        .bind(now_epoch_ms())
+        .bind(thread_id)
+        .execute(self.db.writer())
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => return Err(db_err("set_thread_can_manage_bots", err)),
+        };
+        let thread = match self.get_thread(thread_id).await {
+            Ok(thread) => thread,
+            Err(err) => return Err(err),
+        };
+        if res.rows_affected() == 0 {
+            return Err(CoreError::InvalidInput(
+                "Only a thread you started yourself can manage bots.".to_string(),
+            ));
+        }
         self.bus.publish_global(DurableEvent::ThreadUpdated {
             thread: thread.clone(),
         });

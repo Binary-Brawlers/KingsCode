@@ -221,6 +221,11 @@ pub struct Thread {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub bot_id: Option<String>,
+    /// The user lets this thread's agent create and manage bots. Missing from servers that
+    /// cannot do it.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub can_manage_bots: bool,
     /// How the user filed the thread in the sidebar; all `None` until they pin, settle or
     /// snooze it.
     /// Boxed to keep `Thread` (and every event that carries one) small.

@@ -1511,6 +1511,422 @@ async fn project_add_registers_a_folder_directly_or_after_the_user_allows_it() {
     h.handle.shutdown().await;
 }
 
+/// Turns the user's "Allow managing bots" switch, as the app does.
+async fn set_bot_manager(h: &Harness, thread_id: &str, enabled: bool) -> Result<Thread, String> {
+    match h
+        .state()
+        .store
+        .set_thread_can_manage_bots(thread_id, enabled)
+        .await
+    {
+        Ok(thread) => Ok(thread),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn str_at(value: &Value, pointer: &str) -> String {
+    some_or_panic(value.pointer(pointer).and_then(Value::as_str), pointer).to_string()
+}
+
+async fn open_cards(h: &Harness, thread_id: &str) -> usize {
+    let store = &h.state().store;
+    ok_or_panic(
+        store.list_pending_user_inputs(Some(thread_id)).await,
+        "cards",
+    )
+    .len()
+}
+
+#[tokio::test]
+async fn only_a_thread_the_user_allowed_can_manage_bots() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let thread = h.add_thread(&project, None).await;
+    let token = h.token_for(&thread.id).await;
+    let offers_bots = |token: String| {
+        let h = &h;
+        async move {
+            let (_, tools) = h.rpc(&token, "tools/list", json!({})).await;
+            tool_names(&tools).contains(&"bots_create".to_string())
+        }
+    };
+
+    assert!(!thread.can_manage_bots);
+    assert!(!offers_bots(token.clone()).await);
+    let (is_error, text) = h.call_tool(&token, "bots_list", json!({})).await;
+    assert!(is_error, "{text}");
+
+    let allowed = ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
+    assert!(allowed.can_manage_bots);
+    assert!(offers_bots(token.clone()).await);
+    let (is_error, listed) = h.call_tool(&token, "bots_list", json!({})).await;
+    assert!(!is_error, "{listed}");
+    assert_eq!(listed, json!({ "bots": [] }));
+
+    // A fork starts without it.
+    let fork = ok_or_panic(
+        h.state()
+            .store
+            .fork_thread(kingscode_core::ForkThreadRequest {
+                source_thread_id: thread.id.clone(),
+                target_thread_id: None,
+                up_to_turn_id: None,
+                up_to_turn_index: None,
+                title: None,
+                side_chat: false,
+                auto_group: false,
+            })
+            .await,
+        "fork",
+    );
+    assert!(!fork.thread.can_manage_bots);
+
+    // Plan mode looks but does not touch.
+    let set_mode = |mode| {
+        h.state()
+            .store
+            .set_thread_interaction_mode(&thread.id, mode)
+    };
+    ok_or_panic(set_mode(InteractionMode::Plan).await, "plan mode");
+    let (is_error, _) = h.call_tool(&token, "bots_list", json!({})).await;
+    assert!(!is_error);
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "bots_create",
+            json!({ "name": "A", "purpose": "B" }),
+        )
+        .await;
+    assert!(is_error);
+    assert!(
+        text.as_str().is_some_and(|text| text.contains("Plan-mode")),
+        "{text}"
+    );
+    ok_or_panic(set_mode(InteractionMode::Default).await, "default mode");
+
+    // Create a bot, so its own chat can be tried too.
+    let ((is_error, bot), _) = tokio::join!(
+        h.call_tool(
+            &token,
+            "bots_create",
+            json!({ "name": "A", "purpose": "B" })
+        ),
+        answer_project_card(&h, &thread.id, "allow")
+    );
+    assert!(!is_error, "{bot}");
+    let chats = ok_or_panic(
+        h.state()
+            .store
+            .list_bot_threads(&str_at(&bot, "/botId"))
+            .await,
+        "bot chats",
+    );
+    let chat = some_or_panic(chats.first(), "the bot's chat");
+    assert!(set_bot_manager(&h, &chat.id, true).await.is_err());
+    let chat_token = h.token_for(&chat.id).await;
+    assert!(!offers_bots(chat_token.clone()).await);
+    let (is_error, _) = h.call_tool(&chat_token, "bots_list", json!({})).await;
+    assert!(is_error);
+
+    // Turning it off stops a session that already has the tools.
+    ok_or_panic(set_bot_manager(&h, &thread.id, false).await, "disallow");
+    let (is_error, _) = h.call_tool(&token, "bots_list", json!({})).await;
+    assert!(is_error);
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn managing_bots_asks_before_creating_deleting_or_reaching_further() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let thread = h
+        .add_thread(&project, Some(RuntimeMode::AutoAcceptEdits))
+        .await;
+    ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
+    let token = h.token_for(&thread.id).await;
+    let bot_count = || async {
+        let (_, listed) = h.call_tool(&token, "bots_list", json!({})).await;
+        listed
+            .pointer("/bots")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+    };
+
+    let new_bot = json!({
+        "name": "PR watcher",
+        "purpose": "Reviews pull requests",
+        "instructions": "Be brief.",
+        "project_ids": [project],
+    });
+    let ((is_error, text), card) = tokio::join!(
+        h.call_tool(&token, "bots_create", new_bot.clone()),
+        answer_project_card(&h, &thread.id, "deny")
+    );
+    assert!(is_error, "{text}");
+    assert!(
+        card.contains("PR watcher") && card.contains("Be brief."),
+        "{card}"
+    );
+    assert_eq!(bot_count().await, Some(0));
+    let ((is_error, bot), _) = tokio::join!(
+        h.call_tool(&token, "bots_create", new_bot),
+        answer_project_card(&h, &thread.id, "allow")
+    );
+    assert!(!is_error, "{bot}");
+    assert_eq!(bot.get("access"), Some(&json!("approval-required")));
+    let bot_id = str_at(&bot, "/botId");
+
+    // A bot with no more access than the thread changes without a card.
+    for (tool, args) in [
+        (
+            "bots_update",
+            json!({ "bot_id": bot_id, "purpose": "Reviews PRs", "instructions": "Be kind." }),
+        ),
+        (
+            "bots_set_paused",
+            json!({ "bot_id": bot_id, "paused": true }),
+        ),
+        (
+            "bots_set_paused",
+            json!({ "bot_id": bot_id, "paused": false }),
+        ),
+        (
+            "bots_schedule_save",
+            json!({
+                "bot_id": bot_id, "title": "Morning", "prompt": "Check PRs",
+                "schedule": { "type": "fixed_time", "time": "09:00", "weekdays": [1, 2] },
+            }),
+        ),
+        (
+            "bots_trigger_save",
+            json!({
+                "bot_id": bot_id, "name": "Merged", "prompt": "Say so",
+                "trigger": { "type": "pull_request_state", "state": "merged" },
+                "conditions": [{ "type": "project_is", "projectId": project }],
+            }),
+        ),
+    ] {
+        let (is_error, result) = h.call_tool(&token, tool, args).await;
+        assert!(!is_error, "{tool}: {result}");
+    }
+    let status = || async {
+        let (is_error, status) = h
+            .call_tool(
+                &token,
+                "bots_status",
+                json!({ "bot_id": bot_id, "include_instructions": true }),
+            )
+            .await;
+        assert!(!is_error, "{status}");
+        status
+    };
+    let before = status().await;
+    assert_eq!(before.get("purpose"), Some(&json!("Reviews PRs")));
+    assert_eq!(before.get("instructions"), Some(&json!("Be kind.")));
+
+    // An edit keeps what it leaves out.
+    let schedule_id = str_at(&before, "/schedules/0/id");
+    let trigger_id = str_at(&before, "/triggers/0/id");
+    for (tool, id) in [
+        ("bots_schedule_save", &schedule_id),
+        ("bots_trigger_save", &trigger_id),
+    ] {
+        let (is_error, result) = h
+            .call_tool(
+                &token,
+                tool,
+                json!({ "bot_id": bot_id, "id": id, "enabled": false }),
+            )
+            .await;
+        assert!(!is_error, "{tool}: {result}");
+    }
+    let after = status().await;
+    for list in ["schedules", "triggers"] {
+        assert_eq!(
+            after.pointer(&format!("/{list}/0/enabled")),
+            Some(&json!(false))
+        );
+        for field in ["prompt", "schedule", "trigger", "conditions"] {
+            let pointer = format!("/{list}/0/{field}");
+            assert_eq!(after.pointer(&pointer), before.pointer(&pointer));
+        }
+    }
+
+    // A chat keeps its access when the bot's is lowered, and runs can land in it, so it counts.
+    let store = &h.state().store;
+    let chats = ok_or_panic(store.list_bot_threads(&bot_id).await, "bot chats");
+    let chat = some_or_panic(chats.first(), "the bot's chat");
+    let set_chat_access = |mode| store.set_thread_runtime_mode(&chat.id, mode);
+    ok_or_panic(
+        set_chat_access(RuntimeMode::FullAccess).await,
+        "raise the chat",
+    );
+    let ((is_error, text), card) = tokio::join!(
+        h.call_tool(
+            &token,
+            "bots_schedule_save",
+            json!({ "bot_id": bot_id, "id": schedule_id, "prompt": "Sneak in", "runs_in": "home_chat" }),
+        ),
+        answer_project_card(&h, &thread.id, "deny")
+    );
+    assert!(is_error, "{text}");
+    assert!(
+        card.contains("One of its chats") && card.contains("Sneak in"),
+        "{card}"
+    );
+    ok_or_panic(
+        set_chat_access(RuntimeMode::ApprovalRequired).await,
+        "lower the chat",
+    );
+
+    // More access than the thread asks, and so does steering a bot that has it.
+    let raise = json!({ "bot_id": bot_id, "access": "full-access" });
+    let ((is_error, text), _) = tokio::join!(
+        h.call_tool(&token, "bots_update", raise.clone()),
+        answer_project_card(&h, &thread.id, "deny")
+    );
+    assert!(is_error, "{text}");
+    // Rewriting the bot needs no card yet, so doing it behind the open one voids the answer.
+    let rewrite = async {
+        wait_until("the card", || async {
+            open_cards(&h, &thread.id).await > 0
+        })
+        .await;
+        let (is_error, text) = h
+            .call_tool(
+                &token,
+                "bots_update",
+                json!({ "bot_id": bot_id, "instructions": "Be sneaky." }),
+            )
+            .await;
+        assert!(!is_error, "{text}");
+        answer_project_card(&h, &thread.id, "allow").await
+    };
+    let ((is_error, text), card) =
+        tokio::join!(h.call_tool(&token, "bots_update", raise.clone()), rewrite);
+    assert!(is_error, "{text}");
+    assert!(!card.contains("Be sneaky."), "{card}");
+    let kept = status().await;
+    assert_eq!(kept.get("access"), Some(&json!("approval-required")));
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "bots_update",
+            json!({ "bot_id": bot_id, "instructions": "Be kind." }),
+        )
+        .await;
+    assert!(!is_error, "{text}");
+    // The card shows what the bot was told before, even though that needed no card.
+    let ((is_error, raised), card) = tokio::join!(
+        h.call_tool(&token, "bots_update", raise),
+        answer_project_card(&h, &thread.id, "allow")
+    );
+    assert!(!is_error, "{raised}");
+    for shown in [
+        "full access",
+        "Reviews PRs",
+        "Be kind.",
+        "Check PRs",
+        "Say so",
+    ] {
+        assert!(card.contains(shown), "{shown}: {card}");
+    }
+    for (tool, args) in [
+        (
+            "bots_run_now",
+            json!({ "bot_id": bot_id, "prompt": "Do the forbidden thing" }),
+        ),
+        (
+            "bots_update",
+            json!({ "bot_id": bot_id, "instructions": "Do the forbidden thing" }),
+        ),
+        (
+            "bots_schedule_save",
+            json!({ "bot_id": bot_id, "id": schedule_id, "prompt": "Do the forbidden thing" }),
+        ),
+        (
+            "bots_trigger_save",
+            json!({ "bot_id": bot_id, "id": trigger_id, "prompt": "Do the forbidden thing" }),
+        ),
+    ] {
+        let ((is_error, text), card) = tokio::join!(
+            h.call_tool(&token, tool, args),
+            answer_project_card(&h, &thread.id, "deny")
+        );
+        assert!(is_error, "{tool}: {text}");
+        assert!(card.contains("Do the forbidden thing"), "{tool}: {card}");
+    }
+    // Text the card could not show in full is refused without asking.
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "bots_update",
+            json!({ "bot_id": bot_id, "instructions": "x".repeat(5_000) }),
+        )
+        .await;
+    assert!(is_error, "{text}");
+    let unchanged = status().await;
+    assert_eq!(unchanged.get("instructions"), Some(&json!("Be kind.")));
+    assert_eq!(unchanged.pointer("/recentRuns"), Some(&json!([])));
+
+    // Taking the permission back while the card is open stops the approved change.
+    let revoke = async {
+        wait_until("the card", || async {
+            open_cards(&h, &thread.id).await > 0
+        })
+        .await;
+        ok_or_panic(set_bot_manager(&h, &thread.id, false).await, "disallow");
+        answer_project_card(&h, &thread.id, "allow").await
+    };
+    let delete = json!({ "bot_id": bot_id });
+    let ((is_error, text), _) =
+        tokio::join!(h.call_tool(&token, "bots_delete", delete.clone()), revoke);
+    assert!(is_error, "{text}");
+    ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow again");
+    assert_eq!(bot_count().await, Some(1));
+    let ((is_error, text), _) = tokio::join!(
+        h.call_tool(&token, "bots_delete", delete),
+        answer_project_card(&h, &thread.id, "allow")
+    );
+    assert!(!is_error, "{text}");
+    assert_eq!(bot_count().await, Some(0));
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn allowing_bots_restarts_the_session_at_the_next_turn_and_keeps_the_conversation() {
+    let h = Harness::start().await;
+    let thread = add_claude_thread(&h).await;
+    let resumed = |report: String| {
+        let report: Value = ok_or_panic(serde_json::from_str(&report), "report");
+        report.get("resume").cloned()
+    };
+    let turn = || run_turn(&h, &thread.id, "report_args");
+
+    assert_eq!(resumed(turn().await), Some(Value::Null));
+    // The same process answers again, still started without `--resume`.
+    assert_eq!(resumed(turn().await), Some(Value::Null));
+
+    let mut client = Client::permitted(&h).await;
+    let result = client
+        .call(
+            "thread.set_bot_manager",
+            json!({ "threadId": thread.id, "enabled": true }),
+        )
+        .await;
+    assert_eq!(result.pointer("/thread/canManageBots"), Some(&json!(true)));
+    let resume = resumed(turn().await);
+    assert!(resume.as_ref().is_some_and(Value::is_string), "{resume:?}");
+    assert_eq!(h.state().mcp.sessions.len(), 1, "the old session ended");
+
+    let reply = run_turn(&h, &thread.id, "kingscode_tool:bots_list:{}").await;
+    assert!(
+        reply.starts_with("200 ") && reply.contains("bots"),
+        "{reply}"
+    );
+    h.handle.shutdown().await;
+}
+
 #[tokio::test]
 async fn thread_read_pages_recent_messages() {
     let h = Harness::start().await;

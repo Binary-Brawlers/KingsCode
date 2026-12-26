@@ -94,6 +94,17 @@ describe("buildThreadActionMenuItems", () => {
   });
 });
 
+it("offers bot management only where the thread can have it", () => {
+  const botItem = (state: Partial<ThreadActionMenuState>) =>
+    buildThreadActionMenuItems({ ...baseState, ...state }).find((item) =>
+      item.id.endsWith("allow-bots"),
+    );
+  expect(botItem({})).toBeUndefined();
+  expect(botItem({ canManageBots: false })?.id).toBe("allow-bots");
+  expect(botItem({ canManageBots: true })?.id).toBe("disallow-bots");
+  expect(botItem({ canManageBots: false, canOperate: false })?.disabled).toBe(true);
+});
+
 it("allows local pet toggles on read-only threads", () => {
   expect(threadActionRequiresOperate("toggle-pet")).toBe(false);
   for (const active of [false, true]) {

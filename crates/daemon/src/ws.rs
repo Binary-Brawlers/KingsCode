@@ -43,16 +43,17 @@ use kingscode_protocol::{
     ThreadGenerateTitleResult, ThreadGetParams, ThreadGetResult, ThreadHistoryPageParams,
     ThreadLimitRecoveryParams, ThreadLimitRecoveryResult, ThreadListParams, ThreadListResult,
     ThreadOrganizeParams, ThreadOrganizeResult, ThreadRenameParams, ThreadRenameResult,
-    ThreadSearchMessagesParams, ThreadSetInteractionModeParams, ThreadSetInteractionModeResult,
-    ThreadSetRuntimeModeParams, ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams,
-    ThreadSuggestPromptParams, ThreadSuggestPromptResult, ThreadToolOutputParams,
-    ThreadUnsubscribeParams, ThreadUnsubscribeResult, ThreadUpdateModelParams,
-    ThreadUpdateModelResult, ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult,
-    ThreadsSubscribeParams, ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams,
-    TurnForceStopResult, TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams,
-    TurnQueueCancelResult, TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult,
-    TurnQueueStartParams, TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult,
-    TurnStatus, UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
+    ThreadSearchMessagesParams, ThreadSetBotManagerParams, ThreadSetBotManagerResult,
+    ThreadSetInteractionModeParams, ThreadSetInteractionModeResult, ThreadSetRuntimeModeParams,
+    ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams, ThreadSuggestPromptParams,
+    ThreadSuggestPromptResult, ThreadToolOutputParams, ThreadUnsubscribeParams,
+    ThreadUnsubscribeResult, ThreadUpdateModelParams, ThreadUpdateModelResult,
+    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeParams,
+    ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult,
+    TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult,
+    TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams,
+    TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus,
+    UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
 };
 use kingscode_protocol::{AppSettings, OutboundNotificationSettings};
 use kingscode_usage::{UsageDirectories, UsageError};
@@ -2599,6 +2600,23 @@ async fn dispatch_rpc_inner(
                 Err(err) => return Err(map_core_error(err)),
             };
             serialize_result(ThreadSetInteractionModeResult { thread })
+        }
+        "thread.set_bot_manager" => {
+            let parsed: ThreadSetBotManagerParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            let thread = match state
+                .store
+                .set_thread_can_manage_bots(&parsed.thread_id, parsed.enabled)
+                .await
+            {
+                Ok(t) => t,
+                Err(err) => return Err(map_core_error(err)),
+            };
+            // Agents read their tool list once, when their session starts.
+            state.agent_manager.refresh_session_tools(&thread.id);
+            serialize_result(ThreadSetBotManagerResult { thread })
         }
         "thread.archive" => {
             let parsed: ThreadArchiveParams = match parse_params(params) {

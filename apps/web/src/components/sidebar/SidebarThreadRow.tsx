@@ -45,6 +45,7 @@ import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
+  BotIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -1296,6 +1297,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : null;
   const showPin =
     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
+  const botManagerIndicator = thread.canManageBots ? (
+    <SharedTooltipTrigger
+      render={
+        <span
+          role="img"
+          aria-label={gt("Can manage bots")}
+          className="inline-flex shrink-0 items-center text-muted-foreground/65"
+        />
+      }
+      label={
+        <>
+          <T>Can manage bots</T>
+        </>
+      }
+    >
+      <BotIcon aria-hidden className="size-3" />
+    </SharedTooltipTrigger>
+  ) : null;
   const pinIndicator = showPin ? (
     props.pinningSupported && canOperateThread && !sortable?.isDragging ? (
       <SharedTooltipTrigger
@@ -1515,6 +1534,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {outline && !multiline ? outlineEnv : null}
             {outline && !multiline ? outlineModel : null}
             {inFolder && multiline ? titleLineIcons : null}
+            {botManagerIndicator}
             {pinIndicator}
             {multiline || outline ? null : terminalStatusIcon}
             {multiline || outline ? null : issueBadge}
@@ -1712,6 +1732,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             ) : null}
             {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
+            {botManagerIndicator}
             {pinIndicator}
             {props.projectDisplayName ? (
               <span

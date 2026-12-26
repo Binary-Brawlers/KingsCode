@@ -21,6 +21,8 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "allow-bots"
+  | "disallow-bots"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -134,6 +136,8 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
+  /** Whether the agent may manage bots. Undefined when this thread or its server never can. */
+  readonly canManageBots?: boolean | undefined;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
 }
@@ -326,6 +330,21 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.canManageBots === undefined
+      ? []
+      : [
+          state.canManageBots
+            ? {
+                id: "disallow-bots" as const,
+                label: resolve(msg("Stop managing bots")),
+                icon: "bot",
+              }
+            : {
+                id: "allow-bots" as const,
+                label: resolve(msg("Allow managing bots")),
+                icon: "bot",
+              },
+        ]),
     ...(state.supports.autoSettleOptOut
       ? [
           {

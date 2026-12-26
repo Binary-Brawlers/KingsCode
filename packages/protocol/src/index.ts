@@ -436,6 +436,8 @@ export type { ThreadRetrySetupResult } from "./generated/ThreadRetrySetupResult"
 export type { ThreadSearchMatch } from "./generated/ThreadSearchMatch";
 export type { ThreadSearchMessagesParams } from "./generated/ThreadSearchMessagesParams";
 export type { ThreadSearchMessagesResult } from "./generated/ThreadSearchMessagesResult";
+export type { ThreadSetBotManagerParams } from "./generated/ThreadSetBotManagerParams";
+export type { ThreadSetBotManagerResult } from "./generated/ThreadSetBotManagerResult";
 export type { ThreadSetInteractionModeParams } from "./generated/ThreadSetInteractionModeParams";
 export type { ThreadSetInteractionModeResult } from "./generated/ThreadSetInteractionModeResult";
 export type { ThreadSetLinksParams } from "./generated/ThreadSetLinksParams";

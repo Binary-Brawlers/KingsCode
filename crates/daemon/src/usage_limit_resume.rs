@@ -337,6 +337,7 @@ mod tests {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
+            can_manage_bots: false,
             organization: None,
             links: None,
             usage_limit: Some(Box::new(limit)),

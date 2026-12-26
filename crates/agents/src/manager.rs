@@ -114,6 +114,8 @@ struct SessionHandle {
     supports_mid_turn_input: bool,
     /// When a turn last started or ended on the session; idle eviction counts from here.
     last_activity: Instant,
+    /// The tools KingsCode offers this session changed, and the agent only reads them at start.
+    has_stale_tools: bool,
 }
 
 /// One session as seen by an idle sweep: when it was last active, and what its actor reported
@@ -1513,6 +1515,12 @@ impl AgentManager {
             record(&turn);
         }
 
+        // The turn row keeps every other turn off the thread, and the transcript a restart may
+        // need does not have this turn's message yet.
+        if let Err(err) = self.restart_stale_session(thread_id).await {
+            warn!(error = %err, "could not restart a session to refresh its tools");
+        }
+
         if let Err(err) = self
             .store
             .update_thread_status(thread_id, ThreadStatus::Running, None)
@@ -1730,6 +1738,7 @@ impl AgentManager {
                     tx,
                     supports_mid_turn_input: false,
                     last_activity: Instant::now(),
+                    has_stale_tools: false,
                 }
             } else if is_claude {
                 let tx =
@@ -1769,6 +1778,7 @@ impl AgentManager {
                     tx,
                     supports_mid_turn_input: true,
                     last_activity: Instant::now(),
+                    has_stale_tools: false,
                 }
             } else if crate::codex::is_codex_cli_command(&agent.command) {
                 let tx = crate::codex::spawn_codex_session_actor(
@@ -1803,6 +1813,7 @@ impl AgentManager {
                     tx,
                     supports_mid_turn_input: true,
                     last_activity: Instant::now(),
+                    has_stale_tools: false,
                 }
             } else {
                 let tx = spawn_acp_session_actor(
@@ -1832,6 +1843,7 @@ impl AgentManager {
                     tx,
                     supports_mid_turn_input: false,
                     last_activity: Instant::now(),
+                    has_stale_tools: false,
                 }
             };
         let tx = handle.tx.clone();
@@ -2696,6 +2708,15 @@ impl AgentManager {
     /// another agent: the old agent's session stops, and the next prompt carries the transcript.
     pub async fn hand_off_conversation(&self, thread_id: &str) -> Result<(), AgentError> {
         self.evict_session(thread_id).await;
+        self.pass_on_transcript(
+            thread_id,
+            "This conversation was moved to you from another coding agent.",
+        )
+        .await
+    }
+
+    /// Gives the thread's next prompt the conversation so far, introduced by `reason`.
+    async fn pass_on_transcript(&self, thread_id: &str, reason: &str) -> Result<(), AgentError> {
         let transcript = match self.store.conversation_transcript(thread_id).await {
             Ok(text) => text,
             Err(err) => return Err(AgentError::Core(err)),
@@ -2704,7 +2725,7 @@ impl AgentManager {
             return Ok(());
         }
         let note = format!(
-            "This conversation was moved to you from another coding agent. The conversation so far was:\n\n{transcript}\n\nContinue from there."
+            "{reason} The conversation so far was:\n\n{transcript}\n\nContinue from there."
         );
         match self
             .store
@@ -2714,6 +2735,44 @@ impl AgentManager {
             Ok(()) => Ok(()),
             Err(err) => Err(AgentError::Core(err)),
         }
+    }
+
+    /// Notes that the tools KingsCode offers `thread_id` changed. Its live session, if any,
+    /// restarts at the next turn, so a running turn is never cut short.
+    pub fn refresh_session_tools(&self, thread_id: &str) {
+        if let Some(handle) = self.sessions.lock().get_mut(thread_id) {
+            handle.has_stale_tools = true;
+        }
+    }
+
+    /// Stops a session [`Self::refresh_session_tools`] marked, for the turn about to start to
+    /// open a new one. The conversation carries over: resumed where the agent can, else as a
+    /// transcript. A session still busy, such as with a background command, waits for a later turn.
+    async fn restart_stale_session(&self, thread_id: &str) -> Result<(), AgentError> {
+        let tx = match self.sessions.lock().get(thread_id) {
+            Some(handle) if handle.has_stale_tools => handle.tx.clone(),
+            _ => return Ok(()),
+        };
+        let Some(state) = query_idle_state(&tx).await else {
+            return Ok(());
+        };
+        if state.busy {
+            return Ok(());
+        }
+        // Before stopping it: if this fails, the old session goes on and still has the conversation.
+        if state.has_process
+            && !state.can_resume
+            && let Err(err) = self
+                .pass_on_transcript(
+                    thread_id,
+                    "Your session was restarted because your KingsCode tools changed.",
+                )
+                .await
+        {
+            return Err(err);
+        }
+        self.evict_session(thread_id).await;
+        Ok(())
     }
 
     async fn close_open_tool_calls(&self, thread_id: &str) {
@@ -3509,6 +3568,7 @@ mod tests {
                     tx,
                     supports_mid_turn_input: false,
                     last_activity: Instant::now(),
+                    has_stale_tools: false,
                 },
             );
         }
