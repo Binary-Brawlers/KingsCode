@@ -762,6 +762,82 @@ async fn read_only_client_enforces_ws_and_http_scopes_and_instant_revoke_kills_s
 }
 
 #[tokio::test]
+async fn a_merged_settings_save_cannot_change_computer_use_without_its_permission() {
+    let (_data_dir, handle) = start_test_daemon().await;
+    let state = handle.state().clone();
+    let app = build_router(state.clone());
+    let host = state.expected_host.clone();
+    let ws_url = handle.bootstrap().ws_url;
+    let owner_token = state.token.as_str().to_string();
+    ok_or_panic(
+        state
+            .store
+            .set_ui_settings(&json!({ "computerUseEnabled": false, "defaultAutoPull": false }))
+            .await,
+        "save settings",
+    );
+
+    let (status, _, created) = send_json_request(
+        &app,
+        &host,
+        Method::POST,
+        "/api/auth/pairing-token",
+        Some(&owner_token),
+        None,
+        None,
+        Some(json!({
+            "label": "Phone",
+            "scopes": ["orchestration:read", "settings:write"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let code = some_or_panic(created.get("credential").and_then(Value::as_str), "code");
+    let (status, _, exchanged) = send_oauth_form_exchange(
+        &app,
+        &host,
+        peer_addr(21),
+        &[
+            ("grant_type", GRANT_TYPE_EXCHANGE),
+            ("subject_token", code),
+            ("subject_token_type", TOKEN_TYPE_BOOTSTRAP),
+            ("requested_token_type", TOKEN_TYPE_ACCESS),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = some_or_panic(
+        exchanged.get("access_token").and_then(Value::as_str),
+        "access_token",
+    );
+    let mut ws = connect_ws_authenticated(&ws_url, token).await;
+
+    // Turning it on, and removing the saved "off", are both ignored.
+    for settings in [
+        json!({ "computerUseEnabled": true, "defaultAutoPull": true }),
+        json!({ "defaultAutoPull": true }),
+    ] {
+        let saved = ws_rpc_raw(
+            &mut ws,
+            "save",
+            "system.ui_settings_set",
+            json!({
+                "base": { "computerUseEnabled": false, "defaultAutoPull": false },
+                "settings": settings,
+            }),
+        )
+        .await;
+        assert_eq!(
+            ok_or_panic(saved, "save settings"),
+            json!({ "settings": { "computerUseEnabled": false, "defaultAutoPull": true } })
+        );
+    }
+
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn ws_tickets_are_single_use_respect_audience_and_expire() {
     let (_data_dir, handle) = start_test_daemon().await;
     let state = handle.state().clone();
