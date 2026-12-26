@@ -6,7 +6,9 @@
 //!
 //! Creating or deleting a bot always asks the user on a card. So does anything that would let a
 //! thread act through a bot with more access than it has itself: giving a bot that access, or
-//! steering one that already has it. A card nobody answers times out, and nothing happens.
+//! steering one that already has it. A card that gives a bot such access also shows what the bot
+//! was told before, since that may not have needed a card. A card nobody answers times out, and
+//! nothing happens.
 
 use kingscode_core::ScheduledTaskRecord;
 use kingscode_protocol::{
@@ -47,8 +49,7 @@ const CARD_EXCERPT_CHARS: usize = 400;
 
 const NOT_ALLOWED: &str = "This thread cannot manage bots. The user can allow it with \"Allow managing bots\" in this thread's menu.";
 const PLAN_MODE: &str = "Plan-mode threads can look at bots but not change them.";
-const BOT_CHANGED: &str =
-    "The bot's access changed while waiting for the user. Nothing was changed.";
+const BOT_CHANGED: &str = "The bot changed while waiting for the user. Nothing was changed.";
 
 /// Whether `thread` may use these tools at all.
 pub(super) fn is_manager(thread: &Thread) -> bool {
@@ -561,6 +562,64 @@ async fn still_allowed(ctx: &ToolContext, bot: &Bot) -> Result<(), String> {
     }
 }
 
+/// What a bot works on and was told before, as a card names it. Off schedules and triggers count
+/// too: turning one on later says nothing about its prompt.
+async fn told_so_far(
+    ctx: &ToolContext,
+    bot_id: &str,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let bot = match bot_by_id(ctx, bot_id).await {
+        Ok(bot) => bot,
+        Err(message) => return Err(message),
+    };
+    let home = std::path::Path::new(&bot.home_path);
+    let instructions = match bot_home::read_home_file(home, BotHomeFile::Soul).await {
+        Ok(soul) => soul,
+        Err(message) => return Err(message),
+    };
+    let schedules = match ctx.state.store.list_bot_scheduled_tasks(&bot.id).await {
+        Ok(records) => records,
+        Err(err) => return Err(format!("Could not list the schedules: {err}")),
+    };
+    let triggers = match triggers_of(ctx, &bot).await {
+        Ok(triggers) => triggers,
+        Err(message) => return Err(message),
+    };
+    let mut projects = Vec::with_capacity(bot.project_ids.len());
+    for id in &bot.project_ids {
+        match ctx.state.store.get_project(id).await {
+            Ok(project) => projects.push(project),
+            Err(err) => return Err(format!("Could not read the bot's projects: {err}")),
+        }
+    }
+
+    let mut told = vec![
+        ("Purpose", bot.purpose.clone()),
+        ("Works in", project_names(&projects)),
+        ("Instructions", instructions),
+    ];
+    for record in &schedules {
+        let when = json!(record.schedule);
+        told.push((
+            "Schedule",
+            format!("{} {when}: {}", record.task.title, record.prompt),
+        ));
+    }
+    for trigger in &triggers {
+        let text = |pointer: &str| trigger.pointer(pointer).and_then(Value::as_str);
+        let (Some(name), Some(event), Some(prompt)) = (
+            text("/automation/name"),
+            trigger.pointer("/automation/trigger"),
+            text("/prompt"),
+        ) else {
+            return Err("Could not read one of the bot's triggers.".to_string());
+        };
+        told.push(("Trigger", format!("{name} {event}: {prompt}")));
+    }
+    told.retain(|(_, text)| !text.trim().is_empty());
+    Ok(told)
+}
+
 fn bot_json(bot: &Bot) -> Map<String, Value> {
     let mut summary = Map::new();
     for (key, value) in [
@@ -920,8 +979,31 @@ async fn update(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     if lines.is_empty() {
         return Err("Nothing to change: give at least one field besides `bot_id`.".to_string());
     }
+    // The bot takes what it was told before into its new access, so the user sees that as well.
+    let is_raised = access.is_some_and(|access| exceeds(access, &caller));
+    let told = if is_raised {
+        match told_so_far(ctx, &bot.id).await {
+            Ok(told) => told,
+            Err(message) => return Err(message),
+        }
+    } else {
+        Vec::new()
+    };
+    let replaced: Vec<&str> = lines.iter().map(|(label, _)| *label).collect();
+    for (label, text) in &told {
+        if !replaced.contains(label) {
+            lines.push((*label, text));
+        }
+    }
     if let Err(message) = allow_change(ctx, &caller, &bot, "Change", access, &lines).await {
         return Err(message);
+    }
+    if is_raised {
+        match told_so_far(ctx, &bot.id).await {
+            Ok(now) if now == told => {}
+            Ok(_) => return Err(BOT_CHANGED.to_string()),
+            Err(message) => return Err(message),
+        }
     }
 
     // Instructions first: a failed write must not leave a bot with new access and old rules.

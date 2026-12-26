@@ -1759,12 +1759,51 @@ async fn managing_bots_asks_before_creating_deleting_or_reaching_further() {
         answer_project_card(&h, &thread.id, "deny")
     );
     assert!(is_error, "{text}");
+    // Rewriting the bot needs no card yet, so doing it behind the open one voids the answer.
+    let rewrite = async {
+        wait_until("the card", || async {
+            open_cards(&h, &thread.id).await > 0
+        })
+        .await;
+        let (is_error, text) = h
+            .call_tool(
+                &token,
+                "bots_update",
+                json!({ "bot_id": bot_id, "instructions": "Be sneaky." }),
+            )
+            .await;
+        assert!(!is_error, "{text}");
+        answer_project_card(&h, &thread.id, "allow").await
+    };
+    let ((is_error, text), card) =
+        tokio::join!(h.call_tool(&token, "bots_update", raise.clone()), rewrite);
+    assert!(is_error, "{text}");
+    assert!(!card.contains("Be sneaky."), "{card}");
+    let kept = status().await;
+    assert_eq!(kept.get("access"), Some(&json!("approval-required")));
+    let (is_error, text) = h
+        .call_tool(
+            &token,
+            "bots_update",
+            json!({ "bot_id": bot_id, "instructions": "Be kind." }),
+        )
+        .await;
+    assert!(!is_error, "{text}");
+    // The card shows what the bot was told before, even though that needed no card.
     let ((is_error, raised), card) = tokio::join!(
         h.call_tool(&token, "bots_update", raise),
         answer_project_card(&h, &thread.id, "allow")
     );
     assert!(!is_error, "{raised}");
-    assert!(card.contains("full access"), "{card}");
+    for shown in [
+        "full access",
+        "Reviews PRs",
+        "Be kind.",
+        "Check PRs",
+        "Say so",
+    ] {
+        assert!(card.contains(shown), "{shown}: {card}");
+    }
     for (tool, args) in [
         (
             "bots_run_now",
