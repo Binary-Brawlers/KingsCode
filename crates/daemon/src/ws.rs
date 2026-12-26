@@ -3521,6 +3521,7 @@ async fn dispatch_rpc_inner(
         | "filesystem.transfer.release"
         | "filesystem.transfer.begin"
         | "filesystem.transfer.write"
+        | "filesystem.transfer.amend"
         | "filesystem.transfer.commit"
         | "filesystem.transfer.cancel"
         | "filesystem.transfer.trash"
