@@ -1528,6 +1528,7 @@ async fn resume_agent(state: &Arc<DaemonState>, thread_id: &str) {
         provider_text: None,
         context_json: None,
         provider_agent_id: None,
+        scheduled_delivery_id: None,
         can_operate_computer: false,
     };
     if state

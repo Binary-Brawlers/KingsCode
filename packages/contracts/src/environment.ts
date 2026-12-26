@@ -85,6 +85,13 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 ]);
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
+/** Advertised by an environment that can store and deliver scheduled messages. */
+export const ScheduledMessageCapability = Schema.Struct({
+  triggers: Schema.Array(Schema.String),
+  payloadVersions: Schema.Array(Schema.Int),
+});
+export type ScheduledMessageCapability = typeof ScheduledMessageCapability.Type;
+
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
@@ -213,6 +220,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   triage: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
+  /** Absent on servers that cannot schedule messages; clients hide Send Later. */
+  scheduledMessages: ForwardCompatibleOptional(ScheduledMessageCapability),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */

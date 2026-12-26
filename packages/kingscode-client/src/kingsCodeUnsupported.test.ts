@@ -19,6 +19,7 @@ import {
 } from "./kingsCodeUnsupported.ts";
 import { KINGSCODE_PULL_REQUEST_METHODS } from "./kingsCodePullRequests.ts";
 import { AUTOMATION_RPC_METHODS } from "./kingsCodeAutomation.ts";
+import { SCHEDULED_MESSAGE_RPC_METHODS } from "./kingsCodeScheduledMessages.ts";
 
 const METHOD_NAMESPACES = { WS_METHODS, ORCHESTRATION_V2_WS_METHODS };
 const ALL_METHODS: ReadonlyArray<string> = Object.values(METHOD_NAMESPACES).flatMap((methods) =>
@@ -72,9 +73,16 @@ describe("KingsCode RPC classification", () => {
     );
     // Pull request and issue methods share one dispatch table instead of a `case` each.
     expect(body).toContain("KINGSCODE_PULL_REQUEST_METHODS.has(method)");
-    // Scheduling and workflows dispatch by the method strings in kingsCodeAutomation.ts.
+    // Scheduling and workflows dispatch by the method strings in kingsCodeAutomation.ts, scheduled
+    // messages by those in kingsCodeScheduledMessages.ts.
+    expect(body).toContain("handlesScheduledMessages(method)");
     expect(
-      [...handled, ...KINGSCODE_PULL_REQUEST_METHODS, ...AUTOMATION_RPC_METHODS].toSorted(),
+      [
+        ...handled,
+        ...KINGSCODE_PULL_REQUEST_METHODS,
+        ...AUTOMATION_RPC_METHODS,
+        ...SCHEDULED_MESSAGE_RPC_METHODS,
+      ].toSorted(),
     ).toEqual([...WIRED_RPC_METHODS].toSorted());
   });
 

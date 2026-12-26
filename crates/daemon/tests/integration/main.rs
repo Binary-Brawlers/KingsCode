@@ -14,6 +14,7 @@ mod phase3_rpcs;
 mod preview_browser;
 mod preview_tunnel;
 mod remote_auth;
+mod scheduled_messages;
 mod security_and_ws;
 mod usage_limit_resume;
 mod web_ui;

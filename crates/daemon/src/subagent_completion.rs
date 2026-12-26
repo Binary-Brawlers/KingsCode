@@ -193,6 +193,7 @@ pub(crate) fn build_completion_message(
         provider_text: Some(provider_text),
         context_json: None,
         provider_agent_id: None,
+        scheduled_delivery_id: None,
         can_operate_computer: false,
     }
 }

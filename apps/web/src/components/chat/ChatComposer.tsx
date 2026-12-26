@@ -126,6 +126,7 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { SendLaterMenu, type SendLaterControls } from "../scheduled/SendLaterMenu";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -429,6 +430,8 @@ export interface ChatComposerProps {
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
   onUsageLimitsCommand?: (() => void) | undefined;
+  /** Absent where messages cannot be scheduled. */
+  sendLater?: SendLaterControls | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
@@ -1262,6 +1265,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
+    scheduleAvailable: props.sendLater !== undefined,
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
@@ -2135,8 +2139,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "side" || item.command === "btw") {
-        if (props.sideChatDisabledReason) return;
+      if (item.command === "side" || item.command === "btw" || item.command === "schedule") {
+        if (item.command !== "schedule" && props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
           trigger.rangeStart,
           trigger.rangeEnd,
@@ -4170,6 +4174,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
+                    sendLater={
+                      props.sendLater && !isEditingQueuedMessage && !dictationTakesFooter ? (
+                        <SendLaterMenu
+                          {...props.sendLater}
+                          environmentId={environmentId}
+                          hasContent={hasMessageToSend}
+                          disabled={
+                            !canOperateThread ||
+                            voiceInputActive ||
+                            composerSendHeld ||
+                            primaryActionSendDisabledReason !== null ||
+                            primaryActionEnvironmentUnavailable
+                          }
+                        />
+                      ) : undefined
+                    }
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}

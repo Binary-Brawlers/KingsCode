@@ -773,7 +773,7 @@ async fn a_user_message_leads_to_the_turn_it_started() {
         ),
         None
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     ok_or_panic(
         store
             .append_durable_event(

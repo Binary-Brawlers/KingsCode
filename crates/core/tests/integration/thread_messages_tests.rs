@@ -54,7 +54,7 @@ async fn recent_messages_page_backwards_in_order_and_skip_other_events() {
             .await,
         "create_thread",
     );
-    let turn = ok_or_panic(store.create_turn(&thread.id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(&thread.id, None).await, "create_turn");
     for index in 0..5 {
         let event = if index % 2 == 0 {
             DurableEvent::UserMessage {

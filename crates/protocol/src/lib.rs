@@ -8,6 +8,7 @@ pub mod envelope;
 pub mod events;
 pub mod export;
 pub mod rpc;
+pub mod scheduled_messages;
 pub mod usage;
 
 /// Wire protocol version negotiated during WebSocket authentication.
@@ -19,4 +20,5 @@ pub use domain::*;
 pub use envelope::*;
 pub use events::*;
 pub use rpc::*;
+pub use scheduled_messages::*;
 pub use usage::*;

@@ -67,11 +67,14 @@ pub const TOPIC_WORKFLOW_COUNTS: &str = "workflowCounts";
 /// Forwards a fresh snapshot on `topic` after each hub event `wants` accepts (and after a
 /// lagged receiver, which may have missed one). Held in the connection's per-topic slot, so a
 /// repeat subscription to the same topic replaces this one and other topics are untouched.
+/// `rx` comes from the caller, who may need to subscribe before reading its first snapshot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_topic_forwarder<F, Fut>(
     state: &Arc<DaemonState>,
     reply_tx: &mpsc::WeakSender<WsOutbound>,
     subs: &crate::ws::ConnectionSubscriptions,
     req_seq: u64,
+    mut rx: tokio::sync::broadcast::Receiver<HubEvent>,
     topic: &'static str,
     wants: fn(&HubEvent) -> bool,
     snapshot: F,
@@ -83,7 +86,6 @@ pub(crate) fn spawn_topic_forwarder<F, Fut>(
         return;
     };
     let weak = Arc::downgrade(state);
-    let mut rx = state.automation_hub.subscribe();
     let handle = tokio::spawn(async move {
         loop {
             let send = match rx.recv().await {
@@ -167,6 +169,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_SCHEDULED_TASKS,
                 |event| {
                     matches!(
@@ -314,6 +317,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_AUTOMATIONS,
                 |event| {
                     matches!(
@@ -433,6 +437,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_WORKFLOWS,
                 |event| {
                     matches!(
@@ -460,6 +465,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
+                state.automation_hub.subscribe(),
                 TOPIC_WORKFLOW_COUNTS,
                 |event| {
                     matches!(

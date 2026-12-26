@@ -4,6 +4,7 @@
 mod automation_tests;
 mod bots_store_tests;
 mod db_snapshot_tests;
+mod scheduled_messages_tests;
 mod sqlite_optimizations_tests;
 mod store_tests;
 mod subagent_lineage_tests;

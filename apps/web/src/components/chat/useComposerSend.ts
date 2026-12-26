@@ -28,9 +28,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type PreviewAnnotationPayload,
-  type ResponseContextRecord,
   type ScopedThreadRef,
-  type ThreadContextRecord,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -83,22 +81,15 @@ import {
   DraftId,
 } from "../../composerDraftStore";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
-import {
-  collectInlineContextIds,
-  ensureInlineContextReferences,
-  formatInlineContextReference,
-} from "../../lib/composerContextReferences";
+import { ensureInlineContextReferences } from "../../lib/composerContextReferences";
 import {
   buildMessageContext,
   previewAnnotationContextReference,
-  responseContextReference,
 } from "../../lib/composerContextRecords";
-import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
@@ -112,10 +103,7 @@ import { type ComposerDispatchMode } from "@kingscode/client-runtime/state/compo
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
-  readAttachmentUpload,
   releaseDraftAttachments,
-  retryAttachmentUpload,
-  startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -123,22 +111,23 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  threadContextsOutsideEnvironment,
-} from "@kingscode/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
   prepareTurnAttachments,
+  liveAttachmentCapabilities,
+  readEnvironmentPresentation,
   restoreComposerDraft,
+  startDraftAttachmentUploads,
+  warnStrandedThreadContext,
+  withReplyReference,
 } from "./chatViewSend";
 import type {
   EnvironmentProject,
@@ -161,36 +150,6 @@ import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
-
-function readEnvironmentPresentation(environmentId: EnvironmentId) {
-  return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
-}
-
-function liveAttachmentCapabilities(
-  environmentId: EnvironmentId,
-  files: ReadonlyArray<ComposerFileAttachment>,
-) {
-  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
-  const supportsAttachmentUploads = config !== null;
-  return {
-    supportsAttachmentUploads,
-    fileBlockReason: fileAttachmentCapabilityBlockReason({
-      files,
-      attachmentUploadsCapabilityKnown: config !== null,
-      supportsAttachmentUploads,
-      maxFileAttachmentBytes:
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
-    }),
-  };
-}
-
-// The reply leads the message, so its card sits above the text it is about. Text that
-// already points at that response, from a pasted card, keeps its one reference.
-function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null) {
-  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
-    ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
-    : prompt;
-}
 
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
@@ -571,52 +530,6 @@ export function useComposerSend(input: ComposerSendInput) {
         };
       }
     }
-    const startDraftAttachmentUploads = (
-      attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
-    ) => {
-      for (const attachment of attachments) {
-        const upload =
-          readAttachmentUpload(attachment.id)?.status === "failed"
-            ? retryAttachmentUpload
-            : startAttachmentUpload;
-        upload({ environmentId, image: attachment, draftTarget: composerDraftTarget });
-      }
-    };
-    const warnStrandedThreadContext = (
-      text: string,
-      records: ReadonlyArray<ThreadContextRecord>,
-    ) => {
-      const strandedThread = threadContextsOutsideEnvironment({
-        text,
-        records,
-        environmentId,
-        linkedEnvironments,
-      })[0];
-      if (!strandedThread) return false;
-      const owner =
-        readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null;
-      toastManager.add(
-        stackedThreadToast({
-          type: "warning",
-          title: m(msg("Attached thread is on another machine")),
-          description:
-            owner === null
-              ? m(
-                  msg(
-                    "This machine's agent can't read \"{title}\". Remove it, or switch back to its machine to send.",
-                    { title: strandedThread.title },
-                  ),
-                )
-              : m(
-                  msg(
-                    "This machine's agent can't read \"{title}\". Remove it, or switch back to {owner} to send.",
-                    { title: strandedThread.title, owner },
-                  ),
-                ),
-        }),
-      );
-      return true;
-    };
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -653,7 +566,15 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
+      if (
+        warnStrandedThreadContext({
+          text: prompt,
+          records: sendCtx.threadContexts,
+          environmentId,
+          linkedEnvironments,
+        })
+      )
+        return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -667,7 +588,13 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
       sendInFlightRef.current = true;
-      if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
+      if (capabilities.supportsAttachmentUploads) {
+        startDraftAttachmentUploads({
+          environmentId,
+          attachments: snapshot.attachments,
+          draftTarget: composerDraftTarget,
+        });
+      }
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
         clearComposerDraftContent(composerDraftTarget);
@@ -820,7 +747,15 @@ export function useComposerSend(input: ComposerSendInput) {
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
-    if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    if (
+      warnStrandedThreadContext({
+        text: promptForSend,
+        records: composerThreadContexts,
+        environmentId,
+        linkedEnvironments,
+      })
+    )
+      return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -1092,7 +1027,13 @@ export function useComposerSend(input: ComposerSendInput) {
         ? attachmentCapabilitiesBeforeUpload.supportsAttachmentUploads
         : (readEnvironmentPresentation(environmentId)?.serverConfig ?? null) !== null;
     // Uploads finish after the message shows as sending; the turn starts once they land.
-    if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
+    if (turnUsesAttachmentUploads) {
+      startDraftAttachmentUploads({
+        environmentId,
+        attachments: composerAttachmentsSnapshot,
+        draftTarget: composerDraftTarget,
+      });
+    }
 
     if (
       isCurrentRouteThread() &&

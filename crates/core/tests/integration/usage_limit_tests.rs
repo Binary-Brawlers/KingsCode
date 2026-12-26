@@ -74,7 +74,7 @@ async fn fail_turn(
     failure_class: Option<TurnFailureClass>,
     reset_at_ms: Option<i64>,
 ) -> String {
-    let turn = ok_or_panic(store.create_turn(thread_id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(thread_id, None).await, "create_turn");
     ok_or_panic(
         store
             .finish_turn(&turn.id, TurnStatus::Failed, None, None, None)
@@ -103,7 +103,7 @@ async fn fail_turn(
 }
 
 async fn complete_turn(store: &CoreStore, thread_id: &str) {
-    let turn = ok_or_panic(store.create_turn(thread_id).await, "create_turn");
+    let turn = ok_or_panic(store.create_turn(thread_id, None).await, "create_turn");
     ok_or_panic(
         store
             .finish_turn(&turn.id, TurnStatus::Completed, None, None, None)
@@ -198,7 +198,7 @@ async fn a_new_turn_clears_the_limit_and_the_snooze_it_set() {
         Some(RESET_AT_MS)
     );
 
-    ok_or_panic(store.create_turn(&thread.id).await, "manual turn");
+    ok_or_panic(store.create_turn(&thread.id, None).await, "manual turn");
     let after = reload(&store, &thread.id).await;
     assert_eq!(after.usage_limit, None);
     assert_eq!(
@@ -367,7 +367,7 @@ async fn an_automatic_resume_keeps_its_chain_and_any_other_turn_starts_a_new_one
         store.begin_usage_limit_resume(&thread.id, &first).await,
         "begin"
     ));
-    ok_or_panic(store.create_turn(&thread.id).await, "resume turn");
+    ok_or_panic(store.create_turn(&thread.id, None).await, "resume turn");
     // It ran into the limit again: the choice and attempt count carried over.
     let second_turn = ok_or_panic(store.get_thread(&thread.id).await, "get").latest_turn_id;
     let Some(second) = second_turn else {
@@ -404,7 +404,7 @@ async fn an_automatic_resume_keeps_its_chain_and_any_other_turn_starts_a_new_one
     ));
 
     // A turn the user starts is a fresh start.
-    ok_or_panic(store.create_turn(&thread.id).await, "manual turn");
+    ok_or_panic(store.create_turn(&thread.id, None).await, "manual turn");
     complete_turn(&store, &thread.id).await;
     fail_turn(
         &store,
@@ -504,7 +504,7 @@ async fn aborting_a_resume_can_refund_the_attempt_and_reconcile_clears_in_flight
     assert_eq!(limit.turn_id, turn_id);
     assert_eq!(limit.resume_attempts, 2);
     // A turn the user starts now is not mistaken for the cut-short resume.
-    ok_or_panic(store.create_turn(&thread.id).await, "manual turn");
+    ok_or_panic(store.create_turn(&thread.id, None).await, "manual turn");
     ok_or_panic(
         store
             .append_durable_event(

@@ -28,7 +28,11 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toEqual(installation);
     }
-    const spaced = { kind: "kingscode-launcher", launcher: "/opt/bin/kingscode ", baseDir: " /data/kingscode " };
+    const spaced = {
+      kind: "kingscode-launcher",
+      launcher: "/opt/bin/kingscode ",
+      baseDir: " /data/kingscode ",
+    };
     expect(
       decodeDescriptor({
         ...descriptor,
@@ -47,5 +51,31 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toBeUndefined();
     }
+  });
+
+  it("keeps scheduledMessages optional and reads its advertised triggers and payload versions", () => {
+    expect(decodeDescriptor(descriptor).capabilities.scheduledMessages).toBeUndefined();
+
+    const capability = {
+      triggers: ["at", "usage_reset", "after_turn", "future_trigger"],
+      payloadVersions: [1, 2],
+    };
+    expect(
+      decodeDescriptor({
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, scheduledMessages: capability },
+      }).capabilities.scheduledMessages,
+    ).toEqual(capability);
+
+    // A malformed future capability drops the capability rather than the whole descriptor.
+    expect(
+      decodeDescriptor({
+        ...descriptor,
+        capabilities: {
+          ...descriptor.capabilities,
+          scheduledMessages: { triggers: "at", payloadVersions: [1] },
+        },
+      }).capabilities.scheduledMessages,
+    ).toBeUndefined();
   });
 });

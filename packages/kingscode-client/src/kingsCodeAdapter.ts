@@ -585,6 +585,11 @@ import {
   type AutomationDaemonClient,
 } from "./kingsCodeAutomation.ts";
 import {
+  handlesScheduledMessages,
+  invokeScheduledMessageRpc,
+  type ScheduledMessageAdapter,
+} from "./kingsCodeScheduledMessages.ts";
+import {
   RollbackConfirmationRequiredError,
   consumeRollbackConfirmationOverride,
 } from "./rollbackConfirmation.ts";
@@ -2744,6 +2749,9 @@ export function mapSystemToServerConfig(
               ? { peerLinkPairingCodes: true }
               : {}),
           }
+        : {}),
+      ...(environmentOverride?.capabilities?.scheduledMessages
+        ? { scheduledMessages: environmentOverride.capabilities.scheduledMessages }
         : {}),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
@@ -12353,6 +12361,26 @@ export function createKingsCodeRpcSessionLayer(
             : {}),
         };
 
+        const scheduledMessages: ScheduledMessageAdapter = {
+          client: automationClient,
+          agentIdForInstanceId,
+          instanceIdForAgentId,
+          toConfigValues: configValuesFromSelections,
+          toDaemonAttachments: mapChatAttachmentsToDaemon,
+          toChatAttachments: mapDaemonAttachmentsToChat,
+          contextPayload: async (text, context, agentId) =>
+            buildSendContextPayload(
+              text,
+              context,
+              await resolveInlineContext(context),
+              skillPathsFor(agentId),
+            ),
+          // Unset means recursive.
+          worktreeSubmodules: (projectId) =>
+            resolveProjectSettings(cachedServerSettings, projectId).settings.worktreeSubmodules ??
+            "recursive",
+        };
+
         const invokeRpcMethod = (method: string, payload: unknown): unknown => {
           if (KINGSCODE_PULL_REQUEST_METHODS.has(method)) {
             return Effect.tryPromise({
@@ -12362,6 +12390,9 @@ export function createKingsCodeRpcSessionLayer(
           }
           if (AUTOMATION_RPC_METHODS.includes(method)) {
             return invokeAutomationRpc(automationClient, method, payload);
+          }
+          if (handlesScheduledMessages(method)) {
+            return invokeScheduledMessageRpc(scheduledMessages, method, payload);
           }
           if (method === WS_METHODS.subscribeServerConfig) {
             return subscribeServerConfig();

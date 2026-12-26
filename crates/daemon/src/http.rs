@@ -300,7 +300,13 @@ fn map_core_http_error(err: CoreError) -> Response {
     let status = match err {
         CoreError::NotFound(_) => StatusCode::NOT_FOUND,
         CoreError::InvalidInput(_) => StatusCode::BAD_REQUEST,
-        CoreError::InvalidState(_) => StatusCode::CONFLICT,
+        CoreError::InvalidState(_)
+        | CoreError::RequestIdReused(_)
+        | CoreError::RevisionConflict(_)
+        | CoreError::AlreadyClaimed(_)
+        | CoreError::ScheduledDeliveryAlreadyStarted(_)
+        | CoreError::ScheduledPermissionLoosened
+        | CoreError::ScheduledAccessRevoked => StatusCode::CONFLICT,
         CoreError::Database(_) | CoreError::Io(_) | CoreError::Serialization(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
@@ -400,6 +406,10 @@ pub(crate) async fn environment_descriptor_handler(
             "peerPublicKey": state.peer_identity.public_key(),
             "threadStop": true,
             "serverOwnedFirstMessage": true,
+            "scheduledMessages": {
+                "triggers": ["at", "usage_reset", "after_turn"],
+                "payloadVersions": [1, 2],
+            },
         },
     });
     if let (Some(proof), Some(fields)) = (proof, descriptor.as_object_mut()) {
