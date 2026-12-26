@@ -2782,6 +2782,9 @@ export function mapSystemToServerConfig(
       threadPinning: true,
       threadPinReorder: true,
       threadGroups: true,
+      // `thread.create` in worktree mode fails when it cannot make the worktree, so one task sent
+      // to several models never puts two of them in the same folder.
+      requiredWorktreeBootstrap: true,
       commandOutputStreaming: true,
       // Without this the composer rejects non-image files; the daemon accepts them up to
       // `MAX_FILE_ATTACHMENT_BYTES` (crates/daemon/src/http.rs), which matches this limit.
@@ -4144,6 +4147,7 @@ function sameTurnsForRuns(
       a.id !== b.id ||
       a.turnIndex !== b.turnIndex ||
       a.status !== b.status ||
+      a.preTurnCommitSha !== b.preTurnCommitSha ||
       a.startedAtMs !== b.startedAtMs ||
       a.finishedAtMs !== b.finishedAtMs ||
       a.inputTokens !== b.inputTokens ||
@@ -5768,6 +5772,8 @@ export class IncrementalThreadProjection {
                 requestedAt: utcFromMs(turn.startedAtMs),
                 startedAt: utcFromMs(turn.startedAtMs),
                 completedAt: turn.finishedAtMs !== null ? utcFromMs(turn.finishedAtMs) : null,
+                ...(turn.preTurnCommitSha ? { startCommitSha: turn.preTurnCommitSha } : {}),
+                ...(turn.costUsd !== null ? { reportedCostUsd: turn.costUsd } : {}),
                 checkpointId: checkpointIdByRunId.get(runId) ?? null,
                 contextHandoffId: null,
               };

@@ -24,6 +24,8 @@ import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { comparisonGroupForSend } from "../../lib/threadComparison";
+import { readEnvironmentThreadGroupsEnabled } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -87,8 +89,11 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   });
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-  const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
-    draftSendState(routeThreadKey);
+  const {
+    sendInFlight: sendInFlightRef,
+    uncertainSubmissions: uncertainSubmissionsRef,
+    unfinishedComparisons,
+  } = draftSendState(routeThreadKey);
 
   return async ({
     threadId,
@@ -159,11 +164,25 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           clearedDraftSnapshot &&
         appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
       setThreadError(threadId, null);
-      // Every thread a group draft starts joins the draft's group.
-      const group = draftSendGroup(
+      // Every thread a group draft starts joins the draft's group. Other threads get a group of
+      // their own, which the compare page reads.
+      const draftGroup = draftSendGroup(
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
+      // The whole task, since titles are cut short and a draft can change project or branch.
+      const comparisonKey = JSON.stringify([
+        project.id,
+        branch,
+        sendSnapshot.draftText,
+        attachmentsSnapshot.map((attachment) => [attachment.name, attachment.sizeBytes]),
+      ]);
+      const unfinished = unfinishedComparisons.get(comparisonKey) ?? null;
+      const comparison =
+        !draftGroup && readEnvironmentThreadGroupsEnabled(environmentId)
+          ? comparisonGroupForSend({ title, modelCount: targets.length, unfinished })
+          : undefined;
+      const group = draftGroup ?? comparison;
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -231,6 +250,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       resetLocalDispatch();
       releasedComposer = true;
       await starts;
+      // Models that failed can be sent again; they then join the ones that started.
+      if (failedSelections.length === 0) unfinishedComparisons.delete(comparisonKey);
+      else if (comparison && startedCount > 0) unfinishedComparisons.set(comparisonKey, comparison);
       if (startedCount > 0) {
         toastManager.add(
           stackedThreadToast({
@@ -241,6 +263,18 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 { count: startedCount },
               ),
             ),
+            ...(comparison && (startedCount > 1 || unfinished)
+              ? {
+                  actionProps: {
+                    children: m(msg("Compare")),
+                    onClick: () =>
+                      void navigate({
+                        to: "/compare/$groupId",
+                        params: { groupId: comparison.id },
+                      }),
+                  },
+                }
+              : {}),
           }),
         );
       }

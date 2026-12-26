@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type ResponseContextRecord,
   type ScopedThreadRef,
+  type ThreadGroup,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@kingscode/contracts";
@@ -83,12 +84,18 @@ const draftSendStateByRouteKey = new Map<
   {
     readonly sendInFlight: { current: boolean };
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
+    /** Comparisons some of whose models failed to start, by the task that was sent. */
+    readonly unfinishedComparisons: Map<string, ThreadGroup>;
   }
 >();
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    state = {
+      sendInFlight: { current: false },
+      uncertainSubmissions: { current: new Map() },
+      unfinishedComparisons: new Map(),
+    };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;
