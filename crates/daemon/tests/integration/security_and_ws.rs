@@ -1514,12 +1514,9 @@ async fn filesystem_browse_rpc_returns_host_directories() {
     )
     .to_string_lossy()
     .into_owned();
-    let full_path = ok_or_panic(
-        dunce::canonicalize(&child_dir),
-        "canonicalize browse child",
-    )
-    .to_string_lossy()
-    .into_owned();
+    let full_path = ok_or_panic(dunce::canonicalize(&child_dir), "canonicalize browse child")
+        .to_string_lossy()
+        .into_owned();
     let bootstrap = handle.state().bootstrap();
     let mut ws = connect_ws_authenticated(&bootstrap.ws_url, &bootstrap.token).await;
     let mut events = Vec::new();
