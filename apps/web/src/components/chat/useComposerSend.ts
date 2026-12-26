@@ -34,6 +34,7 @@ import {
   RuntimeMode,
 } from "@kingscode/contracts";
 import { wasBootstrapThreadDeleted } from "@kingscode/client-runtime/errors";
+import { wasWorktreeSetupCancelled } from "@kingscode/client-runtime/worktree-setup";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -1635,7 +1636,11 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
       }
-      if (!isAtomCommandInterrupted(failure)) {
+      // The setup card already says the user cancelled, so that is not reported as an error.
+      if (
+        !isAtomCommandInterrupted(failure) &&
+        !wasWorktreeSetupCancelled(squashAtomCommandFailure(failure))
+      ) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,

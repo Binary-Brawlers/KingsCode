@@ -296,9 +296,26 @@ impl Transfers {
         } else {
             None
         };
+        let fetch_pause = match &project {
+            Some(root) => Some(state.fetch_pauses.pause(Path::new(root)).await),
+            None => None,
+        };
         let transfers = self.clone();
         let method = method.to_owned();
-        match tokio::task::spawn_blocking(move || transfers.run(&method, params, project)).await {
+        let run = move || {
+            let result = transfers.run(&method, params, project);
+            if let Ok(summary) = &result
+                && fetch_pause.is_some()
+                && let Ok(id) = field(summary, "id")
+            {
+                checked!(transfers.sources.with(id, |source| {
+                    source.fetch_pause = fetch_pause;
+                    Ok(())
+                }));
+            }
+            result
+        };
+        match tokio::task::spawn_blocking(run).await {
             Ok(Ok(result)) => crate::ws::serialize_result(result),
             Ok(Err(message)) => Err(error(message)),
             Err(_) => Err(error("Transfer interrupted")),

@@ -1219,6 +1219,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isWorking,
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
+    worktreeSetup,
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
     isPreparingWorktree,

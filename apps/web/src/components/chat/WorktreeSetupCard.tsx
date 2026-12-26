@@ -1,12 +1,17 @@
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@kingscode/contracts";
 import { worktreeSetupStageLabel } from "@kingscode/client-runtime/contract-labels";
+import {
+  canCancelWorktreeSetup,
+  worktreeSetupProgress,
+} from "@kingscode/client-runtime/worktree-setup";
 import { formatDuration } from "@kingscode/shared/orchestrationTimingCopy";
 import {
-  CheckIcon,
   CircleAlertIcon,
-  CircleIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleXIcon,
   LaptopIcon,
   MinusIcon,
   TerminalIcon,
@@ -68,18 +73,99 @@ function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
   const className = "size-4 shrink-0 stroke-2";
   switch (status) {
     case "done":
-      return <CheckIcon aria-hidden className={className} />;
+      return (
+        <CircleCheckIcon
+          aria-hidden
+          className={cn(
+            className,
+            "text-success-foreground motion-safe:transition-[scale,opacity] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:scale-50 motion-safe:starting:opacity-0",
+          )}
+        />
+      );
     case "running":
-      return <Spinner size="md" className="shrink-0" />;
+      return <Spinner size="md" className="shrink-0 text-foreground" />;
     case "failed":
-      return <XIcon aria-hidden className={className} />;
+      return <CircleXIcon aria-hidden className={cn(className, "text-destructive-foreground")} />;
     case "warning":
-      return <CircleAlertIcon aria-hidden className={className} />;
+      return <CircleAlertIcon aria-hidden className={cn(className, "text-warning-foreground")} />;
     case "skipped":
       return <MinusIcon aria-hidden className={className} />;
     case "pending":
-      return <CircleIcon aria-hidden className={className} />;
+      return <CircleDashedIcon aria-hidden className={className} />;
   }
+}
+
+const RING_RADIUS = 6.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/** Fills as steps finish. Spins with a short arc until the first step is known. */
+function SetupProgressRing({ fraction }: { fraction: number | null }) {
+  const filled = fraction === null ? 0.25 : Math.max(fraction, 0.04);
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      ref={fraction === null ? observeVisibleAnimation : undefined}
+      className={cn(
+        "size-4 shrink-0",
+        fraction === null ? "motion-safe:visible-animate-spin" : "-rotate-90",
+      )}
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth="2"
+        className="stroke-muted-foreground/25"
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray={RING_CIRCUMFERENCE}
+        strokeDashoffset={RING_CIRCUMFERENCE * (1 - filled)}
+        className="stroke-foreground motion-safe:transition-[stroke-dashoffset] motion-safe:duration-300 motion-safe:ease-out"
+      />
+    </svg>
+  );
+}
+
+/** The header above the steps while a worktree is created, before and after its steps arrive. */
+export function WorktreeSetupHeader({ snapshot }: { snapshot: WorktreeSetupSnapshot | null }) {
+  const progress = snapshot === null ? null : worktreeSetupProgress(snapshot);
+  const label = <T>Setting up worktree…</T>;
+  return (
+    <div className="border-b border-border/60 pb-2 pt-1">
+      <div className="flex h-6 min-w-0 items-center gap-1.5 px-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <SetupProgressRing fraction={progress?.fraction ?? null} />
+        </span>
+        <span
+          ref={observeVisibleAnimation}
+          className="relative min-w-0 overflow-hidden whitespace-nowrap"
+        >
+          <span className="block truncate">{label}</span>
+          <ShimmerOverlay>{label}</ShimmerOverlay>
+        </span>
+        {snapshot !== null && progress !== null ? (
+          <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
+            <span>
+              <T>
+                Step <Var>{progress.step}</Var> of <Var>{progress.total}</Var>
+              </T>
+            </span>
+            <span className="min-w-8 text-right">
+              <LiveElapsed startedAt={snapshot.startedAt} />
+            </span>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function stageRowClassName(status: WorktreeSetupStage["status"]): string {
@@ -89,8 +175,9 @@ function stageRowClassName(status: WorktreeSetupStage["status"]): string {
     case "warning":
       return "text-warning-foreground";
     case "pending":
-      return "text-secondary-label opacity-40";
+      return "text-secondary-label opacity-50";
     case "running":
+      return "text-foreground";
     case "skipped":
     case "done":
       return "text-secondary-label";
@@ -189,7 +276,7 @@ function StageRow({
       data-worktree-setup-stage={stage.id}
       data-worktree-setup-status={stage.status}
       icon={
-        <span className={cn("text-icon-muted", stage.status === "pending" && "opacity-40")}>
+        <span className={cn("text-icon-muted", stage.status === "pending" && "opacity-50")}>
           <StageIcon status={stage.status} />
         </span>
       }
@@ -337,6 +424,7 @@ export function WorktreeSetupCard({
   const running = snapshot.phase === "running";
   const [detailsOpen, setDetailsOpen] = useState(false);
   const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
+  const canStop = canCancelWorktreeSetup(snapshot);
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
   const collapsed = embedded && !running;
   const showHeader = !embedded && !running && snapshot.phase !== "done";
@@ -351,9 +439,18 @@ export function WorktreeSetupCard({
       {collapsed ? (
         <CollapsedSummaryRow snapshot={snapshot} />
       ) : (
-        <div className={showHeader ? "pt-1.5" : undefined}>
-          {snapshot.stages.map((stage) => (
-            <div key={stage.id}>
+        <div className={cn("flex flex-col gap-1", showHeader && "pt-1.5")}>
+          {snapshot.stages.map((stage, index) => (
+            <div key={stage.id} className="relative">
+              {index < snapshot.stages.length - 1 ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute top-[1.375rem] -bottom-0.5 left-[calc(0.875rem-0.5px)] w-px",
+                    stage.status === "done" ? "bg-success-foreground/40" : "bg-border",
+                  )}
+                />
+              ) : null}
               <StageRow
                 stage={stage}
                 setupRunning={running}
@@ -389,13 +486,13 @@ export function WorktreeSetupCard({
             <T>Open terminal</T>
           </Button>
         ) : null}
-        {onWorkLocally ? (
+        {onWorkLocally && canStop ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
             <LaptopIcon aria-hidden />
             <T>Work locally</T>
           </Button>
         ) : null}
-        {onCancel && running ? (
+        {onCancel && canStop ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
             <XIcon aria-hidden />
             <T>Cancel</T>

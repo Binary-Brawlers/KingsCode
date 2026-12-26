@@ -660,6 +660,14 @@ async fn generate_pull_request_draft(
     }
 }
 
+/// Clients match this code to tell a cancel the user asked for from a failure.
+fn setup_cancelled_error() -> RpcError {
+    RpcError {
+        code: "worktree_setup_cancelled".to_string(),
+        message: worktree::SETUP_CANCELLED_MESSAGE.to_string(),
+    }
+}
+
 pub(crate) fn map_git_error(err: GitError) -> RpcError {
     let code = match err {
         GitError::OutsideRoot(_) => "outside_root",
@@ -668,6 +676,7 @@ pub(crate) fn map_git_error(err: GitError) -> RpcError {
         GitError::NotARepository(_) => "not_a_repository",
         GitError::BinaryFile(_) => "binary_file",
         GitError::Timeout(_) => "timeout",
+        GitError::Cancelled => return setup_cancelled_error(),
         GitError::CommandFailed(_) => "git_error",
         GitError::Io(_) => "internal_error",
     };
@@ -783,7 +792,36 @@ pub(crate) async fn prepare_worktree_for_thread(
     let env_map = state.env_resolver.current_env();
     let start_from_origin = params.start_from_origin == Some(true);
 
-    let created = match worktree::create_worktree(
+    let mut stage_ids: Vec<&'static str> = Vec::new();
+    if start_from_origin && !base_ref.contains('/') {
+        stage_ids.push("fetch");
+    }
+    stage_ids.push("checkout");
+    if submodule_args(params.worktree_submodules).is_some()
+        && Path::new(&project.root_path).join(".gitmodules").is_file()
+    {
+        stage_ids.push("submodules");
+    }
+    let setup_script = trimmed_setup_script(&project);
+    if setup_script.is_some() {
+        stage_ids.push("setup-script");
+    }
+    stage_ids.push("agent");
+    state.setup_runner.begin_setup(
+        &thread_id,
+        params.branch.clone(),
+        Some(base_ref.clone()),
+        setup_script,
+        &stage_ids,
+    );
+    let progress: worktree::WorktreeProgressFn = {
+        let runner = Arc::clone(&state.setup_runner);
+        let tid = thread_id.clone();
+        Arc::new(move |event| runner.record_create_progress(&tid, event))
+    };
+
+    let cancel = state.setup_runner.begin_git_steps(&thread_id);
+    let outcome = worktree::create_worktree_with_progress(
         &state.git_runner,
         Path::new(&project.root_path),
         &env_map,
@@ -794,17 +832,67 @@ pub(crate) async fn prepare_worktree_for_thread(
         Some(&base_ref),
         None,
         start_from_origin,
+        progress,
+        cancel,
     )
-    .await
-    {
+    .await;
+    let was_cancelled = state.setup_runner.end_git_steps(&thread_id);
+    let created = match outcome {
+        Ok(wt) if was_cancelled => {
+            // The cancel arrived as the last step ended, so there is a whole worktree to undo.
+            if let Err(err) = worktree::remove_worktree(
+                &state.git_runner,
+                Path::new(&project.root_path),
+                &env_map,
+                &wt.path,
+                None,
+                true,
+                wt.created_branch.then_some(wt.branch.as_str()),
+                true,
+            )
+            .await
+            {
+                warn!(path = %wt.path, error = %err, "could not remove a cancelled worktree");
+            }
+            state.setup_runner.cancel_setup(&thread_id);
+            return Err(setup_cancelled_error());
+        }
         Ok(wt) => wt,
-        Err(err) => return Err(map_git_error(err)),
+        Err(GitError::Cancelled) => {
+            state.setup_runner.cancel_setup(&thread_id);
+            return Err(setup_cancelled_error());
+        }
+        Err(err) => {
+            state.setup_runner.fail_setup(&thread_id, &err.to_string());
+            return Err(map_git_error(err));
+        }
     };
+    state.setup_runner.update_setup(&thread_id, |snap| {
+        snap.branch = Some(created.branch.clone());
+        snap.worktree_path = Some(created.path.clone());
+    });
 
     params.worktree_path = Some(created.path);
     params.branch = Some(created.branch);
     params.base_ref = Some(created.base_ref);
     Ok((Some(project), Some(thread_id)))
+}
+
+fn trimmed_setup_script(project: &Project) -> Option<String> {
+    project
+        .setup_script
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn submodule_args(mode: Option<WorktreeSubmodulesMode>) -> Option<&'static [&'static str]> {
+    match mode {
+        Some(WorktreeSubmodulesMode::Recursive) => Some(RECURSIVE_SUBMODULE_ARGS),
+        Some(WorktreeSubmodulesMode::TopLevel) => Some(TOP_LEVEL_SUBMODULE_ARGS),
+        Some(WorktreeSubmodulesMode::None) | None => None,
+    }
 }
 
 /// Launches `project.setup_script` for a newly created worktree thread and lets it run on.
@@ -819,23 +907,41 @@ pub(crate) async fn maybe_start_worktree_setup(
     base_ref: Option<String>,
     submodules: Option<WorktreeSubmodulesMode>,
 ) -> bool {
-    let script = project
-        .setup_script
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let script = trimmed_setup_script(&project);
     let Some(wt_path) = worktree_path else {
         return false;
     };
-    let submodule_args: Option<&'static [&'static str]> = match submodules {
-        Some(WorktreeSubmodulesMode::Recursive) => Some(RECURSIVE_SUBMODULE_ARGS),
-        Some(WorktreeSubmodulesMode::TopLevel) => Some(TOP_LEVEL_SUBMODULE_ARGS),
-        Some(WorktreeSubmodulesMode::None) | None => None,
+    let submodule_args =
+        submodule_args(submodules).filter(|_| Path::new(&wt_path).join(".gitmodules").is_file());
+    if submodule_args.is_none() {
+        state
+            .setup_runner
+            .finish_stage(&thread_id, "submodules", "skipped", None);
     }
-    .filter(|_| Path::new(&wt_path).join(".gitmodules").is_file());
     if script.is_none() && submodule_args.is_none() {
+        state.setup_runner.complete_setup(&thread_id);
         return false;
+    }
+    // A retry, or a thread started in an existing worktree, has no steps announced yet.
+    if !state.setup_runner.is_setting_up(&thread_id) {
+        let mut stage_ids: Vec<&'static str> = Vec::new();
+        if submodule_args.is_some() {
+            stage_ids.push("submodules");
+        }
+        if script.is_some() {
+            stage_ids.push("setup-script");
+        }
+        stage_ids.push("agent");
+        state.setup_runner.begin_setup(
+            &thread_id,
+            branch.clone(),
+            base_ref.clone(),
+            script.clone(),
+            &stage_ids,
+        );
+        state.setup_runner.update_setup(&thread_id, |snap| {
+            snap.worktree_path = Some(wt_path.clone());
+        });
     }
     let store = state.store.clone();
     let tid = thread_id.clone();
@@ -854,16 +960,24 @@ pub(crate) async fn maybe_start_worktree_setup(
     }
     tokio::spawn(async move {
         if let Some(args) = submodule_args {
+            let cancel = runner.begin_git_steps(&tid);
+            runner.start_stage(&tid, "submodules");
             let outcome = git_runner
-                .run(
+                .run_cancellable(
                     Path::new(&wt_path),
                     &env_map,
                     args,
-                    false,
                     SUBMODULE_INIT_TIMEOUT,
-                    None,
+                    Some(cancel),
                 )
                 .await;
+            if runner.end_git_steps(&tid) {
+                // The thread exists by now, so it keeps its worktree and can retry setup.
+                runner.cancel_setup(&tid);
+                let message = worktree::SETUP_CANCELLED_MESSAGE.to_string();
+                finish_setup(&store, &agent_manager, &tid, Some(message)).await;
+                return;
+            }
             let failure = match outcome {
                 Ok(out) if out.success => None,
                 Ok(out) => Some(out.stderr_lossy().trim().to_string()),
@@ -871,11 +985,14 @@ pub(crate) async fn maybe_start_worktree_setup(
             };
             if let Some(detail) = failure {
                 let message = format!("Initializing submodules failed: {detail}");
+                runner.fail_setup(&tid, &message);
                 finish_setup(&store, &agent_manager, &tid, Some(message)).await;
                 return;
             }
+            runner.finish_stage(&tid, "submodules", "done", None);
         }
         let Some(script) = script else {
+            runner.complete_setup(&tid);
             finish_setup(&store, &agent_manager, &tid, None).await;
             return;
         };

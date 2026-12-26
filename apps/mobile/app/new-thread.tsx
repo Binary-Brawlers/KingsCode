@@ -10,6 +10,7 @@ import {
   type VcsListRefsResult,
 } from "@kingscode/contracts";
 import { resolveProviderInstanceDisplayName } from "@kingscode/client-runtime/state/provider-instance-display";
+import { wasWorktreeSetupCancelled } from "@kingscode/client-runtime/worktree-setup";
 import { resolveSendEnvMode } from "@kingscode/shared/projectSettings";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
@@ -52,6 +53,7 @@ import { PickerSheet } from "../src/PickerSheet.tsx";
 import { CircleButton, ComposerSurface } from "../src/threadComposerView.tsx";
 import { threadScreenRoute } from "../src/threadSplit.ts";
 import { useComposerConfig } from "../src/useComposerConfig.ts";
+import { WorktreeSetupSteps } from "../src/worktreeSetupView.tsx";
 
 type Picker = "machine" | "project" | "model" | "effort" | "branch";
 
@@ -205,6 +207,8 @@ export default function NewThreadScreen() {
 
   const [draft, setDraft] = useState(initialShare?.text ?? "");
   const [isSending, setIsSending] = useState(false);
+  /** The thread being launched into a new worktree, whose setup steps show meanwhile. */
+  const [settingUpThreadId, setSettingUpThreadId] = useState<ThreadId>();
   const [error, setError] = useState<string>();
   const [picker, setPicker] = useState<Picker>();
   const sending = useRef(false);
@@ -274,6 +278,7 @@ export default function NewThreadScreen() {
         return;
       }
       const startAgentRun = prepareAgentRun(environmentId, threadId);
+      if (launch.workspaceStrategy.type === "worktree") setSettingUpThreadId(threadId);
       const result = await session.launchThread(launch);
       startAgentRun();
       if (!mounted.current) return;
@@ -289,11 +294,14 @@ export default function NewThreadScreen() {
         ),
       );
     } catch (failure) {
+      // The draft is still in the field, so a cancelled setup needs no further notice.
+      if (wasWorktreeSetupCancelled(failure)) return;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(failure instanceof Error ? failure.message : "Could not start the thread.");
     } finally {
       sending.current = false;
       setIsSending(false);
+      setSettingUpThreadId(undefined);
     }
   }
 
@@ -429,6 +437,9 @@ export default function NewThreadScreen() {
               ? `In ${project.title} on ${environmentLabel}`
               : (blockedReason ?? "")}
           </Text>
+          {session && settingUpThreadId && (
+            <WorktreeSetupSteps session={session} threadId={settingUpThreadId} />
+          )}
         </ScrollView>
 
         <View style={styles.bottom}>

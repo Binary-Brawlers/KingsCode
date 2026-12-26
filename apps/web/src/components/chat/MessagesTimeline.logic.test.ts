@@ -1,5 +1,9 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@kingscode/contracts";
 import {
+  canCancelWorktreeSetup,
+  worktreeSetupProgress,
+} from "@kingscode/client-runtime/worktree-setup";
+import {
   CheckpointRef,
   NodeId,
   ProviderDriverKind,
@@ -4661,6 +4665,33 @@ it("keeps the working header in place across worktree setup handoff", () => {
     },
   });
   expect(finishedRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
+});
+
+it("fills the worktree setup ring by finished steps plus the running step's percentage", () => {
+  const stage = (status: "pending" | "running" | "done" | "warning", percent: number | null) =>
+    ({
+      id: "checkout",
+      status,
+      startedAt: null,
+      endedAt: null,
+      percent,
+      detail: null,
+      tail: [],
+    }) as const;
+  expect(worktreeSetupProgress({ stages: [] })).toBeNull();
+  expect(
+    worktreeSetupProgress({
+      stages: [stage("warning", null), stage("running", 50), stage("pending", null)],
+    }),
+  ).toEqual({ step: 2, total: 3, fraction: 0.5 });
+  expect(worktreeSetupProgress({ stages: [stage("done", null)] })).toEqual({
+    step: 1,
+    total: 1,
+    fraction: 1,
+  });
+  expect(canCancelWorktreeSetup({ phase: "running", stages: [stage("running", 50)] })).toBe(true);
+  expect(canCancelWorktreeSetup({ phase: "running", stages: [stage("done", null)] })).toBe(false);
+  expect(canCancelWorktreeSetup({ phase: "failed", stages: [stage("running", 50)] })).toBe(false);
 });
 
 describe("failed turn transcript", () => {

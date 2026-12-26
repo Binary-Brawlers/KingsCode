@@ -118,6 +118,8 @@ export interface TimelineRowActivityState {
   providerStartingLabel: string | null;
   providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;
   latestRunId: RunId | null;
+  /** Setup shown in the timeline, whose progress the working header summarizes. */
+  worktreeSetup: WorktreeSetupSnapshot | null;
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
   liveAnswerPreview: string | null;
 }

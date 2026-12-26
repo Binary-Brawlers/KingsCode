@@ -4788,6 +4788,20 @@
   "ad6717b82320da35": "Show full script",
   "24eea689f67a94a3": "Workflow started",
   "0ba1f43e53ce79b7": "Setting up worktree…",
+  "c05afbd731b87eb1": [
+    "Step ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "8b3d09e8905dda54": "Worktree ready, setup script failed",
   "030b98b5a873a78a": "Worktree ready",
   "83734945bbc83594": "Worktree setup failed",

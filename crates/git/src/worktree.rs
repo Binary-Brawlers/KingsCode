@@ -14,17 +14,19 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::GitError;
 use crate::checkpoint::delete_thread_checkpoint_refs;
-use crate::runner::{DEFAULT_GIT_READ_TIMEOUT, DEFAULT_GIT_WRITE_TIMEOUT, GitRunner};
+use crate::runner::{CancelSignal, DEFAULT_GIT_READ_TIMEOUT, DEFAULT_GIT_WRITE_TIMEOUT, GitRunner};
 use crate::workspace_fs::expand_tilde;
 
 const MAX_TAIL_LINES: usize = 20;
 const MAX_TAIL_LINE_CHARS: usize = 400;
 const MAX_ERROR_CHARS: usize = 1000;
+const MAX_DETAIL_CHARS: usize = 200;
+pub const SETUP_CANCELLED_MESSAGE: &str = "Worktree setup cancelled";
 /// Grace period finished setup snapshots remain readable for late-subscribing clients before removal.
 pub const FINISHED_SNAPSHOT_RETENTION: Duration = Duration::from_secs(10 * 60);
 /// Upper bound on stored setup snapshots; oldest finished entries are evicted past this cap.
@@ -84,6 +86,8 @@ pub struct CreatedWorktree {
     pub path: String,
     pub branch: String,
     pub base_ref: String,
+    /// Whether `branch` was made for this worktree rather than existing before it.
+    pub created_branch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,9 +116,27 @@ pub struct SetupSnapshotUpdate {
     pub sequence: u64,
 }
 
+/// What [`create_worktree_with_progress`] is doing right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeCreateProgress {
+    FetchStarted,
+    /// The remote base was not fetched, so the worktree starts from the local branch instead.
+    FetchFellBack,
+    FetchFinished,
+    CheckoutStarted,
+    CheckoutPercent(u8),
+    /// Copying ignored files and dependencies from the main checkout.
+    SeedStarted,
+    CheckoutFinished,
+}
+
+pub type WorktreeProgressFn = Arc<dyn Fn(WorktreeCreateProgress) + Send + Sync>;
+
 struct ActiveSetupHandle {
     pgid: Arc<Mutex<Option<i32>>>,
     cancelled: Arc<AtomicBool>,
+    /// Stops the Git steps, which have no process group here.
+    git_cancel: Option<watch::Sender<bool>>,
 }
 
 struct StoredSetupSnapshot {
@@ -261,20 +283,45 @@ impl SetupScriptRunner {
         let _ = self.tx.send(snap);
     }
 
-    /// Cancels a running setup script by signaling its process group (`SIGTERM` -> `SIGKILL`).
+    /// Lets [`Self::cancel`] stop the Git steps of `thread_id` until [`Self::end_git_steps`].
+    pub fn begin_git_steps(&self, thread_id: &str) -> CancelSignal {
+        let (tx, rx) = watch::channel(false);
+        self.active.lock().insert(
+            thread_id.to_string(),
+            ActiveSetupHandle {
+                pgid: Arc::new(Mutex::new(None)),
+                cancelled: Arc::new(AtomicBool::new(false)),
+                git_cancel: Some(tx),
+            },
+        );
+        rx
+    }
+
+    /// Ends what [`Self::begin_git_steps`] started. Returns whether it was cancelled, in which
+    /// case the caller must undo those steps: whoever cancelled was told it worked.
+    pub fn end_git_steps(&self, thread_id: &str) -> bool {
+        match self.active.lock().remove(thread_id) {
+            Some(handle) => handle.cancelled.load(Ordering::SeqCst),
+            None => false,
+        }
+    }
+
+    /// Cancels a setup in progress: stops its Git steps, or signals its setup script's process
+    /// group (`SIGTERM` -> `SIGKILL`). Returns whether there was anything to cancel.
     pub async fn cancel(&self, thread_id: &str) -> bool {
-        let handle = {
+        // Marked under the lock, so `end_git_steps` cannot miss a cancel reported as done.
+        let pgid = {
             let guard = self.active.lock();
-            guard.get(thread_id).map(|h| ActiveSetupHandle {
-                pgid: Arc::clone(&h.pgid),
-                cancelled: Arc::clone(&h.cancelled),
-            })
+            let Some(handle) = guard.get(thread_id) else {
+                return false;
+            };
+            handle.cancelled.store(true, Ordering::SeqCst);
+            if let Some(git_cancel) = &handle.git_cancel {
+                let _ = git_cancel.send(true);
+            }
+            Arc::clone(&handle.pgid)
         };
-        let Some(handle) = handle else {
-            return false;
-        };
-        handle.cancelled.store(true, Ordering::SeqCst);
-        let pgid_opt = *handle.pgid.lock();
+        let pgid_opt = *pgid.lock();
         #[cfg(unix)]
         if let Some(pgid_raw) = pgid_opt {
             let pgid = nix::unistd::Pid::from_raw(pgid_raw);
@@ -300,6 +347,192 @@ impl SetupScriptRunner {
         }
     }
 
+    /// Starts tracking setup for `thread_id` with the steps it will go through, all pending.
+    /// Replaces an earlier finished setup of the same thread.
+    pub fn begin_setup(
+        &self,
+        thread_id: &str,
+        branch: Option<String>,
+        base_ref: Option<String>,
+        setup_script_command: Option<String>,
+        stage_ids: &[&'static str],
+    ) {
+        let started_at_ms = now_epoch_ms();
+        let previous = self
+            .snapshots
+            .lock()
+            .get(thread_id)
+            .map(|stored| stored.snapshot.sequence);
+        self.publish(SetupSnapshotUpdate {
+            thread_id: thread_id.to_string(),
+            phase: "running".to_string(),
+            started_at_ms,
+            ended_at_ms: None,
+            branch,
+            base_ref,
+            worktree_path: None,
+            setup_script_command,
+            stages: stage_ids.iter().map(|id| pending_stage(id)).collect(),
+            error: None,
+            // Clients keep the highest sequence they saw. Starting from the clock keeps a retry
+            // ahead of the attempt before it even after that snapshot was pruned.
+            sequence: match previous {
+                Some(seq) => seq.saturating_add(1),
+                None => 0,
+            }
+            .max(started_at_ms.unsigned_abs()),
+        });
+    }
+
+    /// Whether `thread_id` has a setup that has not finished.
+    pub fn is_setting_up(&self, thread_id: &str) -> bool {
+        self.snapshots
+            .lock()
+            .get(thread_id)
+            .is_some_and(|stored| stored.finished_at.is_none())
+    }
+
+    /// Applies `change` to a setup still in progress and publishes the result.
+    pub fn update_setup(&self, thread_id: &str, change: impl FnOnce(&mut SetupSnapshotUpdate)) {
+        let current = {
+            let guard = self.snapshots.lock();
+            match guard.get(thread_id) {
+                Some(stored) if stored.finished_at.is_none() => stored.snapshot.clone(),
+                _ => return,
+            }
+        };
+        let mut next = current;
+        change(&mut next);
+        next.sequence = next.sequence.saturating_add(1);
+        self.publish(next);
+    }
+
+    /// Marks a step as running, adding it when it was not announced up front.
+    pub fn start_stage(&self, thread_id: &str, id: &'static str) {
+        self.update_setup(thread_id, |snap| {
+            if !snap.stages.iter().any(|stage| stage.id == id) {
+                let at = snap
+                    .stages
+                    .iter()
+                    .position(|stage| matches!(stage.id, "setup-script" | "agent"));
+                let index = match at {
+                    Some(index) => index,
+                    None => snap.stages.len(),
+                };
+                snap.stages.insert(index, pending_stage(id));
+            }
+            if let Some(stage) = find_stage(snap, id) {
+                stage.status = "running".to_string();
+                stage.started_at_ms = Some(now_epoch_ms());
+            }
+        });
+    }
+
+    /// Updates how far along a running step is.
+    pub fn set_stage_progress(
+        &self,
+        thread_id: &str,
+        id: &'static str,
+        percent: Option<u8>,
+        detail: Option<String>,
+    ) {
+        self.update_setup(thread_id, |snap| {
+            if let Some(stage) = find_stage(snap, id) {
+                stage.percent = percent;
+                stage.detail = detail;
+            }
+        });
+    }
+
+    /// Ends a step with `status` (`done`, `warning`, `skipped`, or `failed`).
+    pub fn finish_stage(
+        &self,
+        thread_id: &str,
+        id: &'static str,
+        status: &str,
+        detail: Option<String>,
+    ) {
+        self.update_setup(thread_id, |snap| {
+            if let Some(stage) = find_stage(snap, id) {
+                stage.status = status.to_string();
+                stage.ended_at_ms = Some(now_epoch_ms());
+                stage.percent = None;
+                stage.detail = detail.map(|text| clamp_str(&text, MAX_DETAIL_CHARS));
+            }
+        });
+    }
+
+    /// Ends a setup successfully. Does nothing when `thread_id` has none in progress.
+    pub fn complete_setup(&self, thread_id: &str) {
+        self.update_setup(thread_id, |snap| {
+            let now = now_epoch_ms();
+            if let Some(stage) = find_stage(snap, "agent") {
+                stage.status = "done".to_string();
+                stage.started_at_ms = Some(now);
+                stage.ended_at_ms = Some(now);
+            }
+            snap.phase = "done".to_string();
+            snap.ended_at_ms = Some(now);
+        });
+    }
+
+    /// Ends a setup that failed, marking the step it was on. Does nothing when `thread_id` has
+    /// none in progress.
+    pub fn fail_setup(&self, thread_id: &str, error: &str) {
+        self.end_unfinished(thread_id, "failed", error);
+    }
+
+    /// Ends a setup the user cancelled. Does nothing when `thread_id` has none in progress.
+    pub fn cancel_setup(&self, thread_id: &str) {
+        self.end_unfinished(thread_id, "cancelled", SETUP_CANCELLED_MESSAGE);
+    }
+
+    fn end_unfinished(&self, thread_id: &str, phase: &str, error: &str) {
+        self.update_setup(thread_id, |snap| {
+            let now = now_epoch_ms();
+            for stage in &mut snap.stages {
+                if stage.status == "running" {
+                    stage.status = "failed".to_string();
+                    stage.ended_at_ms = Some(now);
+                    stage.percent = None;
+                    stage.detail = None;
+                }
+            }
+            snap.phase = phase.to_string();
+            snap.ended_at_ms = Some(now);
+            snap.error = Some(clamp_str(error, MAX_ERROR_CHARS));
+        });
+    }
+
+    /// Records `event` from [`create_worktree_with_progress`] on the setup of `thread_id`.
+    pub fn record_create_progress(&self, thread_id: &str, event: WorktreeCreateProgress) {
+        match event {
+            WorktreeCreateProgress::FetchStarted => self.start_stage(thread_id, "fetch"),
+            WorktreeCreateProgress::FetchFellBack => self.finish_stage(
+                thread_id,
+                "fetch",
+                "warning",
+                Some("Using the local branch".to_string()),
+            ),
+            WorktreeCreateProgress::FetchFinished => {
+                self.finish_stage(thread_id, "fetch", "done", None);
+            }
+            WorktreeCreateProgress::CheckoutStarted => self.start_stage(thread_id, "checkout"),
+            WorktreeCreateProgress::CheckoutPercent(percent) => {
+                self.set_stage_progress(thread_id, "checkout", Some(percent), None);
+            }
+            WorktreeCreateProgress::SeedStarted => self.set_stage_progress(
+                thread_id,
+                "checkout",
+                None,
+                Some("Copying local files".to_string()),
+            ),
+            WorktreeCreateProgress::CheckoutFinished => {
+                self.finish_stage(thread_id, "checkout", "done", None);
+            }
+        }
+    }
+
     /// Launches a project's `setup_script` inside `worktree_path` in its own process group
     /// and returns a channel/task result via callback updates.
     #[allow(clippy::too_many_arguments)]
@@ -315,69 +548,15 @@ impl SetupScriptRunner {
     ) {
         let runner = Arc::clone(self);
         tokio::spawn(async move {
-            let started_at_ms = now_epoch_ms();
-            let mut seq: u64 = 1;
-            let mut stages = vec![
-                WorktreeSetupStageState {
-                    id: "fetch",
-                    status: "done".to_string(),
-                    started_at_ms: Some(started_at_ms),
-                    ended_at_ms: Some(started_at_ms),
-                    percent: Some(100),
-                    detail: None,
-                    tail: Vec::new(),
-                },
-                WorktreeSetupStageState {
-                    id: "checkout",
-                    status: "done".to_string(),
-                    started_at_ms: Some(started_at_ms),
-                    ended_at_ms: Some(started_at_ms),
-                    percent: Some(100),
-                    detail: None,
-                    tail: Vec::new(),
-                },
-                WorktreeSetupStageState {
-                    id: "submodules",
-                    status: "skipped".to_string(),
-                    started_at_ms: Some(started_at_ms),
-                    ended_at_ms: Some(started_at_ms),
-                    percent: None,
-                    detail: None,
-                    tail: Vec::new(),
-                },
-                WorktreeSetupStageState {
-                    id: "setup-script",
-                    status: "running".to_string(),
-                    started_at_ms: Some(started_at_ms),
-                    ended_at_ms: None,
-                    percent: None,
-                    detail: Some("Running setup script".to_string()),
-                    tail: Vec::new(),
-                },
-                WorktreeSetupStageState {
-                    id: "agent",
-                    status: "pending".to_string(),
-                    started_at_ms: None,
-                    ended_at_ms: None,
-                    percent: None,
-                    detail: None,
-                    tail: Vec::new(),
-                },
-            ];
-
-            runner.publish(SetupSnapshotUpdate {
-                thread_id: thread_id.clone(),
-                phase: "running".to_string(),
-                started_at_ms,
-                ended_at_ms: None,
-                branch: branch.clone(),
-                base_ref: base_ref.clone(),
-                worktree_path: Some(worktree_path.clone()),
-                setup_script_command: Some(setup_script.clone()),
-                stages: stages.clone(),
-                error: None,
-                sequence: seq,
-            });
+            if !runner.is_setting_up(&thread_id) {
+                runner.begin_setup(
+                    &thread_id,
+                    branch,
+                    base_ref,
+                    Some(setup_script.clone()),
+                    &["setup-script", "agent"],
+                );
+            }
 
             let pgid_holder = Arc::new(Mutex::new(None));
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -386,8 +565,14 @@ impl SetupScriptRunner {
                 ActiveSetupHandle {
                     pgid: Arc::clone(&pgid_holder),
                     cancelled: Arc::clone(&cancelled),
+                    git_cancel: None,
                 },
             );
+            runner.update_setup(&thread_id, |snap| {
+                snap.worktree_path = Some(worktree_path.clone());
+            });
+            // Clients offer Cancel once this step runs, so the handle above must exist first.
+            runner.start_stage(&thread_id, "setup-script");
 
             let mut cmd = setup_script_command(&setup_script);
             cmd.current_dir(&worktree_path);
@@ -443,22 +628,10 @@ impl SetupScriptRunner {
                             let _ = tail.pop_front();
                         }
                         tail.push_back(clamp_str(&line, MAX_TAIL_LINE_CHARS));
-                        seq = seq.saturating_add(1);
-                        if let Some(stage) = stages.get_mut(3) {
-                            stage.tail = tail.iter().cloned().collect();
-                        }
-                        runner.publish(SetupSnapshotUpdate {
-                            thread_id: thread_id.clone(),
-                            phase: "running".to_string(),
-                            started_at_ms,
-                            ended_at_ms: None,
-                            branch: branch.clone(),
-                            base_ref: base_ref.clone(),
-                            worktree_path: Some(worktree_path.clone()),
-                            setup_script_command: Some(setup_script.clone()),
-                            stages: stages.clone(),
-                            error: None,
-                            sequence: seq,
+                        runner.update_setup(&thread_id, |snap| {
+                            if let Some(stage) = find_stage(snap, "setup-script") {
+                                stage.tail = tail.iter().cloned().collect();
+                            }
                         });
                     }
 
@@ -477,83 +650,57 @@ impl SetupScriptRunner {
             };
 
             runner.active.lock().remove(&thread_id);
-            let ended_at_ms = now_epoch_ms();
-            seq = seq.saturating_add(1);
-            let was_cancelled = cancelled.load(Ordering::SeqCst);
-
-            let (phase, error_msg) = if was_cancelled {
-                if let Some(stage) = stages.get_mut(3) {
-                    stage.status = "failed".to_string();
-                    stage.ended_at_ms = Some(ended_at_ms);
-                    stage.detail = Some("Setup cancelled".to_string());
-                }
-                (
-                    "cancelled".to_string(),
-                    Some("Worktree setup cancelled".to_string()),
-                )
+            let result = if cancelled.load(Ordering::SeqCst) {
+                runner.cancel_setup(&thread_id);
+                Err(SETUP_CANCELLED_MESSAGE.to_string())
             } else {
                 match outcome {
                     Ok(()) => {
-                        if let Some(stage) = stages.get_mut(3) {
-                            stage.status = "done".to_string();
-                            stage.ended_at_ms = Some(ended_at_ms);
-                            stage.percent = Some(100);
-                            stage.detail = None;
-                        }
-                        if let Some(stage) = stages.get_mut(4) {
-                            stage.status = "done".to_string();
-                            stage.started_at_ms = Some(ended_at_ms);
-                            stage.ended_at_ms = Some(ended_at_ms);
-                            stage.percent = Some(100);
-                        }
-                        ("done".to_string(), None)
+                        runner.finish_stage(&thread_id, "setup-script", "done", None);
+                        runner.complete_setup(&thread_id);
+                        Ok(())
                     }
-                    Err(ref msg) => {
-                        if let Some(stage) = stages.get_mut(3) {
-                            stage.status = "failed".to_string();
-                            stage.ended_at_ms = Some(ended_at_ms);
-                            stage.detail = Some(clamp_str(msg, 200));
-                        }
-                        ("failed".to_string(), Some(clamp_str(msg, MAX_ERROR_CHARS)))
+                    Err(message) => {
+                        runner.fail_setup(&thread_id, &message);
+                        Err(clamp_str(&message, MAX_ERROR_CHARS))
                     }
                 }
             };
 
-            runner.publish(SetupSnapshotUpdate {
-                thread_id: thread_id.clone(),
-                phase,
-                started_at_ms,
-                ended_at_ms: Some(ended_at_ms),
-                branch,
-                base_ref,
-                worktree_path: Some(worktree_path),
-                setup_script_command: Some(setup_script),
-                stages,
-                error: error_msg.clone(),
-                sequence: seq,
-            });
-
             // Drop the finished snapshot after the grace period even if no new setup runs occur.
-            let weak_runner = Arc::downgrade(&runner);
-            let cleanup_tid = thread_id.clone();
-            let retention = runner.finished_retention;
-            tokio::spawn(async move {
-                tokio::time::sleep(retention).await;
-                if let Some(strong) = weak_runner.upgrade() {
-                    strong.prune_finished_entry_if_sequence(&cleanup_tid, seq);
-                }
-            });
-
-            if was_cancelled {
-                on_finish(Err("Worktree setup cancelled".to_string()));
-            } else {
-                on_finish(match error_msg {
-                    Some(err) => Err(err),
-                    None => Ok(()),
+            if let Some(finished) = runner.latest_snapshot(&thread_id) {
+                let weak_runner = Arc::downgrade(&runner);
+                let retention = runner.finished_retention;
+                tokio::spawn(async move {
+                    tokio::time::sleep(retention).await;
+                    if let Some(strong) = weak_runner.upgrade() {
+                        strong.prune_finished_entry_if_sequence(&thread_id, finished.sequence);
+                    }
                 });
             }
+
+            on_finish(result);
         });
     }
+}
+
+fn pending_stage(id: &'static str) -> WorktreeSetupStageState {
+    WorktreeSetupStageState {
+        id,
+        status: "pending".to_string(),
+        started_at_ms: None,
+        ended_at_ms: None,
+        percent: None,
+        detail: None,
+        tail: Vec::new(),
+    }
+}
+
+fn find_stage<'a>(
+    snap: &'a mut SetupSnapshotUpdate,
+    id: &str,
+) -> Option<&'a mut WorktreeSetupStageState> {
+    snap.stages.iter_mut().find(|stage| stage.id == id)
 }
 
 fn clamp_str(input: &str, max_len: usize) -> String {
@@ -645,6 +792,168 @@ pub async fn create_worktree(
     requested_path: Option<&str>,
     start_from_origin: bool,
 ) -> Result<CreatedWorktree, GitError> {
+    create_worktree_with_progress(
+        runner,
+        cwd,
+        base_env,
+        worktrees_base_dir,
+        thread_id,
+        ref_name,
+        new_branch_name,
+        base_ref_override,
+        requested_path,
+        start_from_origin,
+        Arc::new(|_| {}),
+        never_cancelled(),
+    )
+    .await
+}
+
+/// A signal for work nobody can cancel.
+fn never_cancelled() -> CancelSignal {
+    watch::channel(false).1
+}
+
+/// What a cancelled [`create_worktree_with_progress`] has to take back.
+#[derive(Default)]
+struct CreatedSoFar {
+    repo_root: PathBuf,
+    /// Set once Git may have started writing there. Nothing existed at this path before.
+    dest: Option<PathBuf>,
+    /// Set only for a branch that did not exist before.
+    branch: Option<String>,
+}
+
+/// Removes a half-made worktree and its new branch. Best effort: leftovers are logged.
+async fn undo_create(
+    runner: &GitRunner,
+    base_env: &BTreeMap<String, String>,
+    created: CreatedSoFar,
+) {
+    let Some(dest) = created.dest else {
+        return;
+    };
+    let dest_str = dest.to_string_lossy().into_owned();
+    // Twice `--force`: Git keeps a worktree locked while it is still filling it.
+    let remove = ["worktree", "remove", "--force", "--force", &dest_str];
+    for _ in 0..3 {
+        let _ = runner
+            .run(
+                &created.repo_root,
+                base_env,
+                &remove,
+                false,
+                DEFAULT_GIT_WRITE_TIMEOUT,
+                None,
+            )
+            .await;
+        if !dest.exists() {
+            break;
+        }
+        // Git refuses a directory it had not finished registering. Once it is gone, the next
+        // `worktree remove` clears whatever was registered.
+        let doomed = dest.clone();
+        let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(doomed)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if dest.exists() {
+        tracing::warn!(dest = %dest.display(), "could not remove a cancelled worktree");
+    }
+    if let Some(branch) = created.branch {
+        // Fails harmlessly when Git was stopped before it made the branch.
+        let _ = runner
+            .run(
+                &created.repo_root,
+                base_env,
+                &["branch", "-D", &branch],
+                false,
+                DEFAULT_GIT_WRITE_TIMEOUT,
+                None,
+            )
+            .await;
+    }
+}
+
+async fn local_branch_exists(
+    runner: &GitRunner,
+    repo_root: &Path,
+    base_env: &BTreeMap<String, String>,
+    branch: &str,
+) -> bool {
+    runner
+        .run(
+            repo_root,
+            base_env,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+            true,
+            DEFAULT_GIT_READ_TIMEOUT,
+            None,
+        )
+        .await
+        .is_ok_and(|out| out.success)
+}
+
+/// [`create_worktree`], calling `progress` as each step starts and ends. When `cancel` fires it
+/// removes what it made so far and returns [`GitError::Cancelled`].
+#[allow(clippy::too_many_arguments)]
+pub async fn create_worktree_with_progress(
+    runner: &GitRunner,
+    cwd: &Path,
+    base_env: &BTreeMap<String, String>,
+    worktrees_base_dir: &Path,
+    thread_id: &str,
+    ref_name: &str,
+    new_branch_name: Option<&str>,
+    base_ref_override: Option<&str>,
+    requested_path: Option<&str>,
+    start_from_origin: bool,
+    progress: WorktreeProgressFn,
+    cancel: CancelSignal,
+) -> Result<CreatedWorktree, GitError> {
+    let mut created = CreatedSoFar::default();
+    let result = create_worktree_steps(
+        runner,
+        cwd,
+        base_env,
+        worktrees_base_dir,
+        thread_id,
+        ref_name,
+        new_branch_name,
+        base_ref_override,
+        requested_path,
+        start_from_origin,
+        progress,
+        cancel,
+        &mut created,
+    )
+    .await;
+    if matches!(result, Err(GitError::Cancelled)) {
+        undo_create(runner, base_env, created).await;
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_worktree_steps(
+    runner: &GitRunner,
+    cwd: &Path,
+    base_env: &BTreeMap<String, String>,
+    worktrees_base_dir: &Path,
+    thread_id: &str,
+    ref_name: &str,
+    new_branch_name: Option<&str>,
+    base_ref_override: Option<&str>,
+    requested_path: Option<&str>,
+    start_from_origin: bool,
+    progress: WorktreeProgressFn,
+    mut cancel: CancelSignal,
+    created: &mut CreatedSoFar,
+) -> Result<CreatedWorktree, GitError> {
     if let Err(err) = validate_segment(thread_id, "thread_id") {
         return Err(err);
     }
@@ -690,28 +999,40 @@ pub async fn create_worktree(
 
     let effective_start_ref = if start_from_origin && !validated_base_ref.contains('/') {
         let remote_candidate = format!("origin/{validated_base_ref}");
+        progress(WorktreeCreateProgress::FetchStarted);
         let fetch_out = runner
-            .run(
+            .run_cancellable(
                 &repo_root,
                 base_env,
                 &["fetch", "--quiet", "origin", &validated_base_ref],
-                false,
                 DEFAULT_GIT_WRITE_TIMEOUT,
-                None,
+                Some(cancel.clone()),
             )
             .await;
+        if matches!(fetch_out, Err(GitError::Cancelled)) {
+            return Err(GitError::Cancelled);
+        }
         if let Ok(out) = fetch_out
             && out.success
         {
+            progress(WorktreeCreateProgress::FetchFinished);
             remote_candidate
         } else {
+            progress(WorktreeCreateProgress::FetchFellBack);
             validated_base_ref.clone()
         }
     } else {
         validated_base_ref.clone()
     };
 
+    progress(WorktreeCreateProgress::CheckoutStarted);
+    let on_percent: Arc<dyn Fn(u8) + Send + Sync> = {
+        let progress = Arc::clone(&progress);
+        Arc::new(move |percent| progress(WorktreeCreateProgress::CheckoutPercent(percent)))
+    };
     let dest_str = dest_path.to_string_lossy().into_owned();
+    created.repo_root.clone_from(&repo_root);
+    created.dest = Some(dest_path.clone());
     let target_branch = match new_branch_name.map(str::trim).filter(|s| !s.is_empty()) {
         Some(new_br) => {
             let valid_new = match runner
@@ -721,8 +1042,11 @@ pub async fn create_worktree(
                 Ok(b) => b,
                 Err(err) => return Err(err),
             };
+            if !local_branch_exists(runner, &repo_root, base_env, &valid_new).await {
+                created.branch = Some(valid_new.clone());
+            }
             if let Err(err) = runner
-                .run_ok(
+                .run_ok_with_checkout_progress(
                     &repo_root,
                     base_env,
                     &[
@@ -733,8 +1057,9 @@ pub async fn create_worktree(
                         &dest_str,
                         &effective_start_ref,
                     ],
-                    false,
                     DEFAULT_GIT_WRITE_TIMEOUT,
+                    Arc::clone(&on_percent),
+                    Some(cancel.clone()),
                 )
                 .await
             {
@@ -752,30 +1077,16 @@ pub async fn create_worktree(
                 Ok(b) => b,
                 Err(err) => return Err(err),
             };
-            let local_exists = runner
-                .run(
-                    &repo_root,
-                    base_env,
-                    &[
-                        "show-ref",
-                        "--verify",
-                        "--quiet",
-                        &format!("refs/heads/{valid_ref}"),
-                    ],
-                    true,
-                    DEFAULT_GIT_READ_TIMEOUT,
-                    None,
-                )
-                .await
-                .is_ok_and(|o| o.success);
+            let local_exists = local_branch_exists(runner, &repo_root, base_env, &valid_ref).await;
             let add_attempt = if local_exists {
                 runner
-                    .run_ok(
+                    .run_ok_with_checkout_progress(
                         &repo_root,
                         base_env,
                         &["worktree", "add", &dest_str, &valid_ref],
-                        false,
                         DEFAULT_GIT_WRITE_TIMEOUT,
+                        Arc::clone(&on_percent),
+                        Some(cancel.clone()),
                     )
                     .await
             } else {
@@ -783,6 +1094,7 @@ pub async fn create_worktree(
             };
             match add_attempt {
                 Ok(_) => valid_ref,
+                Err(GitError::Cancelled) => return Err(GitError::Cancelled),
                 Err(_) => {
                     let short_uid = Uuid::new_v4().to_string();
                     let short_suffix = match short_uid.get(..8) {
@@ -790,8 +1102,9 @@ pub async fn create_worktree(
                         None => "wt",
                     };
                     let generated_branch = format!("kc/{thread_id}/{short_suffix}");
+                    created.branch = Some(generated_branch.clone());
                     if let Err(err) = runner
-                        .run_ok(
+                        .run_ok_with_checkout_progress(
                             &repo_root,
                             base_env,
                             &[
@@ -802,8 +1115,9 @@ pub async fn create_worktree(
                                 &dest_str,
                                 &effective_start_ref,
                             ],
-                            false,
                             DEFAULT_GIT_WRITE_TIMEOUT,
+                            Arc::clone(&on_percent),
+                            Some(cancel.clone()),
                         )
                         .await
                     {
@@ -846,7 +1160,22 @@ pub async fn create_worktree(
 
     // Best-effort post-creation seeding (.worktreeinclude ignored files + CoW node_modules)
     // before returning so any subsequent setup script sees the seeded files and dependencies.
-    crate::worktree_seed::seed_worktree(runner, &repo_root, &canon_dest_path, base_env).await;
+    if repo_root.join(".worktreeinclude").exists() || repo_root.join("node_modules").exists() {
+        progress(WorktreeCreateProgress::SeedStarted);
+    }
+    crate::worktree_seed::seed_worktree(
+        runner,
+        &repo_root,
+        &canon_dest_path,
+        base_env,
+        &mut cancel,
+    )
+    .await;
+    if *cancel.borrow() {
+        return Err(GitError::Cancelled);
+    }
+
+    progress(WorktreeCreateProgress::CheckoutFinished);
 
     let canon_dest = canon_dest_path.to_string_lossy().into_owned();
 
@@ -854,6 +1183,7 @@ pub async fn create_worktree(
         path: canon_dest,
         branch: target_branch,
         base_ref: validated_base_ref,
+        created_branch: created.branch.is_some(),
     })
 }
 

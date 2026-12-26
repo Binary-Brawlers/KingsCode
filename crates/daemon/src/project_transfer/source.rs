@@ -368,6 +368,8 @@ pub(super) struct Source {
     hash: Sha256,
     pub done: bool,
     checked: bool,
+    /// Held for as long as the source is, however the move ends.
+    pub fetch_pause: Option<crate::fetch_pause::FetchPause>,
 }
 
 pub(super) enum Checked {
@@ -461,6 +463,7 @@ impl Source {
             hash,
             done: false,
             checked: false,
+            fetch_pause: None,
         })
     }
 
