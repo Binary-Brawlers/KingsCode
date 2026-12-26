@@ -440,8 +440,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
             "/.well-known/kingscode/environment",
             get(http::environment_descriptor_handler),
         )
-        // What clients up to 0.3.5 ask for. Current clients still do too, so they can reach
-        // daemons that haven't been updated.
+        // The name older clients ask for.
         .route(
             "/.well-known/t3/environment",
             get(http::environment_descriptor_handler),

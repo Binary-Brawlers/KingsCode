@@ -400,8 +400,8 @@ fn peer_mode(
     }
 }
 
-/// Parses the single runtime cap sent by a calling daemon. Daemons send it as `T3-Mode-Limit`, the
-/// name 0.3.5 and older read; more than one value, under either name, is refused.
+/// Parses the single runtime cap sent by a calling daemon. Older daemons send it as
+/// `T3-Mode-Limit`; more than one value, under either name, is refused.
 pub(in crate::mcp) fn parse_mode_header(headers: &axum::http::HeaderMap) -> Option<RuntimeMode> {
     let mut values = headers
         .get_all("KingsCode-Mode-Limit")

@@ -308,7 +308,7 @@ describe("ConnectionResolver", () => {
           "session",
           "ensure",
           "session",
-          "/.well-known/t3/environment",
+          "/.well-known/kingscode/environment",
         ]);
       }),
   );

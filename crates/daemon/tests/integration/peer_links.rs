@@ -246,7 +246,7 @@ async fn json_body(response: Response) -> Value {
     ok(serde_json::from_slice(&body), "parse response JSON")
 }
 
-const PEER_DESCRIPTOR_PATH: &str = "/.well-known/t3/environment";
+const PEER_DESCRIPTOR_PATH: &str = "/.well-known/kingscode/environment";
 
 struct AlternateOrigin {
     url: String,
@@ -595,7 +595,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
     let contacted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let contacted_oauth = contacted.clone();
     let other = axum::Router::new()
-        .route("/.well-known/t3/environment", axum::routing::get(|| async {
+        .route("/.well-known/kingscode/environment", axum::routing::get(|| async {
             axum::Json(json!({"environmentId": "another-env", "label": "Another environment", "capabilities": {"kingsCodePeerLinkProtocol": 1}}))
         }))
         .route("/oauth/token", axum::routing::post(move || async move {
