@@ -288,6 +288,38 @@ jobs:
             --bundles "${{ matrix.bundles }}" \
             --config "$RUNNER_TEMP/release.conf.json"
 
+      # The headless CLI for macOS comes from the same job, so a release needs two macOS runners
+      # instead of four (they are scarce, and a job that never gets one blocks the release).
+      # Selecting both packages gives the CLI the dependency features the app was just built with,
+      # so only the `kingscode` binary itself is left to compile. MACOSX_DEPLOYMENT_TARGET must be
+      # bundle.macOS.minimumSystemVersion, which Tauri builds with, or everything is rebuilt.
+      - name: Build headless binary
+        if: runner.os == 'macOS'
+        env:
+          KINGSCODE_TELEMETRY_ENDPOINT: ${{ secrets.KINGSCODE_TELEMETRY_ENDPOINT }}
+          KINGSCODE_POSTHOG_HOST: ${{ secrets.KINGSCODE_POSTHOG_HOST }}
+          KINGSCODE_POSTHOG_API_KEY: ${{ secrets.KINGSCODE_POSTHOG_API_KEY }}
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=$(jq -er .bundle.macOS.minimumSystemVersion apps/desktop/src-tauri/tauri.conf.json)
+          export MACOSX_DEPLOYMENT_TARGET
+          cargo build --release --locked --target "${{ matrix.rust_target }}" \
+            -p kingscode-desktop -p kingscode-daemon --bin kingscode \
+            --features tauri/custom-protocol
+
+      - name: Package headless tarball
+        if: runner.os == 'macOS'
+        run: |
+          node scripts/release/release.mjs package-headless \
+            --binary "target/${{ matrix.rust_target }}/release/kingscode" \
+            --web-dir apps/web/dist \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --label "${{ matrix.label }}" \
+            --out release-out/assets
+          node scripts/release/release.mjs fragment \
+            --label "${{ matrix.label }}" \
+            --file "release-out/assets/kingscode-daemon-${{ needs.prepare.outputs.version }}-${{ matrix.label }}.tar.gz" \
+            --fragments release-out/fragments
+
       - name: Collect release assets
         env:
           # Only point the feed at the CDN when the publish job can upload there.
@@ -308,8 +340,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fragment-${{ matrix.label }}
-          path: release-out/fragments/${{ matrix.label }}.json
+          path: release-out/fragments/*.json
 
+  # Linux only: the macOS CLI is built by the desktop jobs above.
   build-headless:
     name: Build headless ${{ matrix.label }}
     needs: prepare
@@ -324,12 +357,6 @@ jobs:
           - label: linux-arm64
             runner: ubuntu-22.04-arm
             rust_target: aarch64-unknown-linux-gnu
-          - label: macos-arm64
-            runner: macos-latest
-            rust_target: aarch64-apple-darwin
-          - label: macos-x64
-            runner: macos-latest
-            rust_target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -361,7 +388,6 @@ jobs:
           key: headless-${{ matrix.rust_target }}
 
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential curl wget file

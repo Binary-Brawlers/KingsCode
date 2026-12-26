@@ -57,7 +57,7 @@ const STDERR_TAIL_MAX_BYTES: usize = 8 * 1024;
 const MAX_INLINE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_INLINE_IMAGE_BYTES_U64: u64 = 10 * 1024 * 1024;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
-const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 const MAX_PLAN_FILE_BYTES: u64 = 1024 * 1024;
 const PLAN_MODE_FALLBACK_INSTRUCTION: &str = "Plan mode is active. Analyze the task, inspect relevant files read-only, and present a step-by-step plan without editing files or running destructive or mutating commands.";
 
@@ -151,6 +151,8 @@ pub struct AcpLaunchConfig {
     pub args: Vec<String>,
     pub env: std::collections::BTreeMap<String, String>,
     pub retry_policy: NetworkRetryPolicy,
+    /// How long an interrupted turn may take to end before the process is stopped.
+    pub interrupt_grace: Duration,
 }
 
 enum OutgoingRpcKind {
@@ -3428,7 +3430,7 @@ impl AcpActor {
                     // prompt is running on the agent to answer `session/cancel`.
                     self.interrupt_active_turn("cancelled").await;
                 } else if self.active_turn.is_some() {
-                    self.interrupt_deadline = Some(Instant::now() + INTERRUPT_GRACE);
+                    self.interrupt_deadline = Some(Instant::now() + self.config.interrupt_grace);
                 }
                 None
             }

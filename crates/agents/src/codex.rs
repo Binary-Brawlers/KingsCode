@@ -38,7 +38,7 @@ use crate::usage_limit::acp_error_usage_limit;
 use crate::{TurnCheckpointHook, record_post_checkpoint};
 
 /// How long an interrupted turn may take to report itself before the process is stopped.
-const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Tool output kept on a finished tool call in the timeline.
 const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 /// Images up to this size go to Codex as local image inputs; larger ones are listed as files.
@@ -590,6 +590,8 @@ pub struct CodexLaunchConfig {
     pub env: BTreeMap<String, String>,
     /// Extra folders the thread may read and write (a project's tracked folders).
     pub extra_roots: Vec<PathBuf>,
+    /// How long an interrupted turn may take to end before the process is stopped.
+    pub interrupt_grace: Duration,
 }
 
 /// Spawns a session actor that drives `codex app-server` for one thread.
@@ -1493,7 +1495,7 @@ impl CodexActor {
                 {
                     debug!(error = %err, "failed to send turn/interrupt");
                 }
-                self.interrupt_deadline = Some(Instant::now() + INTERRUPT_GRACE);
+                self.interrupt_deadline = Some(Instant::now() + self.config.interrupt_grace);
             }
             // Not started on Codex yet: stop here; a late `turn/start` answer is interrupted.
             None => {
@@ -1504,7 +1506,7 @@ impl CodexActor {
                     self.end_turn(TurnEnd::Interrupted("cancelled".to_string()))
                         .await;
                 } else {
-                    self.interrupt_deadline = Some(Instant::now() + INTERRUPT_GRACE);
+                    self.interrupt_deadline = Some(Instant::now() + self.config.interrupt_grace);
                 }
             }
         }

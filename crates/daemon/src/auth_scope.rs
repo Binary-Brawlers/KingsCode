@@ -428,6 +428,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
 
         "filesystem.transfer.begin"
         | "filesystem.transfer.write"
+        | "filesystem.transfer.amend"
         | "filesystem.transfer.commit"
         | "filesystem.transfer.cancel"
         | "filesystem.transfer.trash"
@@ -552,6 +553,7 @@ mod tests {
             ("filesystem.transfer.release", AuthScope::FilesystemRead),
             ("filesystem.transfer.begin", AuthScope::FilesystemWrite),
             ("filesystem.transfer.write", AuthScope::FilesystemWrite),
+            ("filesystem.transfer.amend", AuthScope::FilesystemWrite),
             ("filesystem.transfer.cancel", AuthScope::FilesystemWrite),
             ("filesystem.transfer.commit", AuthScope::FilesystemWrite),
             ("filesystem.transfer.trash", AuthScope::FilesystemWrite),

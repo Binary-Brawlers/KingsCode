@@ -2565,6 +2565,29 @@ async fn only_callers_with_the_permission_can_approve_computer_use() {
     h.handle.shutdown().await;
 }
 
+const PAIRED_DEVICE_TOKEN: &str = "paired-device-token";
+
+/// Pairs a device that may chat but not operate the computer.
+async fn pair_device_without_permission(h: &Harness) {
+    ok_or_panic(
+        h.state()
+            .store
+            .insert_auth_client(NewAuthClient {
+                id: "paired-device".to_string(),
+                label: "Paired device".to_string(),
+                client_surface: "web".to_string(),
+                token_hash: sha256_hex(PAIRED_DEVICE_TOKEN),
+                scopes_json: json!(["orchestration:read", "orchestration:operate"]).to_string(),
+                peer_environment_id: None,
+                mcp_access_json: None,
+                created_at_ms: 1,
+                expires_at_ms: None,
+            })
+            .await,
+        "pair device",
+    );
+}
+
 /// A client's WebSocket connection to the daemon.
 struct Client {
     ws: tokio_tungstenite::WebSocketStream<
@@ -2594,27 +2617,13 @@ impl Client {
         Self::connect(h, h.handle.bootstrap().token).await
     }
 
-    /// A paired device that may chat but not operate the computer.
-    async fn without_permission(h: &Harness) -> Self {
-        let token = "paired-device-token";
-        ok_or_panic(
-            h.state()
-                .store
-                .insert_auth_client(NewAuthClient {
-                    id: "paired-device".to_string(),
-                    label: "Paired device".to_string(),
-                    client_surface: "web".to_string(),
-                    token_hash: sha256_hex(token),
-                    scopes_json: json!(["orchestration:read", "orchestration:operate"]).to_string(),
-                    peer_environment_id: None,
-                    mcp_access_json: None,
-                    created_at_ms: 1,
-                    expires_at_ms: None,
-                })
-                .await,
-            "pair device",
-        );
-        Self::connect(h, token.to_string()).await
+    /// Without permission, `pair_device_without_permission` must have run first.
+    async fn with_permission(h: &Harness, is_permitted: bool) -> Self {
+        if is_permitted {
+            Self::permitted(h).await
+        } else {
+            Self::connect(h, PAIRED_DEVICE_TOKEN.to_string()).await
+        }
     }
 
     async fn send(&mut self, frame: &ClientFrame) {
@@ -2688,37 +2697,38 @@ async fn next_turn_is_authorized(h: &Harness, thread_id: &str, previous: Option<
 async fn queued_and_steered_messages_carry_their_authors_computer_use_permission() {
     let h = Harness::start().await;
     let project = h.add_project("p").await;
-    let mut permitted = Client::permitted(&h).await;
-    let mut other = Client::without_permission(&h).await;
+    pair_device_without_permission(&h).await;
 
-    for method in ["turn.queue_add", "turn.steer"] {
-        for is_permitted in [true, false] {
-            let (author, first_sender) = if is_permitted {
-                (&mut permitted, &mut other)
-            } else {
-                (&mut other, &mut permitted)
-            };
-            // On an idle thread the message starts at once.
-            let idle = h.add_thread(&project, None).await;
-            author.message(method, &idle.id).await;
-            assert_eq!(
-                next_turn_is_authorized(&h, &idle.id, None).await,
-                is_permitted,
-                "{method} on an idle thread, permitted: {is_permitted}"
-            );
+    // Each case has its own threads and connections, so they run side by side.
+    let case = async |method: &str, is_permitted: bool| {
+        let mut author = Client::with_permission(&h, is_permitted).await;
+        let mut first_sender = Client::with_permission(&h, !is_permitted).await;
+        // On an idle thread the message starts at once.
+        let idle = h.add_thread(&project, None).await;
+        author.message(method, &idle.id).await;
+        assert_eq!(
+            next_turn_is_authorized(&h, &idle.id, None).await,
+            is_permitted,
+            "{method} on an idle thread, permitted: {is_permitted}"
+        );
 
-            // During a turn someone else started, it starts from the queue.
-            let busy = h.add_thread(&project, None).await;
-            first_sender.message("turn.send", &busy.id).await;
-            let first_turn = latest_turn_id(&h, &busy.id).await;
-            queued_id(&author.message(method, &busy.id).await);
-            assert_eq!(
-                next_turn_is_authorized(&h, &busy.id, first_turn).await,
-                is_permitted,
-                "{method} during a turn, permitted: {is_permitted}"
-            );
-        }
-    }
+        // During a turn someone else started, it starts from the queue.
+        let busy = h.add_thread(&project, None).await;
+        first_sender.message("turn.send", &busy.id).await;
+        let first_turn = latest_turn_id(&h, &busy.id).await;
+        queued_id(&author.message(method, &busy.id).await);
+        assert_eq!(
+            next_turn_is_authorized(&h, &busy.id, first_turn).await,
+            is_permitted,
+            "{method} during a turn, permitted: {is_permitted}"
+        );
+    };
+    tokio::join!(
+        case("turn.queue_add", true),
+        case("turn.queue_add", false),
+        case("turn.steer", true),
+        case("turn.steer", false),
+    );
     h.handle.shutdown().await;
 }
 
@@ -2766,47 +2776,44 @@ async fn agent_messages_after_a_permitted_turn_cannot_use_the_computer() {
 async fn editing_or_starting_a_queued_message_never_adds_computer_use_permission() {
     let h = Harness::start().await;
     let project = h.add_project("p").await;
-    let mut permitted = Client::permitted(&h).await;
-    let mut other = Client::without_permission(&h).await;
+    pair_device_without_permission(&h).await;
 
-    for method in ["turn.queue_edit", "turn.queue_start"] {
-        for (author_is_permitted, actor_is_permitted) in
-            [(true, true), (true, false), (false, true)]
-        {
-            let thread = h.add_thread(&project, None).await;
-            permitted.message("turn.send", &thread.id).await;
-            let first_turn = latest_turn_id(&h, &thread.id).await;
-            let author = if author_is_permitted {
-                &mut permitted
-            } else {
-                &mut other
-            };
-            let id = queued_id(&author.message("turn.queue_add", &thread.id).await);
-            let actor = if actor_is_permitted {
-                &mut permitted
-            } else {
-                &mut other
-            };
-            // `queue_start` ignores the text. It interrupts the running turn, so the message
-            // starts from the queue afterwards.
-            actor
-                .call(
-                    method,
-                    json!({
-                        "threadId": thread.id,
-                        "queuedMessageId": id,
-                        "text": "trigger_slow edited",
-                    }),
-                )
-                .await;
-            assert_eq!(
-                next_turn_is_authorized(&h, &thread.id, first_turn).await,
-                author_is_permitted && actor_is_permitted,
-                "{method}, author permitted: {author_is_permitted}, \
-                 actor permitted: {actor_is_permitted}"
-            );
-        }
-    }
+    // Each case has its own thread and connections, so they run side by side.
+    let case = async |method: &str, author_is_permitted: bool, actor_is_permitted: bool| {
+        let mut author = Client::with_permission(&h, author_is_permitted).await;
+        let mut actor = Client::with_permission(&h, actor_is_permitted).await;
+        let thread = h.add_thread(&project, None).await;
+        let mut permitted = Client::permitted(&h).await;
+        permitted.message("turn.send", &thread.id).await;
+        let first_turn = latest_turn_id(&h, &thread.id).await;
+        let id = queued_id(&author.message("turn.queue_add", &thread.id).await);
+        // `queue_start` ignores the text. It interrupts the running turn, so the message
+        // starts from the queue afterwards.
+        actor
+            .call(
+                method,
+                json!({
+                    "threadId": thread.id,
+                    "queuedMessageId": id,
+                    "text": "trigger_slow edited",
+                }),
+            )
+            .await;
+        assert_eq!(
+            next_turn_is_authorized(&h, &thread.id, first_turn).await,
+            author_is_permitted && actor_is_permitted,
+            "{method}, author permitted: {author_is_permitted}, \
+             actor permitted: {actor_is_permitted}"
+        );
+    };
+    tokio::join!(
+        case("turn.queue_edit", true, true),
+        case("turn.queue_edit", true, false),
+        case("turn.queue_edit", false, true),
+        case("turn.queue_start", true, true),
+        case("turn.queue_start", true, false),
+        case("turn.queue_start", false, true),
+    );
     h.handle.shutdown().await;
 }
 

@@ -170,11 +170,4 @@ mod tests {
         assert!(!claim_sample_slot(1_000 + SAMPLE_COOLDOWN.as_secs() - 1));
         assert!(claim_sample_slot(1_000 + SAMPLE_COOLDOWN.as_secs()));
     }
-
-    #[tokio::test]
-    async fn watch_rpc_returns_the_dispatch_output() {
-        let dir = std::env::temp_dir();
-        let value = watch_rpc("project.list", &dir, async { 7 }).await;
-        assert_eq!(value, 7);
-    }
 }

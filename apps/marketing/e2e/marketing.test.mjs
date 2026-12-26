@@ -208,6 +208,7 @@ for (const width of [320, 390, 1440]) {
     const more = () => details.locator("summary").click();
     await chooseDownload("Windows", "Download for Windows");
     await more();
+    await details.getByText("irm https://kingscode.dev/install-desktop.ps1 | iex").waitFor();
     await details.getByRole("button", { name: "Beta" }).click();
     assert.match(await installer.getAttribute("href"), /1\.3\.0-beta\.1-windows-x64-setup\.exe$/);
     await details.getByRole("button", { name: "Stable" }).click();

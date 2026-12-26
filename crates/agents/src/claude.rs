@@ -65,6 +65,8 @@ const INTERRUPT_KILL_AFTER: Duration = Duration::from_secs(2);
 /// several seconds on a busy machine (antivirus scanning the CLI, other probes starting at
 /// the same time), so this matches the time ACP agents get to finish their probe.
 const PROBE_INIT_TIMEOUT: Duration = Duration::from_secs(20);
+// Cold starts just past 8 s have been seen on Windows, so the limit must stay well above that.
+const _: () = assert!(PROBE_INIT_TIMEOUT.as_secs() >= 15);
 const AUTH_COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 const STDERR_IN_ERROR_MAX_BYTES: usize = 1024;
 

@@ -405,7 +405,8 @@ async fn workspace_watcher_settles_after_gitignore_changes() {
     // One write can span two notifications, so let the change settle first.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     while rx.try_recv().is_ok() {}
-    let after_settling = tokio::time::timeout(Duration::from_millis(2500), rx.recv()).await;
+    // A watcher that keeps reporting does so at least every 1.2 s.
+    let after_settling = tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await;
     assert!(
         after_settling.is_err(),
         "the watcher kept reporting changes"

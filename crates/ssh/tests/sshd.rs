@@ -1,11 +1,6 @@
 //! Exercises provisioning and tunnel recovery through a real loopback OpenSSH server.
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[test]
-fn provisions_and_recovers_a_tunnel() {
-    eprintln!("skipping sshd integration test: the SSH installer requires macOS or Linux");
-}
-
+// The SSH installer requires macOS or Linux.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod openssh {
     use std::collections::VecDeque;

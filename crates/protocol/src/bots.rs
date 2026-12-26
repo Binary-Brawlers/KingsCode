@@ -21,7 +21,6 @@ use crate::domain::{RuntimeMode, Thread};
 /// The look of a bot's drawn avatar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotAvatarStyle {
     /// A glowing sphere that breathes.
     #[default]
@@ -45,7 +44,6 @@ pub enum BotAvatarStyle {
 /// The physical shape of a bot avatar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
-#[ts(export)]
 pub enum BotAvatarShape {
     ClassicPod,
     ByteBox,
@@ -57,7 +55,6 @@ pub enum BotAvatarShape {
 /// The surface finish of a bot avatar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
-#[ts(export)]
 pub enum BotAvatarFinish {
     SatinGraphite,
     PearlWhite,
@@ -70,7 +67,6 @@ pub enum BotAvatarFinish {
 /// saved before styles existed (an emoji and a color) read as an orb in their color.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotAvatar {
     #[serde(default)]
     pub style: BotAvatarStyle,
@@ -142,7 +138,6 @@ mod avatar_tests {
 /// What a bot does when its model hits a usage limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotFallback {
     /// Backup models, tried in order once the bot's main model hits its usage limit.
     pub models: Vec<TaskModelSelection>,
@@ -163,7 +158,6 @@ impl Default for BotFallback {
 /// The GitHub tools a bot may use: reading is harmless, writing changes the repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotGithubTools {
     pub read: bool,
     pub write: bool,
@@ -181,7 +175,6 @@ impl Default for BotGithubTools {
 /// The code tools a bot may use. Workers are separate agent runs, so they stay off by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotCodeTools {
     pub workers: bool,
 }
@@ -189,7 +182,6 @@ pub struct BotCodeTools {
 /// What a bot may reach: GitHub, code tools, MCP servers, and the network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotTools {
     pub github: BotGithubTools,
     pub code: BotCodeTools,
@@ -216,7 +208,6 @@ impl Default for BotTools {
 /// The sound a bot's notifications play.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotNotificationTone {
     /// Two soft rising notes.
     #[default]
@@ -232,7 +223,6 @@ pub enum BotNotificationTone {
 /// When a bot tells the user about its work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotNotificationPolicy {
     /// A run finished what it set out to do.
     pub task_complete: bool,
@@ -264,7 +254,6 @@ impl Default for BotNotificationPolicy {
 /// How much a bot may run at once and in total.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotLimits {
     #[ts(type = "number")]
     pub max_concurrent_runs: i64,
@@ -298,7 +287,6 @@ impl Default for BotLimits {
 /// One bot, as the UI lists and edits it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Bot {
     pub id: String,
     /// Stable URL and mention name; unique across bots.
@@ -342,7 +330,6 @@ pub struct Bot {
 /// Which of a bot's home files a read or write touches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotHomeFile {
     /// The bot's instructions: who it is and how it works.
     Soul,
@@ -352,7 +339,6 @@ pub enum BotHomeFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotListResult {
     pub bots: Vec<Bot>,
 }
@@ -360,7 +346,6 @@ pub struct BotListResult {
 /// Where a starter bot sits in the template gallery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotTemplateCategory {
     Coding,
     Releases,
@@ -371,7 +356,6 @@ pub enum BotTemplateCategory {
 /// One trigger a template creates for its bot, saved off until the owner turns it on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotTemplateSchedule {
     pub title: String,
     pub prompt: String,
@@ -383,7 +367,6 @@ pub struct BotTemplateSchedule {
 /// One event trigger a template creates for its bot, saved off until the owner turns it on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotTemplateEventTrigger {
     pub name: String,
     pub prompt: String,
@@ -395,7 +378,6 @@ pub struct BotTemplateEventTrigger {
 /// One starter bot in the gallery: what it is for, and the triggers it comes with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotTemplate {
     pub id: String,
     pub name: String,
@@ -411,7 +393,6 @@ pub struct BotTemplate {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotTemplatesResult {
     pub templates: Vec<BotTemplate>,
 }
@@ -419,7 +400,6 @@ pub struct BotTemplatesResult {
 /// `bots.create`: every setting not given gets the bot defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotCreateInput {
     pub name: String,
     #[serde(default)]
@@ -459,7 +439,6 @@ pub struct BotCreateInput {
 /// `bots.update`: omitted fields keep their stored value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotUpdateInput {
     pub id: String,
     #[serde(default)]
@@ -499,14 +478,12 @@ pub struct BotUpdateInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotMutationResult {
     pub bot: Bot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSetPausedInput {
     pub id: String,
     pub paused: bool,
@@ -514,21 +491,18 @@ pub struct BotSetPausedInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotDeleteInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotDeleteResult {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotReadHomeInput {
     pub id: String,
     pub file: BotHomeFile,
@@ -536,7 +510,6 @@ pub struct BotReadHomeInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotReadHomeResult {
     pub file: BotHomeFile,
     pub content: String,
@@ -544,7 +517,6 @@ pub struct BotReadHomeResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotWriteHomeInput {
     pub id: String,
     pub file: BotHomeFile,
@@ -553,7 +525,6 @@ pub struct BotWriteHomeInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotWriteHomeResult {
     pub file: BotHomeFile,
 }
@@ -561,7 +532,6 @@ pub struct BotWriteHomeResult {
 /// One markdown playbook in a bot's `skills/` folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkill {
     /// Safe file name ending in `.md`, e.g. `pr-review-checklist.md`.
     pub name: String,
@@ -570,21 +540,18 @@ pub struct BotSkill {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillsListInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillsListResult {
     pub skills: Vec<BotSkill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillWriteInput {
     pub id: String,
     pub name: String,
@@ -593,14 +560,12 @@ pub struct BotSkillWriteInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillWriteResult {
     pub skill: BotSkill,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillDeleteInput {
     pub id: String,
     pub name: String,
@@ -608,21 +573,18 @@ pub struct BotSkillDeleteInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSkillDeleteResult {
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotChatsListInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotChatsListResult {
     /// The bot's home chat; null before its first run.
     pub home_thread_id: Option<String>,
@@ -632,7 +594,6 @@ pub struct BotChatsListResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotChatsNewInput {
     pub id: String,
     #[serde(default)]
@@ -642,7 +603,6 @@ pub struct BotChatsNewInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotChatsNewResult {
     pub thread: Thread,
 }
@@ -654,7 +614,6 @@ pub struct BotChatsNewResult {
 /// Which of a bot's chats a triggered run writes to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotRunsIn {
     /// A fresh chat for this run.
     #[default]
@@ -666,7 +625,6 @@ pub enum BotRunsIn {
 /// Where a run with something to say leaves it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotResultsTo {
     /// The chat the run wrote to.
     #[default]
@@ -680,7 +638,6 @@ pub enum BotResultsTo {
 /// How far one wake-up of a bot has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotRunStatus {
     Queued,
     Running,
@@ -695,7 +652,6 @@ pub enum BotRunStatus {
 /// One wake-up of a bot: a turn in one of its chats started by a trigger.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotRun {
     pub id: String,
     pub bot_id: String,
@@ -722,7 +678,6 @@ pub struct BotRun {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotRunsListInput {
     pub id: String,
     #[serde(default)]
@@ -733,7 +688,6 @@ pub struct BotRunsListInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotRunsListResult {
     /// The bot's runs, newest first.
     pub runs: Vec<BotRun>,
@@ -742,7 +696,6 @@ pub struct BotRunsListResult {
 /// `bots.runNow`: start a run at once, optionally with the prompt to use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotRunNowInput {
     pub id: String,
     #[serde(default)]
@@ -752,7 +705,6 @@ pub struct BotRunNowInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotRunNowResult {
     pub run: BotRun,
 }
@@ -764,7 +716,6 @@ pub struct BotRunNowResult {
 /// Where one of a bot's tracked commitments stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum BotItemStatus {
     /// Agreed to, not started.
     Planned,
@@ -788,7 +739,6 @@ impl BotItemStatus {
 /// The question an item asks the user, with the choices the bot suggests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemQuestion {
     pub ask: String,
     pub options: Vec<String>,
@@ -803,7 +753,6 @@ pub struct BotItemQuestion {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum BotItemLink {
     Thread { thread_id: String },
     Url { url: String },
@@ -812,7 +761,6 @@ pub enum BotItemLink {
 /// One of a bot's tracked commitments, as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItem {
     pub id: String,
     pub bot_id: String,
@@ -838,7 +786,6 @@ pub struct BotItem {
 /// One change to an item: a comment, a status move, an answer or a new link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemEvent {
     pub id: String,
     pub item_id: String,
@@ -853,7 +800,6 @@ pub struct BotItemEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemsListInput {
     /// The bot id.
     pub id: String,
@@ -864,7 +810,6 @@ pub struct BotItemsListInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemsListResult {
     /// The bot's open items first, then closed ones when asked for.
     pub items: Vec<BotItem>,
@@ -872,7 +817,6 @@ pub struct BotItemsListResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemShowInput {
     /// The item id.
     pub id: String,
@@ -880,7 +824,6 @@ pub struct BotItemShowInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemShowResult {
     pub item: BotItem,
     /// The item's events, oldest first.
@@ -890,7 +833,6 @@ pub struct BotItemShowResult {
 /// `bots.items.answer`: answer the item's question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemAnswerInput {
     /// The item id.
     pub id: String,
@@ -899,7 +841,6 @@ pub struct BotItemAnswerInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemSetStatusInput {
     /// The item id.
     pub id: String,
@@ -909,7 +850,6 @@ pub struct BotItemSetStatusInput {
 /// `bots.items.comment`: add a comment to the item's history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemCommentInput {
     /// The item id.
     pub id: String,
@@ -918,7 +858,6 @@ pub struct BotItemCommentInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotItemMutationResult {
     pub item: BotItem,
 }
@@ -931,7 +870,6 @@ pub struct BotItemMutationResult {
 /// instead of prompting a project thread, with where its work goes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSchedule {
     pub task: ScheduledTask,
     pub runs_in: BotRunsIn,
@@ -940,14 +878,12 @@ pub struct BotSchedule {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSchedulesListInput {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotSchedulesListResult {
     /// The bot's schedules, newest first.
     pub schedules: Vec<BotSchedule>,
@@ -956,7 +892,6 @@ pub struct BotSchedulesListResult {
 /// `bots.schedules.upsert`: omitted `id` creates a schedule, otherwise it edits the bot's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotScheduleUpsertInput {
     pub bot_id: String,
     #[serde(default)]
@@ -976,14 +911,12 @@ pub struct BotScheduleUpsertInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotScheduleMutationResult {
     pub schedule: BotSchedule,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotScheduleDeleteInput {
     /// The scheduled task id.
     pub id: String,
@@ -991,14 +924,12 @@ pub struct BotScheduleDeleteInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotScheduleDeleteResult {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotScheduleRunNowInput {
     /// The scheduled task id.
     pub id: String,
@@ -1012,7 +943,6 @@ pub struct BotScheduleRunNowInput {
 /// and where its work goes are read back from that action.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTrigger {
     pub automation: Automation,
     pub prompt: String,
@@ -1022,7 +952,6 @@ pub struct BotEventTrigger {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggersListInput {
     /// The bot id.
     pub id: String,
@@ -1030,7 +959,6 @@ pub struct BotEventTriggersListInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggersListResult {
     /// The bot's event triggers, oldest first.
     pub triggers: Vec<BotEventTrigger>,
@@ -1039,7 +967,6 @@ pub struct BotEventTriggersListResult {
 /// `bots.eventTriggers.upsert`: omitted `id` creates a trigger, otherwise it edits the bot's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggerUpsertInput {
     pub bot_id: String,
     #[serde(default)]
@@ -1061,14 +988,12 @@ pub struct BotEventTriggerUpsertInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggerMutationResult {
     pub trigger: BotEventTrigger,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggerDeleteInput {
     /// The automation id.
     pub id: String,
@@ -1076,14 +1001,12 @@ pub struct BotEventTriggerDeleteInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggerDeleteResult {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BotEventTriggerRunNowInput {
     /// The automation id.
     pub id: String,
@@ -1096,7 +1019,6 @@ pub struct BotEventTriggerRunNowInput {
 /// How loudly a notification asks for the user's attention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum NotificationLevel {
     Info,
     Success,
@@ -1107,7 +1029,6 @@ pub enum NotificationLevel {
 /// What wrote a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum NotificationSourceKind {
     Bot,
     Automation,
@@ -1121,7 +1042,6 @@ pub enum NotificationSourceKind {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export)]
 pub enum NotificationAction {
     OpenThread { thread_id: String },
     OpenUrl { url: String },
@@ -1132,7 +1052,6 @@ pub enum NotificationAction {
 /// One notification in the user's inbox.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Notification {
     pub id: String,
     pub source_kind: NotificationSourceKind,
@@ -1152,7 +1071,6 @@ pub struct Notification {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct NotificationListResult {
     pub notifications: Vec<Notification>,
     /// How many of them are unread.
@@ -1163,14 +1081,12 @@ pub struct NotificationListResult {
 /// `notifications.markRead`: an empty list marks every notification read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct NotificationMarkReadInput {
     pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct NotificationMarkReadResult {
     #[ts(type = "number")]
     pub unread: i64,
@@ -1179,7 +1095,6 @@ pub struct NotificationMarkReadResult {
 /// `notifications.act`: run the action at `action_index` on the notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct NotificationActInput {
     pub id: String,
     #[ts(type = "number")]
@@ -1188,7 +1103,6 @@ pub struct NotificationActInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct NotificationActResult {
     /// The action the daemon ran; null when the notification had no such action.
     pub action: Option<NotificationAction>,
