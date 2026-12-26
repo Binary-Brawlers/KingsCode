@@ -178,6 +178,7 @@ export function createTauriSshBridge(): Pick<
   | "installSshService"
   | "updateSshEnvironment"
   | "disconnectSshEnvironment"
+  | "openSshPeerRoute"
   | "fetchSshEnvironmentDescriptor"
   | "bootstrapSshBearerSession"
   | "fetchSshSessionState"
@@ -231,6 +232,7 @@ export function createTauriSshBridge(): Pick<
     updateSshEnvironment: (target, expectedEnvironmentId) =>
       invokeSsh("update_ssh_environment", { target, expectedEnvironmentId }),
     disconnectSshEnvironment: (target) => invokeSsh("disconnect_ssh_environment", { target }),
+    openSshPeerRoute: (route) => invokeSsh("open_ssh_peer_route", { ...route }),
     fetchSshEnvironmentDescriptor: (httpBaseUrl, signal) =>
       fetchSshJson(
         httpBaseUrl,

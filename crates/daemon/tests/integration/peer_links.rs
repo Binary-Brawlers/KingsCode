@@ -533,6 +533,11 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
     let preexisting = b.add_thread(&allowed_project).await;
     let denied_thread = b.add_thread(&denied_project).await;
     let fake_bin = ok(fake_acp_agent_bin_path(), "build fake ACP agent");
+    a.handle.state().agent_manager.set_agent_override(
+        "opencode",
+        fake_bin.to_string_lossy().into_owned(),
+        Vec::new(),
+    );
     b.handle.state().agent_manager.set_agent_override(
         "opencode",
         fake_bin.to_string_lossy().into_owned(),
@@ -1008,6 +1013,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         panic!("duplicate answer was accepted")
     };
     assert_eq!(duplicate.code, "peer_request:already_answered");
+    a.completed_turns(&a_thread.id, 1).await;
 
     let revoke = b
         .owner_post(
@@ -1213,6 +1219,221 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
     assert!(!impostor.saw_authorization.load(Ordering::SeqCst));
     assert!(!relay.saw_authorization.load(Ordering::SeqCst));
     let _ = read_ws.socket.close(None).await;
+    let _ = ws.socket.close(None).await;
+    a.handle.shutdown().await;
+    b.handle.shutdown().await;
+}
+
+async fn peer_link(ws: &mut Ws, client: &Client, issuer: &Daemon, url: &str, grant: Value) {
+    let code = issuer
+        .owner_post(
+            client,
+            "/api/auth/pairing-token",
+            json!({"purpose": "peer-link", "access": "read-only", "peerGrant": grant}),
+        )
+        .await;
+    ok(
+        ws.rpc(
+            "peerLinks.link",
+            json!({
+                "url": url, "pairingCode": string(&code, "/credential"), "access": "read-only",
+                "expectedEnvironmentId": issuer.handle.state().environment_id,
+            }),
+        )
+        .await,
+        "link through the peer listener",
+    );
+}
+
+/// Lookup by thread ID alone, over the peer-only listener the desktop app forwards over SSH.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_id_alone_finds_the_machine_that_shares_it() {
+    let (a, b, c) = tokio::join!(
+        Daemon::start("Machine A"),
+        Daemon::start("Machine B"),
+        Daemon::start("Machine C")
+    );
+    let client = ok(Client::builder().no_proxy().build(), "build HTTP client");
+    let dir = ok(tempfile::tempdir(), "create temp directory");
+    let a_thread = a
+        .add_thread(&a.add_project(dir.path(), "Caller").await)
+        .await;
+    let shared_dir = ok(tempfile::tempdir(), "create temp directory");
+    let shared = b.add_project(shared_dir.path(), "Shared").await;
+    let private_dir = ok(tempfile::tempdir(), "create temp directory");
+    let private = b.add_project(private_dir.path(), "Private").await;
+    let wanted = b.add_thread(&shared).await;
+    let hidden = b.add_thread(&private).await;
+    let token = some(
+        a.handle
+            .state()
+            .mcp
+            .provider()
+            .grant(a_thread.id.clone(), "opencode".to_string())
+            .await,
+        "local A agent grant",
+    )
+    .token;
+    let read = |id: &str| a.tool(&client, &token, "peer_thread_read", json!({"threadId": id}));
+
+    // Nothing is linked: both tools say what to do next.
+    let local = a
+        .tool(
+            &client,
+            &token,
+            "thread_read",
+            json!({"threadId": wanted.id}),
+        )
+        .await
+        .failure();
+    assert!(local.contains("peer_thread_read"), "{local}");
+    let unlinked = read(&wanted.id).await.failure();
+    assert!(unlinked.contains("not linked to any"), "{unlinked}");
+    assert!(unlinked.contains("peer_link_request"), "{unlinked}");
+    let card = a
+        .tool(
+            &client,
+            &token,
+            "peer_link_request",
+            json!({"reason": "Read it", "threadId": wanted.id}),
+        )
+        .await
+        .success();
+    assert_eq!(string(&card, "/status"), "pending");
+
+    // The app may restore a route only for a machine that holds a grant.
+    let a_id = a.handle.state().environment_id.clone();
+    let for_a = json!({"linkedEnvironmentId": a_id});
+    let endpoint = "/api/peer-link/endpoint";
+    assert_eq!(
+        b.owner_post(&client, endpoint, for_a.clone()).await,
+        json!({"httpBaseUrl": null})
+    );
+    let opened = b.owner_post(&client, endpoint, json!({})).await;
+    let b_url = string(&opened, "/httpBaseUrl").to_string();
+    assert_ne!(b_url, b.origin);
+    assert_eq!(
+        b_url,
+        format!(
+            "http://127.0.0.1:{}",
+            kingscode_daemon::peer_listener::peer_port(&b.handle.state().environment_id)
+        )
+    );
+    // Even the owner's token reaches no owner route there.
+    for path in ["/api/system/info", "/api/auth/clients", "/ws", "/"] {
+        let response = ok(
+            client
+                .get(format!("{b_url}{path}"))
+                .bearer_auth(&b.bootstrap.token)
+                .send()
+                .await,
+            "request an owner route",
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+
+    let local_token = some(
+        b.handle
+            .state()
+            .mcp
+            .provider()
+            .grant(wanted.id.clone(), "opencode".to_string())
+            .await,
+        "local B agent grant",
+    )
+    .token;
+    let response = ok(
+        client
+            .post(format!("{b_url}/mcp"))
+            .bearer_auth(&local_token)
+            .body(json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string())
+            .send()
+            .await,
+        "try local MCP token on peer listener",
+    );
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let mut ws = Ws::connect(&a).await;
+    let grant = json!({"projectIds": [shared], "workspace": "worktree-only"});
+    peer_link(&mut ws, &client, &b, &b_url, grant).await;
+    let everything = json!({"projectIds": null, "workspace": "worktree-only"});
+    peer_link(&mut ws, &client, &c, &c.origin, everything).await;
+    assert_eq!(b.owner_post(&client, endpoint, for_a.clone()).await, opened);
+    let links = ok(ws.rpc("peerLinks.list", json!({})).await, "list links");
+    assert!(
+        links
+            .pointer("/links")
+            .and_then(Value::as_array)
+            .is_some_and(|links| links
+                .iter()
+                .any(|link| link.get("projectIds") == Some(&json!([shared]))))
+    );
+
+    let b_id = b.handle.state().environment_id.clone();
+    let found = read(&wanted.id).await.success();
+    assert_eq!(string(&found, "/environmentId"), b_id);
+    assert_eq!(string(&found, "/environmentLabel"), "Machine B");
+    assert_eq!(string(&found, "/thread/threadId"), wanted.id);
+
+    let launch = a
+        .tool(
+            &client,
+            &token,
+            "peer_thread_launch",
+            json!({
+                "environmentId": b_id, "projectId": shared, "prompt": "start work",
+            }),
+        )
+        .await
+        .failure();
+    assert!(launch.contains("read-only") && launch.contains("peer_link_request"));
+
+    // A thread outside the grant reads exactly like one that does not exist.
+    let outside = read(&hidden.id).await.failure();
+    assert_eq!(outside, read("missing").await.failure());
+    assert!(outside.contains("Machine B"), "{outside}");
+    assert!(!outside.contains("Private"), "{outside}");
+
+    // An unreachable machine is named, and does not stop the others from answering.
+    c.handle.shutdown().await;
+    let partial = read(&wanted.id).await.success();
+    assert_eq!(string(&partial, "/environmentId"), b_id);
+    assert!(string(&partial, "/unavailable/0").contains("Machine C"));
+    let offline = read("missing").await.failure();
+    assert!(
+        offline.contains("Could not check: \"Machine C\""),
+        "{offline}"
+    );
+    let peers = a
+        .tool(&client, &token, "peer_list", json!({}))
+        .await
+        .success();
+    assert_eq!(string(&peers, "/peers/0/environmentId"), b_id);
+    assert_eq!(string(&peers, "/unavailable/0/label"), "Machine C");
+    assert_eq!(string(&peers, "/unavailable/0/reason"), "unreachable");
+
+    // A revoked link reads nothing, says so, and no longer gets a route.
+    let link = some(
+        ok(
+            a.handle.state().store.get_peer_link(&b_id).await,
+            "load link",
+        ),
+        "link to B",
+    );
+    b.owner_post(
+        &client,
+        "/api/auth/clients/revoke",
+        json!({"sessionId": link.issuer_session_id}),
+    )
+    .await;
+    let revoked = read(&wanted.id).await.failure();
+    assert!(revoked.contains("revoked"), "{revoked}");
+    assert!(!revoked.contains(&link.bearer_token));
+    assert_eq!(
+        b.owner_post(&client, endpoint, for_a).await,
+        json!({"httpBaseUrl": null})
+    );
+
     let _ = ws.socket.close(None).await;
     a.handle.shutdown().await;
     b.handle.shutdown().await;

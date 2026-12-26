@@ -1217,6 +1217,15 @@ export interface DesktopBridge {
     expectedEnvironmentId: string,
   ) => Promise<string>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  /**
+   * Lets `source` reach `target`'s peer listener at `http://127.0.0.1:<targetPort>`; null is this
+   * computer. Absent on desktop builds from before links could go over SSH.
+   */
+  openSshPeerRoute?: (route: {
+    readonly source: DesktopSshEnvironmentTarget | null;
+    readonly target: DesktopSshEnvironmentTarget | null;
+    readonly targetPort: number;
+  }) => Promise<void>;
   openSshPreviewForward: (
     target: DesktopSshEnvironmentTarget,
     remotePort: number,

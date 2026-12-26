@@ -38,6 +38,8 @@ const MAX_READ_TEXT_CHARS: usize = 4_000;
 /// A thread or project the caller cannot reach answers exactly like a missing one, so a bot's chat
 /// learns nothing about other projects.
 const THREAD_NOT_FOUND: &str = "That thread does not exist or this thread cannot reach it";
+/// Only for callers that reach every project, where "not here" reveals nothing.
+const THREAD_NOT_ON_THIS_MACHINE: &str = "That thread is not on this machine. It may be on another of the user's machines: call peer_thread_read with only this threadId to look on every linked machine.";
 const PROJECT_NOT_FOUND: &str = "That project does not exist or this thread cannot reach it";
 
 pub(super) fn specs() -> Vec<ToolSpec> {
@@ -64,7 +66,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_read",
-            description: "Read the most recent messages of a thread in any project, oldest first. Page backwards with beforeSeq.",
+            description: "Read the most recent messages of a thread in any project, oldest first. Page backwards with beforeSeq. For a thread on another of the user's machines use peer_thread_read.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -166,7 +168,7 @@ pub(super) async fn rpc(
 /// The calling thread when it may reach every project: any thread but a bot's chat. A caller
 /// that cannot be read stays in its own project too, so the check fails closed. Read on every
 /// call, so a thread that just became a bot's chat loses its reach at once.
-async fn cross_project_caller(ctx: &ToolContext) -> Option<Thread> {
+pub(super) async fn cross_project_caller(ctx: &ToolContext) -> Option<Thread> {
     match ctx.state.store.get_thread(&ctx.session.thread_id).await {
         Ok(caller) if caller.bot_id.is_none() => Some(caller),
         _ => None,
@@ -373,7 +375,12 @@ pub(super) async fn thread_read(ctx: &ToolContext, args: &Value) -> ToolResult {
     };
     let thread = match thread_in_scope(ctx, &thread_id).await {
         Ok(thread) => thread,
-        Err(message) => return ToolResult::Err(message),
+        Err(message) => {
+            return ToolResult::Err(match cross_project_caller(ctx).await {
+                Some(_) => THREAD_NOT_ON_THIS_MACHINE.to_string(),
+                None => message,
+            });
+        }
     };
     read_thread_messages(
         &ctx.state,

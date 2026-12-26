@@ -1,6 +1,6 @@
 //! Per-target OpenSSH control masters and validated loopback forwards.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileExt, FileTypeExt, MetadataExt};
@@ -22,19 +22,31 @@ use crate::discovery::{
 };
 use crate::process::{COMMAND_TIMEOUT, checked, io_error, run};
 use crate::{
-    EnsureOptions, EnsureOutcome, PasswordPrompter, RemoteServerKind, SshBootstrap, SshError,
-    SshManagerConfig, SshServiceInstallResult, SshServiceStatus, SshTarget, target_key,
+    EnsureOptions, EnsureOutcome, PasswordPrompter, PeerForwardDirection, RemoteServerKind,
+    SshBootstrap, SshError, SshManagerConfig, SshServiceInstallResult, SshServiceStatus, SshTarget,
+    target_key,
 };
 
 #[derive(Clone, Copy)]
 struct Forward {
     local_port: u16,
     remote_addr: SocketAddr,
+    /// Listens on the server and leads to a private local Unix socket.
+    reverse: bool,
 }
 
 impl Forward {
-    fn specification(self) -> String {
-        format!("127.0.0.1:{}:{}", self.local_port, self.remote_addr)
+    fn specification(self, control_dir: &Path) -> String {
+        if self.reverse {
+            let socket = peer_socket(control_dir, self.local_port);
+            format!("127.0.0.1:{}:{}", self.local_port, socket.display())
+        } else {
+            format!("127.0.0.1:{}:{}", self.local_port, self.remote_addr)
+        }
+    }
+
+    fn flag(self) -> &'static str {
+        if self.reverse { "-R" } else { "-L" }
     }
 }
 
@@ -49,6 +61,8 @@ struct Connection {
     socket: PathBuf,
     daemon_forward: Option<(Forward, Daemon)>,
     preview_forwards: HashMap<SocketAddr, PreviewForward>,
+    /// Open peer-link forwards by port and direction.
+    peer_forwards: HashSet<(u16, PeerForwardDirection)>,
 }
 
 type Connections = HashMap<String, Arc<Mutex<Connection>>>;
@@ -110,6 +124,7 @@ impl SshManager {
                     socket,
                     daemon_forward: None,
                     preview_forwards: HashMap::new(),
+                    peer_forwards: HashSet::new(),
                 }))
             })
             .clone();
@@ -155,6 +170,7 @@ impl SshManager {
             // forwards after reconnecting and receive their new local ports.
             connection.daemon_forward = None;
             connection.preview_forwards.clear();
+            connection.peer_forwards.clear();
             match self.start_master(&connection, options.compression).await {
                 Ok(true) => {}
                 Ok(false) => {
@@ -454,6 +470,60 @@ impl SshManager {
         Ok(())
     }
 
+    /// The reverse forward must never connect to an unrelated TCP service after a desktop crash.
+    /// Bind its destination in the same user-private directory as the SSH control socket.
+    pub async fn bind_peer_socket(&self, port: u16) -> Result<tokio::net::UnixListener, SshError> {
+        if let Err(error) = prepare_directory(&self.config.control_dir) {
+            return Err(error);
+        }
+        let path = peer_socket(&self.config.control_dir, port);
+        if let Err(error) = prune_stale_socket(&path).await {
+            return Err(error);
+        }
+        tokio::net::UnixListener::bind(path)
+            .map_err(|error| io_error("bind the private peer socket", error))
+    }
+
+    /// Carries a peer listener over this SSH connection. Repeated calls reuse the forward.
+    pub async fn open_peer_forward(
+        &self,
+        target: &SshTarget,
+        port: u16,
+        direction: PeerForwardDirection,
+    ) -> Result<(), SshError> {
+        let _lifecycle = self.lifecycle.read().await;
+        let connection = self
+            .connections
+            .lock()
+            .await
+            .get(&target_key(target))
+            .cloned();
+        let Some(connection) = connection else {
+            return Err(SshError::PeerMasterUnavailable);
+        };
+        let mut connection = connection.lock().await;
+        if self.control(&connection, "check", None).await.is_err() {
+            return Err(SshError::PeerMasterUnavailable);
+        }
+        if connection.peer_forwards.contains(&(port, direction)) {
+            return Ok(());
+        }
+        let forward = Forward {
+            local_port: port,
+            remote_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            reverse: direction == PeerForwardDirection::ToServer,
+        };
+        // OpenSSH accepts a forward it already has, so an attempt whose reply was lost, or one
+        // made before this process started, is adopted here.
+        match self.control(&connection, "forward", Some(forward)).await {
+            Ok(()) => {
+                connection.peer_forwards.insert((port, direction));
+                Ok(())
+            }
+            Err(_) => Err(SshError::PeerPortUnavailable(port)),
+        }
+    }
+
     /// Cancels all forwards and closes the control master for this target.
     pub async fn disconnect(&self, target: &SshTarget) -> Result<(), SshError> {
         let _lifecycle = self.lifecycle.read().await;
@@ -545,7 +615,9 @@ impl SshManager {
         let mut command = self.attach_command(&connection.target, &connection.socket);
         command.arg("-O").arg(operation);
         if let Some(forward) = forward {
-            command.arg("-L").arg(forward.specification());
+            command
+                .arg(forward.flag())
+                .arg(forward.specification(&self.config.control_dir));
         }
         command.args(["--", &connection.target.alias]);
         match run(command, ACTION, COMMAND_TIMEOUT, None).await {
@@ -683,6 +755,7 @@ impl SshManager {
             let forward = Forward {
                 local_port,
                 remote_addr,
+                reverse: false,
             };
             drop(listener);
             // Track the attempt before sending it so teardown can cancel it even
@@ -837,6 +910,7 @@ impl SshManager {
         if matches!(closed, Ok(true)) {
             connection.daemon_forward = None;
             connection.preview_forwards.clear();
+            connection.peer_forwards.clear();
             return Ok(());
         }
         match result {
@@ -857,6 +931,10 @@ fn configure_compression(command: &mut Command, compression: Option<bool>) {
             },
         ]);
     }
+}
+
+fn peer_socket(directory: &Path, port: u16) -> PathBuf {
+    directory.join(format!("peer-{port}"))
 }
 
 fn control_socket(directory: &Path, key: &str) -> Result<PathBuf, SshError> {

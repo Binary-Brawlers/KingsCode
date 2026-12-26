@@ -5142,6 +5142,9 @@ export class IncrementalThreadProjection {
               : {}),
             ...(typeof request.label === "string" ? { label: request.label } : {}),
             ...(typeof request.hint === "string" ? { hint: request.hint } : {}),
+            ...(typeof request.wantedThreadId === "string" && request.wantedThreadId.trim()
+              ? { wantedThreadId: ThreadId.make(request.wantedThreadId) }
+              : {}),
             ...(Schema.is(AuthMcpClientAccess)(request.requestedAccess)
               ? { requestedAccess: request.requestedAccess }
               : {}),
