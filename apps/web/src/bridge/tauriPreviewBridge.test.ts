@@ -169,6 +169,7 @@ describe("createTauriPreviewBridge", () => {
     const fixtureEnvironmentId = EnvironmentId.make("11111111-1111-4111-8111-111111111111");
     await bridge.clearCookies(fixtureEnvironmentId, "work");
     await bridge.clearCache(fixtureEnvironmentId, "work");
+    await bridge.clearProfileData(fixtureEnvironmentId, "work");
 
     expect(invoke).toHaveBeenCalledWith("preview_navigate", {
       tabId: "tab-1",
@@ -189,6 +190,9 @@ describe("createTauriPreviewBridge", () => {
     });
     expect(invoke).toHaveBeenCalledWith("preview_clear_browsing_data", {
       input: { profileId: "work", kind: "cache" },
+    });
+    expect(invoke).toHaveBeenCalledWith("preview_clear_browsing_data", {
+      input: { profileId: "work", kind: "all" },
     });
 
     const newWindowPayload: TauriPreviewNewWindowPayload = {

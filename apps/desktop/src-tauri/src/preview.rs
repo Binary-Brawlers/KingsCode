@@ -275,6 +275,8 @@ pub struct PreviewManager {
     /// on a background/async worker thread where `spawn_child_webview` waits on the main thread
     /// (deadlocks against synchronous main-thread commands waiting on `rebuild_lock`).
     rebuild_lock: Mutex<()>,
+    #[cfg(not(target_os = "macos"))]
+    clear_lock: tokio::sync::Mutex<()>,
     tabs: Mutex<HashMap<String, PreviewTabRecord>>,
     /// The idle sweep thread was started (on the first tab).
     sweeper_started: AtomicBool,
@@ -1888,8 +1890,10 @@ pub fn preview_focus(
 }
 
 /// Clears preview cookies, cache, or all browsing data for a profile without touching main app storage.
+///
+/// Runs off the main thread, because it may open a webview and waits until the data is gone.
 #[tauri::command]
-pub fn preview_clear_browsing_data(
+pub async fn preview_clear_browsing_data(
     app: tauri::AppHandle,
     manager: tauri::State<'_, PreviewManager>,
     input: PreviewClearDataInput,
@@ -1957,21 +1961,225 @@ pub fn preview_clear_browsing_data(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = kind;
-        let labels: Vec<String> = {
-            let guard = manager.tabs.lock();
-            guard
-                .values()
-                .filter(|record| target_profiles.contains(&record.profile_id))
-                .map(|record| record.label.clone())
-                .collect()
-        };
-        for label in labels {
-            if let Some(webview) = app.get_webview(&label) {
-                let _ = webview.clear_all_browsing_data();
+        // One at a time, so two requests for a profile share neither a webview nor its folder.
+        let _clearing = manager.clear_lock.lock().await;
+        for profile_id in &target_profiles {
+            let cleared = clear_profile_data(&app, &manager, profile_id, kind).await;
+            if cleared.is_err() {
+                return cleared;
             }
         }
         Ok(())
+    }
+}
+
+/// How long clearing one profile may take before it is reported as failed.
+#[cfg(not(target_os = "macos"))]
+const CLEAR_DATA_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Clears one profile through a webview that uses it, because only the browser engine can safely
+/// change a profile's files. Without an open tab, a hidden webview is opened for the purpose.
+#[cfg(not(target_os = "macos"))]
+async fn clear_profile_data(
+    app: &tauri::AppHandle,
+    manager: &PreviewManager,
+    profile_id: &str,
+    kind: &'static str,
+) -> Result<(), String> {
+    let labels: Vec<String> = {
+        let guard = manager.tabs.lock();
+        guard
+            .values()
+            .filter(|record| record.profile_id == profile_id)
+            .map(|record| record.label.clone())
+            .collect()
+    };
+    let open: Vec<Webview> = labels
+        .iter()
+        .filter_map(|label| app.get_webview(label))
+        .collect();
+
+    // `None` for incognito, where every tab may keep data of its own and nothing outlives them.
+    let Some(store_id) = data_store_id_for_profile(profile_id) else {
+        for webview in &open {
+            let cleared = clear_webview_data(webview, kind).await;
+            if cleared.is_err() {
+                return cleared;
+            }
+        }
+        return Ok(());
+    };
+    if let Some(webview) = open.first() {
+        return clear_webview_data(webview, kind).await;
+    }
+
+    let local_data_dir = match app.path().app_local_data_dir() {
+        Ok(dir) => dir,
+        Err(err) => return Err(format!("Failed to resolve the preview data folder: {err}")),
+    };
+    let Some(data_dir) = data_directory_for_profile(&local_data_dir, profile_id) else {
+        return Ok(());
+    };
+    if !data_dir.exists() {
+        return Ok(());
+    }
+    let Some(main_window) = app.get_window(MAIN_WEBVIEW_LABEL) else {
+        return Err("Main window is not available".to_string());
+    };
+    let blank = match Url::parse("about:blank") {
+        Ok(url) => url,
+        Err(err) => return Err(format!("Failed to open the preview profile: {err}")),
+    };
+    let label = format!("preview-clear-{:032x}", u128::from_be_bytes(store_id));
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+        .focused(false)
+        .data_directory(data_dir);
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(crate::WINDOWS_WEBVIEW_ARGS);
+    let webview = match main_window.add_child(
+        builder,
+        LogicalPosition::new(0.0, 0.0),
+        LogicalSize::new(1.0, 1.0),
+    ) {
+        Ok(webview) => webview,
+        Err(err) => return Err(format!("Failed to open the preview profile: {err}")),
+    };
+    let _ = webview.hide();
+    let result = clear_webview_data(&webview, kind).await;
+    if let Err(err) = webview.close() {
+        warn!(%err, "failed to close the webview that cleared a preview profile");
+    }
+    result
+}
+
+/// Clears the data of the profile `webview` uses and waits until the browser engine is done.
+#[cfg(not(target_os = "macos"))]
+async fn clear_webview_data(webview: &Webview, kind: &'static str) -> Result<(), String> {
+    let (done, cleared) = oneshot::channel();
+    if let Err(err) = webview.with_webview(move |platform| {
+        browsing_data::clear(&platform, kind, done);
+    }) {
+        return Err(format!("Failed to clear browsing data: {err}"));
+    }
+    match tokio::time::timeout(CLEAR_DATA_TIMEOUT, cleared).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("The preview closed before its browsing data was cleared".to_string()),
+        Err(_) => Err("Clearing browsing data took too long".to_string()),
+    }
+}
+
+/// Clears browsing data through WebView2. The kinds match `macos::build_data_types_set`.
+#[cfg(target_os = "windows")]
+mod browsing_data {
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+    use tauri::webview::PlatformWebview;
+    use tokio::sync::oneshot;
+    use webview2_com::ClearBrowsingDataCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
+        COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, ICoreWebView2_13,
+        ICoreWebView2ClearBrowsingDataCompletedHandler, ICoreWebView2Profile2,
+    };
+    use windows_core::Interface;
+
+    pub fn clear(
+        platform: &PlatformWebview,
+        kind: &str,
+        done: oneshot::Sender<Result<(), String>>,
+    ) {
+        // Shared, because WebView2 calls the handler only if clearing starts.
+        let done = Arc::new(Mutex::new(Some(done)));
+        let report = move |result: windows_core::Result<()>| {
+            if let Some(done) = done.lock().take() {
+                let _ = done.send(
+                    result.map_err(|err| format!("WebView2 could not clear browsing data: {err}")),
+                );
+            }
+        };
+        let report_end = report.clone();
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+            report_end(result);
+            Ok(())
+        }));
+        if let Err(err) = start(platform, kind, &handler) {
+            report(Err(err));
+        }
+    }
+
+    fn start(
+        platform: &PlatformWebview,
+        kind: &str,
+        handler: &ICoreWebView2ClearBrowsingDataCompletedHandler,
+    ) -> windows_core::Result<()> {
+        // SAFETY: `with_webview` runs this on the thread that owns the webview, and the
+        // interfaces are used only while `platform` holds it.
+        unsafe {
+            let profile = platform
+                .controller()
+                .CoreWebView2()
+                .and_then(|webview| webview.cast::<ICoreWebView2_13>())
+                .and_then(|webview| webview.Profile())
+                .and_then(|profile| profile.cast::<ICoreWebView2Profile2>());
+            match (profile, kind) {
+                (Err(err), _) => Err(err),
+                (Ok(profile), "cookies") => {
+                    profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES, handler)
+                }
+                (Ok(profile), "cache") => profile.ClearBrowsingData(
+                    COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE
+                        | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE,
+                    handler,
+                ),
+                (Ok(profile), _) => profile.ClearBrowsingDataAll(handler),
+            }
+        }
+    }
+}
+
+/// Clears browsing data through WebKitGTK. The kinds match `macos::build_data_types_set`.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod browsing_data {
+    use tauri::webview::PlatformWebview;
+    use tokio::sync::oneshot;
+    use webkit2gtk::gio::Cancellable;
+    use webkit2gtk::glib::TimeSpan;
+    use webkit2gtk::{WebContextExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
+
+    pub fn clear(
+        platform: &PlatformWebview,
+        kind: &str,
+        done: oneshot::Sender<Result<(), String>>,
+    ) {
+        let Some(manager) = platform
+            .inner()
+            .context()
+            .and_then(|context| context.website_data_manager())
+        else {
+            let _ = done.send(Err("The preview has no browsing data to clear".to_string()));
+            return;
+        };
+        let types = match kind {
+            "cookies" => WebsiteDataTypes::COOKIES,
+            "cache" => {
+                WebsiteDataTypes::DISK_CACHE
+                    | WebsiteDataTypes::MEMORY_CACHE
+                    | WebsiteDataTypes::DOM_CACHE
+            }
+            _ => WebsiteDataTypes::ALL,
+        };
+        // A time span of zero means all data, however old.
+        manager.clear(
+            types,
+            TimeSpan::from_seconds(0),
+            None::<&Cancellable>,
+            move |result| {
+                let _ = done.send(
+                    result.map_err(|err| format!("WebKit could not clear browsing data: {err}")),
+                );
+            },
+        );
     }
 }
 
@@ -2858,7 +3066,7 @@ mod macos {
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, NSObject};
-    use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
+    use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send, sel};
     use objc2_foundation::{
         NSDate, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber,
         NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSSet, NSString, NSURL, NSUUID,
@@ -2873,9 +3081,6 @@ mod macos {
         static WKWebsiteDataTypeDiskCache: &'static NSString;
         static WKWebsiteDataTypeMemoryCache: &'static NSString;
         static WKWebsiteDataTypeFetchCache: &'static NSString;
-        static WKWebsiteDataTypeLocalStorage: &'static NSString;
-        static WKWebsiteDataTypeSessionStorage: &'static NSString;
-        static WKWebsiteDataTypeIndexedDBDatabases: &'static NSString;
     }
 
     pub struct NativeNavSnapshot {
@@ -3011,15 +3216,11 @@ mod macos {
                     WKWebsiteDataTypeMemoryCache,
                     WKWebsiteDataTypeFetchCache,
                 ],
-                _ if include_storage => vec![
-                    WKWebsiteDataTypeCookies,
-                    WKWebsiteDataTypeDiskCache,
-                    WKWebsiteDataTypeMemoryCache,
-                    WKWebsiteDataTypeFetchCache,
-                    WKWebsiteDataTypeLocalStorage,
-                    WKWebsiteDataTypeSessionStorage,
-                    WKWebsiteDataTypeIndexedDBDatabases,
-                ],
+                // Everything this version of WebKit can store, such as local storage, databases
+                // and files.
+                _ if include_storage => {
+                    return msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+                }
                 _ => vec![
                     WKWebsiteDataTypeCookies,
                     WKWebsiteDataTypeDiskCache,

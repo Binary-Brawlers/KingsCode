@@ -128,7 +128,7 @@ const RESPONSIVE_VALUE = "responsive";
 
 type BrowserProfileDataBridge = Pick<
   NonNullable<typeof previewBridge>,
-  "clearCookies" | "clearCache"
+  "clearCookies" | "clearCache" | "clearProfileData"
 >;
 
 export interface ServerProfileData {
@@ -136,10 +136,15 @@ export interface ServerProfileData {
   readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
 }
 
+/**
+ * Clears a profile's cookies and cache, or everything it stored when the profile itself goes away.
+ * Server browsers have only one way to clear, which deletes everything.
+ */
 export async function clearBrowserProfileData(
   bridge: BrowserProfileDataBridge | null,
   environmentIds: ReadonlyArray<EnvironmentId>,
   profileId: string,
+  scope: "cookies-and-cache" | "everything",
   server?: ServerProfileData,
 ): Promise<void> {
   const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
@@ -148,10 +153,14 @@ export async function clearBrowserProfileData(
     throw new Error(resolveNow(msg("Browser profile data is not available to clear.")));
   }
   await Promise.all([
-    ...desktopEnvironmentIds.flatMap((environmentId) => [
-      bridge!.clearCookies(environmentId, profileId),
-      bridge!.clearCache(environmentId, profileId),
-    ]),
+    ...desktopEnvironmentIds.flatMap((environmentId) =>
+      scope === "everything"
+        ? [bridge!.clearProfileData(environmentId, profileId)]
+        : [
+            bridge!.clearCookies(environmentId, profileId),
+            bridge!.clearCache(environmentId, profileId),
+          ],
+    ),
     ...serverEnvironmentIds.map((environmentId) => server!.clear(environmentId, profileId)),
   ]);
 }
@@ -263,9 +272,12 @@ async function importBrowserCookiesIntoTarget(
         } catch (cause) {
           // Clear the new target's partition on registration failure so imported cookies cannot outlive its
           // profile.
-          await clearBrowserProfileData(bridge, [environmentId], input.target.profileId).catch(
-            () => undefined,
-          );
+          await clearBrowserProfileData(
+            bridge,
+            [environmentId],
+            input.target.profileId,
+            "everything",
+          ).catch(() => undefined);
           const reason = isProfileLimitReachedError(cause)
             ? "profileLimitReached"
             : "profileNotSaved";
@@ -1290,6 +1302,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       previewBridge,
       environments.map((environment) => environment.environmentId),
       id,
+      "cookies-and-cache",
       serverProfileData,
     )
       .then(() => {
@@ -1316,6 +1329,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         previewBridge,
         environmentsReady ? environments.map((environment) => environment.environmentId) : [],
         id,
+        "everything",
         serverProfileData,
       );
     } catch {
