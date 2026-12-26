@@ -41,6 +41,37 @@ async fn setup_manager(initial_credit: usize) -> (tempfile::TempDir, CoreStore, 
 }
 
 #[tokio::test]
+async fn concurrent_open_and_attach_share_one_shell() {
+    let (_dir, store, mgr) = setup_manager(256 * 1024).await;
+    let work_dir = ok_or_panic(tempdir(), "work dir");
+    let config = PtySessionConfig {
+        thread_id: "thread-concurrent".to_string(),
+        terminal_id: "term-1".to_string(),
+        cwd: work_dir.path().to_string_lossy().into_owned(),
+        worktree_path: None,
+        cols: 80,
+        rows: 24,
+        env: BTreeMap::new(),
+        label: None,
+    };
+
+    // The UI mounts its viewer while the explicit open RPC is still in flight.
+    let (opened, attached) = tokio::join!(
+        mgr.open_or_get(config.clone()),
+        mgr.attach(config, true, None),
+    );
+    let opened = ok_or_panic(opened, "open");
+    let attached = ok_or_panic(attached, "attach");
+    let sessions = mgr.list_summaries();
+    let mapped = mgr.pty_id_for_key("thread-concurrent", "term-1");
+    mgr.shutdown_all().await;
+    store.db().close().await;
+    assert_eq!(opened.pty_id, attached.pty_id);
+    assert_eq!(mapped.as_ref(), Some(&attached.pty_id));
+    assert_eq!(sessions.len(), 1);
+}
+
+#[tokio::test]
 async fn spawns_shell_writes_echo_resizes_and_cleans_up_processes() {
     let (dir, store, mgr) = setup_manager(256 * 1024).await;
     let work_dir = ok_or_panic(tempdir(), "work dir");
