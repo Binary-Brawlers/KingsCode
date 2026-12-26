@@ -1,0 +1,598 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ConnectLink, ConnectMachine } from "@kingscode/client/connect";
+import { T, useGT } from "gt-react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import {
+  connectDismissedAtom,
+  connectStateAtom,
+  connectWithLink,
+  connectWithLinkText,
+  disconnectConnect,
+  refreshConnect,
+  restoreConnectMachine,
+} from "~/connection/connect";
+import {
+  canManageConnectHost,
+  type ConnectDaemonRequest,
+  type ConnectDaemonResult,
+  type ConnectDevice,
+  type ConnectHostFormError,
+  type ConnectHostStatus,
+  parseConnectHostForm,
+  requestConnectDaemon,
+} from "~/connection/connectDaemon";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { QRCodeSvg } from "../ui/qr-code";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+
+const SERVICE_ORIGIN_EXAMPLE = "https://connect.example.com";
+const ROUTES_EXAMPLE = "https://studio.example.com";
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-medium text-foreground">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function CopySecretButton({ value, label }: { readonly value: string; readonly label: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: (error) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not copy"),
+          description: error.message,
+        }),
+      ),
+  });
+  return (
+    <Button size="xs" variant="outline" onClick={() => copyToClipboard(value)}>
+      {isCopied ? gt("Copied") : label}
+    </Button>
+  );
+}
+
+function ItemRow({
+  title,
+  detail,
+  children,
+}: {
+  readonly title: string;
+  readonly detail: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className={ITEM_ROW_CLASSNAME}>
+      <div className={ITEM_ROW_INNER_CLASSNAME}>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-foreground">{title}</p>
+          <p className="text-xs text-muted-foreground">{detail}</p>
+        </div>
+        {children ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function ConnectSettings() {
+  return (
+    <>
+      <ConnectMachinesSection />
+      {canManageConnectHost() ? <ConnectHostSection /> : null}
+    </>
+  );
+}
+
+/** The account this app is signed in to with a link, and the machines on it. */
+function ConnectMachinesSection() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const state = useAtomValue(connectStateAtom);
+  const dismissed = useAtomValue(connectDismissedAtom);
+  const [linkText, setLinkText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+    setBusy(false);
+  };
+
+  const connect = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await connectWithLinkText(linkText);
+      setLinkText("");
+    });
+  };
+
+  const disconnect = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt(
+        "Disconnect this app from KingsCode Connect?\nIts machines are removed from this device, with their cached threads. Environments you added another way stay.",
+      ),
+      { variant: "destructive" },
+    );
+    if (confirmed === true) await run(disconnectConnect);
+  };
+
+  const routeText = (machine: ConnectMachine): string => {
+    if (dismissed.has(machine.environmentId)) return gt("Removed from this device");
+    if (machine.route === "pending") {
+      return gt("Waiting for approval. Approve this device on that machine.");
+    }
+    if (!machine.online || machine.route === "offline") return gt("Offline");
+    return machine.route === "direct" ? gt("Online, direct") : gt("Online, through the relay");
+  };
+
+  const shownError = error ?? state.error;
+
+  return (
+    <SettingsSection
+      {...searchableSetting("connect-machines")}
+      headerAction={
+        state.status === "on" ? (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={busy}
+            onClick={() => void run(refreshConnect)}
+          >
+            <T>Refresh</T>
+          </Button>
+        ) : null
+      }
+    >
+      {state.status === "on" ? (
+        <SettingsRow
+          title={gt("Connected")}
+          description={state.origin}
+          status={
+            shownError ? (
+              <span role="alert" className="text-destructive">
+                {shownError}
+              </span>
+            ) : null
+          }
+          control={
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={() => void disconnect()}
+            >
+              <T>Disconnect</T>
+            </Button>
+          }
+        />
+      ) : state.status === "loading" ? (
+        <SettingsRow title={gt("Loading…")} />
+      ) : (
+        <form className="space-y-3 px-3 py-3 sm:px-4" onSubmit={connect}>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Paste a link created on one of your machines to reach all of them from this app. The
+              link is a credential: don't share it.
+            </T>
+          </p>
+          {/* A password field keeps the credential off the screen. */}
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={gt("Connect link")}
+            placeholder={gt("Connect link")}
+            value={linkText}
+            disabled={busy}
+            onChange={(event) => setLinkText(event.target.value)}
+          />
+          {shownError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {shownError}
+            </p>
+          ) : null}
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={busy || state.status === "connecting" || linkText.trim() === ""}
+          >
+            {busy || state.status === "connecting" ? gt("Connecting…") : gt("Connect")}
+          </Button>
+        </form>
+      )}
+      {state.machines.map((machine) => (
+        <ItemRow
+          key={machine.environmentId}
+          title={machine.label || machine.environmentId}
+          detail={routeText(machine)}
+        >
+          {dismissed.has(machine.environmentId) ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run(() => restoreConnectMachine(machine))}
+            >
+              <T>Add back</T>
+            </Button>
+          ) : null}
+        </ItemRow>
+      ))}
+      {state.status === "on" && state.synced && state.machines.length === 0 ? (
+        <SettingsRow title={gt("No machines on this account yet")} />
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+/** Shares the computer this app runs on, and manages the devices that may reach it. */
+function ConnectHostSection() {
+  const gt = useGT();
+  const [status, setStatus] = useState<ConnectHostStatus | null>(null);
+  // Both are shown once and kept only here, until dismissed or the page closes.
+  const [secret, setSecret] = useState<string | null>(null);
+  const [invite, setInvite] = useState<{
+    readonly label: string;
+    readonly link: ConnectLink;
+  } | null>(null);
+  const [inviteLabel, setInviteLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the local daemon's status over HTTP when the page opens
+  useEffect(() => {
+    let active = true;
+    requestConnectDaemon({ action: "status" }).then(
+      (result) => {
+        if (active) setStatus(result.status);
+      },
+      (cause) => {
+        if (active) setError(errorText(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const send = async (request: ConnectDaemonRequest): Promise<ConnectDaemonResult | null> => {
+    setBusy(true);
+    setError(null);
+    let result: ConnectDaemonResult | null = null;
+    try {
+      result = await requestConnectDaemon(request);
+      setStatus(result.status);
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+    setBusy(false);
+    return result;
+  };
+
+  const enable = async (request: ConnectDaemonRequest) => {
+    const result = await send(request);
+    if (result?.secret) setSecret(result.secret);
+  };
+
+  const disable = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt(
+        "Stop sharing this computer?\nYour other devices can no longer reach it through KingsCode Connect.",
+      ),
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return;
+    if (await send({ action: "disable" })) {
+      setSecret(null);
+      setInvite(null);
+    }
+  };
+
+  const createInvite = async (event: FormEvent) => {
+    event.preventDefault();
+    const label = inviteLabel.trim();
+    const result = await send({ action: "invite", label });
+    if (!result) return;
+    if (result.link === null) {
+      setError(gt("No link was returned for the new device."));
+      return;
+    }
+    setInvite({ label, link: result.link });
+    setInviteLabel("");
+    await send({ action: "status" });
+  };
+
+  const linkThisApp = async (link: ConnectLink) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await connectWithLink(link);
+      setInvite(null);
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+    setBusy(false);
+  };
+
+  const removeDevice = async (device: ConnectDevice) => {
+    const confirmed = await requestConfirmDialog(
+      gt(
+        "Remove {device} from your account?\nIt loses access to every machine, not only this one. It needs a new link to connect again.",
+        { device: device.label },
+      ),
+      { variant: "destructive" },
+    );
+    if (confirmed === true) await send({ action: "remove", deviceId: device.deviceId });
+  };
+
+  return (
+    <SettingsSection id="connect-host" title={gt("Share this computer with KingsCode Connect")}>
+      {error ? (
+        <p role="alert" className="px-3 py-3 text-xs text-destructive sm:px-4">
+          {error}
+        </p>
+      ) : null}
+      {status === null ? (
+        error ? (
+          // The daemon can't list devices while the service is down, but it can still stop sharing.
+          <SettingsRow
+            title={gt("Sharing status unavailable")}
+            control={
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void send({ action: "status" })}
+                >
+                  <T>Try again</T>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  disabled={busy}
+                  onClick={() => void disable()}
+                >
+                  <T>Stop sharing</T>
+                </Button>
+              </>
+            }
+          />
+        ) : (
+          <SettingsRow title={gt("Loading…")} />
+        )
+      ) : status.enabled ? (
+        <SettingsRow
+          title={status.label ?? gt("This computer")}
+          description={[status.origin, ...status.routes].filter(Boolean).join(" · ")}
+          control={
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={() => void disable()}
+            >
+              <T>Stop sharing</T>
+            </Button>
+          }
+        />
+      ) : (
+        <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
+      )}
+      {secret !== null ? (
+        <ItemRow
+          title={gt("Save your account secret")}
+          detail={gt(
+            "Enter it on your other computers to add them to this account. It gives full access to the account and won't be shown again.",
+          )}
+        >
+          <CopySecretButton value={secret} label={gt("Copy secret")} />
+          <Button size="xs" variant="ghost-muted" onClick={() => setSecret(null)}>
+            <T>Done</T>
+          </Button>
+        </ItemRow>
+      ) : null}
+      {status?.enabled ? (
+        <>
+          <form
+            className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:px-4"
+            onSubmit={(event) => void createInvite(event)}
+          >
+            <Input
+              aria-label={gt("New device name")}
+              placeholder={gt("New device name, such as My phone")}
+              value={inviteLabel}
+              maxLength={100}
+              disabled={busy}
+              onChange={(event) => setInviteLabel(event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+              disabled={busy || inviteLabel.trim() === ""}
+            >
+              <T>Create link</T>
+            </Button>
+          </form>
+          {invite && (
+            <QRCodeSvg
+              className="mx-auto my-3"
+              size={240}
+              marginSize={4}
+              value={JSON.stringify(invite.link)}
+              title={gt("Scan in KingsCode Connect")}
+            />
+          )}
+          {invite !== null ? (
+            <ItemRow
+              title={gt("Link for {device}", { device: invite.label })}
+              detail={gt(
+                "Paste it into KingsCode on that device, or use it in this app. It's a credential and won't be shown again.",
+              )}
+            >
+              <CopySecretButton value={JSON.stringify(invite.link)} label={gt("Copy link")} />
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void linkThisApp(invite.link)}
+              >
+                <T>Use in this app</T>
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => setInvite(null)}>
+                <T>Done</T>
+              </Button>
+            </ItemRow>
+          ) : null}
+          {status.devices.map((device) => (
+            <ItemRow
+              key={device.deviceId}
+              title={device.label || device.deviceId}
+              detail={
+                device.approved
+                  ? gt("Can use this computer")
+                  : gt("Can't use this computer until you approve it")
+              }
+            >
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void send({
+                    action: device.approved ? "revoke" : "approve",
+                    deviceId: device.deviceId,
+                  })
+                }
+              >
+                {device.approved ? gt("Revoke") : gt("Approve")}
+              </Button>
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={busy}
+                onClick={() => void removeDevice(device)}
+              >
+                <T>Remove</T>
+              </Button>
+            </ItemRow>
+          ))}
+        </>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function ConnectHostForm({
+  busy,
+  onEnable,
+}: {
+  readonly busy: boolean;
+  readonly onEnable: (request: ConnectDaemonRequest) => void;
+}) {
+  const gt = useGT();
+  const [origin, setOrigin] = useState("");
+  const [label, setLabel] = useState("");
+  const [routes, setRoutes] = useState("");
+  const [secret, setSecret] = useState("");
+  const [invalid, setInvalid] = useState<ConnectHostFormError | null>(null);
+  const messages: Record<ConnectHostFormError, string> = {
+    origin: gt("Enter the service's https address, without a path."),
+    label: gt("Enter a name for this computer."),
+    routes: gt("Enter up to 12 direct addresses, each an https address without a path."),
+    secret: gt("The account secret is 64 hexadecimal characters."),
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = parseConnectHostForm({ origin, label, routes, secret });
+    if ("error" in parsed) {
+      setInvalid(parsed.error);
+      return;
+    }
+    setInvalid(null);
+    onEnable(parsed.request);
+  };
+
+  return (
+    <form className="space-y-3 px-3 py-3 sm:px-4" onSubmit={submit}>
+      <Field label={gt("Service address")}>
+        <Input
+          value={origin}
+          placeholder={SERVICE_ORIGIN_EXAMPLE}
+          disabled={busy}
+          spellCheck={false}
+          aria-invalid={invalid === "origin"}
+          onChange={(event) => setOrigin(event.target.value)}
+        />
+      </Field>
+      <Field label={gt("Name of this computer")}>
+        <Input
+          value={label}
+          maxLength={100}
+          disabled={busy}
+          aria-invalid={invalid === "label"}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+      </Field>
+      <Field label={gt("Direct addresses (optional, one per line, first is tried first)")}>
+        <Textarea
+          rows={2}
+          size="sm"
+          value={routes}
+          placeholder={ROUTES_EXAMPLE}
+          disabled={busy}
+          spellCheck={false}
+          aria-invalid={invalid === "routes"}
+          onChange={(event) => setRoutes(event.target.value)}
+        />
+      </Field>
+      <Field label={gt("Account secret (leave empty for a new account)")}>
+        <Input
+          type="password"
+          autoComplete="off"
+          value={secret}
+          disabled={busy}
+          spellCheck={false}
+          aria-invalid={invalid === "secret"}
+          onChange={(event) => setSecret(event.target.value)}
+        />
+      </Field>
+      {invalid !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {messages[invalid]}
+        </p>
+      ) : null}
+      <Button type="submit" size="sm" variant="outline" disabled={busy}>
+        {busy ? gt("Saving…") : gt("Share this computer")}
+      </Button>
+    </form>
+  );
+}

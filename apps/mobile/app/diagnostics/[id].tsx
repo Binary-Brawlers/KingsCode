@@ -18,7 +18,7 @@ import {
   useBrowserColors,
   withAlpha,
 } from "../../src/browserRows.tsx";
-import { useMobileEnvironments } from "../../src/mobileEnvironments.tsx";
+import { useConnectState, useMobileEnvironments } from "../../src/mobileEnvironments.tsx";
 
 export default function DiagnosticsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -29,6 +29,8 @@ export default function DiagnosticsScreen() {
   const [error, setError] = useState("");
   const forgetInProgress = useRef(false);
   const environment = environments.find((candidate) => candidate.id === id);
+  const connect = useConnectState();
+  const connectMachine = connect.machines.find(({ environmentId }) => environmentId === id);
   const diagnostics = connections[id]?.diagnostics ?? [];
 
   async function forgetEnvironment() {
@@ -99,7 +101,7 @@ export default function DiagnosticsScreen() {
                     numberOfLines={1}
                     style={[styles.routeName, { color: colors.text }]}
                   >
-                    {route}
+                    {environment.connect ? "KingsCode Connect" : route}
                   </Text>
                   <Text
                     accessibilityLiveRegion="polite"
@@ -117,6 +119,14 @@ export default function DiagnosticsScreen() {
                     ? "unavailable"
                     : `${diagnostic.latencyMs} ms`}
                 </Text>
+                {environment.connect && (
+                  <Text style={[styles.detail, { color: colors.muted }]}>
+                    Route {connectMachine?.route ?? "unknown"}
+                  </Text>
+                )}
+                {environment.connect && connect.error && (
+                  <Text style={[styles.detail, { color: colors.danger }]}>{connect.error}</Text>
+                )}
                 {diagnostic?.lastError && (
                   <Text style={[styles.detail, { color: colors.danger }]}>
                     {diagnostic.lastError}
@@ -130,7 +140,8 @@ export default function DiagnosticsScreen() {
             accessibilityRole="button"
             accessibilityState={{ disabled: isForgetting, busy: isForgetting }}
             disabled={isForgetting}
-            onPress={confirmForget}
+            // Connect would add a forgotten computer again, so its own screen removes them.
+            onPress={environment.connect ? () => router.push("/connect") : confirmForget}
             style={({ pressed }) => [
               styles.card,
               styles.forget,
@@ -140,8 +151,13 @@ export default function DiagnosticsScreen() {
             {isForgetting ? (
               <ActivityIndicator color={colors.danger} accessibilityLabel="Forgetting computer" />
             ) : (
-              <Text style={[styles.forgetLabel, { color: colors.danger }]}>
-                Forget this computer
+              <Text
+                style={[
+                  styles.forgetLabel,
+                  { color: environment.connect ? colors.accent : colors.danger },
+                ]}
+              >
+                {environment.connect ? "Manage KingsCode Connect" : "Forget this computer"}
               </Text>
             )}
           </Pressable>

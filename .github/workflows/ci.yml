@@ -82,6 +82,12 @@ jobs:
       - name: Run mobile unit tests
         run: pnpm --filter @kingscode/mobile test
 
+      - name: Check Connect Worker
+        run: |
+          pnpm --filter @kingscode/connect typecheck
+          pnpm --filter @kingscode/connect lint
+          pnpm --filter @kingscode/connect test
+
       - name: Check push gateway Worker
         run: |
           pnpm --filter @kingscode/push-gateway typecheck

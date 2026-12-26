@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./connectRoutes": "./src/relay/connectRoutes.ts",
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

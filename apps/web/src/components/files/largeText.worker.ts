@@ -77,10 +77,12 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       ? new Response(new Blob([]))
       : input.text !== undefined
         ? new Response(new Blob([input.text]))
-        : await fetch(input.src!, {
-            headers: { Range: `bytes=0-${LARGE_TEXT_MAX_BYTES}` },
-            cache: "no-store",
-          });
+        : input.file !== undefined
+          ? new Response(input.file)
+          : await fetch(input.src!, {
+              headers: { Range: `bytes=0-${LARGE_TEXT_MAX_BYTES}` },
+              cache: "no-store",
+            });
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
     await response.body?.cancel();
     response = new Response(new Blob([]));

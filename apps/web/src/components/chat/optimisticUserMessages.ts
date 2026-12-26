@@ -6,6 +6,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { SetStateAction } from "react";
 import type { ChatMessage } from "../../types";
 import { collectUserMessageBlobPreviewUrls } from "../ChatView.logic";
+import { isConnectUrl, readConnectMediaSrc, retainConnectMedia } from "../media/connectMedia";
 
 /**
  * Messages shown before the server echoes them. An acknowledged message leaves `messages` in the
@@ -133,6 +134,16 @@ class ImagePreloadError extends Schema.TaggedError<ImagePreloadError>()("ImagePr
 
 const preloadImage = Effect.fn("optimisticUserMessages.preloadImage")(function* (url: string) {
   yield* Effect.callback<void, ImagePreloadError>((resume) => {
+    if (isConnectUrl(url)) {
+      const settle = () => {
+        const src = readConnectMediaSrc(url);
+        if (src === null) return;
+        resume(src.startsWith("blob:") ? Effect.void : Effect.fail(ImagePreloadError.fromUrl(url)));
+      };
+      const release = retainConnectMedia(url, settle);
+      settle();
+      return Effect.sync(release);
+    }
     const image = new Image();
     image.addEventListener("load", () => resume(Effect.void), { once: true });
     image.addEventListener("error", () => resume(Effect.fail(ImagePreloadError.fromUrl(url))), {

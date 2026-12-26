@@ -25,6 +25,7 @@ import { parsePrimaryBearerTokenOption } from "../connection/platform";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { providerErrorPresentation } from "../session-logic";
 import { setKingsCodeBrowserDaemonMode } from "@kingscode/client/daemonBootstrap";
+import { getConnectPreviewEndpoint } from "@kingscode/client/connect";
 import type { KingsCodeDaemonClient } from "@kingscode/client/daemonClient";
 import { buildThreadProjection, mapThreadToShell } from "@kingscode/client/kingsCodeAdapter";
 import { createWebKingsCodeRpcSessionLayer } from "./webKingsCodeAdapter";
@@ -41,6 +42,11 @@ import {
   baseRetryThread,
   baseRunningTurn,
 } from "@kingscode/client/kingsCodeAdapter.testkit";
+
+vi.mock("@kingscode/client/connect", async (original) => ({
+  ...(await original<typeof import("@kingscode/client/connect")>()),
+  getConnectPreviewEndpoint: vi.fn(),
+}));
 
 describe("KingsCode adapter preview forwarding", () => {
   const { threadId, remoteUrl, remote, remoteConnection } = previewFixture;
@@ -197,6 +203,43 @@ describe("KingsCode adapter preview forwarding", () => {
       ["preview.close", { threadId }],
       ["preview.close_tunnel", { token: tunnel.token }],
     ]);
+  });
+
+  it("gives the desktop proxy the Connect credentials of a relayed host", async () => {
+    const connect = {
+      origin: "https://relay.test",
+      account: "a".repeat(64),
+      token: "b".repeat(64),
+      key: "c".repeat(64),
+      environmentId: "relayed",
+      publicKey: "A".repeat(43),
+    };
+    vi.mocked(getConnectPreviewEndpoint).mockReturnValueOnce(connect);
+    const openPreviewTunnelProxy = vi.fn(async () => ({ localPort: 41003 }));
+    const closePreviewTunnelProxy = vi.fn(async () => undefined);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        __TAURI_INTERNALS__: {},
+        desktopBridge: { openPreviewTunnelProxy, closePreviewTunnelProxy },
+      }),
+    );
+    const httpBaseUrl = "https://relayed.kc.invalid/";
+    const preview = await runPreview(
+      { ...remoteConnection, httpBaseUrl },
+      (client) => client[WS_METHODS.previewOpen]({ threadId, url: remoteUrl }),
+      vi.fn(async (method: string) => (method === "preview.open_tunnel" ? tunnel : {})),
+    );
+    expect(preview.navStatus).toMatchObject({
+      url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:41003\//),
+    });
+    expect(getConnectPreviewEndpoint).toHaveBeenLastCalledWith(httpBaseUrl);
+    expect(openPreviewTunnelProxy).toHaveBeenCalledExactlyOnceWith({
+      httpBaseUrl,
+      bearerToken: "test-bearer",
+      tunnelPath: tunnel.tunnelPath,
+      connect,
+    });
   });
 
   it("opens IPv6 loopback on the browser daemon proxy and closes it when the thread is deleted", async () => {

@@ -27,6 +27,12 @@ export function ConnectComputerCard() {
           icon="qrcode.viewfinder"
           onPress={() => router.navigate("/pair")}
         />
+        <CapsuleButton
+          title="Use KingsCode Connect"
+          icon="link"
+          prominent={false}
+          onPress={() => router.navigate("/connect")}
+        />
       </View>
       <View style={styles.note}>
         <SymbolView name="lock.fill" size={12} tintColor={colors.muted} />
@@ -60,7 +66,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 22, fontWeight: "700", textAlign: "center" },
   body: { fontSize: 15, lineHeight: 21, textAlign: "center" },
-  action: { alignSelf: "stretch", marginTop: spacing.sm },
+  action: { alignSelf: "stretch", gap: spacing.sm, marginTop: spacing.sm },
   note: { flexDirection: "row", alignItems: "center", gap: 6 },
   noteText: { fontSize: 13 },
 });

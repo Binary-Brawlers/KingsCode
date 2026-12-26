@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type SyntheticEvent } from "react";
 import { isHeicImageFile } from "../../lib/imageCompression";
+import { AssetImage } from "./MediaElements";
 
 type AttachmentImageProps = ComponentProps<"img"> & { name: string; mimeType?: string | undefined };
 
@@ -14,7 +15,7 @@ export function AttachmentImage({ name, mimeType, ...props }: AttachmentImagePro
   return fallback ? (
     <DecodedImage key={props.src} {...props} name={name} mimeType={mimeType} />
   ) : (
-    <img {...props} />
+    <AssetImage {...props} />
   );
 }
 
@@ -59,5 +60,5 @@ function DecodedImage({ name, mimeType, src, onError, ...props }: AttachmentImag
     [],
   );
 
-  return <img {...props} src={previewUrl ?? src} onError={decode} />;
+  return <AssetImage {...props} src={previewUrl ?? src} onError={decode} />;
 }

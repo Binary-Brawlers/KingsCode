@@ -13,6 +13,7 @@ import { deriveProjectIdentity } from "../projectIdentity";
 import { projectIconColorClassName } from "../projectIconColors";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { cn } from "~/lib/utils";
+import { AssetImage } from "./media/MediaElements";
 
 // All lucide icons load as one chunk, only once a project uses a lucide override.
 const LucideProjectIcon = lazy(() =>
@@ -183,7 +184,7 @@ function ProjectFaviconImage({
         />
       ) : null}
       {displayedSrc ? (
-        <img
+        <AssetImage
           src={displayedSrc}
           alt=""
           className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", className)}
@@ -191,7 +192,7 @@ function ProjectFaviconImage({
         />
       ) : null}
       {isLoading ? (
-        <img
+        <AssetImage
           src={src}
           alt=""
           className="hidden"

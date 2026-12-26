@@ -7,12 +7,15 @@ import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachment
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
+  LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_COLUMNS,
   PREVIEW_PAGE_ROWS,
   type TextPreviewResult,
 } from "./largeTextProtocol";
 import { previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
+import { isConnectUrl, readConnectBlob } from "../media/connectMedia";
+import { previewFailure } from "./previewFailure";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
 
@@ -167,16 +170,28 @@ export default function LargeTextViewer(props: {
         copyPending.current = null;
         setError(m(msg("Could not load the text viewer. Close the file and try again.")));
       });
-      engine.postMessage(
-        {
-          type: "open",
-          src: props.src,
-          text: props.text,
-          sizeBytes: props.sizeBytes,
-          delimiter: props.delimiter,
-        },
-        [],
-      );
+      const open = (file?: Blob) =>
+        engine.postMessage(
+          {
+            type: "open",
+            src: props.src,
+            text: props.text,
+            file,
+            sizeBytes: props.sizeBytes,
+            delimiter: props.delimiter,
+          },
+          [],
+        );
+      // Workers have their own fetch, which cannot reach a Connect machine.
+      if (props.sizeBytes !== 0 && props.text === undefined && isConnectUrl(props.src)) {
+        void readConnectBlob(props.src, controller.signal, LARGE_TEXT_MAX_BYTES).then(
+          open,
+          (cause: unknown) => {
+            if (!controller.signal.aborted)
+              setError(previewFailureText(previewFailure(cause, "file-load-failed")));
+          },
+        );
+      } else open();
     };
     const scheduleWorker = () => {
       if (prefetched) requestAnimationFrame(() => requestAnimationFrame(startWorker));
@@ -196,7 +211,7 @@ export default function LargeTextViewer(props: {
         props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
-    } else if (props.src) {
+    } else if (props.src && !isConnectUrl(props.src)) {
       const src = props.src;
       void fetch(src, {
         headers: { Range: `bytes=0-${FIRST_SCREEN_BYTES - 1}` },

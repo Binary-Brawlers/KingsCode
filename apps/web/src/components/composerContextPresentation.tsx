@@ -63,6 +63,7 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { AssetImage } from "./media/MediaElements";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -469,7 +470,7 @@ function ComposerPreviewAnnotationDetails({
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {screenshotUrl ? (
-        <img
+        <AssetImage
           src={screenshotUrl}
           alt={gt("Annotated preview crop")}
           className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"

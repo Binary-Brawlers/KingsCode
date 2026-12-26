@@ -1,0 +1,168 @@
+/** The local daemon's owner API for sharing this computer through KingsCode Connect. */
+import type { ConnectLink } from "@kingscode/client/connect";
+import { getKingsCodeDaemonBootstrap } from "@kingscode/client/daemonBootstrap";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
+
+import { m } from "../i18n/messages";
+
+export type ConnectDaemonRequest =
+  | { readonly action: "status" | "disable" }
+  | {
+      readonly action: "enable";
+      readonly origin: string;
+      readonly label: string;
+      readonly routes?: ReadonlyArray<string>;
+      readonly secret?: string;
+    }
+  | { readonly action: "invite"; readonly label: string }
+  | { readonly action: "approve" | "revoke" | "remove"; readonly deviceId: string };
+
+const ConnectDevice = Schema.Struct({
+  deviceId: Schema.String,
+  label: Schema.String,
+  approved: Schema.Boolean,
+});
+export type ConnectDevice = typeof ConnectDevice.Type;
+
+const ConnectDaemonResponse = Schema.Struct({
+  enabled: Schema.Boolean,
+  origin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  routes: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+  devices: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectDevice))),
+  link: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        origin: Schema.String,
+        account: Schema.String,
+        token: Schema.String,
+        key: Schema.String,
+      }),
+    ),
+  ),
+  secret: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const decodeResponse = Schema.decodeUnknownOption(ConnectDaemonResponse);
+
+export interface ConnectHostStatus {
+  readonly enabled: boolean;
+  readonly origin: string | null;
+  readonly label: string | null;
+  readonly routes: ReadonlyArray<string>;
+  readonly devices: ReadonlyArray<ConnectDevice>;
+}
+
+export interface ConnectDaemonResult {
+  readonly status: ConnectHostStatus;
+  /** Only on `invite`. Not kept with the status. */
+  readonly link: ConnectLink | null;
+  /** Only on `enable`, once. Not kept with the status. */
+  readonly secret: string | null;
+}
+
+/** Only the desktop app holds the launch token this API needs. */
+export function canManageConnectHost(): boolean {
+  return getKingsCodeDaemonBootstrap() !== null;
+}
+
+/** Errors carry the HTTP status only: a request or response body can hold secrets. */
+export async function requestConnectDaemon(
+  request: ConnectDaemonRequest,
+): Promise<ConnectDaemonResult> {
+  const bootstrap = getKingsCodeDaemonBootstrap();
+  if (bootstrap === null) {
+    throw new Error(m(msg("KingsCode isn't running on this computer.")));
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${bootstrap.httpUrl.replace(/\/+$/, "")}/api/connect`, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${bootstrap.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+    });
+  } catch {
+    throw new Error(m(msg("Could not reach KingsCode on this computer.")));
+  }
+  if (!response.ok) {
+    throw new Error(
+      m(msg("KingsCode Connect request failed (HTTP {status}).", { status: response.status })),
+    );
+  }
+  const decoded = decodeResponse(await response.json().catch(() => null));
+  if (Option.isNone(decoded)) {
+    throw new Error(m(msg("KingsCode Connect sent an unexpected answer.")));
+  }
+  const { enabled, origin, label, routes, devices, link, secret } = decoded.value;
+  return {
+    status: {
+      enabled,
+      origin: origin ?? null,
+      label: label ?? null,
+      routes: routes ?? [],
+      devices: devices ?? [],
+    },
+    link: link ?? null,
+    secret: secret ?? null,
+  };
+}
+
+/** The daemon accepts at most this many direct addresses. */
+const MAX_ROUTES = 12;
+
+/** The origin of an https URL that is nothing more than an origin, or null. */
+function parseHttpsOrigin(text: string): string | null {
+  try {
+    const url = new URL(text.trim());
+    return url.protocol === "https:" && url.href === `${url.origin}/` ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ConnectHostForm {
+  readonly origin: string;
+  readonly label: string;
+  /** One address per line, in the order to try them. */
+  readonly routes: string;
+  readonly secret: string;
+}
+
+export type ConnectHostFormError = "origin" | "label" | "routes" | "secret";
+
+export function parseConnectHostForm(
+  form: ConnectHostForm,
+):
+  | { readonly request: Extract<ConnectDaemonRequest, { readonly action: "enable" }> }
+  | { readonly error: ConnectHostFormError } {
+  const origin = parseHttpsOrigin(form.origin);
+  if (origin === null) return { error: "origin" };
+  const label = form.label.trim();
+  if (label === "") return { error: "label" };
+  const routes: string[] = [];
+  for (const line of form.routes.split("\n")) {
+    if (line.trim() === "") continue;
+    const route = parseHttpsOrigin(line);
+    if (route === null) return { error: "routes" };
+    if (!routes.includes(route)) routes.push(route);
+  }
+  if (routes.length > MAX_ROUTES) return { error: "routes" };
+  const secret = form.secret.trim();
+  if (secret !== "" && !/^[0-9a-f]{64}$/iu.test(secret)) return { error: "secret" };
+  return {
+    request: {
+      action: "enable",
+      origin,
+      label,
+      ...(routes.length === 0 ? {} : { routes }),
+      ...(secret === "" ? {} : { secret: secret.toLowerCase() }),
+    },
+  };
+}

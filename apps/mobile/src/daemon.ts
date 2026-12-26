@@ -63,9 +63,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { isRunningInExpoGo } from "expo";
-import { fetch } from "expo/fetch";
 import { Platform } from "react-native";
 
+import { isConnectOrigin } from "./connect.ts";
+import { openConnectPreview } from "./connectPreview.ts";
+import { daemonFetch, readDaemonAssetDataUrl } from "./daemonFetch.ts";
 import { createPreviewProxy } from "./devServerPreview.ts";
 import { readCredential } from "./environmentStorage.ts";
 import { mobileKingsCodePlatform } from "./mobileKingsCodePlatform.ts";
@@ -82,7 +84,7 @@ const SHELL_TIMEOUT_MS = 15_000;
 const httpClient = FetchHttpClient.layer.pipe(
   Layer.provide(
     Layer.succeed(FetchHttpClient.Fetch, (input, init) =>
-      fetch(input, { ...init, redirect: "error", credentials: "omit" }),
+      daemonFetch(input, { ...init, redirect: "error", credentials: "omit" }),
     ),
   ),
 );
@@ -721,7 +723,10 @@ export async function connectDaemonRoute(
             session.client[WS_METHODS.assetsCreateUrl](input),
             { signal },
           );
-          return new URL(relativeUrl, url.origin).toString();
+          const assetUrl = new URL(relativeUrl, url.origin);
+          return isConnectOrigin(assetUrl)
+            ? await readDaemonAssetDataUrl(assetUrl.href, signal)
+            : assetUrl.href;
         },
         getTurnDiff: (input, signal) =>
           Effect.runPromise(session.client[ORCHESTRATION_V2_WS_METHODS.getTurnDiff](input), {
@@ -823,9 +828,12 @@ export async function connectDaemonRoute(
             token = result.token;
             const proxy = createPreviewProxy(url.origin, result.proxyPath);
             if (!proxy) throw new Error("The preview address is unavailable.");
+            // The preview's web view loads natively, so it cannot use a Connect endpoint.
+            const bridge = isConnectOrigin(url) ? await openConnectPreview(proxy) : undefined;
             return {
-              proxy,
+              proxy: bridge?.proxy ?? proxy,
               async close() {
+                await bridge?.close().catch(() => undefined);
                 await closePreview(result.token).then(() => openPreviews.delete(opening));
               },
             };

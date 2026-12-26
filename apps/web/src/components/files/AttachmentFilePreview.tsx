@@ -48,6 +48,7 @@ import {
   FileSurfaceLoading,
   FileSurfaceNotice,
 } from "./fileSurfaceChrome";
+import { AssetVideo } from "../media/MediaElements";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -378,7 +379,7 @@ export function AttachmentFilePreview(props: {
     />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
-      <video
+      <AssetVideo
         controls
         playsInline
         src={url}

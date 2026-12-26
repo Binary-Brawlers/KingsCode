@@ -10,6 +10,7 @@ import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { isConnectUrl, useMediaElementSrc } from "./connectMedia";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -62,6 +63,11 @@ export function MediaVideoPlayer({
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
+  // A Connect machine's video downloads whole, so a tile that only opens the viewer stays blank.
+  const isConnect = isConnectUrl(src);
+  const elementSrc = useMediaElementSrc(
+    isConnect && (failed || onOpen || !(preload === "metadata" || preloaded)) ? null : src,
+  );
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.
   if (
@@ -159,11 +165,11 @@ export function MediaVideoPlayer({
             <OpenMediaLink originalUrl={originalUrl} src={latestSrc ?? src} fileName={label} />
           </span>
         </span>
-      ) : src !== null && !failed ? (
+      ) : src !== null && !failed && (!isConnect || onOpen || elementSrc) ? (
         <video
           key={loadAttempt}
           ref={attachVideo}
-          src={src}
+          src={elementSrc}
           aria-label={label || gt("Video preview")}
           aria-hidden={onOpen ? true : undefined}
           autoPlay={onOpen ? false : autoPlay}

@@ -90,7 +90,7 @@ function PreviewWebView({
   const colors = useBrowserColors();
   const webView = useRef<WebView<unknown>>(null);
   const previousDesktop = useRef(desktop);
-  const source = useMemo(() => ({ uri: proxy.url }), [proxy]);
+  const source = useMemo(() => ({ uri: proxy.entryUrl ?? proxy.url }), [proxy]);
   const [failed, setFailed] = useState(false);
   const [navigation, setNavigation] = useState({
     path: "/",

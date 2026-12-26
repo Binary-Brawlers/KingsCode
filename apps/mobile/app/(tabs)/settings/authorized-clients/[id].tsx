@@ -193,7 +193,10 @@ export default function AuthorizedClientsScreen() {
             <View style={[styles.group, { backgroundColor: colors.card }]}>
               {clients.map((client, index) => {
                 const { name, surfaceLabel, icon } = presentAuthorizedClient(client, Platform.OS);
-                const disabled = !canManage || (!client.current && !hasWriteAccess);
+                const disabled =
+                  !canManage ||
+                  // Connect would add this computer again on its next sync.
+                  (client.current ? environment.connect === true : !hasWriteAccess);
                 const lastSeen =
                   client.lastConnectedAt === null
                     ? "Never connected"
@@ -259,6 +262,12 @@ export default function AuthorizedClientsScreen() {
           {currentResult && !currentResult.error && hasOtherClients && !hasWriteAccess && (
             <Text style={[styles.note, { color: colors.muted }]}>
               This pairing can only view other devices.
+            </Text>
+          )}
+          {environment.connect && (
+            <Text style={[styles.note, { color: colors.muted }]}>
+              KingsCode Connect manages this device’s access. Disconnect it in Settings to remove
+              this computer.
             </Text>
           )}
           {isRevoking && (

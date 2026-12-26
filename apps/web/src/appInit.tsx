@@ -31,6 +31,7 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { getKingsCodeDaemonClient } from "./client/webDaemonClient";
+import { startConnectSync } from "./connection/connect";
 import {
   capturePendingPairingTokenFromUrl,
   notifyBrowserSessionLost,
@@ -317,6 +318,7 @@ export function startAppServices(): AppRouter {
   startI18n();
   startDocumentTitle(router);
   startHostEnvironmentLookup();
+  startConnectSync();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
   });

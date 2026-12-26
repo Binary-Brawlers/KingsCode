@@ -4,6 +4,7 @@ import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { Button } from "../ui/button";
 import { resolveProtocolRelativeMediaUrl } from "./mediaContent";
+import { isConnectUrl } from "./connectMedia";
 
 export function OpenMediaLink(props: {
   readonly originalUrl?: string | undefined;
@@ -15,7 +16,8 @@ export function OpenMediaLink(props: {
   const originalUrl =
     resolveExternalWebLinkHost(props.originalUrl) !== null ? props.originalUrl : undefined;
   const source = originalUrl ?? props.src;
-  if (!source) return null;
+  // A Connect machine's URL opens only inside this window.
+  if (!source || isConnectUrl(source)) return null;
   const url = resolveProtocolRelativeMediaUrl(source);
   let isBlob = false;
   try {

@@ -77,6 +77,13 @@ export default function SettingsScreen() {
           href="/pair"
           disabled={isLoading || storageError !== null}
         />
+        <BrowserRow
+          grouped
+          icon="link"
+          title="KingsCode Connect"
+          href="/connect"
+          disabled={isLoading || storageError !== null}
+        />
       </View>
       <Text style={[styles.note, { color: colors.muted }]}>
         Tap a computer to manage its authorized devices or see connection details.

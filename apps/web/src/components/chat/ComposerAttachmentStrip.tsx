@@ -73,6 +73,7 @@ import {
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { AssetImage } from "../media/MediaElements";
 
 function ComposerAttachmentUploadProgress({
   id,
@@ -835,7 +836,7 @@ export function ComposerQueuedAttachmentRow({
           className="relative h-16 w-16 overflow-hidden rounded-lg border border-border/80 bg-background"
         >
           {attachment.type === "image" && url ? (
-            <img src={url} alt={attachment.name} className="h-full w-full object-cover" />
+            <AssetImage src={url} alt={attachment.name} className="h-full w-full object-cover" />
           ) : (
             <div className="flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label">
               {attachment.name}

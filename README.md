@@ -53,12 +53,13 @@ Or install the latest stable build from a terminal, which checks the download fo
 - Git status, branch switching, commit/push, live diffs, debounced workspace watchers, and locked managed worktrees under `~/.kingscode/worktrees`
 - Pull requests and issues through the GitHub CLI: create a PR from your changes, check out a PR into a thread, and a full review page (diffs, checks, activity, comments and review threads, reviews, labels, reviewers, merge/close); GitHub issues (list, read, create, comment, edit, close/reopen); clone, create (`~/KingsCode Projects`) and publish repositories
 - Deploying to KingsCode Cloud: sign in under **Settings → Deployments**, top up, then ask any agent to deploy the project and get a public `kingscode.site` link. Each project folder stays linked to its app, so deploying again updates it. Private environment variables are typed on a secure card and go straight to KingsCode Cloud, so their values stay out of the chat, though agents can read anything an app prints in its own logs. Agents never see your sign-in, and anything that costs money shows you the price and asks first. Stopping a service, restoring its storage, running a command on it, upgrading a database and removing a custom domain are free but ask first too
+- [KingsCode Connect](workers/connect/README.md) for linking desktop and mobile clients to multiple machines, including SSH-only hosts, through an optional self-hosted relay
 - First-run setup that walks you through installing and signing in to an agent and opening a project
 - Confined workspace file viewing/editing and file/content search (`ignore` + `regex`)
 - Embedded PTY terminal drawer (`crates/pty` over binary WebSocket frames with credit flow control and scrollback replay)
 - In-app browser preview (native Tauri child webviews per thread with isolated IPC, URL bar, navigation/zoom/DevTools/color scheme/cache clearing, and automatic discovery of local dev servers started by a thread's terminals, project actions, or agents)
 
-Not yet available: pull request review guides and reactions, issue trackers other than GitHub (such as Linear), delegating tasks to other agents, workflows, scheduled tasks, simulator/emulator devices, voice input, and the cloud, mobile, and sharing features.
+Not yet available: pull request review guides and reactions, issue trackers other than GitHub (such as Linear), delegating tasks to other agents, workflows, scheduled tasks, simulator/emulator devices and voice input.
 
 ## Requirements
 

@@ -22,6 +22,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popove
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { AssetImage } from "./media/MediaElements";
 
 export const PULL_REQUEST_CHIP_KINDS = {
   open: "pr-open",
@@ -173,7 +174,7 @@ export function ImageChipButton({
       {...props}
     >
       {previewUrl ? (
-        <img
+        <AssetImage
           key={previewUrl}
           src={previewUrl}
           alt=""

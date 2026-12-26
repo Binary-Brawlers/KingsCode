@@ -37,6 +37,8 @@ import {
 } from "react-native";
 
 import { spacing, useBrowserColors } from "./browserRows.tsx";
+import { isConnectOrigin } from "./connect.ts";
+import { daemonFetch } from "./daemonFetch.ts";
 import {
   appendComposerAttachments,
   prepareComposerAttachments,
@@ -242,6 +244,16 @@ export function uploadComposerAttachments(
       try {
         const file = new File(draft.uri);
         if (file.size !== draft.sizeBytes) throw new Error("The selected file has changed.");
+        if (isConnectOrigin(new URL(uploadUrl))) {
+          // Native uploads cannot reach a Connect endpoint, so send the bytes from JavaScript.
+          return await daemonFetch(uploadUrl, {
+            method: "POST",
+            headers: { "Content-Type": draft.mimeType },
+            body: await file.arrayBuffer(),
+            redirect: "error",
+            credentials: "omit",
+          });
+        }
         return await file.upload(uploadUrl, {
           httpMethod: "POST",
           uploadType: UploadType.BINARY_CONTENT,

@@ -5,6 +5,8 @@ export interface SavedEnvironment {
   readonly id: string;
   readonly label: string;
   readonly routes: readonly string[];
+  /** Set when KingsCode Connect added this machine and may update or remove it. */
+  readonly connect?: true;
 }
 
 function parseSavedEnvironment(value: unknown): SavedEnvironment {
@@ -28,7 +30,12 @@ function parseSavedEnvironment(value: unknown): SavedEnvironment {
     if (!origin) throw new Error("A saved environment has an invalid route.");
     return origin;
   });
-  return { id: value.id, label: value.label, routes: [...new Set(routes)] };
+  return {
+    id: value.id,
+    label: value.label,
+    routes: [...new Set(routes)],
+    ...("connect" in value && value.connect === true ? { connect: true as const } : {}),
+  };
 }
 
 /** Decodes saved metadata and checks it before any route can be used. */

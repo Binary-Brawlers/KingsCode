@@ -4,6 +4,8 @@ export interface PreviewProxy {
   readonly url: string;
   readonly origin: string;
   readonly pathPrefix: string;
+  /** Loaded first when it differs from `url`. It authorizes the web view, then redirects to `url`. */
+  readonly entryUrl?: string;
 }
 
 export interface PreviewTunnel {
@@ -53,6 +55,7 @@ export function isPreviewNavigationAllowed(proxy: PreviewProxy, candidate: strin
 export function getDisplayedPreviewPath(proxy: PreviewProxy, candidate: string): string | null {
   const pathname = proxyPathname(proxy, candidate);
   if (pathname === null) return null;
+  if (candidate === proxy.entryUrl) return "/";
   const path = "/" + pathname.slice(proxy.pathPrefix.length);
   const proxyToken = proxy.pathPrefix.split("/").at(-2);
   // Decode one byte at a time so malformed escaping cannot hide a reflected token.

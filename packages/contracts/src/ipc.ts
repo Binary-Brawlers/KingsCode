@@ -12,6 +12,7 @@ import type {
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
+import type { ConnectLink } from "./connect.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
@@ -1236,6 +1237,11 @@ export interface DesktopBridge {
     readonly httpBaseUrl: string;
     readonly bearerToken: string;
     readonly tunnelPath: string;
+    /** Set when the daemon is only reachable through KingsCode Connect. */
+    readonly connect?: ConnectLink & {
+      readonly environmentId: string;
+      readonly publicKey: string;
+    };
   }) => Promise<{ localPort: number }>;
   closePreviewTunnelProxy: (localPort: number) => Promise<void>;
   fetchSshEnvironmentDescriptor: (

@@ -1707,6 +1707,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "connect-machines",
+    title: msg("KingsCode Connect"),
+    to: "/settings/connections",
+    searchTerms: [
+      msg("self-hosted relay service account machines devices invite approve revoke mobile"),
+    ],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",

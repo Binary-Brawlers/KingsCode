@@ -69,6 +69,7 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AssetImage } from "../media/MediaElements";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -176,7 +177,7 @@ function UserMessagePreviewAnnotationDetails(props: {
             if (preview) ctx.onImageExpand(preview);
           }}
         >
-          <img
+          <AssetImage
             src={props.image.previewUrl}
             alt={gt("Annotated preview crop")}
             className="max-h-64 w-full object-contain"

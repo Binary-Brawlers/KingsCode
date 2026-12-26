@@ -61,6 +61,9 @@ async fn main() {
         Ok(CliAction::Pair(pair_args)) => pair::run(pair_args).await,
         Ok(CliAction::Clients(clients_cmd)) => clients::run(clients_cmd).await,
         Ok(CliAction::Service(service_cmd)) => service::run(service_cmd).await,
+        Ok(CliAction::Connect(args, action, value)) => {
+            connect(&args.data_dir, &action, value).await
+        }
         Ok(CliAction::Info(info_args)) => info::run(info_args).await,
         Ok(CliAction::Doctor(doctor_args)) => doctor::run(doctor_args).await,
         Ok(CliAction::UpdateDatabase(step, args)) => update_database(step, &args.data_dir).await,
@@ -72,5 +75,40 @@ async fn main() {
 
     if exit_code != 0 {
         std::process::exit(exit_code);
+    }
+}
+
+// Read secrets on stdin to avoid leaking enrollment credentials via process listings.
+async fn connect(data_dir: &Path, action: &str, value: Option<String>) -> i32 {
+    let mut request = match action {
+        "enable" => match serde_json::from_reader::<_, serde_json::Value>(std::io::stdin()) {
+            Ok(v) if v.is_object() => v,
+            _ => {
+                eprintln!(
+                    "Pass a JSON object with origin, label and optional secret and routes on stdin"
+                );
+                return 2;
+            }
+        },
+        "invite" => serde_json::json!({"label":value}),
+        _ => serde_json::json!({"deviceId":value.as_deref().map_or("",|v|v)}),
+    };
+    let Some(object) = request.as_object_mut() else {
+        return 2;
+    };
+    object.insert("action".into(), serde_json::json!(action));
+    let result = match runtime_files::DaemonHttpClient::connect(data_dir) {
+        Ok(client) => client.post_json("/api/connect", Some(&request)).await,
+        Err(err) => Err(err),
+    };
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            0
+        }
+        Err(err) => {
+            eprintln!("{}", err.message());
+            1
+        }
     }
 }
