@@ -18,7 +18,7 @@ import {
   Volume2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Activity, useEffect, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -48,7 +48,7 @@ import { deleteBot, readBotHome, setBotPaused, updateBot, writeBotHome } from ".
 /** The most backup models a bot may keep; the daemon refuses more. */
 const MAX_BACKUPS = 3;
 
-const SETUP_SECTIONS = [
+export const BOT_SETUP_SECTIONS = [
   { id: "profile", label: msg("Profile") },
   { id: "instructions", label: msg("Instructions") },
   { id: "schedule", label: msg("Schedule") },
@@ -95,7 +95,7 @@ export function BotSetupTab({
           aria-label={gt("Setup sections")}
           className="sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-b border-border/60 bg-background/95 px-2 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/85"
         >
-          {SETUP_SECTIONS.map((section) => (
+          {BOT_SETUP_SECTIONS.map((section) => (
             <Button
               key={section.id}
               render={
@@ -117,26 +117,54 @@ export function BotSetupTab({
             </Button>
           ))}
         </nav>
-        <ProfileSection bot={bot} />
-        <InstructionsSection botId={bot.id} />
-        <SettingsSection id="bot-setup-schedule" title={gt("When it works")} variant="plain">
-          <p className="px-3 text-xs text-muted-foreground sm:px-4">
-            {gt(
-              "Pick a schedule or event so this bot checks in automatically. Without one, it only works when you ask.",
-            )}
-          </p>
-          <BotTriggersTab bot={bot} bots={bots} embedded />
-        </SettingsSection>
-        <NotificationsSection bot={bot} />
-        <MemorySection botId={bot.id} />
-        <BotSkillsSection bot={bot} bots={bots} />
-        <BotCapabilityMatrix bot={bot} />
-        <BrainSection bot={bot} />
-        <LimitsSection bot={bot} />
+        <BotSetupSections bot={bot} bots={bots} />
         <DangerZoneSection bot={bot} onReaction={onReaction} />
         <BotHomeFooter path={bot.homePath} />
       </div>
     </div>
+  );
+}
+
+/** Settings shows one section at a time. The bot's Setup tab shows the full form. */
+export function BotSetupSections({
+  bot,
+  bots,
+  section,
+}: {
+  readonly bot: Bot;
+  readonly bots: ReadonlyArray<Bot>;
+  readonly section?: (typeof BOT_SETUP_SECTIONS)[number]["id"];
+}) {
+  const gt = useGT();
+  const sections = {
+    profile: <ProfileSection bot={bot} />,
+    instructions: <InstructionsSection botId={bot.id} />,
+    schedule: (
+      <SettingsSection id="bot-setup-schedule" title={gt("When it works")} variant="plain">
+        <p className="px-3 text-xs text-muted-foreground sm:px-4">
+          {gt(
+            "Pick a schedule or event so this bot checks in automatically. Without one, it only works when you ask.",
+          )}
+        </p>
+        <BotTriggersTab bot={bot} bots={bots} embedded />
+      </SettingsSection>
+    ),
+    notifications: <NotificationsSection bot={bot} />,
+    memory: <MemorySection botId={bot.id} />,
+    skills: <BotSkillsSection bot={bot} bots={bots} />,
+    permissions: <BotCapabilityMatrix bot={bot} />,
+    brain: <BrainSection bot={bot} />,
+    limits: <LimitsSection bot={bot} />,
+  };
+  // Keep drafts when switching sections, without loading editors before they are opened.
+  const [opened, setOpened] = useState([section]);
+  if (section && !opened.includes(section)) setOpened([...opened, section]);
+  return BOT_SETUP_SECTIONS.map(({ id }) =>
+    !section || opened.includes(id) ? (
+      <Activity key={id} mode={!section || section === id ? "visible" : "hidden"}>
+        {sections[id]}
+      </Activity>
+    ) : null,
   );
 }
 
