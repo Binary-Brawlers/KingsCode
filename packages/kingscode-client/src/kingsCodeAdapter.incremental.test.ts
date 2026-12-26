@@ -1619,6 +1619,7 @@ describe("projection rebuild throttling", () => {
       }),
       subscribeGlobalThreads: () => () => undefined,
       subscribeTopic: vi.fn((topic: string, listener: (payload: unknown) => void) => {
+        if (!topic.startsWith("peer-thread:")) return () => undefined;
         topics.set(topic, listener);
         return () => topics.delete(topic);
       }),

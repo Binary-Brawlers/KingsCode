@@ -6,7 +6,7 @@ import { page } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { SidebarResourceMeters, SidebarResourceMetersRestoreItem } from "./SidebarResourceMeters";
-import { RESOURCE_METER_MODE_KEY } from "./sidebarResourceMeters.logic";
+import { RESOURCE_METER_MACHINE_KEY, RESOURCE_METER_MODE_KEY } from "./sidebarResourceMeters.logic";
 
 const GIB = 1024 ** 3;
 const GB = 1000 ** 3;
@@ -16,14 +16,39 @@ const state = vi.hoisted(() => ({
   error: null as string | null,
   refresh: vi.fn(),
   showMenu: vi.fn(),
+  machines: [] as { environmentId: string; environmentLabel: string; connectionState: string }[],
+  threadEnvironmentId: null as string | null,
+  sampled: [] as string[],
 }));
 
 vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
   usePrimaryEnvironmentId: () => "env-local",
+  useEnvironmentConnectionSummaries: () =>
+    state.machines.map((machine) => ({ ...machine, isEnabled: true })),
+  useEnvironmentMachines: () => new Map(),
+}));
+vi.mock("../../state/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/server")>()),
+  serverEnvironment: {
+    hostResources: ({ environmentId }: { environmentId: string }) => environmentId,
+  },
+}));
+vi.mock("../../hooks/useThreadRouteTarget", () => ({
+  useThreadRouteTarget: () =>
+    state.threadEnvironmentId === null
+      ? null
+      : {
+          kind: "server",
+          threadRef: { environmentId: state.threadEnvironmentId, threadId: "thread" },
+        },
 }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: state.data, error: state.error, refresh: state.refresh }),
+  useEnvironmentQuery: (environmentId: string | null) => {
+    if (environmentId === null) return { data: null, error: null, refresh: state.refresh };
+    state.sampled.push(environmentId);
+    return { data: state.data, error: state.error, refresh: state.refresh };
+  },
 }));
 vi.mock("../../localApi", () => ({
   readLocalApi: () => ({ contextMenu: { show: state.showMenu } }),
@@ -53,8 +78,23 @@ function Footer() {
   );
 }
 
+const LAPTOP = {
+  environmentId: "env-local",
+  environmentLabel: "Laptop",
+  connectionState: "connected",
+};
+const SERVER = {
+  environmentId: "env-remote",
+  environmentLabel: "Build server",
+  connectionState: "connected",
+};
+
 beforeEach(() => {
   localStorage.removeItem(RESOURCE_METER_MODE_KEY);
+  localStorage.removeItem(RESOURCE_METER_MACHINE_KEY);
+  state.machines = [LAPTOP];
+  state.threadEnvironmentId = null;
+  state.sampled = [];
   state.data = snapshot();
   state.error = null;
   state.refresh.mockReset();
@@ -63,6 +103,7 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.removeItem(RESOURCE_METER_MODE_KEY);
+  localStorage.removeItem(RESOURCE_METER_MACHINE_KEY);
 });
 
 describe("SidebarResourceMeters", () => {
@@ -156,5 +197,55 @@ describe("SidebarResourceMeters", () => {
     state.error = "Host resource monitoring isn't available.";
     await using screen = await render(<Footer />);
     expect(screen.container.querySelector("[data-resource-meters]")).toBeNull();
+  });
+
+  it("does not name the machine while there is only one", async () => {
+    await using screen = await render(<Footer />);
+    expect(screen.container.querySelector("[data-resource-meters-machine]")).toBeNull();
+  });
+
+  it("follows the open thread's machine and samples no other", async () => {
+    state.machines = [LAPTOP, SERVER];
+    state.threadEnvironmentId = "env-remote";
+    await using screen = await render(<Footer />);
+    const group = screen.container.querySelector("[data-resource-meters]");
+    expect(group?.textContent).toContain("Build server");
+    expect(new Set(state.sampled)).toEqual(new Set(["env-remote"]));
+  });
+
+  it("lists every machine, pins the picked one and goes back to following", async () => {
+    state.machines = [LAPTOP, SERVER];
+    await using screen = await render(<Footer />);
+    await screen.getByRole("button", { name: "System resources of Laptop" }).click();
+    await expect.element(page.getByRole("menuitemradio", { name: /Laptop/ })).toBeVisible();
+    await page.getByRole("menuitemradio", { name: /Build server/ }).click();
+    const trigger = screen.getByRole("button", { name: "System resources of Build server" });
+    await expect.element(trigger).toBeVisible();
+    expect(localStorage.getItem(RESOURCE_METER_MACHINE_KEY)).toBe('"env-remote"');
+
+    await trigger.click();
+    await page.getByRole("menuitemradio", { name: "Follow the open thread" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "System resources of Laptop" }))
+      .toBeVisible();
+  });
+
+  it("says a disconnected machine is offline instead of showing old readings", async () => {
+    state.machines = [LAPTOP, { ...SERVER, connectionState: "offline" }];
+    state.threadEnvironmentId = "env-remote";
+    await using screen = await render(<Footer />);
+    const group = screen.container.querySelector("[data-resource-meters]");
+    expect(group?.textContent).toContain("Offline");
+    expect(group?.textContent).not.toContain("18%");
+    expect(state.sampled).toEqual([]);
+  });
+
+  it("keeps the machine list reachable when the machine cannot report resources", async () => {
+    state.machines = [LAPTOP, SERVER];
+    state.data = null;
+    state.error = "Host resource monitoring isn't available.";
+    await using screen = await render(<Footer />);
+    const group = screen.container.querySelector("[data-resource-meters]");
+    expect(group?.textContent).toContain("Unavailable");
   });
 });

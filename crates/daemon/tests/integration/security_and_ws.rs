@@ -1322,6 +1322,44 @@ async fn pty_binary_websocket_frames_and_lifecycle_rpcs_work_end_to_end() {
     handle.shutdown().await;
 }
 
+/// The WebSocket library answers pings only while the socket is read, so not reading it is what a
+/// client that lost its network looks like to the daemon.
+#[tokio::test]
+async fn ws_closes_a_client_that_stops_answering_pings_and_keeps_a_quiet_one() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let listener = ok_or_panic(TcpListener::bind("127.0.0.1:0").await, "bind listener");
+    let mut cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+    cfg.ws_ping_interval_ms = 200;
+    let handle = ok_or_panic(DaemonHandle::start(listener, cfg).await, "start daemon");
+    let bootstrap = handle.state().bootstrap();
+    let mut ws = connect_ws_authenticated(&bootstrap.ws_url, &bootstrap.token).await;
+
+    // Quiet, but answering: open for far longer than the six intervals allowed.
+    let mut pings = 0;
+    let quiet_until = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while let Ok(message) = tokio::time::timeout_at(quiet_until, ws.next()).await {
+        match message {
+            Some(Ok(WsMessage::Ping(_))) => pings += 1,
+            other => panic!("a quiet client was disturbed: {other:?}"),
+        }
+    }
+    assert!(pings >= 4, "only {pings} pings");
+
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(WsMessage::Ping(_))) => continue,
+                Some(Ok(WsMessage::Close(_)) | Err(_)) | None => return,
+                Some(Ok(other)) => panic!("unexpected frame: {other:?}"),
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the silent client was kept");
+    handle.shutdown().await;
+}
+
 #[tokio::test]
 async fn ws_slow_rpc_does_not_block_concurrent_rpcs() {
     let (_data_dir, proj_dir, handle) = start_test_daemon(5_000).await;

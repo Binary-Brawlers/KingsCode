@@ -159,6 +159,18 @@ fi
 ln -sfn "$version_dir" "${install_dir}/current"
 ln -sfn "${install_dir}/current/bin/kingscode" "${bin_dir}/kingscode"
 
+# A service installed by an older version stops every agent when the kernel kills one of their
+# commands for using too much memory. Applies without a restart, and never fails the install.
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+if [ "$(uname -s)" = Linux ] && [ -f "${unit_dir}/kingscode.service" ] &&
+  ! grep -qs '^[[:space:]]*OOMPolicy=' "${unit_dir}/kingscode.service" \
+    "${unit_dir}/kingscode.service.d/"*.conf; then
+  if mkdir -p "${unit_dir}/kingscode.service.d" &&
+    printf '[Service]\nOOMPolicy=continue\n' >"${unit_dir}/kingscode.service.d/10-oom.conf"; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+fi
+
 echo "Installed kingscode ${version} (${label}) in ${version_dir}"
 case ":${PATH:-}:" in
   *":${bin_dir}:"*) ;;

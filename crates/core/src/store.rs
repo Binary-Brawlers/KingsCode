@@ -2861,6 +2861,17 @@ impl CoreStore {
             }
         }
 
+        // A new thread's message can still be waiting for its worktree setup.
+        if first_user_message.is_none() {
+            match self.get_queued_message(thread_id, None).await {
+                Ok(queued) => {
+                    first_user_message = queued
+                        .map(|message| message.text)
+                        .filter(|text| !text.trim().is_empty());
+                }
+                Err(err) => return Err(err),
+            }
+        }
         Ok((first_user_message, first_assistant_reply))
     }
 
@@ -3122,6 +3133,60 @@ impl CoreStore {
         }
 
         Ok(record)
+    }
+
+    /// Records how worktree setup ended, without overwriting a turn that started meanwhile.
+    /// Success only ends `setup_running`; a failure also shows on a thread that is idle again.
+    /// Returns whether the thread's status changed.
+    pub async fn finish_thread_setup(
+        &self,
+        thread_id: &str,
+        failure: Option<String>,
+    ) -> Result<bool, CoreError> {
+        let (status, sql) = match failure {
+            Some(_) => (
+                ThreadStatus::SetupFailed,
+                "UPDATE threads SET status = ?, updated_at_ms = ? WHERE id = ? \
+                 AND status NOT IN ('running', 'waiting_approval')",
+            ),
+            None => (
+                ThreadStatus::Idle,
+                "UPDATE threads SET status = ?, updated_at_ms = ? WHERE id = ? \
+                 AND status = 'setup_running'",
+            ),
+        };
+        let changed = match sqlx::query(sql)
+            .bind(thread_status_str(status))
+            .bind(now_epoch_ms())
+            .bind(thread_id)
+            .execute(self.db.writer())
+            .await
+        {
+            Ok(result) => result.rows_affected() > 0,
+            Err(err) => return Err(db_err("finish_thread_setup", err)),
+        };
+        if !changed {
+            return Ok(false);
+        }
+        if let Err(err) = self
+            .append_durable_event(
+                thread_id,
+                None,
+                DurableEvent::ThreadStatusChanged {
+                    thread_id: thread_id.to_string(),
+                    status,
+                    message: failure,
+                },
+            )
+            .await
+        {
+            return Err(err);
+        }
+        if let Ok(thread) = self.get_thread(thread_id).await {
+            self.bus
+                .publish_global(DurableEvent::ThreadUpdated { thread });
+        }
+        Ok(true)
     }
 
     pub(crate) async fn set_thread_status_internal(
@@ -3503,6 +3568,33 @@ impl CoreStore {
             checkpoint_warning: None,
             checkpoint_files: Vec::new(),
         })
+    }
+
+    /// The turn that already carries the client's message `message_id`, if it was delivered and
+    /// has not been rolled back.
+    pub async fn find_message_turn(
+        &self,
+        thread_id: &str,
+        message_id: &str,
+    ) -> Result<Option<Turn>, CoreError> {
+        let turn_id = match sqlx::query_scalar::<_, String>(
+            "SELECT t.id FROM thread_events te JOIN turns t ON t.id = te.turn_id \
+             WHERE te.kind = 'user_message' AND te.thread_id = ? \
+             AND json_extract(te.payload_json, '$.message_id') = ? \
+             AND t.status != 'superseded' ORDER BY te.seq DESC LIMIT 1",
+        )
+        .bind(thread_id)
+        .bind(message_id)
+        .fetch_optional(self.db.reader())
+        .await
+        {
+            Ok(turn_id) => turn_id,
+            Err(err) => return Err(db_err("find_message_turn", err)),
+        };
+        match turn_id {
+            Some(turn_id) => self.get_turn(&turn_id).await,
+            None => Ok(None),
+        }
     }
 
     /// One turn by ID, or `None` if it does not exist.

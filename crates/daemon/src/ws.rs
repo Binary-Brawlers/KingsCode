@@ -37,22 +37,22 @@ use kingscode_protocol::{
     SystemSourceControlDiscoveryResult, SystemUiSettingsGetResult, SystemUiSettingsSetParams,
     SystemUiSettingsSetResult, TelemetryConsent, TelemetrySetConsentParams,
     TelemetrySetConsentResult, TelemetryTrackParams, TelemetryTrackResult, ThreadArchiveParams,
-    ThreadArchiveResult, ThreadCreateParams, ThreadCreateResult, ThreadDeleteParams,
-    ThreadDeleteResult, ThreadForkParams, ThreadForkResult, ThreadGenerateBranchNameParams,
-    ThreadGenerateBranchNameResult, ThreadGenerateTitleParams, ThreadGenerateTitleResult,
-    ThreadGetParams, ThreadGetResult, ThreadHistoryPageParams, ThreadLimitRecoveryParams,
-    ThreadLimitRecoveryResult, ThreadListParams, ThreadListResult, ThreadOrganizeParams,
-    ThreadOrganizeResult, ThreadRenameParams, ThreadRenameResult, ThreadSearchMessagesParams,
-    ThreadSetInteractionModeParams, ThreadSetInteractionModeResult, ThreadSetRuntimeModeParams,
-    ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams, ThreadSuggestPromptParams,
-    ThreadSuggestPromptResult, ThreadToolOutputParams, ThreadUnsubscribeParams,
-    ThreadUnsubscribeResult, ThreadUpdateModelParams, ThreadUpdateModelResult,
-    ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult, ThreadsSubscribeParams,
-    ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams, TurnForceStopResult,
-    TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams, TurnQueueCancelResult,
-    TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult, TurnQueueStartParams,
-    TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult, TurnStatus,
-    UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
+    ThreadArchiveResult, ThreadCreateParams, ThreadCreateRequest, ThreadCreateResult,
+    ThreadDeleteParams, ThreadDeleteResult, ThreadForkParams, ThreadForkResult,
+    ThreadGenerateBranchNameParams, ThreadGenerateBranchNameResult, ThreadGenerateTitleParams,
+    ThreadGenerateTitleResult, ThreadGetParams, ThreadGetResult, ThreadHistoryPageParams,
+    ThreadLimitRecoveryParams, ThreadLimitRecoveryResult, ThreadListParams, ThreadListResult,
+    ThreadOrganizeParams, ThreadOrganizeResult, ThreadRenameParams, ThreadRenameResult,
+    ThreadSearchMessagesParams, ThreadSetInteractionModeParams, ThreadSetInteractionModeResult,
+    ThreadSetRuntimeModeParams, ThreadSetRuntimeModeResult, ThreadStatus, ThreadSubscribeParams,
+    ThreadSuggestPromptParams, ThreadSuggestPromptResult, ThreadToolOutputParams,
+    ThreadUnsubscribeParams, ThreadUnsubscribeResult, ThreadUpdateModelParams,
+    ThreadUpdateModelResult, ThreadUpdateWorkspaceParams, ThreadUpdateWorkspaceResult,
+    ThreadsSubscribeParams, ThreadsSubscribeResult, TurnFollowUpResult, TurnForceStopParams,
+    TurnForceStopResult, TurnInterruptParams, TurnInterruptResult, TurnQueueCancelParams,
+    TurnQueueCancelResult, TurnQueueEditParams, TurnQueueReorderParams, TurnQueueResult,
+    TurnQueueStartParams, TurnRollbackParams, TurnRollbackResult, TurnSendParams, TurnSendResult,
+    TurnStatus, UsageSummaryParams, UserInputRespondParams, UserInputRespondResult, WorkspaceMode,
 };
 use kingscode_protocol::{AppSettings, OutboundNotificationSettings};
 use kingscode_usage::{UsageDirectories, UsageError};
@@ -68,6 +68,9 @@ use uuid::Uuid;
 use crate::DaemonState;
 
 const MAX_WS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Pings a client may leave unanswered. On a slow connection a ping waits behind the data already
+/// sent, so this allows a phone well over a minute to catch up.
+const MAX_SILENT_PINGS: u32 = 6;
 const MAX_BLOB_READ_RPC_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES_PER_TURN: usize = 80 * 1024 * 1024;
 const WS_MAIN_OUTBOUND_CAPACITY: usize = 1024;
@@ -264,6 +267,8 @@ pub(crate) enum WsOutbound {
     /// don't hold up the connection's single writer while they serialize.
     Json(String),
     Binary(Vec<u8>),
+    /// Asks the client for a sign of life. Browsers and WebSocket libraries answer by themselves.
+    Ping,
 }
 
 impl WsOutbound {
@@ -998,6 +1003,7 @@ async fn run_ws_writer<S, E>(
                     }
                     WsOutbound::Json(text) => Message::Text(text.into()),
                     WsOutbound::Binary(bytes) => Message::Binary(bytes.into()),
+                    WsOutbound::Ping => Message::Ping(Vec::new().into()),
                 };
                 if let Err(err) = ws_sink.feed(msg).await {
                     return Err(err);
@@ -1191,6 +1197,11 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
     let auth_ctx = Arc::new(auth_ctx);
     let mut next_req_seq: u64 = 0;
     let mut terminal_frame = None;
+    // A client that lost its network never closes the socket. Until it is noticed, terminals
+    // wait for it and commands in them stall.
+    let ping_interval = Duration::from_millis(state.ws_ping_interval_ms.max(1));
+    let mut next_ping = tokio::time::Instant::now() + ping_interval;
+    let mut last_received = tokio::time::Instant::now();
 
     loop {
         let next_msg = tokio::select! {
@@ -1208,10 +1219,25 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
             }
             _ = &mut session_expiry => break,
             maybe_msg = ws_stream.next() => maybe_msg,
+            _ = tokio::time::sleep_until(next_ping) => {
+                let now = tokio::time::Instant::now();
+                if now.duration_since(next_ping) > ping_interval {
+                    // This machine slept or stalled, so the silence says nothing about the client.
+                    last_received = now;
+                } else if now.duration_since(last_received) >= ping_interval * MAX_SILENT_PINGS {
+                    debug!("closing a WebSocket whose client stopped answering");
+                    break;
+                }
+                next_ping = now + ping_interval;
+                // A full queue already has enough to send.
+                let _ = out_tx.try_send(WsOutbound::Ping);
+                continue;
+            }
         };
         let Some(msg_res) = next_msg else {
             break;
         };
+        last_received = tokio::time::Instant::now();
         let msg = match msg_res {
             Ok(msg) => msg,
             Err(err) => {
@@ -1513,6 +1539,7 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            let _saving = state.settings_sync.lock().await;
             let previous = match state.store.get_settings().await {
                 Ok(s) => s,
                 Err(err) => return Err(map_core_error(err)),
@@ -1522,6 +1549,21 @@ async fn dispatch_rpc_inner(
                 &mut parsed,
                 &previous,
             );
+            if let Some(base) = &parsed.base {
+                parsed.settings = match crate::settings_sync::merge_app_settings(
+                    base,
+                    &parsed.settings,
+                    &previous,
+                ) {
+                    Ok(merged) => merged,
+                    Err(err) => {
+                        return Err(rpc_error(
+                            "internal_error",
+                            format!("Could not merge the settings: {err}"),
+                        ));
+                    }
+                };
+            }
             if let Err(err) =
                 validate_notification_settings(&parsed.settings.outbound_notifications)
             {
@@ -1536,6 +1578,7 @@ async fn dispatch_rpc_inner(
                 .invalidate_changed_agents(&previous.acp_agents, &saved.acp_agents);
             state.env_resolver.set_acp_agents(saved.acp_agents.clone());
             state.env_resolver.spawn_background_refresh();
+            state.settings_sync.announce_change();
             serialize_result(SystemSettingsSetResult { settings: saved })
         }
         "system.ui_settings_get" => {
@@ -1550,11 +1593,19 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            let _saving = state.settings_sync.lock().await;
+            let current = match state.store.get_ui_settings().await {
+                Ok(current) => current,
+                Err(err) => return Err(map_core_error(err)),
+            };
+            if let Some(base) = &parsed.base {
+                parsed.settings = crate::settings_sync::merge_ui_settings(
+                    base,
+                    &parsed.settings,
+                    current.as_ref(),
+                );
+            }
             if !can_operate_computer {
-                let current = match state.store.get_ui_settings().await {
-                    Ok(current) => current,
-                    Err(err) => return Err(map_core_error(err)),
-                };
                 crate::computer_use::keep_protected_settings(
                     &mut parsed.settings,
                     current.as_ref(),
@@ -1566,6 +1617,7 @@ async fn dispatch_rpc_inner(
             };
             crate::background::apply_ui_settings(state).await;
             state.computer_use.apply_settings(&saved);
+            state.settings_sync.announce_change();
             serialize_result(SystemUiSettingsSetResult { settings: saved })
         }
         "storage.cleanup_run" => {
@@ -1920,7 +1972,14 @@ async fn dispatch_rpc_inner(
             );
             serialize_result(TelemetryTrackResult { accepted })
         }
+        "system.settings_subscribe" => {
+            subscribe_settings(state, reply_tx, subs, req_seq, start_after);
+            Ok(RawRpcResponseJson::from_static(r#"{"subscribed":true}"#))
+        }
         "system.keybindings_get" => {
+            // Reading imports edits made in the file, which mustn't happen between a save's
+            // database write and its file write: that would bring the old rules back.
+            let _saving = state.settings_sync.lock().await;
             let rules =
                 match crate::keybindings_file::sync_rules(&state.store, &state.data_dir).await {
                     Ok(r) => r,
@@ -1933,11 +1992,13 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            let _saving = state.settings_sync.lock().await;
             let rules = match state.store.set_keybindings(&parsed.rules).await {
                 Ok(r) => r,
                 Err(err) => return Err(map_core_error(err)),
             };
             crate::keybindings_file::write_rules(&state.data_dir, &rules);
+            state.settings_sync.announce_change();
             serialize_result(SystemKeybindingsSetResult { rules })
         }
         "project.list" => {
@@ -2085,13 +2146,13 @@ async fn dispatch_rpc_inner(
             serialize_result(result)
         }
         "thread.create" => {
-            let parsed: ThreadCreateParams = match parse_params(params) {
+            let request: ThreadCreateRequest = match parse_params(params) {
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
             // Refuse instead of silently dropping the group: a client that asked for a grouped
             // thread would otherwise report success for a thread that landed ungrouped.
-            if parsed.group.is_some()
+            if request.thread.group.is_some()
                 && !crate::background::UiSettingsView::load_thread_groups_enabled(&state.store)
                     .await
             {
@@ -2102,7 +2163,7 @@ async fn dispatch_rpc_inner(
                 });
             }
             // A scheduled message would take this thread for the one it was going to start.
-            if let Some(id) = parsed.id.as_deref() {
+            if let Some(id) = request.thread.id.as_deref().map(str::trim) {
                 match state.store.is_reserved_thread_id(id).await {
                     Ok(false) => {}
                     Ok(true) => {
@@ -2115,11 +2176,35 @@ async fn dispatch_rpc_inner(
                     Err(err) => return Err(map_core_error(err)),
                 }
             }
-            let thread = match create_thread_internal(state, parsed, None).await {
-                Ok(t) => t,
-                Err(e) => return Err(e),
+            let created = match request.first_message {
+                Some(first) => {
+                    let message = NewQueuedMessage {
+                        text: first.text,
+                        attachments: match first.attachments {
+                            Some(list) => list,
+                            None => Vec::new(),
+                        },
+                        message_id: Some(first.message_id),
+                        model: first.model,
+                        config_values: match first.config_values {
+                            Some(list) => list,
+                            None => Vec::new(),
+                        },
+                        provider_text: first.provider_text,
+                        context_json: first.context_json,
+                        provider_agent_id: None,
+                        scheduled_delivery_id: None,
+                        can_operate_computer,
+                    };
+                    let waits = request.wait_for_setup == Some(true);
+                    create_thread_with_message(state, request.thread, message, waits).await
+                }
+                None => create_thread_internal(state, request.thread, None).await,
             };
-            serialize_result(ThreadCreateResult { thread })
+            match created {
+                Ok(thread) => serialize_result(ThreadCreateResult { thread }),
+                Err(e) => Err(e),
+            }
         }
         "thread.merge_back" => {
             let parsed: kingscode_protocol::ThreadMergeBackParams = match parse_params(params) {
@@ -2661,6 +2746,20 @@ async fn dispatch_rpc_inner(
                 Ok(p) => p,
                 Err(e) => return Err(e),
             };
+            let claim = claim_message(state, &parsed.thread_id, parsed.message_id.as_deref()).await;
+            let _in_flight = match claim {
+                Ok((_, Some(MessageDelivery::Turn(turn)))) => {
+                    return serialize_result(TurnSendResult { turn });
+                }
+                Ok((_, Some(MessageDelivery::Queued(_)))) => {
+                    return Err(RpcError {
+                        code: "invalid_state".to_string(),
+                        message: "This message is already queued on the thread.".to_string(),
+                    });
+                }
+                Ok((guard, None)) => guard,
+                Err(err) => return Err(err),
+            };
             let attachments = match parsed.attachments {
                 Some(list) => list,
                 None => Vec::new(),
@@ -2703,6 +2802,23 @@ async fn dispatch_rpc_inner(
                 Err(e) => return Err(e),
             };
             let thread_id = parsed.thread_id;
+            let claim = claim_message(state, &thread_id, parsed.message_id.as_deref()).await;
+            let _in_flight = match claim {
+                Ok((_, Some(MessageDelivery::Turn(turn)))) => {
+                    return serialize_result(TurnFollowUpResult {
+                        turn: Some(turn),
+                        queued: None,
+                    });
+                }
+                Ok((_, Some(MessageDelivery::Queued(queued)))) => {
+                    return serialize_result(TurnFollowUpResult {
+                        turn: None,
+                        queued: Some(queued),
+                    });
+                }
+                Ok((guard, None)) => guard,
+                Err(err) => return Err(err),
+            };
             let message = NewQueuedMessage {
                 text: parsed.text,
                 attachments: match parsed.attachments {
@@ -3518,6 +3634,42 @@ async fn subscribe_auth_access(
     }
 
     Ok(RawRpcResponseJson::from_static(r#"{"subscribed":true}"#))
+}
+
+/// Tells this connection whenever any app saves settings or keybindings.
+fn subscribe_settings(
+    state: &Arc<DaemonState>,
+    reply_tx: &mpsc::WeakSender<WsOutbound>,
+    subs: &ConnectionSubscriptions,
+    req_seq: u64,
+    start_after: Option<tokio::sync::oneshot::Receiver<()>>,
+) {
+    use crate::settings_sync::SETTINGS_TOPIC;
+
+    let Some(tx) = reply_tx.upgrade() else {
+        return;
+    };
+    let mut changes = state.settings_sync.subscribe();
+    let handle = tokio::spawn(async move {
+        if let Some(gate) = start_after {
+            let _ = gate.await;
+        }
+        loop {
+            match changes.recv().await {
+                // Missed changes need only one new read.
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+            let event = WsOutbound::text(ServerFrame::TopicEvent {
+                topic: SETTINGS_TOPIC.to_string(),
+                payload: serde_json::json!({ "changed": true }),
+            });
+            if tx.send(event).await.is_err() {
+                break;
+            }
+        }
+    });
+    subs.set_topic_task(SETTINGS_TOPIC, handle, req_seq);
 }
 
 async fn create_new_project(
@@ -4586,7 +4738,10 @@ pub(crate) async fn create_thread_internal(
     parsed: ThreadCreateParams,
     subagent: Option<kingscode_protocol::ThreadSubagentMeta>,
 ) -> Result<kingscode_protocol::Thread, RpcError> {
-    create_thread_with_origin(state, parsed, subagent, None).await
+    match create_thread_with_origin(state, parsed, subagent, None, None).await {
+        Ok((thread, _)) => Ok(thread),
+        Err(err) => Err(err),
+    }
 }
 
 /// Creates a peer thread with its credential owner and runtime ceiling on the initial row.
@@ -4595,15 +4750,148 @@ pub(crate) async fn create_peer_thread_internal(
     parsed: ThreadCreateParams,
     origin: kingscode_core::PeerThreadOrigin,
 ) -> Result<kingscode_protocol::Thread, RpcError> {
-    create_thread_with_origin(state, parsed, None, Some(origin)).await
+    match create_thread_with_origin(state, parsed, None, Some(origin), None).await {
+        Ok((thread, _)) => Ok(thread),
+        Err(err) => Err(err),
+    }
 }
 
+/// Creates a thread and delivers its first message, whether or not the client stays connected.
+/// Sending the same thread and message id again returns the thread the first request created.
+async fn create_thread_with_message(
+    state: &Arc<DaemonState>,
+    mut params: ThreadCreateParams,
+    message: NewQueuedMessage,
+    waits_for_setup: bool,
+) -> Result<kingscode_protocol::Thread, RpcError> {
+    let Some(message_id) = message.message_id.clone().filter(|id| is_message_id(id)) else {
+        return Err(RpcError {
+            code: "invalid_params".to_string(),
+            message: "firstMessage.messageId is empty or too long.".to_string(),
+        });
+    };
+    let thread_id = match params.id.as_deref().map(str::trim) {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => uuid::Uuid::new_v4().to_string(),
+    };
+    params.id = Some(thread_id.clone());
+    let _in_flight = state.request_locks.lock(&thread_id).await;
+    match state.store.get_thread(&thread_id).await {
+        Ok(existing) => {
+            return match find_delivery(state, &thread_id, &message_id).await {
+                Ok(Some(_)) => Ok(existing),
+                Ok(None) => Err(RpcError {
+                    code: "invalid_state".to_string(),
+                    message: "A thread with this id already exists.".to_string(),
+                }),
+                Err(err) => Err(err),
+            };
+        }
+        Err(CoreError::NotFound(_)) => {}
+        Err(err) => return Err(map_core_error(err)),
+    }
+    let (thread, setup_started) =
+        match create_thread_with_origin(state, params, None, None, Some(message)).await {
+            Ok(created) => created,
+            Err(err) => return Err(err),
+        };
+    // Exactly one side starts the message: the end of setup, or this call.
+    if !(waits_for_setup && setup_started) {
+        start_first_message(state, &thread_id).await;
+    }
+    match state.store.get_thread(&thread_id).await {
+        Ok(current) => Ok(current),
+        Err(_) => Ok(thread),
+    }
+}
+
+/// Starts a new thread's stored message, returning once its turn exists. A message that cannot
+/// start stays queued, and the thread shows why.
+async fn start_first_message(state: &Arc<DaemonState>, thread_id: &str) {
+    let (signal_tx, mut signal_rx) = mpsc::channel(1);
+    let manager = Arc::clone(&state.agent_manager);
+    let id = thread_id.to_string();
+    tokio::spawn(async move {
+        if let Err(err) = manager
+            .start_queued_signaled(&id, None, Some(signal_tx.clone()), true)
+            .await
+        {
+            warn!(thread_id = %id, error = %err, "starting a thread's first message failed");
+            let _ = signal_tx.send(TurnStartSignal::Failed(err)).await;
+        }
+    });
+    if let Some(TurnStartSignal::Failed(err)) = signal_rx.recv().await
+        && let Err(err) = state
+            .store
+            .update_thread_status(thread_id, ThreadStatus::Error, Some(err.to_string()))
+            .await
+    {
+        warn!(thread_id = %thread_id, error = %err, "failed to record a failed thread start");
+    }
+}
+
+/// Where a client's message already is on a thread.
+enum MessageDelivery {
+    Turn(kingscode_protocol::Turn),
+    Queued(kingscode_protocol::QueuedMessage),
+}
+
+/// Client message ids outside these bounds are replaced when stored, so they identify nothing.
+fn is_message_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 128
+}
+
+async fn find_delivery(
+    state: &DaemonState,
+    thread_id: &str,
+    message_id: &str,
+) -> Result<Option<MessageDelivery>, RpcError> {
+    match state.store.find_message_turn(thread_id, message_id).await {
+        Ok(Some(turn)) => return Ok(Some(MessageDelivery::Turn(turn))),
+        Ok(None) => {}
+        Err(err) => return Err(map_core_error(err)),
+    }
+    match state.store.list_queued_messages(thread_id).await {
+        Ok(queue) => Ok(queue
+            .into_iter()
+            .find(|item| item.message_id.as_deref() == Some(message_id))
+            .map(MessageDelivery::Queued)),
+        Err(err) => Err(map_core_error(err)),
+    }
+}
+
+/// Waits for any other request carrying the same message, then looks for what it left behind.
+/// The caller keeps the guard until its own copy is recorded.
+async fn claim_message(
+    state: &DaemonState,
+    thread_id: &str,
+    message_id: Option<&str>,
+) -> Result<
+    (
+        Option<tokio::sync::OwnedMutexGuard<()>>,
+        Option<MessageDelivery>,
+    ),
+    RpcError,
+> {
+    let Some(message_id) = message_id.filter(|id| is_message_id(id)) else {
+        return Ok((None, None));
+    };
+    let key = format!("{thread_id}\n{message_id}");
+    let guard = state.request_locks.lock(&key).await;
+    match find_delivery(state, thread_id, message_id).await {
+        Ok(delivery) => Ok((Some(guard), delivery)),
+        Err(err) => Err(err),
+    }
+}
+
+/// Creates the thread and returns it with whether worktree setup was started for it.
 async fn create_thread_with_origin(
     state: &Arc<DaemonState>,
     mut parsed: ThreadCreateParams,
     subagent: Option<kingscode_protocol::ThreadSubagentMeta>,
     origin: Option<kingscode_core::PeerThreadOrigin>,
-) -> Result<kingscode_protocol::Thread, RpcError> {
+    first_message: Option<NewQueuedMessage>,
+) -> Result<(kingscode_protocol::Thread, bool), RpcError> {
     let settings = match state.store.get_settings().await {
         Ok(s) => s,
         Err(err) => return Err(map_core_error(err)),
@@ -4631,12 +4919,19 @@ async fn create_thread_with_origin(
                 .await
         }
     };
-    let thread = match created {
+    let mut thread = match created {
         Ok(t) => t,
         Err(err) => return Err(map_core_error(err)),
     };
+    // Stored before setup starts, which looks for a waiting message when it ends.
+    if let Some(message) = first_message
+        && let Err(err) = state.agent_manager.hold_message(&thread.id, message).await
+    {
+        return Err(map_agent_error(err));
+    }
+    let mut started = false;
     if let (Some(project), Some(tid)) = (proj_opt, wt_tid_opt) {
-        crate::git_rpc::maybe_start_worktree_setup(
+        started = crate::git_rpc::maybe_start_worktree_setup(
             state,
             project,
             tid,
@@ -4646,6 +4941,10 @@ async fn create_thread_with_origin(
             submodules,
         )
         .await;
+        // Reply with the setup status, or a client that waits for setup sees an idle thread.
+        if started && let Ok(current) = state.store.get_thread(&thread.id).await {
+            thread = current;
+        }
     }
     let _ = state
         .telemetry
@@ -4656,7 +4955,7 @@ async fn create_thread_with_origin(
             is_fork: false,
             is_side_chat: thread.side_chat,
         });
-    Ok(thread)
+    Ok((thread, started))
 }
 
 /// The message `thread.merge_back` sends the target thread: the side chat's conversation, shown
@@ -5006,6 +5305,7 @@ mod ws_writer_tests {
         });
         assert!(!has_notification_settings_param(&old_payload));
         let mut requested = SystemSettingsSetParams {
+            base: None,
             settings: AppSettings::default(),
         };
         preserve_omitted_notification_settings(

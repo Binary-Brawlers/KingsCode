@@ -1347,7 +1347,11 @@ impl PtyManager {
         if is_attached {
             let (lock, cvar) = &*session.credit;
             if let Ok(mut tracker) = lock.lock() {
-                if tracker.attached_subscribers == 0 {
+                // Also with others attached: one that vanished without detaching used up the
+                // credit, and a new one gives none back until it has received something.
+                if tracker.attached_subscribers == 0
+                    || tracker.available_credit < session.initial_credit_bytes
+                {
                     tracker.available_credit = session.initial_credit_bytes;
                 }
                 tracker.attached_subscribers = tracker.attached_subscribers.saturating_add(1);
