@@ -33,6 +33,7 @@ import {
 import { resolveBrowserDefaults } from "./browserDefaults";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
+import { isConnectUrl } from "~/components/media/connectMedia";
 
 export const isBrowserPreviewFile = (path: string): boolean =>
   /\.(?:html?|pdf)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
@@ -127,6 +128,24 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
   >
 > {
+  const hostRef = rightPanelHostRef(input.threadRef);
+  const { relativePath } = mediaFileReference(input.filePath, input.workspaceRoot);
+  if (isConnectUrl(input.httpBaseUrl)) {
+    // The browser is a separate process that cannot reach a Connect machine; the file viewer can.
+    if (relativePath !== undefined) {
+      useRightPanelStore.getState().openFile(hostRef, relativePath);
+      return AsyncResult.success(undefined);
+    }
+    return AsyncResult.failure(
+      Cause.fail(
+        new BrowserPreviewUnavailableError({
+          message: m(
+            msg("Files outside the workspace can't be opened here over KingsCode Connect."),
+          ),
+        }),
+      ),
+    );
+  }
   if (!isPreviewAvailableFor(input.threadRef.environmentId)) {
     return AsyncResult.failure(
       Cause.fail(
@@ -136,14 +155,11 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       ),
     );
   }
-  const hostRef = rightPanelHostRef(input.threadRef);
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
     input: {
       resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
+        _tag: relativePath !== undefined ? "workspace-file" : "media-file",
         threadId: input.threadRef.threadId,
         path: input.filePath,
       },

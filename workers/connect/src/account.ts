@@ -1,0 +1,417 @@
+// One account's device and machine registry, plus its hibernating relay sockets.
+
+import {
+  type Device,
+  empty,
+  failure,
+  frameFits,
+  json,
+  type Machine,
+  parseDevice,
+  parseHostFrame,
+  parseJoin,
+  parseMachine,
+  parseRoute,
+  PRINCIPAL_HEADER,
+  randomStreamId,
+  tokenId,
+} from "./contract.ts";
+
+const JOIN_TIMEOUT_MS = 10_000;
+const MAX_DEVICES = 64;
+const MAX_MACHINES = 64;
+// Clients open one socket per HTTP request, so both limits must sit well above a page-load burst.
+const MAX_PENDING = 256;
+const MAX_STREAMS = 128; // Per device and machine. The daemon serves 64 at a time.
+const OPEN = 1;
+
+/** WebSocket close codes in the application range. The README documents them for clients. */
+const CLOSE = {
+  done: 1000,
+  binary: 1003,
+  protocol: 1008,
+  tooBig: 1009,
+  unauthorized: 4401,
+  offline: 4404,
+  timeout: 4408,
+  replaced: 4409,
+  removed: 4410,
+  evicted: 4429,
+} as const;
+
+// Attachments survive hibernation, so all per-socket state lives in them.
+type HostSocket = { role: "host"; environmentId: string; hostId: string };
+type PendingSocket = {
+  role: "pending";
+  environmentId: string;
+  stream: string;
+  since: number;
+  checking: boolean;
+};
+type ClientSocket = {
+  role: "client";
+  environmentId: string;
+  stream: string;
+  since: number;
+  deviceId: string;
+  hostId: string;
+};
+type Roles = { host: HostSocket; pending: PendingSocket; client: ClientSocket };
+type Role = keyof Roles;
+type Attachment = Roles[Role] | { role: "closed" };
+type Live<R extends Role> = { ws: WebSocket; info: Roles[R] };
+
+function attachment(ws: WebSocket): Attachment {
+  return (ws.deserializeAttachment() as Attachment | null) ?? { role: "closed" };
+}
+
+function attach(ws: WebSocket, info: Attachment): void {
+  ws.serializeAttachment(info);
+}
+
+/** Close a socket and mark it, so its later close event does no further work. */
+function end(ws: WebSocket, code: number, reason: string): void {
+  attach(ws, { role: "closed" });
+  try {
+    ws.close(code, reason);
+  } catch {
+    // The peer already closed it.
+  }
+}
+
+function send(ws: WebSocket, frame: string): boolean {
+  if (ws.readyState !== OPEN) return false;
+  try {
+    ws.send(frame);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The oldest sockets to drop so that at most `limit` remain. */
+function excess<T extends { info: { since: number } }>(sockets: T[], limit: number): T[] {
+  return sockets
+    .sort((a, b) => a.info.since - b.info.since)
+    .slice(0, Math.max(0, sockets.length - limit));
+}
+
+/** Private Durable Object named by the account ID. Only the Worker can reach it. */
+export class ConnectAccount {
+  #state: DurableObjectState;
+  #sql: SqlStorage;
+  #registered: boolean;
+
+  constructor(state: DurableObjectState) {
+    this.#state = state;
+    this.#sql = state.storage.sql;
+    // Unauthenticated requests can name any account, so they must not create tables.
+    this.#registered =
+      this.#sql.exec("SELECT name FROM sqlite_master WHERE name = 'machines'").toArray().length > 0;
+  }
+
+  #register(): void {
+    if (this.#registered) return;
+    this.#sql.exec(`
+      CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, label TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS machines (
+        environment_id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL,
+        public_key TEXT NOT NULL
+      );
+    `);
+    this.#registered = true;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const route = parseRoute(new URL(request.url).pathname);
+    if (!route) return failure(404, "not_found");
+    if (route.action === "join") return this.#join(route.environmentId);
+
+    const principal = request.headers.get(PRINCIPAL_HEADER) ?? "";
+    const admin = principal === route.account;
+    if (!admin && !(route.action === "machines" && this.#hasDevice(principal))) {
+      return failure(401, "unauthorized");
+    }
+    switch (route.action) {
+      case "devices":
+        return request.method === "POST"
+          ? this.#addDevice(request, route.account)
+          : json({ devices: this.#devices() });
+      case "device":
+        return this.#revokeDevice(route.deviceId);
+      case "machines":
+        return json({ machines: this.#machines() });
+      case "machine":
+        return this.#removeMachine(route.environmentId);
+      case "host":
+        return this.#host(request);
+    }
+  }
+
+  #hasDevice(deviceId: string): boolean {
+    return (
+      this.#registered &&
+      this.#sql.exec("SELECT 1 FROM devices WHERE device_id = ?", deviceId).toArray().length > 0
+    );
+  }
+
+  #devices(): Device[] {
+    if (!this.#registered) return [];
+    return this.#sql
+      .exec<Device>("SELECT device_id AS deviceId, label FROM devices ORDER BY rowid")
+      .toArray();
+  }
+
+  async #addDevice(request: Request, account: string): Promise<Response> {
+    const device = await parseDevice(request);
+    // The admin token must not double as a device token, which clients send through the relay.
+    if (!device || device.deviceId === account) return failure(400, "invalid_device");
+    this.#register();
+    if (!this.#hasDevice(device.deviceId) && this.#devices().length >= MAX_DEVICES) {
+      return failure(409, "device_limit");
+    }
+    this.#sql.exec(
+      "INSERT INTO devices (device_id, label) VALUES (?, ?) ON CONFLICT (device_id) DO UPDATE SET label = excluded.label",
+      device.deviceId,
+      device.label,
+    );
+    return json(device);
+  }
+
+  #revokeDevice(deviceId: string): Response {
+    if (this.#registered) this.#sql.exec("DELETE FROM devices WHERE device_id = ?", deviceId);
+    for (const { ws } of this.#live("host")) {
+      send(ws, JSON.stringify({ stream: "revoke", deviceId, data: null }));
+    }
+    for (const client of this.#live("client")) {
+      if (client.info.deviceId === deviceId) {
+        this.#endClient(client, CLOSE.unauthorized, "device revoked");
+      }
+    }
+    return empty(204);
+  }
+
+  #storedMachines(): Machine[] {
+    if (!this.#registered) return [];
+    return this.#sql
+      .exec<Machine>(
+        "SELECT environment_id AS environmentId, label, kind, public_key AS publicKey FROM machines ORDER BY rowid",
+      )
+      .toArray();
+  }
+
+  #machines(): (Machine & { online: boolean })[] {
+    const online = new Set(this.#live("host").map(({ info }) => info.environmentId));
+    return this.#storedMachines().map((machine) => ({
+      ...machine,
+      online: online.has(machine.environmentId),
+    }));
+  }
+
+  #removeMachine(environmentId: string): Response {
+    if (this.#registered) {
+      this.#sql.exec("DELETE FROM machines WHERE environment_id = ?", environmentId);
+    }
+    for (const host of this.#live("host", `host:${environmentId}`)) {
+      this.#endHost(host, CLOSE.removed, "machine removed");
+    }
+    return empty(204);
+  }
+
+  /** Accept a machine's daemon. The newest connection wins because the old one may be half-open. */
+  #host(request: Request): Response {
+    const machine = parseMachine(request.headers.get("X-KC-Machine"));
+    if (!machine) return failure(400, "invalid_machine");
+    const { environmentId, label, kind, publicKey } = machine;
+    this.#register();
+    const stored = this.#storedMachines();
+    const pinned = stored.find((entry) => entry.environmentId === environmentId);
+    if (pinned && pinned.publicKey !== publicKey) return failure(409, "public_key_mismatch");
+    if (!pinned && stored.length >= MAX_MACHINES) return failure(409, "machine_limit");
+    if (!pinned || pinned.label !== label || pinned.kind !== kind) {
+      this.#sql.exec(
+        "INSERT INTO machines (environment_id, label, kind, public_key) VALUES (?, ?, ?, ?) ON CONFLICT (environment_id) DO UPDATE SET label = excluded.label, kind = excluded.kind",
+        environmentId,
+        label,
+        kind,
+        publicKey,
+      );
+    }
+    for (const host of this.#live("host", `host:${environmentId}`)) {
+      this.#endHost(host, CLOSE.replaced, "replaced by a newer connection");
+    }
+    return this.#accept(["host", `host:${environmentId}`], {
+      role: "host",
+      environmentId,
+      hostId: crypto.randomUUID(),
+    });
+  }
+
+  /** Accept an unauthenticated client. It has a short deadline to present a device token. */
+  async #join(environmentId: string): Promise<Response> {
+    // An account without tables has no devices that could ever authenticate.
+    if (!this.#registered) return failure(404, "not_found");
+    // Alarms outlive hibernation. An existing alarm is always due before this new deadline.
+    if ((await this.#state.storage.getAlarm()) === null) {
+      await this.#state.storage.setAlarm(Date.now() + JOIN_TIMEOUT_MS);
+    }
+    // Real clients authenticate at once, so under a flood the oldest socket is the best to drop.
+    for (const { ws } of excess(this.#live("pending"), MAX_PENDING - 1)) {
+      end(ws, CLOSE.evicted, "too many pending connections");
+    }
+    const stream = randomStreamId();
+    return this.#accept(["client", `stream:${stream}`], {
+      role: "pending",
+      environmentId,
+      stream,
+      since: Date.now(),
+      checking: false,
+    });
+  }
+
+  #accept(tags: string[], info: Attachment): Response {
+    const { 0: peer, 1: ws } = new WebSocketPair();
+    this.#state.acceptWebSocket(ws, tags);
+    attach(ws, info);
+    return new Response(null, { status: 101, webSocket: peer });
+  }
+
+  /** Open sockets with a role. Cloudflare can still list sockets that have disconnected. */
+  #live<R extends Role>(role: R, tag: string = role === "host" ? "host" : "client"): Live<R>[] {
+    return this.#state.getWebSockets(tag).flatMap((ws) => {
+      const info = attachment(ws);
+      return ws.readyState === OPEN && info.role === role ? [{ ws, info: info as Roles[R] }] : [];
+    });
+  }
+
+  #hostOf(environmentId: string): Live<"host"> | undefined {
+    return this.#live("host", `host:${environmentId}`)[0];
+  }
+
+  /** Close a host and every stream it was serving. */
+  #endHost({ ws, info }: Live<"host">, code: number, reason: string): void {
+    end(ws, code, reason);
+    for (const client of this.#live("client")) {
+      if (client.info.hostId === info.hostId) end(client.ws, CLOSE.offline, "machine offline");
+    }
+  }
+
+  /** Close a client and tell its host that the stream is gone. */
+  #endClient({ ws, info }: Live<"client">, code: number, reason: string): void {
+    end(ws, code, reason);
+    const host = this.#hostOf(info.environmentId);
+    if (host?.info.hostId !== info.hostId) return;
+    const { stream, deviceId } = info;
+    if (!send(host.ws, JSON.stringify({ stream, deviceId, data: null }))) {
+      this.#endHost(host, CLOSE.offline, "send failed");
+    }
+  }
+
+  /** End any socket the way its role requires. */
+  #endAny(ws: WebSocket, info: Attachment, code: number, reason: string): void {
+    if (info.role === "host") this.#endHost({ ws, info }, code, reason);
+    else if (info.role === "client") this.#endClient({ ws, info }, code, reason);
+    else if (info.role === "pending") end(ws, code, reason);
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const info = attachment(ws);
+    if (info.role === "closed") return;
+    if (typeof message !== "string") {
+      this.#endAny(ws, info, CLOSE.binary, "text frames only");
+    } else if (!frameFits(message)) {
+      this.#endAny(ws, info, CLOSE.tooBig, "frame too large");
+    } else if (info.role === "pending") {
+      await this.#authenticate(ws, info, message);
+    } else if (info.role === "client") {
+      this.#fromClient({ ws, info }, message);
+    } else {
+      this.#fromHost({ ws, info }, message);
+    }
+  }
+
+  async #authenticate(ws: WebSocket, info: PendingSocket, message: string): Promise<void> {
+    if (info.checking) {
+      end(ws, CLOSE.protocol, "wait for ready");
+      return;
+    }
+    // Hashing yields to other events, so a second frame must see that the token is being checked.
+    attach(ws, { ...info, checking: true });
+    const deviceId = await tokenId(parseJoin(message));
+    // The socket may have closed, timed out or been evicted meanwhile.
+    if (attachment(ws).role !== "pending") return;
+    if (!deviceId || !this.#hasDevice(deviceId)) {
+      end(ws, CLOSE.unauthorized, "unauthorized");
+      return;
+    }
+    const { environmentId, stream } = info;
+    const host = this.#hostOf(environmentId);
+    if (!host) {
+      end(ws, CLOSE.offline, "machine offline");
+      return;
+    }
+    attach(ws, {
+      role: "client",
+      environmentId,
+      stream,
+      since: Date.now(),
+      deviceId,
+      hostId: host.info.hostId,
+    });
+    // Clients that vanished without a close frame linger, so the oldest streams make way.
+    const others = this.#live("client").filter(
+      ({ ws: other, info: { deviceId: owner, environmentId: target } }) =>
+        owner === deviceId && target === environmentId && other !== ws,
+    );
+    for (const client of excess(others, MAX_STREAMS - 1)) {
+      this.#endClient(client, CLOSE.evicted, "too many connections");
+    }
+    if (!send(ws, "ready")) end(ws, CLOSE.done, "");
+  }
+
+  #fromClient(client: Live<"client">, data: string): void {
+    const { environmentId, hostId, stream, deviceId } = client.info;
+    const frame = JSON.stringify({ stream, deviceId, data });
+    // JSON escaping and the envelope can push a frame that arrived within the cap over it.
+    if (!frameFits(frame)) {
+      this.#endClient(client, CLOSE.tooBig, "frame too large");
+      return;
+    }
+    const host = this.#hostOf(environmentId);
+    if (host?.info.hostId !== hostId) end(client.ws, CLOSE.offline, "machine offline");
+    else if (!send(host.ws, frame)) this.#endHost(host, CLOSE.offline, "send failed");
+  }
+
+  #fromHost(host: Live<"host">, message: string): void {
+    const frame = parseHostFrame(message);
+    if (!frame) {
+      this.#endHost(host, CLOSE.protocol, "invalid frame");
+      return;
+    }
+    const client = this.#live("client", `stream:${frame.stream}`)[0];
+    // The stream may have just closed, or it belongs to another host. Neither gets a reply.
+    if (client?.info.hostId !== host.info.hostId) return;
+    if (frame.data === null) end(client.ws, CLOSE.done, "closed by host");
+    else if (!send(client.ws, frame.data)) this.#endClient(client, CLOSE.done, "");
+  }
+
+  webSocketClose(ws: WebSocket): void {
+    this.#endAny(ws, attachment(ws), CLOSE.done, "");
+  }
+
+  webSocketError(ws: WebSocket): void {
+    this.#endAny(ws, attachment(ws), CLOSE.done, "");
+  }
+
+  /** Close clients that never authenticated. */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    let next = Infinity;
+    for (const { ws, info } of this.#live("pending")) {
+      const deadline = info.since + JOIN_TIMEOUT_MS;
+      if (deadline <= now) end(ws, CLOSE.timeout, "authentication timeout");
+      else next = Math.min(next, deadline);
+    }
+    if (next !== Infinity) await this.#state.storage.setAlarm(next);
+  }
+}

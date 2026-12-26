@@ -1,0 +1,24 @@
+name = "kingscode-connect"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+[vars]
+# Comma-separated account IDs (SHA-256 of each admin token, lowercase hex) this relay serves.
+# Empty denies all registrations and connections.
+ALLOWED_ACCOUNTS = ""
+
+[[durable_objects.bindings]]
+name = "CONNECT_ACCOUNTS"
+class_name = "ConnectAccount"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ConnectAccount"]
+
+# Keep console diagnostics, but omit request URLs because they contain account IDs.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = false

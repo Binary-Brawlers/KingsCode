@@ -1,10 +1,12 @@
-//! Relays desktop loopback preview connections over the remote daemon's WebSocket tunnel.
+//! Relays desktop loopback preview connections over the remote daemon's WebSocket tunnel,
+//! reached directly or through KingsCode Connect.
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use kingscode_daemon::connect::preview::{PreviewEndpoint, PreviewLink};
 use tauri::Manager;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -48,6 +50,42 @@ impl TunnelEndpoint {
     }
 }
 
+/// How to reach the remote daemon's preview tunnel.
+#[derive(Clone)]
+enum Endpoint {
+    Direct(TunnelEndpoint),
+    Connect(PreviewEndpoint),
+}
+
+impl Endpoint {
+    fn new(
+        http_base_url: &str,
+        bearer_token: &str,
+        tunnel_path: &str,
+        connect: Option<PreviewLink>,
+    ) -> Result<Self, String> {
+        // Validates the URL and path for both routes.
+        let direct = match TunnelEndpoint::new(http_base_url, bearer_token, tunnel_path) {
+            Ok(endpoint) => endpoint,
+            Err(error) => return Err(error),
+        };
+        let Some(link) = connect else {
+            return Ok(Self::Direct(direct));
+        };
+        match PreviewEndpoint::new(link, bearer_token, tunnel_path) {
+            Some(endpoint) => Ok(Self::Connect(endpoint)),
+            None => Err("Invalid KingsCode Connect preview endpoint.".to_owned()),
+        }
+    }
+
+    async fn relay(self, tcp: TcpStream) {
+        match self {
+            Self::Direct(endpoint) => relay(tcp, endpoint).await,
+            Self::Connect(endpoint) => endpoint.relay(tcp).await,
+        }
+    }
+}
+
 struct Proxy {
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
@@ -71,7 +109,7 @@ struct Proxies {
 pub(crate) struct PreviewTunnelProxies(Mutex<Proxies>);
 
 impl PreviewTunnelProxies {
-    async fn open(&self, endpoint: TunnelEndpoint) -> Result<u16, String> {
+    async fn open(&self, endpoint: Endpoint) -> Result<u16, String> {
         let mut proxies = self.0.lock().await;
         if proxies.closed {
             return Err("Preview proxies are shutting down.".to_owned());
@@ -143,11 +181,7 @@ fn websocket_uri(http_base_url: &str, tunnel_path: &str) -> Result<Uri, String> 
     url.as_str().parse().map_err(|_| INVALID_PATH.to_owned())
 }
 
-async fn serve(
-    listener: TcpListener,
-    endpoint: TunnelEndpoint,
-    mut stopped: oneshot::Receiver<()>,
-) {
+async fn serve(listener: TcpListener, endpoint: Endpoint, mut stopped: oneshot::Receiver<()>) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -158,7 +192,7 @@ async fn serve(
                 let Ok((tcp, _)) = accepted else {
                     break;
                 };
-                connections.spawn(relay(tcp, endpoint.clone()));
+                connections.spawn(endpoint.clone().relay(tcp));
             }
         }
     }
@@ -239,15 +273,17 @@ async fn relay(mut tcp: TcpStream, endpoint: TunnelEndpoint) {
     let _ = timeout(Duration::from_millis(100), ws_write.close()).await;
 }
 
-/// Opens a loopback proxy to an authenticated remote preview tunnel.
+/// Opens a loopback proxy to an authenticated remote preview tunnel. `connect` is set when
+/// the daemon is only reachable through KingsCode Connect.
 #[tauri::command]
 pub(crate) async fn open_preview_tunnel_proxy(
     state: tauri::State<'_, PreviewTunnelProxies>,
     http_base_url: String,
     bearer_token: String,
     tunnel_path: String,
+    connect: Option<PreviewLink>,
 ) -> Result<LocalPreviewPort, String> {
-    let endpoint = match TunnelEndpoint::new(&http_base_url, &bearer_token, &tunnel_path) {
+    let endpoint = match Endpoint::new(&http_base_url, &bearer_token, &tunnel_path, connect) {
         Ok(endpoint) => endpoint,
         Err(error) => return Err(error),
     };
@@ -356,7 +392,7 @@ mod tests {
                 });
 
                 let proxies = PreviewTunnelProxies::default();
-                let endpoint = require_ok(TunnelEndpoint::new(&base, "test-bearer", PATH));
+                let endpoint = require_ok(Endpoint::new(&base, "test-bearer", PATH, None));
                 let port = require_ok(proxies.open(endpoint).await);
                 let local = (Ipv4Addr::LOCALHOST, port);
                 let mut client = require_ok(TcpStream::connect(local).await);

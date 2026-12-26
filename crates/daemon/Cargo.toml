@@ -55,6 +55,7 @@ subtle.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 url.workspace = true
 tower.workspace = true
 tracing.workspace = true
@@ -64,5 +65,4 @@ zip.workspace = true
 [dev-dependencies]
 kingscode-test-fixtures = { path = "../test-fixtures" }
 tempfile.workspace = true
-tokio-tungstenite = "0.26"
 tokio-util.workspace = true

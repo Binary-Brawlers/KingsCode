@@ -82,6 +82,11 @@ import {
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
+import { AssetImage } from "../media/MediaElements";
+import { isConnectUrl } from "../media/connectMedia";
+import { downloadMedia } from "../media/mediaContent";
+import { toastManager } from "../ui/toast";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
@@ -779,6 +784,8 @@ function QuestionAnswerHistory({
 }: {
   answer: import("@kingscode/contracts").UserInputAttachmentAnswerPayload;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
@@ -816,9 +823,21 @@ function QuestionAnswerHistory({
                   target="_blank"
                   rel="noreferrer"
                   className="text-sm underline"
+                  onClick={(event) => {
+                    // A new tab cannot reach a Connect machine, so save the file instead.
+                    if (!isConnectUrl(url)) return;
+                    event.preventDefault();
+                    void downloadMedia(url, attachment.name).catch((cause: unknown) =>
+                      toastManager.add({
+                        type: "error",
+                        title: gt("Could not save file"),
+                        description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
+                      }),
+                    );
+                  }}
                 >
                   {attachment.type === "image" && url ? (
-                    <img
+                    <AssetImage
                       src={url}
                       alt={attachment.name}
                       className="h-20 max-w-32 rounded object-contain"

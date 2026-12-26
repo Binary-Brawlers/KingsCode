@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { observeIntersection } from "~/lib/observeIntersection";
+import { AssetImage } from "../media/MediaElements";
 
 export function ProjectFaviconThumbnail(props: {
   readonly cwd: string;
@@ -40,7 +41,7 @@ export function ProjectFaviconThumbnail(props: {
     >
       {!imageLoaded ? props.fallback : null}
       {showImage ? (
-        <img
+        <AssetImage
           key={url}
           alt=""
           className={`absolute max-h-8 max-w-8 rounded-sm object-contain${imageLoaded ? "" : " invisible"}`}

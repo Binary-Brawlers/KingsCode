@@ -39,6 +39,7 @@ import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { m } from "../i18n/messages";
+import { isConnectUrl } from "../components/media/connectMedia";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
@@ -142,6 +143,38 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
+/** XMLHttpRequest cannot reach a Connect machine; fetch can, without reporting progress. */
+async function uploadConnectBytes(input: {
+  readonly url: string;
+  readonly file: File;
+  readonly mimeType: string;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const timeout = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(input.url, {
+      method: "POST",
+      headers: { "Content-Type": input.mimeType },
+      body: await input.file.arrayBuffer(),
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.any([input.signal, timeout]),
+    });
+  } catch (cause) {
+    const reason = input.signal.aborted
+      ? msg("Upload cancelled")
+      : timeout.aborted
+        ? msg("Upload timed out")
+        : msg("Upload failed");
+    throw new Error(m(reason), { cause });
+  }
+  await response.body?.cancel();
+  if (!response.ok) {
+    throw new Error(m(msg("Upload rejected ({status})", { status: response.status })));
+  }
+}
+
 function uploadBytes(input: {
   readonly url: string;
   readonly file: File;
@@ -149,6 +182,7 @@ function uploadBytes(input: {
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
 }): Promise<void> {
+  if (isConnectUrl(input.url)) return uploadConnectBytes(input);
   const xhr = new XMLHttpRequest();
   return new Promise<void>((resolve, reject) => {
     xhr.open("POST", input.url, true);

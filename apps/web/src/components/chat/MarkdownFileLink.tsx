@@ -28,6 +28,7 @@ import {
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { AssetImage } from "../media/MediaElements";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -456,7 +457,7 @@ function AppBundleIcon(props: { environmentId: EnvironmentId | null; path: strin
     >
       <FolderIcon className={cn("size-full text-icon-muted", loaded && "invisible")} />
       {url !== null && (
-        <img
+        <AssetImage
           src={url}
           alt=""
           className={cn("absolute inset-0 size-full object-contain", !loaded && "invisible")}

@@ -38,7 +38,7 @@ import {
   useState,
 } from "react";
 import { isElectron } from "~/env";
-import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -51,6 +51,9 @@ import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
+import { useGT } from "gt-react";
+import { isConnectUrl, readConnectBlob } from "../media/connectMedia";
+import { connectHtmlSrcDoc } from "./connectHtml";
 
 /**
  * The page reports the keys, and a page script can report any key it likes,
@@ -119,6 +122,7 @@ function PdfDocumentRevision(props: {
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
   const native =
+    !isConnectUrl(src) &&
     !isElectron &&
     navigator.pdfViewerEnabled &&
     !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
@@ -173,6 +177,13 @@ export function BrowserDocumentFrame(props: {
       title={props.title}
       threadRef={props.threadRef}
       actions={props.pdfActions}
+    />
+  ) : isConnectUrl(props.src) ? (
+    <ConnectHtmlDocument
+      key={key}
+      src={props.src}
+      title={props.title}
+      className="min-h-0 w-full flex-1"
     />
   ) : props.htmlRender ? (
     <HtmlRenderDocument
@@ -299,8 +310,7 @@ function FileDocument(props: {
   );
 }
 
-/** Keep the initial URL while mounted; re-signing must not reload the page. */
-export function HtmlRenderDocument(props: {
+interface HtmlRenderDocumentProps {
   readonly src: string;
   readonly title: string;
   readonly className?: string;
@@ -310,7 +320,78 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+}
+
+export function HtmlRenderDocument(props: HtmlRenderDocumentProps) {
+  return isConnectUrl(props.src) ? (
+    <ConnectHtmlDocument src={props.src} title={props.title} className={props.className} themed />
+  ) : (
+    <LiveHtmlRenderDocument {...props} />
+  );
+}
+
+const CONNECT_HTML_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A page from a Connect machine, shown without its scripts. A frame cannot load the page's URL, and
+ * a page written into the frame loses the sandbox headers the machine sends with it, so the frame
+ * itself allows nothing and the page may use only what it carries inline.
+ */
+function ConnectHtmlDocument(props: {
+  readonly src: string;
+  readonly title: string;
+  readonly className?: string | undefined;
+  /** Applies the app's theme variables, which the page's own script would otherwise do. */
+  readonly themed?: boolean;
 }) {
+  const gt = useGT();
+  const theme = useHtmlRenderTheme();
+  // Re-signing must not reload the page.
+  const [src] = useState(props.src);
+  const [attempt, setAttempt] = useState(0);
+  const [html, setHtml] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fetches the page and aborts the request on cleanup
+  useEffect(() => {
+    const controller = new AbortController();
+    void readConnectBlob(src, controller.signal, CONNECT_HTML_MAX_BYTES)
+      .then((blob) => blob.text())
+      .then(
+        (text) => {
+          if (!controller.signal.aborted) setHtml(text);
+        },
+        () => {
+          if (!controller.signal.aborted) setFailed(true);
+        },
+      );
+    return () => controller.abort();
+  }, [src, attempt]);
+  if (failed) {
+    return (
+      <FileSurfaceFailure
+        message={gt("Unable to load file preview.")}
+        onRetry={() => {
+          setFailed(false);
+          setAttempt((value) => value + 1);
+        }}
+      />
+    );
+  }
+  if (html === null) return <FileSurfaceLoading />;
+  return (
+    <iframe
+      srcDoc={connectHtmlSrcDoc(html, props.themed ? theme : null)}
+      title={props.title}
+      sandbox=""
+      referrerPolicy="no-referrer"
+      className={cn("border-0", props.className)}
+      style={{ backgroundColor: "Canvas", colorScheme: props.themed ? theme.appearance : "light" }}
+    />
+  );
+}
+
+/** Keep the initial URL while mounted; re-signing must not reload the page. */
+function LiveHtmlRenderDocument(props: HtmlRenderDocumentProps) {
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [src] = useState(

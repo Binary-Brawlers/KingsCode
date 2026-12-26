@@ -26,6 +26,7 @@ import {
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { AssetImage } from "../media/MediaElements";
 
 export const failedToolIconClassName = "text-tool-error-icon/40";
 
@@ -199,7 +200,7 @@ function ToolActivityImageIcon(props: {
             props.muted && "dark:opacity-70",
           )}
         >
-          <img
+          <AssetImage
             src={displayedSrc}
             alt=""
             aria-hidden
@@ -211,7 +212,7 @@ function ToolActivityImageIcon(props: {
         </span>
       ) : null}
       {isLoading ? (
-        <img
+        <AssetImage
           src={props.src}
           alt=""
           aria-hidden

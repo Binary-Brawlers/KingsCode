@@ -49,6 +49,7 @@ Commands:
   pair        Create a one-time pairing code and URL/QR for a remote client
   clients     List or revoke paired remote clients
   service     Manage the background user service
+  connect     Manage Connect: enable (JSON stdin), status, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
   info        Show environment identity, endpoints, and daemon status
   doctor      Check data dir, port, git, agent CLIs, Tailscale, linger, and service
 
@@ -337,6 +338,7 @@ pub enum CliAction {
     Clients(ClientsCommand),
     Service(ServiceCommand),
     Info(InfoArgs),
+    Connect(InfoArgs, String, Option<String>),
     Doctor(DoctorArgs),
     /// Hidden: a database step of `crates/ssh/src/update.sh`. Servers on older releases call this
     /// on the release they update to, so its interface must not change.
@@ -658,6 +660,35 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, C
         "pair" => parse_pair(&mut stream),
         "clients" => parse_clients(&mut stream),
         "service" => parse_service(&mut stream),
+        "connect" => {
+            let Some(action) = stream.next() else {
+                return Ok(CliAction::Help(HelpTopic::Root));
+            };
+            let value = match action.as_str() {
+                "--help" | "-h" => return Ok(CliAction::Help(HelpTopic::Root)),
+                "enable" | "status" | "disable" => None,
+                "invite" | "approve" | "remove" | "revoke" => match stream.next() {
+                    Some(value) if !value.starts_with('-') && !value.trim().is_empty() => {
+                        Some(value)
+                    }
+                    _ => {
+                        return Err(CliParseError::new(
+                            HelpTopic::Root,
+                            "Expected a device label or ID.",
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(CliParseError::new(
+                        HelpTopic::Root,
+                        "Unknown connect command.",
+                    ));
+                }
+            };
+            parse_info(&mut stream, default_data_dir(), HelpTopic::Root, |args| {
+                CliAction::Connect(args, action, value)
+            })
+        }
         "info" => parse_info(
             &mut stream,
             default_data_dir(),
@@ -1854,6 +1885,18 @@ mod tests {
             Ok(CliAction::Service(ServiceCommand::Repair))
         );
         assert!(parse_args(vec_args(&["service", "repair", "--json"])).is_err());
+    }
+
+    #[test]
+    fn connect_commands_keep_secrets_out_of_arguments() {
+        assert!(
+            matches!(parse_args(vec_args(&["connect","invite","Phone"])), Ok(CliAction::Connect(_,action,Some(label))) if action=="invite" && label=="Phone")
+        );
+        assert!(
+            matches!(parse_args(vec_args(&["connect","enable","--data-dir","/tmp/kc"])), Ok(CliAction::Connect(_,action,None)) if action=="enable")
+        );
+        assert!(parse_args(vec_args(&["connect", "approve"])).is_err());
+        assert!(parse_args(vec_args(&["connect", "enable", "--secret", "123"])).is_err());
     }
 
     #[test]

@@ -54,6 +54,10 @@ export default function RootLayout() {
             options={{ ...glassHeaderOptions, title: "Connect a computer", presentation: "modal" }}
           />
           <Stack.Screen
+            name="connect"
+            options={{ ...glassHeaderOptions, title: "KingsCode Connect", presentation: "modal" }}
+          />
+          <Stack.Screen
             name="new-thread"
             options={{ ...glassHeaderOptions, title: "New thread", presentation: "modal" }}
           />

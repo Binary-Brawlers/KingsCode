@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
+import { isConnectRouteId } from "~/connection/connectMachines";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -42,7 +43,10 @@ export function environmentTransportLabel(
       ? connectionRouteLabelText(routes[0]!, resolve)
       : resolve(msg("via {route}", { route: connectionRouteLabelText(active, resolve) }));
   }
-  if (environment.relayManaged) return KINGSCODE_CONNECT_NAME;
+  // A Connect machine's address is a placeholder, so its host name would mean nothing here.
+  if (environment.relayManaged || isConnectRouteId(connectionRouteId(entry.target))) {
+    return KINGSCODE_CONNECT_NAME;
+  }
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
   if (
     entry.target._tag === "SshConnectionTarget" &&

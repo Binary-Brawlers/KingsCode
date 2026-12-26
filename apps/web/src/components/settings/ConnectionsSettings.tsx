@@ -60,6 +60,7 @@ import { SshCompressionSetting } from "./SshEnvironmentSettings";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+import { ConnectSettings } from "./ConnectSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
@@ -2214,6 +2215,7 @@ function ConnectionsSettingsContent({
           </>
         )}
       </SettingsSection>
+      <ConnectSettings />
       {KINGSCODE_SUPPORTS.cloudRelay && hasCloudPublicConfig() ? (
         <RemoveKingsCodeConnectEnvironmentDialog
           environmentLabel={pendingKingsCodeConnectRemoval?.label ?? null}

@@ -21,6 +21,7 @@ import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
+import { AssetImage } from "../media/MediaElements";
 
 const CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME = "max-w-[min(100%,30rem)]";
 const CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME = cn(
@@ -213,7 +214,8 @@ export function ChatMarkdownImage(props: {
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
-    if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    // Not `image.src`: a Connect machine's image shows a Blob URL that is revoked later.
+    if (image.complete && image.naturalWidth > 0) setLoadedSrc(src);
     markdownImageItems.set(image, {
       src,
       name: props.alt.trim() || "image",
@@ -235,7 +237,7 @@ export function ChatMarkdownImage(props: {
   if (settled) {
     return (
       <MediaActions source={props.actionsSource}>
-        <img
+        <AssetImage
           {...props.imageProps}
           ref={markLoadedIfComplete}
           src={src}
@@ -294,7 +296,7 @@ export function ChatMarkdownImage(props: {
             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
           </span>
         ) : src !== null ? (
-          <img
+          <AssetImage
             ref={markLoadedIfComplete}
             src={src}
             alt={props.alt}

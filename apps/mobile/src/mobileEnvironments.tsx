@@ -1,5 +1,11 @@
 // Shares the saved environments and their live connections across router screens.
-import { randomUUID } from "expo-crypto";
+import {
+  clearConnect,
+  parseConnectLink,
+  syncConnect,
+  type ConnectMachine,
+} from "@kingscode/client/connect";
+import { getRandomBytes, randomUUID } from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
 import * as QuickActions from "expo-quick-actions";
@@ -22,13 +28,27 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ReactNode } from "react";
 import { AppState } from "react-native";
 
+import {
+  createConnectController,
+  readConnectEndpoint,
+  reconcileConnect,
+  type ConnectController,
+} from "./connect.ts";
 import { pairWithDaemon } from "./daemon.ts";
-import { loadEnvironments, updateEnvironmentStorage } from "./environmentStorage.ts";
+import {
+  loadConnectLink,
+  loadEnvironments,
+  readCredential,
+  storeConnectLink,
+  updateEnvironmentStorage,
+} from "./environmentStorage.ts";
 import { isLiveThread } from "./inbox.ts";
+import { subscribeAppActive, subscribeNetwork } from "./mobileKingsCodePlatform.ts";
 import {
   cacheOfflineShell,
   cacheOfflineThread,
@@ -82,6 +102,7 @@ interface MobileEnvironments {
     ReturnType<typeof usePushAlerts>,
     "available" | "preference" | "blocked" | "busy" | "error" | "changePreference"
   >;
+  readonly connect: ConnectController;
   readonly pair: (input: PairingInput) => Promise<void>;
   readonly forget: (id: string, expectedEnvironment?: SavedEnvironment) => Promise<void>;
   readonly refresh: (environmentId?: string) => Promise<void>;
@@ -89,12 +110,19 @@ interface MobileEnvironments {
 
 const MobileEnvironmentsContext = createContext<MobileEnvironments | null>(null);
 const MAX_ALERTS = 3;
+const CONNECT_SYNC_MS = 30_000;
 
 /** Exposes the environment list, connection snapshots and pairing actions to screens. */
 export function useMobileEnvironments(): MobileEnvironments {
   const value = useContext(MobileEnvironmentsContext);
   if (value === null) throw new Error("MobileEnvironmentsProvider is missing.");
   return value;
+}
+
+/** Follows the Connect link without re-rendering every screen on each sync. */
+export function useConnectState() {
+  const { connect } = useMobileEnvironments();
+  return useSyncExternalStore(connect.subscribe, connect.getState);
 }
 
 /** Loads metadata once and owns connections for the lifetime of the app layout. */
@@ -119,13 +147,32 @@ export function MobileEnvironmentsProvider({ children }: { readonly children: Re
   >();
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
   const [firstPairingCompleted, setFirstPairingCompleted] = useState(false);
-  const isUpdating = useRef(false);
+  const updateQueue = useRef<Promise<void>>(Promise.resolve());
+  // Connect endpoints are registered per launch, so their machines wait for the first sync.
+  const [connectReady, setConnectReady] = useState<ReadonlySet<string>>(new Set());
+  const applyConnect = useRef<(machines: readonly ConnectMachine[]) => Promise<void>>(
+    async () => {},
+  );
+  const [connect] = useState(() =>
+    createConnectController({
+      parse: parseConnectLink,
+      loadLink: loadConnectLink,
+      storeLink: storeConnectLink,
+      sync: (link) => syncConnect(link, getRandomBytes),
+      clear: clearConnect,
+      apply: (machines) => applyConnect.current(machines),
+    }),
+  );
   const currentEnvironments = useRef<readonly SavedEnvironment[]>([]);
   const watchers = useRef(new Map<string, ReturnType<typeof watchEnvironment>>()).current;
   const router = useRouter();
   const pathname = usePathname();
   const navigationKey = useRootNavigationState()?.key;
-  const pushAlerts = usePushAlerts(environments, firstPairingCompleted, pathname === "/pair");
+  const pushAlerts = usePushAlerts(
+    environments,
+    firstPairingCompleted,
+    pathname === "/pair" || pathname === "/connect",
+  );
   const prepareAgentRun = useAgentRunActivities(
     { environments, connections, pushEnabled: pushAlerts.liveActivityPushEnabled },
     !isLoading && storageError === null,
@@ -275,11 +322,16 @@ export function MobileEnvironmentsProvider({ children }: { readonly children: Re
     }
   }, [navigationKey, incomingPairingUrl, pathname, router, isLoading, pendingRoute, environments]);
 
-  function beginUpdate() {
+  /** Runs environment updates one at a time, so a Connect sync cannot overwrite a pairing. */
+  async function runUpdate<Result>(update: () => Promise<Result>): Promise<Result> {
     if (isLoading || storageError)
       throw new Error(storageError ?? "Saved environments are still loading.");
-    if (isUpdating.current) throw new Error("Another environment update is in progress.");
-    isUpdating.current = true;
+    const result = updateQueue.current.then(update);
+    updateQueue.current = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
   }
 
   async function save(id: string, credential: string | null, next: readonly SavedEnvironment[]) {
@@ -288,70 +340,132 @@ export function MobileEnvironmentsProvider({ children }: { readonly children: Re
     setEnvironments(next);
   }
 
-  async function pair(input: PairingInput) {
-    beginUpdate();
-    try {
+  /** Adds or replaces a machine. A reachable replacement also releases its old push token. */
+  async function saveMachine(
+    environment: SavedEnvironment,
+    credential: string,
+    reachableEnvironment?: SavedEnvironment,
+  ) {
+    const previous = currentEnvironments.current;
+    const replaced = previous.find(({ id }) => id === environment.id);
+    const next = replaced
+      ? previous.map((entry) => (entry.id === environment.id ? environment : entry))
+      : [...previous, environment];
+    const saveEntry = () => save(environment.id, credential, next);
+    if (replaced) {
+      // Release the previous client's token while its bearer is still available.
+      await pushAlerts.releaseRegistration(replaced, saveEntry, reachableEnvironment);
+    } else {
+      await saveEntry();
+    }
+    if (previous.length === 0) setFirstPairingCompleted(true);
+  }
+
+  /** Removes a machine with its credential, offline data, and alerts. */
+  async function removeMachine(environment: SavedEnvironment, online: boolean) {
+    const { id } = environment;
+    await pushAlerts.releaseRegistration(
+      environment,
+      () =>
+        forgetOfflineEnvironment(id, () =>
+          save(
+            id,
+            null,
+            currentEnvironments.current.filter((entry) => entry.id !== id),
+          ),
+        ),
+      online ? environment : undefined,
+    );
+    setLastKnownShells((previous) => {
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+    setConnectionState((previous) => {
+      const nextConnections = { ...previous.connections };
+      delete nextConnections[id];
+      return {
+        connections: nextConnections,
+        alerts: previous.alerts.filter((alert) => alert.environmentId !== id),
+      };
+    });
+  }
+
+  function pair(input: PairingInput) {
+    return runUpdate(async () => {
       const { environment, credential } = await pairWithDaemon(input);
-      const previous = currentEnvironments.current;
-      const replaced = previous.find(({ id }) => id === environment.id);
-      const next = replaced
-        ? previous.map((entry) => (entry.id === environment.id ? environment : entry))
-        : [...previous, environment];
       try {
-        const savePairing = () => save(environment.id, credential, next);
-        if (replaced) {
-          // Release the previous client's token while its bearer is still available.
-          await pushAlerts.releaseRegistration(replaced, savePairing, environment);
-        } else {
-          await savePairing();
-        }
-        if (previous.length === 0) setFirstPairingCompleted(true);
+        await saveMachine(environment, credential, environment);
       } catch {
         throw new Error("Could not save the machine. Get a new pairing code and try again.");
       }
-    } finally {
-      isUpdating.current = false;
-    }
+    });
   }
 
-  async function forget(id: string, expectedEnvironment?: SavedEnvironment) {
-    // A pairing that finished during remote logout belongs to a new session.
-    if (expectedEnvironment && !currentEnvironments.current.includes(expectedEnvironment)) return;
-    beginUpdate();
-    try {
+  function forget(id: string, expectedEnvironment?: SavedEnvironment) {
+    return runUpdate(async () => {
+      // A pairing that finished during remote logout belongs to a new session.
+      if (expectedEnvironment && !currentEnvironments.current.includes(expectedEnvironment)) return;
       const environment = currentEnvironments.current.find((entry) => entry.id === id);
       if (!environment) return;
       // Remote logout already removed the token when it supplied the expected environment.
       const online = !expectedEnvironment && connections[id]?.status === "connected";
-      await pushAlerts.releaseRegistration(
-        environment,
-        () =>
-          forgetOfflineEnvironment(id, () =>
-            save(
-              id,
-              null,
-              currentEnvironments.current.filter((entry) => entry.id !== id),
-            ),
-          ),
-        online ? environment : undefined,
-      );
-      setLastKnownShells((previous) => {
-        const next = new Map(previous);
-        next.delete(id);
-        return next;
-      });
-      setConnectionState((previous) => {
-        const nextConnections = { ...previous.connections };
-        delete nextConnections[id];
-        return {
-          connections: nextConnections,
-          alerts: previous.alerts.filter((alert) => alert.environmentId !== id),
-        };
-      });
-    } finally {
-      isUpdating.current = false;
-    }
+      await removeMachine(environment, online);
+    });
   }
+
+  function applyConnectMachines(machines: readonly ConnectMachine[]) {
+    return runUpdate(async () => {
+      const owned = currentEnvironments.current.filter(({ connect }) => connect);
+      const credentials = new Map(
+        await Promise.all(owned.map(async ({ id }) => [id, await readCredential(id)] as const)),
+      );
+      const { saves, removed } = reconcileConnect(
+        currentEnvironments.current,
+        machines,
+        credentials,
+      );
+      for (const environment of removed) {
+        await removeMachine(environment, connections[environment.id]?.status === "connected");
+      }
+      for (const { environment, credential } of saves) await saveMachine(environment, credential);
+
+      const usable = new Set(
+        machines.filter(readConnectEndpoint).map(({ environmentId }) => environmentId),
+      );
+      setConnectReady((previous) => {
+        // An endpoint stays registered while its machine is offline, so its watcher keeps retrying.
+        const next = currentEnvironments.current
+          .filter(({ id, connect }) => connect && (previous.has(id) || usable.has(id)))
+          .map(({ id }) => id);
+        return next.length === previous.size && next.every((id) => previous.has(id))
+          ? previous
+          : new Set(next);
+      });
+    });
+  }
+
+  useLayoutEffect(() => {
+    applyConnect.current = applyConnectMachines;
+  });
+
+  useEffect(() => {
+    if (isLoading || storageError !== null) return;
+    const sync = () => {
+      if (AppState.currentState === "active") void connect.sync();
+    };
+    sync();
+    const interval = setInterval(sync, CONNECT_SYNC_MS);
+    const unsubscribeActive = subscribeAppActive(sync);
+    const unsubscribeNetwork = subscribeNetwork((isConnected) => {
+      if (isConnected) sync();
+    });
+    return () => {
+      clearInterval(interval);
+      unsubscribeActive();
+      unsubscribeNetwork();
+    };
+  }, [connect, isLoading, storageError]);
 
   async function clearCache() {
     await clearOfflineCache();
@@ -463,6 +577,7 @@ export function MobileEnvironmentsProvider({ children }: { readonly children: Re
         clearSharedDraft,
         prepareAgentRun,
         pushAlerts,
+        connect,
         pair,
         forget,
         refresh,
@@ -476,15 +591,17 @@ export function MobileEnvironmentsProvider({ children }: { readonly children: Re
           browserShells={browserShells}
         />
       )}
-      {environments.map((environment) => (
-        <EnvironmentConnection
-          key={environment.id}
-          environment={environment}
-          report={reportConnection}
-          syncPush={pushAlerts.syncMachine}
-          watchers={watchers}
-        />
-      ))}
+      {environments
+        .filter(({ id, connect: isConnectOwned }) => !isConnectOwned || connectReady.has(id))
+        .map((environment) => (
+          <EnvironmentConnection
+            key={environment.id}
+            environment={environment}
+            report={reportConnection}
+            syncPush={pushAlerts.syncMachine}
+            watchers={watchers}
+          />
+        ))}
     </MobileEnvironmentsContext.Provider>
   );
 }

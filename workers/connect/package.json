@@ -1,0 +1,16 @@
+{
+  "name": "@kingscode/connect",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "vp lint src test",
+    "smoke": "node --experimental-strip-types --test smoke.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261115.1",
+    "typescript": "~6.0.3",
+    "ws": "8.23.0"
+  }
+}

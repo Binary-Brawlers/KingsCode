@@ -18,6 +18,7 @@ mod bot_runner;
 mod bot_templates;
 pub mod cloud;
 pub mod computer_use;
+pub mod connect;
 pub mod diagnostics;
 pub mod exposure;
 pub mod fetch_pause;
@@ -233,6 +234,7 @@ pub struct DaemonState {
     /// Identity-checked peer transport and local credential-generation coordination.
     pub(crate) peer_links: peer_links::PeerLinks,
     pub(crate) peer_identity: peer_identity::PeerIdentity,
+    connect: connect::Runtime,
     pub(crate) peer_listener: peer_listener::PeerListener,
     /// On-demand poller for local dev servers attributed to threads.
     pub local_servers: Arc<local_servers::LocalServerMonitor>,
@@ -396,6 +398,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         ));
 
     let api_authed_router = Router::new()
+        .route("/connect", post(connect::manage))
         .route(
             "/auth/websocket-ticket",
             post(auth_http::websocket_ticket_handler),
@@ -448,6 +451,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
     #[allow(unused_mut)]
     let mut app = Router::new()
         .route("/ws", get(ws::ws_upgrade_handler))
+        .route("/api/connect/lan/{device}", get(connect::lan))
         .route(
             "/api/preview-tunnel/{token}",
             get(preview::tunnel_handler).layer(axum_middleware::from_fn_with_state(
@@ -803,6 +807,7 @@ impl DaemonHandle {
             computer_use,
             peer_links: peer_links::PeerLinks::new(),
             peer_identity,
+            connect: connect::Runtime::default(),
             peer_listener: peer_listener::PeerListener::default(),
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),
             telemetry,
@@ -835,6 +840,7 @@ impl DaemonHandle {
         {
             return Err(DaemonError::Internal(err));
         }
+        connect::resume(&state).await;
         peer_listener::resume(&state).await;
         let outbound_notifications_task = outbound_notifications::spawn(&state);
         scheduler::spawn_scheduler_loop(Arc::clone(&state));
@@ -902,6 +908,7 @@ impl DaemonHandle {
     /// 4. Checkpoint SQLite WAL (`TRUNCATE`) + optimize + close pools.
     /// 5. Release `daemon.lock`.
     pub async fn shutdown(&self) {
+        self.state.connect.stop().await;
         if self.state.shutting_down.swap(true, Ordering::SeqCst) {
             return;
         }

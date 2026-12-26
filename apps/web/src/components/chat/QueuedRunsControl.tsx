@@ -53,6 +53,7 @@ import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { planSendAllQueuedRuns } from "./queuedRunsBatch.logic";
+import { AssetImage } from "../media/MediaElements";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -709,7 +710,7 @@ function QueuedMessage(props: {
                     }}
                   >
                     {thumbnail.previewUrl ? (
-                      <img
+                      <AssetImage
                         src={thumbnail.previewUrl}
                         alt={thumbnail.name}
                         className="size-full object-cover"

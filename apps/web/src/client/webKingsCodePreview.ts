@@ -1,3 +1,4 @@
+import { getConnectPreviewEndpoint } from "@kingscode/client/connect";
 import type {
   KingsCodeLocalPreviewInput,
   KingsCodePreviewRegistry,
@@ -92,11 +93,15 @@ export function createWebPreviewRegistry({
       runDaemonRpc<PreviewCloseTunnelResult>("preview.close_tunnel", closeRequest),
     );
     if (desktopBridge && auth?._tag === "Bearer") {
+      // A relayed host has a placeholder URL that only the page can reach, so the native proxy
+      // needs the Connect credentials to join the relay itself.
+      const connect = getConnectPreviewEndpoint(connection.httpBaseUrl);
       const { localPort } = yield* previewRequest(() =>
         desktopBridge.openPreviewTunnelProxy({
           httpBaseUrl: connection.httpBaseUrl,
           bearerToken: auth.token,
           tunnelPath,
+          ...(connect === undefined ? {} : { connect }),
         }),
       ).pipe(Effect.onError(() => closeTunnel));
       return {

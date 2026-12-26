@@ -80,7 +80,7 @@ export const KINGSCODE_SUPPORTS: Readonly<
   sourceControlClone: true,
   /** Serverless remote control: Settings → Environments & Sharing & access, Authorized clients, pairing links/codes, multi-machine sidebar, and `/pair`. */
   remoteAccess: true,
-  /** Clerk sign-in, KingsCode/KingsCode Connect managed relay, relay client install, device approval, and MCP-over-Connect apps. */
+  /** Legacy hosted relay and Clerk integration. Self-hosted KingsCode Connect uses the bearer environment registry. */
   cloudRelay: false,
   /** Guest share links for watching a thread live in a browser. */
   guestLinks: false,
