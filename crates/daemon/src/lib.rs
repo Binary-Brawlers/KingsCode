@@ -50,6 +50,7 @@ pub mod scheduled_message_rpc;
 pub mod scheduled_messages;
 pub mod scheduler;
 mod scratch;
+pub mod server_update;
 mod settings_sync;
 pub mod spawn_group;
 pub mod storage_cleanup;
@@ -149,6 +150,9 @@ pub struct DaemonConfig {
     pub cloud_origin: String,
     /// Waits and caps for scheduled messages. Tests hold the daemon's own loop back with it.
     pub scheduled_message_timing: scheduled_messages::DispatchTiming,
+    /// Lets clients update this server. `None` where something else updates it, as the desktop
+    /// app does.
+    pub server_update: Option<server_update::ServerUpdateConfig>,
 }
 
 impl DaemonConfig {
@@ -169,6 +173,7 @@ impl DaemonConfig {
             web_dir: None,
             runs_in_desktop_app: false,
             scheduled_message_timing: scheduled_messages::DispatchTiming::default(),
+            server_update: None,
             cloud_origin: cloud::DEFAULT_ORIGIN.to_string(),
         }
     }
@@ -249,6 +254,8 @@ pub struct DaemonState {
     pub services: ServiceHooks,
     /// Scheduled messages being sent right now.
     pub(crate) scheduled_deliveries: scheduled_messages::DeliveryLanes,
+    /// Whether and how clients can update this server.
+    pub(crate) server_updates: Arc<server_update::ServerUpdates>,
 }
 
 /// The scheduling/automation services, installed after the state exists.
@@ -741,6 +748,16 @@ impl DaemonHandle {
             Some(default_environment_label()),
         );
 
+        let server_updates = Arc::new(
+            server_update::ServerUpdates::detect(
+                config.server_update,
+                &config.data_dir,
+                &env_meta.environment_id,
+                &config.app_version,
+            )
+            .await,
+        );
+
         let state = Arc::new(DaemonState {
             port,
             listen_addr: local_addr,
@@ -791,6 +808,7 @@ impl DaemonHandle {
             spawn_groups: spawn_group::SpawnGroupRegistry::new(),
             services: ServiceHooks::default(),
             scheduled_deliveries: scheduled_messages::DeliveryLanes::default(),
+            server_updates,
         });
         // The services act on the daemon through a weak reference, so the daemon can own them.
         let services = Services {

@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@kingscode/contracts";
+import {
+  EnvironmentId,
+  type ServerSelfUpdateBlocked,
+  type ServerSelfUpdateCapability,
+} from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,8 +10,10 @@ import {
   collectRestartingMachines,
   localSwitchBlockReason,
   collectServerUpdateTargets,
+  collectUpdateEverythingResult,
   describeUpdateCapsule,
   describeUpdateEverything,
+  getUpdateEverythingToastView,
   resolveRestoredRetry,
   runUpdateEverything,
   type UpdateEverythingMachine,
@@ -98,8 +104,55 @@ describe("collectServerUpdateTargets", () => {
       ["never-connected", "still loading"],
       ["no-scope", "no permission"],
       ["busy", "already updating"],
-      ["manual", "needs a manual update"],
+      ["manual", "too old to update itself; update KingsCode on that machine once"],
       ["wsl-backend", "update KingsCode on that machine"],
+    ]);
+  });
+
+  it("says what to do about each server that cannot update itself", () => {
+    const blocked = (
+      id: string,
+      serverSelfUpdateBlocked: ServerSelfUpdateBlocked | undefined,
+      overrides: Partial<UpdateEverythingMachine> = {},
+    ) => {
+      const base = machine(id, "0.3.8", undefined, overrides);
+      return {
+        ...base,
+        serverConfig: {
+          ...base.serverConfig!,
+          environment: {
+            ...base.serverConfig!.environment,
+            capabilities: {
+              repositoryIdentity: true,
+              ...(serverSelfUpdateBlocked ? { serverSelfUpdateBlocked } : {}),
+            },
+          },
+        },
+      };
+    };
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        blocked("old-vps", undefined, { updatesOverSsh: true }),
+        blocked("detached", "no-service", { updatesOverSsh: true }),
+        blocked("custom-over-ssh", "custom-install", { updatesOverSsh: true }),
+        blocked("by-link", "no-service"),
+        machine("offline", "0.3.8", "boot-service", { connected: false }),
+      ],
+      "0.5.0",
+    );
+
+    expect(targets).toEqual([]);
+    const overSsh = 'choose "Update to 0.5.0" for it in Settings → Environments';
+    expect(skipped.map(({ label, reason, behind }) => [label, reason, behind])).toEqual([
+      ["old-vps", overSsh, true],
+      ["detached", overSsh, true],
+      [
+        "custom-over-ssh",
+        "not installed with install.sh; update it the way it was installed",
+        true,
+      ],
+      ["by-link", "not running as a service; run `kingscode service install` there", true],
+      ["offline", "not connected", false],
     ]);
   });
 
@@ -460,8 +513,13 @@ describe("describeUpdateEverything", () => {
         { environmentId: id("manual"), label: "alvin", providers: ["Claude"] },
       ],
       skipped: [
-        { environmentId: id("manual"), label: "alvin", reason: "needs a manual update" },
-        { environmentId: id("offline"), label: "TheoRoom", reason: "not connected" },
+        {
+          environmentId: id("manual"),
+          label: "alvin",
+          reason: "needs a manual update",
+          behind: true,
+        },
+        { environmentId: id("offline"), label: "TheoRoom", reason: "not connected", behind: false },
       ],
     });
 
@@ -474,6 +532,48 @@ describe("describeUpdateEverything", () => {
       ["alvin", null, "needs a manual update", ["Claude"]],
       ["TheoRoom", null, "not connected", []],
     ]);
+  });
+});
+
+describe("getUpdateEverythingToastView", () => {
+  const vps = {
+    environmentId: EnvironmentId.make("vps"),
+    label: "VPS",
+    reason: "not running as a service",
+    behind: true,
+  };
+  const updated = { label: "Studio", outcome: { status: "updated" as const } };
+  const rolledBack = {
+    label: "Lab",
+    outcome: { status: "failed" as const, message: "Restored KingsCode 1.0.0." },
+  };
+  const view = (servers: Array<typeof updated | typeof rolledBack>, skipped = [vps]) =>
+    getUpdateEverythingToastView(
+      collectUpdateEverythingResult({
+        localVersion: "1.1.0",
+        localFailures: [],
+        servers,
+        providers: [],
+        skipped,
+      }),
+      "1.1.0",
+    );
+
+  it("never reports success while a server was skipped or failed", () => {
+    expect(view([updated], [])).toEqual({
+      type: "success",
+      title: "Updated this app and 1 server",
+    });
+    expect(view([updated])).toEqual({
+      type: "warning",
+      title: "Updated this app and 1 server",
+      description: "Not updated:\nVPS: not running as a service",
+    });
+    expect(view([updated, rolledBack])).toEqual({
+      type: "error",
+      title: "Updated this app and 1 server",
+      description: "Lab: Restored KingsCode 1.0.0.\nNot updated:\nVPS: not running as a service",
+    });
   });
 });
 

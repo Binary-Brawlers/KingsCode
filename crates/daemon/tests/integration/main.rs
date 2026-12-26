@@ -16,6 +16,7 @@ mod preview_tunnel;
 mod remote_auth;
 mod scheduled_messages;
 mod security_and_ws;
+mod server_update;
 mod usage_limit_resume;
 mod web_ui;
 mod webhooks;

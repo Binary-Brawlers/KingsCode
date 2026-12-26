@@ -343,6 +343,9 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "agent.install.remove" => AuthScope::ProvidersManage,
 
         "storage.cleanup_run" => AuthScope::EnvironmentMaintain,
+        "server.update_start" => AuthScope::EnvironmentMaintain,
+        // Every client reads it on connect to learn how the last update ended.
+        "server.update_status" => AuthScope::OrchestrationRead,
 
         "system.env_health" => AuthScope::DiagnosticsRead,
         "system.background_status" => AuthScope::DiagnosticsRead,
@@ -543,6 +546,8 @@ mod tests {
             ("thread.list", AuthScope::OrchestrationRead),
             ("turn.send", AuthScope::OrchestrationOperate),
             ("system.settings_set", AuthScope::SettingsWrite),
+            ("server.update_start", AuthScope::EnvironmentMaintain),
+            ("server.update_status", AuthScope::OrchestrationRead),
             ("system.keybindings_get", AuthScope::OrchestrationRead),
             ("system.settings_subscribe", AuthScope::OrchestrationRead),
             ("filesystem.browse", AuthScope::FilesystemRead),

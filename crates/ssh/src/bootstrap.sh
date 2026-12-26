@@ -110,6 +110,9 @@ case "$1" in
     update)
         update_daemon
         ;;
+    self-update)
+        self_update
+        ;;
     service-status)
         find_binary
         printf '%s\n' 'KINGSCODE_SSH_RESULT'

@@ -224,6 +224,7 @@ const SavedResult = Schema.Struct({
   updatedServers: Schema.Number,
   updatedProviders: Schema.Number,
   failures: Schema.Array(Schema.String),
+  skipped: Schema.optionalKey(Schema.Array(Schema.String)),
   handedOff: Schema.optional(Schema.Array(HandedOffServer)),
   // Restored track switches retry through their planner, not the capsule.
   trackSwitch: Schema.optionalKey(Schema.Boolean),
@@ -260,6 +261,7 @@ export function saveUpdateEverythingResult(result: UpdateEverythingResult): void
         updatedServers: result.updatedServers,
         updatedProviders: result.updatedProviders,
         failures: result.failures,
+        skipped: result.skipped,
         handedOff,
         ...(run?.trackSwitch ? { trackSwitch: true } : {}),
       } satisfies typeof SavedResult.Type),
@@ -365,6 +367,7 @@ function followHandedOffServers(
           updatedProviders: 0,
           failures,
           restarting: [],
+          skipped: [],
         });
       }
     };
@@ -427,7 +430,11 @@ export function startDesktopUpdateLaunchNotice(): () => void {
   const saved = takeSavedUpdateEverythingResult();
   if (saved) {
     const handedOff = saved.handedOff ?? [];
-    showUpdateEverythingResult({ ...saved, restarting: handedOff.map((server) => server.label) });
+    showUpdateEverythingResult({
+      ...saved,
+      skipped: saved.skipped ?? [],
+      restarting: handedOff.map((server) => server.label),
+    });
     followHandedOffServers(handedOff, saved.trackSwitch === true);
   }
 

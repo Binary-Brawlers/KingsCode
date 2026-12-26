@@ -1,5 +1,9 @@
 import { AVAILABLE_CONNECTION_STATE } from "@kingscode/client-runtime/connection";
-import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@kingscode/contracts";
+import {
+  EnvironmentId,
+  type ServerConfig,
+  type ServerSelfUpdateOutcome,
+} from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -93,6 +97,7 @@ describe("startDesktopUpdateLaunchNotice", () => {
       updatedProviders: 0,
       failures: [],
       restarting: [],
+      skipped: [],
     });
     setUpdateEverythingRun(() => null);
 

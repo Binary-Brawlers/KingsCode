@@ -338,6 +338,18 @@ pub enum CliAction {
     Service(ServiceCommand),
     Info(InfoArgs),
     Doctor(DoctorArgs),
+    /// Hidden: a database step of `crates/ssh/src/update.sh`. Servers on older releases call this
+    /// on the release they update to, so its interface must not change.
+    UpdateDatabase(DatabaseStep, InfoArgs),
+}
+
+/// One database step of a server update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatabaseStep {
+    Check,
+    Backup,
+    State,
+    Restore,
 }
 
 /// Error produced when CLI arguments are invalid or incomplete.
@@ -653,6 +665,23 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, C
             CliAction::Info,
         ),
         "doctor" => parse_doctor(&mut stream),
+        "update-database" => {
+            let step = match stream.next().as_deref() {
+                Some("check") => DatabaseStep::Check,
+                Some("backup") => DatabaseStep::Backup,
+                Some("state") => DatabaseStep::State,
+                Some("restore") => DatabaseStep::Restore,
+                _ => {
+                    return Err(CliParseError::new(
+                        HelpTopic::Root,
+                        "Expected check, backup, state or restore.",
+                    ));
+                }
+            };
+            parse_info(&mut stream, default_data_dir(), HelpTopic::Root, |args| {
+                CliAction::UpdateDatabase(step, args)
+            })
+        }
         other if other.starts_with('-') => Err(CliParseError::new(
             HelpTopic::Root,
             format!("Unknown option '{other}'."),

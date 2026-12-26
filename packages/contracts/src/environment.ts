@@ -92,6 +92,17 @@ export const ScheduledMessageCapability = Schema.Struct({
 });
 export type ScheduledMessageCapability = typeof ScheduledMessageCapability.Type;
 
+export const ServerSelfUpdateBlocked = Schema.Literals([
+  "desktop-app",
+  "unsupported-platform",
+  "custom-install",
+  "no-service",
+  "service-disabled",
+  "service-mismatch",
+  "missing-tools",
+]);
+export type ServerSelfUpdateBlocked = typeof ServerSelfUpdateBlocked.Type;
+
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
@@ -168,6 +179,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Manual commands must update this install, not the host's default global prefix. */
   serverInstallation: ForwardCompatibleOptional(ServerInstallation),
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),
+  /** Why a server that knows `serverSelfUpdate` does not offer it. */
+  serverSelfUpdateBlocked: ForwardCompatibleOptional(ServerSelfUpdateBlocked),
   serverUpdateStaging: Schema.optionalKey(Schema.Boolean),
   serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
   /** Only explicit false skips Live Activity seeding; older servers may still publish. */

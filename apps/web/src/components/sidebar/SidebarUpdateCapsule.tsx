@@ -224,6 +224,17 @@ export function SidebarUpdateCapsule({
               ) : null}
             </div>
           ))}
+          {run.skipped?.map((machine) => (
+            <div key={`skipped:${machine.environmentId}`} className="flex min-w-0 flex-col">
+              <div className="flex items-center justify-between gap-3">
+                <span className="truncate">{machine.label}</span>
+                <span className="shrink-0 text-warning">
+                  <T>skipped</T>
+                </span>
+              </div>
+              <span className="break-words text-muted-foreground">{machine.reason}</span>
+            </div>
+          ))}
           {view.action !== null ? (
             <div className="mt-1 flex justify-end gap-1">
               <Button size="xs" variant="outline" onClick={runAction}>

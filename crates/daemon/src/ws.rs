@@ -1644,6 +1644,28 @@ async fn dispatch_rpc_inner(
             state.settings_sync.announce_change();
             serialize_result(SystemUiSettingsSetResult { settings: saved })
         }
+        "server.update_status" => {
+            let updates = Arc::clone(&state.server_updates);
+            match tokio::task::spawn_blocking(move || updates.report()).await {
+                Ok(report) => serialize_result(report),
+                Err(err) => Err(rpc_error("internal_error", err.to_string())),
+            }
+        }
+        "server.update_start" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct ServerUpdateStartParams {
+                target_version: String,
+            }
+            let parsed: ServerUpdateStartParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            match state.server_updates.start(&parsed.target_version).await {
+                Ok(update) => serialize_result(update),
+                Err(message) => Err(rpc_error("invalid_state", message)),
+            }
+        }
         "storage.cleanup_run" => {
             serialize_result(crate::storage_cleanup::run_cleanup(state, "manual").await)
         }

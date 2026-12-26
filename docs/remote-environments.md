@@ -21,13 +21,41 @@ If **Install service** is available, finish active work first. Installation rest
 
 Use `kingscode service status --json` to check the manager, data directory, executable and service state. Use `kingscode service start --json` to start an enabled service and check its health. Both accept `--data-dir`. An older CLI may need an update before these commands are available.
 
+## Update every server at once
+
+The update button in the sidebar updates every connected server that supports it, then this app. It appears when the app has an update, and also when the app is current but a server is behind. It works the same over SSH, a forwarded port, a remote link or the relay, because the server does the work. The dialog lists each machine and how many threads are working there. Interrupted threads continue after the restart when **Settings → Continue threads after restarts** is on for that server. Servers that cannot be updated this way are listed with the reason and what to do.
+
+A server offers this when all of these are true:
+
+- It runs on Linux or macOS from the `install.sh` layout, and `current` points at the running release.
+- An enabled KingsCode user service runs it with the same data directory.
+- It has `curl` or `wget`, `sha256sum` or `shasum`, and on Linux `systemd-run`.
+
+The first release with this feature must still be installed another way, for example with **Update to …** over SSH. Only clients with the `environment:maintain` permission can start an update.
+
+The client sends a version and nothing else. The server refuses anything but a newer release version, downloads that release itself and checks it against the release's checksums while it keeps running. Then a separate systemd unit (`kingscode-update`) or launchd job (`com.kingscode.daemon.update`) takes over, because restarting the service would also stop anything the server started. It does the rest without any connection to a client:
+
+1. Checks the free disk space, repairs a service definition that names one version, and stops the server.
+2. Copies the database to `<data-dir>/server-update/kingscode.db`, readable only by you. Each update replaces the previous copy.
+3. Switches `current`, starts the new release and waits until it is healthy with the right version and environment ID.
+
+If the new release does not start, the updater restores the previous release and service definition. It then compares the database with the copy:
+
+| The new release…                              | What happens                                                                  |
+| --------------------------------------------- | ----------------------------------------------------------------------------- |
+| did not migrate the database                  | The previous release starts on the database as it is.                         |
+| migrated it, but never became healthy         | The copy is restored first. Nothing was saved after it was made.              |
+| migrated it and became healthy, then failed   | The new release stays, so no work is lost. The app shows this as a failure.   |
+
+The app shows the outcome after it reconnects. The updater's log is `<data-dir>/server-update/updater.log`.
+
 ## Update over SSH
 
 SSH installs KingsCode when it is missing. An existing installation keeps its version across reconnects. When the desktop has a newer release, choose **Update to …** on the active SSH route. KingsCode checks the target identity, stages the matching server package, verifies its release checksum and checks which process or service owns the running daemon. Confirm the restart when active work can be interrupted.
 
 The updater supports the versioned `install.sh` layout, with an enabled matching user service or a daemon launched by SSH. It refuses a downgrade, unrecognized installation, mismatched CLI and running versions, or a process it cannot verify. In those cases, inspect `kingscode info --json` and the service definition on the host.
 
-On startup failure the updater attempts to restore the previous executable link and service definition and checks the old daemon again. This does not undo database migrations. Keep normal backups of the data directory. If the host loses power or rollback fails, verify the `current` link, inspect service logs and check `kingscode info --json` before reconnecting.
+This uses the same script as the sidebar update, so it also copies the database first and rolls back in the same way. Both take the same lock, `.ssh-update` in the install directory, so only one can run at a time. Keep normal backups of the data directory. If the host loses power or rollback fails, verify the `current` link, inspect service logs and check `kingscode info --json` before reconnecting.
 
 For manual upgrades, the installer attempts `kingscode service repair` without restarting the server. Repair preserves service arguments and custom timeouts. Restart the user service when ready. Reload a macOS LaunchAgent with bootout and bootstrap, or log out and back in.
 

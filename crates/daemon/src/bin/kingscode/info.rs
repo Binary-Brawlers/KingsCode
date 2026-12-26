@@ -41,7 +41,7 @@ pub async fn run(args: InfoArgs) -> i32 {
     let mut environment_id: Option<String> = None;
     let mut label: Option<String> = None;
     let mut machine_kind: Option<String> = None;
-    let mut version: String = env!("CARGO_PKG_VERSION").to_string();
+    let mut version: String = crate::version();
     let mut port: Option<u16> = None;
     let mut configured_port: Option<u16> = None;
     let mut exposure_mode: Option<String> = None;

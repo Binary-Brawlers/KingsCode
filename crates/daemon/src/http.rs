@@ -412,6 +412,12 @@ pub(crate) async fn environment_descriptor_handler(
             },
         },
     });
+    if let Some(capabilities) = descriptor
+        .get_mut("capabilities")
+        .and_then(Value::as_object_mut)
+    {
+        state.server_updates.describe(capabilities);
+    }
     if let (Some(proof), Some(fields)) = (proof, descriptor.as_object_mut()) {
         fields.insert("peerIdentityProof".to_string(), Value::String(proof));
         return ([(header::CACHE_CONTROL, "no-store")], Json(descriptor)).into_response();

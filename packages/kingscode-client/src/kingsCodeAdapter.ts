@@ -404,6 +404,7 @@ import {
   type ServerConfigIssue,
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
+  type ServerSelfUpdateInput,
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
@@ -543,7 +544,10 @@ import { resolveBackgroundActivitySettings } from "@kingscode/shared/backgroundA
 import { compileResolvedKeybindingRule } from "@kingscode/shared/keybindings";
 import { resolveProjectSettings } from "@kingscode/shared/projectSettings";
 import { applyServerSettingsPatch } from "@kingscode/shared/serverSettings";
-import { searchableMessageSegments, searchablePlanSegments } from "@kingscode/shared/threadFindText";
+import {
+  searchableMessageSegments,
+  searchablePlanSegments,
+} from "@kingscode/shared/threadFindText";
 import { findThreadSearchOccurrences } from "@kingscode/shared/threadSearch";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -589,6 +593,13 @@ import {
   invokeScheduledMessageRpc,
   type ScheduledMessageAdapter,
 } from "./kingsCodeScheduledMessages.ts";
+import {
+  readServerReady,
+  reportsServerUpdates,
+  serverUpdateCapabilities,
+  updateServer,
+  updateServerWithProgress,
+} from "./kingsCodeServerUpdate.ts";
 import {
   RollbackConfirmationRequiredError,
   consumeRollbackConfirmationOverride,
@@ -2753,6 +2764,7 @@ export function mapSystemToServerConfig(
       ...(environmentOverride?.capabilities?.scheduledMessages
         ? { scheduledMessages: environmentOverride.capabilities.scheduledMessages }
         : {}),
+      ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
       storageCleanup: true,
@@ -12398,30 +12410,37 @@ export function createKingsCodeRpcSessionLayer(
             return subscribeServerConfig();
           }
           if (method === WS_METHODS.subscribeServerLifecycle) {
-            return Stream.concat(
-              Stream.fromIterable<ServerLifecycleStreamEvent>([
-                {
-                  version: 1,
-                  sequence: 1,
-                  type: "welcome",
-                  payload: {
-                    environment: latestServerConfig.environment,
-                    cwd: latestServerConfig.cwd,
-                    projectName: "KingsCode",
-                    bootstrapStatus: "complete",
-                  },
+            const ready = Effect.promise(async (): Promise<ServerLifecycleStreamEvent> => {
+              const { startedAtMs, ...outcome } = reportsServerUpdates(
+                connection.descriptor?.capabilities,
+              )
+                ? await readServerReady(daemonClient)
+                : { startedAtMs: Date.now() };
+              return {
+                version: 1,
+                sequence: 2,
+                type: "ready",
+                payload: {
+                  at: isoFromMs(startedAtMs),
+                  environment: latestServerConfig.environment,
+                  ...outcome,
                 },
-                {
-                  version: 1,
-                  sequence: 2,
-                  type: "ready",
-                  payload: {
-                    at: isoFromMs(Date.now()),
-                    environment: latestServerConfig.environment,
-                  },
-                },
-              ]),
-              Stream.never,
+              };
+            });
+            return Stream.make<[ServerLifecycleStreamEvent]>({
+              version: 1,
+              sequence: 1,
+              type: "welcome",
+              payload: {
+                environment: latestServerConfig.environment,
+                cwd: latestServerConfig.cwd,
+                projectName: "KingsCode",
+                bootstrapStatus: "complete",
+              },
+            }).pipe(
+              // A lost connection ends this session, and the next one asks again.
+              Stream.concat(Stream.fromEffect(ready).pipe(Stream.catchCause(() => Stream.never))),
+              Stream.concat(Stream.never),
             );
           }
           if (method === ORCHESTRATION_V2_WS_METHODS.subscribeShell) {
@@ -12440,6 +12459,12 @@ export function createKingsCodeRpcSessionLayer(
           if (method === ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion) {
             const { threadId } = payload as { readonly threadId: string };
             return createPromptSuggestionStream(threadId);
+          }
+          if (method === WS_METHODS.serverUpdateServerWithProgress) {
+            return updateServerWithProgress(daemonClient, payload as ServerSelfUpdateInput);
+          }
+          if (method === WS_METHODS.serverUpdateServer) {
+            return updateServer(daemonClient, payload as ServerSelfUpdateInput);
           }
           if (method === WS_METHODS.providerAuthSubscribe) {
             return signIn.subscribe(payload as ProviderSetupInput);

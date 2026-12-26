@@ -1,17 +1,18 @@
-import type { DesktopUpdateState } from "@kingscode/contracts";
+import { type DesktopUpdateState, EnvironmentId } from "@kingscode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
-import type { UpdateEverythingRow } from "./updateEverything.logic";
+import type { SkippedMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
+    behind: [] as ReadonlyArray<SkippedMachine>,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -38,6 +39,7 @@ vi.mock("../../env", async (importOriginal) => ({
 vi.mock("./useUpdateEverything", () => ({
   useUpdateEverything: () => ({
     hasUpdates: mocks.hasUpdates,
+    behind: mocks.behind,
     summary: "Update everything",
     version: null,
     providerCount: 0,
@@ -76,8 +78,14 @@ function setup(
   {
     hasUpdates = false,
     rows = [],
-  }: { hasUpdates?: boolean; rows?: ReadonlyArray<UpdateEverythingRow> } = {},
+    behind = [],
+  }: {
+    hasUpdates?: boolean;
+    rows?: ReadonlyArray<UpdateEverythingRow>;
+    behind?: ReadonlyArray<SkippedMachine>;
+  } = {},
 ) {
+  mocks.behind = behind;
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
@@ -148,6 +156,23 @@ describe("SidebarUpdatePill update everything", () => {
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(document.activeElement).toBe(button.element()));
+  });
+
+  it("names a server it cannot update before updating only this app", async () => {
+    const reason = 'choose "Update to 0.0.50-beta.2" for it in Settings → Environments';
+    const environmentId = EnvironmentId.make("vps");
+    setup(betaUpdate([]), {
+      behind: [{ environmentId, label: "VPS", reason, behind: true }],
+      rows: [
+        { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: [] },
+        { environmentId, label: "VPS", app: null, skipped: reason, providers: [] },
+      ],
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    await expect.element(page.getByText("1 will not be updated")).toBeVisible();
+    await expect.element(page.getByText(reason)).toBeVisible();
   });
 
   it("exposes the machines as a table with each value in its column", async () => {

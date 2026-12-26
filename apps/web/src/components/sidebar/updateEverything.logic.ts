@@ -7,6 +7,7 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ServerConfig,
+  type ServerSelfUpdateBlocked,
   type ServerSelfUpdateCapability,
 } from "@kingscode/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@kingscode/shared/cliRelease";
@@ -32,6 +33,8 @@ export interface UpdateEverythingMachine {
   readonly connected: boolean;
   /** Why the connection is down, when it says, in the active language. */
   readonly connectionError?: string | null;
+  /** Connected over SSH from the desktop app, whose Settings can update the server that way. */
+  readonly updatesOverSsh?: boolean;
   /** The saved connection is switched off in Settings, so it never connects. */
   readonly turnedOff?: boolean;
   readonly hostedByThisApp: boolean;
@@ -71,12 +74,59 @@ export function collectRestartingMachines(
 export interface SkippedMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  /** Why, and what to do about it. */
   readonly reason: string;
+  /** Connected and known to be behind, so an update that leaves it out must say so. */
+  readonly behind: boolean;
 }
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
 const UPDATE_ON_THAT_MACHINE = msg("update KingsCode on that machine");
+
+const BLOCKED_REASONS: Record<ServerSelfUpdateBlocked, string> = {
+  "desktop-app": UPDATE_ON_THAT_MACHINE,
+  "unsupported-platform": msg("cannot update itself on this system; update KingsCode there"),
+  "custom-install": msg("not installed with install.sh; update it the way it was installed"),
+  "no-service": msg("not running as a service; run `kingscode service install` there"),
+  "service-disabled": msg("its KingsCode service is disabled; enable it there"),
+  "service-mismatch": msg(
+    "its KingsCode service does not run this server; check `kingscode service status` there",
+  ),
+  "missing-tools": msg(
+    "missing a tool the update needs; install curl, sha256sum and systemd-run there",
+  ),
+};
+// The SSH update brings its own way to download and restart. The rest would stop it too.
+const SSH_CANNOT_UPDATE = new Set<ServerSelfUpdateBlocked>([
+  "desktop-app",
+  "unsupported-platform",
+  "custom-install",
+  "service-disabled",
+  "service-mismatch",
+]);
+
+/** What to do about a server that cannot update itself. */
+function manualUpdateReason(
+  machine: UpdateEverythingMachine,
+  targetVersion: string,
+  resolve: MessageResolver,
+): string {
+  const blocked = machine.serverConfig?.environment.capabilities.serverSelfUpdateBlocked;
+  if (machine.updatesOverSsh === true && (!blocked || !SSH_CANNOT_UPDATE.has(blocked))) {
+    return resolve(
+      msg('choose "Update to {version}" for it in Settings → Environments', {
+        version: targetVersion,
+      }),
+    );
+  }
+  // Servers from before one-click updates say nothing.
+  return resolve(
+    blocked === undefined
+      ? msg("too old to update itself; update KingsCode on that machine once")
+      : (BLOCKED_REASONS[blocked] ?? UPDATE_ON_THAT_MACHINE),
+  );
+}
 
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
@@ -101,7 +151,12 @@ export function collectServerUpdateTargets(
       continue;
     }
     const skip = (reason: string) =>
-      skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
+      skipped.push({
+        environmentId: machine.environmentId,
+        label: machine.label,
+        reason,
+        behind: machine.connected && config !== null,
+      });
     const unavailable = unavailableReason(machine, resolve);
     if (config === null || unavailable !== null) {
       skip(unavailable ?? resolve(msg("not connected")));
@@ -119,7 +174,7 @@ export function collectServerUpdateTargets(
     }
     const desktopAppUpdate = supportsDesktopAppUpdate(config);
     if (selfUpdate === null) {
-      skip(resolve(msg("needs a manual update")));
+      skip(manualUpdateReason(machine, targetVersion, resolve));
       continue;
     }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
@@ -337,7 +392,12 @@ export function collectChannelSwitchTargets(
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
     const skip = (reason: string) =>
-      skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
+      skipped.push({
+        environmentId: machine.environmentId,
+        label: machine.label,
+        reason,
+        behind: machine.connected && config !== null,
+      });
     const target = (
       selfUpdate: ServerSelfUpdateCapability,
       targetVersion: string,
@@ -517,6 +577,8 @@ export interface UpdateEverythingRun {
   readonly phase: "providers" | "servers" | "countdown" | "installing";
   readonly restartAt: number | null;
   readonly machines: ReadonlyArray<UpdateRunMachine>;
+  /** Servers this run leaves behind. */
+  readonly skipped?: ReadonlyArray<SkippedMachine>;
 }
 
 export function resolveUpdateRunMachineStatus(
@@ -649,6 +711,10 @@ export function describeUpdateCapsule(
       action: null,
     };
   }
+  // Only this app updates, and every server that is behind was skipped.
+  if (machines.length === 0) {
+    return { tone: "default", label: resolve(msg("Updating…")), action: null };
+  }
   const failed = machines.filter(({ status }) => status === "failed");
   if (failed.length > 0) {
     return {
@@ -693,7 +759,12 @@ export interface UpdateEverythingResult {
   readonly updatedProviders: number;
   readonly failures: ReadonlyArray<string>;
   readonly restarting: ReadonlyArray<string>;
+  /** Servers left behind, each with its reason. */
+  readonly skipped: ReadonlyArray<string>;
 }
+
+export const skippedLines = (skipped: ReadonlyArray<SkippedMachine>): string[] =>
+  skipped.map(({ label, reason }) => `${label}: ${reason}`);
 
 export function collectUpdateEverythingResult(input: {
   readonly localVersion: string | null;
@@ -706,12 +777,14 @@ export function collectUpdateEverythingResult(input: {
     | { readonly status: "interrupted" | "updated" }
     | { readonly status: "failed"; readonly line: string }
   >;
+  readonly skipped: ReadonlyArray<SkippedMachine>;
 }): UpdateEverythingResult {
   return {
     localVersion: input.localVersion,
     updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
     updatedProviders: input.providers.filter((outcome) => outcome.status === "updated").length,
     restarting: [],
+    skipped: skippedLines(input.skipped),
     failures: [
       ...input.localFailures.map((failure) => m(msg("This app: {failure}", { failure }))),
       ...input.servers.flatMap(({ label, outcome }) =>
@@ -726,7 +799,7 @@ export function getUpdateEverythingToastView(
   result: UpdateEverythingResult,
   appVersion: string,
 ): {
-  readonly type: "success" | "error";
+  readonly type: "success" | "warning" | "error";
   readonly title: string;
   readonly description?: string;
 } | null {
@@ -750,7 +823,15 @@ export function getUpdateEverythingToastView(
             ),
           ),
         ];
+  const skipped = result.skipped.length === 0 ? [] : [m(msg("Not updated:")), ...result.skipped];
   if (result.failures.length === 0) {
+    if (skipped.length > 0) {
+      return {
+        type: "warning",
+        title: updated ?? m(msg("Some servers were not updated")),
+        description: [...restarting, ...skipped].join("\n"),
+      };
+    }
     if (updated === null) return null;
     return {
       type: "success",
@@ -761,7 +842,7 @@ export function getUpdateEverythingToastView(
   return {
     type: "error",
     title: updated === null ? m(msg("Update failed")) : updated,
-    description: [...result.failures, ...restarting].join("\n"),
+    description: [...result.failures, ...restarting, ...skipped].join("\n"),
   };
 }
 
