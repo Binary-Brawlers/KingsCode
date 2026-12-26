@@ -600,9 +600,8 @@ export const AuthOtherClientSessionsRevokeResult = Schema.Struct({
 });
 export type AuthOtherClientSessionsRevokeResult = typeof AuthOtherClientSessionsRevokeResult.Type;
 
-// Requested under its `t3` name because daemons up to 0.3.5 serve no other.
 class EnvironmentMetadataHttpApi extends HttpApiGroup.make("metadata").add(
-  HttpApiEndpoint.get("descriptor", "/.well-known/t3/environment", {
+  HttpApiEndpoint.get("descriptor", "/.well-known/kingscode/environment", {
     success: ExecutionEnvironmentDescriptor,
   }),
 ) {}

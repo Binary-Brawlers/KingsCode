@@ -76,7 +76,8 @@ export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
   reason: Schema.Literals([
     "unreachable",
-    // Older clients and daemons know this reason only by this name.
+    "not_a_kingscode_environment",
+    // What older daemons call the reason above.
     "not_a_t3_environment",
     "incompatible",
     "self",
@@ -100,7 +101,9 @@ export const peerLinkFailureKind = (
 ): PeerLinkFailureKind =>
   error.answeredAs !== undefined
     ? "wrong_environment"
-    : error.reason === "unreachable" || error.reason === "not_a_t3_environment"
+    : error.reason === "unreachable" ||
+        error.reason === "not_a_kingscode_environment" ||
+        error.reason === "not_a_t3_environment"
       ? "unreachable"
       : error.reason === "pairing_rejected"
         ? "code_refused"

@@ -107,7 +107,7 @@ const INCOMPATIBLE: PeerLinkFailure = failure(
     "The environment does not support KingsCode peer links.",
 );
 const DESCRIPTOR: PeerLinkFailure = failure(
-    "not_a_t3_environment",
+    "not_a_kingscode_environment",
     "The address did not serve a KingsCode environment descriptor.",
 );
 const IDENTITY_MISMATCH: PeerLinkFailure = failure(
@@ -177,7 +177,7 @@ impl PeerLinkFailure {
         let reason = match self.reason {
             "unknown_link" | "expired" | "rejected" | "unreachable" | "thread_not_found"
             | "incompatible" => self.reason,
-            "not_a_t3_environment" | "self" | "identity_mismatch" | "relink_required" => {
+            "not_a_kingscode_environment" | "self" | "identity_mismatch" | "relink_required" => {
                 "incompatible"
             }
             _ => "unreachable",
@@ -270,7 +270,7 @@ struct VerifiedOrigins {
 
 fn normalize_origin(raw: &str) -> Result<String, PeerLinkFailure> {
     let invalid = failure(
-        "not_a_t3_environment",
+        "not_a_kingscode_environment",
         "Supply an HTTP(S) origin without credentials, a path, a query, or a fragment.",
     );
     let raw = raw.trim();
@@ -400,7 +400,7 @@ async fn probe(
         client
             .get(with_query(
                 origin,
-                "/.well-known/t3/environment",
+                "/.well-known/kingscode/environment",
                 &[("peerChallenge", &challenge_param)],
             ))
             .timeout(DESCRIPTOR_TIMEOUT),
@@ -537,7 +537,7 @@ async fn verify_origins<'a>(
         Some(selected) => Ok(selected),
         None if mismatch.is_some() => Err((
             failure(
-                "not_a_t3_environment",
+                "not_a_kingscode_environment",
                 "The address answered as a different environment.",
             ),
             mismatch,
@@ -646,7 +646,7 @@ async fn link(state: &Arc<DaemonState>, input: LinkInput) -> Result<PublicLink, 
             format!("{origin}/oauth/token"),
             &json!({
                 "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-                "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
+                "subject_token_type": "urn:kingscode:params:oauth:token-type:environment-bootstrap",
                 "requested_token_type": ACCESS_TOKEN_TYPE,
                 "subject_token": code,
                 "client_label": state.environment_label,
@@ -813,7 +813,7 @@ async fn mcp_request(
             json_post(client, format!("{origin}/mcp"), &body).bearer_auth(&record.bearer_token);
         let request = match mode_limit {
             Some(mode) => request
-                .header("T3-Mode-Limit", mode_literal(mode))
+                .header("KingsCode-Mode-Limit", mode_literal(mode))
                 .timeout(MUTATION_TIMEOUT),
             None => request.timeout(REQUEST_TIMEOUT),
         };

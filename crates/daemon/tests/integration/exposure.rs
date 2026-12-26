@@ -254,7 +254,8 @@ async fn forwarded_loopback_host_on_another_port_is_allowed_but_foreign_hosts_ar
     let app = build_router(state.clone());
 
     // An SSH `-L 127.0.0.1:<local_port>:127.0.0.1:<daemon_port>` forward presents a loopback
-    // host on a different local port; the environment descriptor must still be served.
+    // host on a different local port; the environment descriptor must still be served, here under
+    // the name older clients ask for.
     for host in [
         "127.0.0.1:8080",
         "127.0.0.1:1",
