@@ -10,6 +10,10 @@
 //! was told before, since that may not have needed a card. A card nobody answers times out, and
 //! nothing happens.
 
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
 use kingscode_core::ScheduledTaskRecord;
 use kingscode_protocol::{
     AutomationCondition, AutomationTrigger, Bot, BotEventTriggerUpsertInput, BotHomeFile,
@@ -26,9 +30,9 @@ use super::bots::{
 };
 use super::cloud::{ask_to_allow, on_one_line};
 use super::delegation::runtime_mode_rank;
-use super::threads::rpc;
 use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
-use crate::bot_home;
+use crate::ws::ConnectionSubscriptions;
+use crate::{DaemonState, bot_home, bot_rpc};
 
 const CARD_LABEL: &str = "KingsCode bots";
 const MAX_NAME_CHARS: usize = 80;
@@ -290,25 +294,55 @@ fn results_to_schema() -> Value {
 
 /// Runs a `bots_*` tool; `None` when there is no such tool.
 pub(super) async fn call(ctx: &ToolContext, name: &str, args: &Value) -> Option<ToolResult> {
-    let result = match name {
-        "bots_list" => list(ctx).await,
-        "bots_status" => status(ctx, args).await,
-        "bots_create" => create(ctx, args).await,
-        "bots_update" => update(ctx, args).await,
-        "bots_delete" => delete(ctx, args).await,
-        "bots_set_paused" => set_paused(ctx, args).await,
-        "bots_run_now" => run_now(ctx, args).await,
-        "bots_schedule_save" => schedule_save(ctx, args).await,
-        "bots_schedule_delete" => schedule_delete(ctx, args).await,
-        "bots_trigger_save" => trigger_save(ctx, args).await,
-        "bots_trigger_delete" => trigger_delete(ctx, args).await,
-        "bots_item_update" => item_update(ctx, args).await,
-        _ => return None,
+    let Some(tool) = start(ctx, name, args) else {
+        return None;
     };
-    Some(match result {
+    Some(match tool.await {
         Ok(value) => ToolResult::Ok(value),
         Err(message) => ToolResult::Err(message),
     })
+}
+
+type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+
+/// The tool's work, not yet begun. The tools' futures are large. Making them here, outside an
+/// async function, keeps them off the stack while one runs; Windows overflows it otherwise.
+fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFuture<'a>> {
+    Some(match name {
+        "bots_list" => Box::pin(list(ctx)),
+        "bots_status" => Box::pin(status(ctx, args)),
+        "bots_create" => Box::pin(create(ctx, args)),
+        "bots_update" => Box::pin(update(ctx, args)),
+        "bots_delete" => Box::pin(delete(ctx, args)),
+        "bots_set_paused" => Box::pin(set_paused(ctx, args)),
+        "bots_run_now" => Box::pin(run_now(ctx, args)),
+        "bots_schedule_save" => Box::pin(schedule_save(ctx, args)),
+        "bots_schedule_delete" => Box::pin(schedule_delete(ctx, args)),
+        "bots_trigger_save" => Box::pin(trigger_save(ctx, args)),
+        "bots_trigger_delete" => Box::pin(trigger_delete(ctx, args)),
+        "bots_item_update" => Box::pin(item_update(ctx, args)),
+        _ => return None,
+    })
+}
+
+/// Runs a `bots.*` RPC, returning its result or a readable failure. It goes straight to the bot
+/// handlers: the app's full dispatcher needs far more stack, on top of what the tool already uses.
+async fn rpc(state: &Arc<DaemonState>, method: &str, params: Value) -> Result<Value, String> {
+    if state.shutting_down.load(Ordering::SeqCst) {
+        return Err("KingsCode is shutting down".to_string());
+    }
+    // These methods open no subscriptions, so the channel and bookkeeping stay unused.
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let subs = ConnectionSubscriptions::new();
+    let reply_tx = out_tx.downgrade();
+    match Box::pin(bot_rpc::dispatch(
+        state, method, params, &reply_tx, 0, &subs,
+    ))
+    .await
+    {
+        Ok(value) => Ok(value),
+        Err(err) => Err(format!("{}: {}", err.code, err.message)),
+    }
 }
 
 /// The calling thread, when the user lets it manage bots. Read on every call, so turning the
@@ -1217,7 +1251,7 @@ async fn schedule_save(ctx: &ToolContext, args: &Value) -> Result<Value, String>
         runs_in: Some(runs_in),
         results_to: Some(results_to),
     };
-    match crate::bot_rpc::save_bot_schedule(&ctx.state, input).await {
+    match bot_rpc::save_bot_schedule(&ctx.state, input).await {
         Ok(schedule) => Ok(json!({
             "id": schedule.task.id,
             "enabled": schedule.task.enabled,
@@ -1244,7 +1278,7 @@ async fn schedule_delete(ctx: &ToolContext, args: &Value) -> Result<Value, Strin
     if let Err(message) = allow_change(ctx, &caller, &bot, "Change", None, &lines).await {
         return Err(message);
     }
-    match crate::bot_rpc::delete_bot_schedule(&ctx.state, Some(&bot.id), &id).await {
+    match bot_rpc::delete_bot_schedule(&ctx.state, Some(&bot.id), &id).await {
         Ok(()) => Ok(json!({ "deleted": id })),
         Err(err) => Err(err.message),
     }
