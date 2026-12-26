@@ -580,6 +580,15 @@ impl TransferDir {
         self.0.create_dir(relative)
     }
 
+    pub fn remove_file(&self, relative: &str) -> std::io::Result<()> {
+        self.0.remove_file(relative)
+    }
+
+    /// Removes an empty directory.
+    pub fn remove_dir(&self, relative: &str) -> std::io::Result<()> {
+        self.0.remove_dir(relative)
+    }
+
     pub fn set_permissions(
         &self,
         relative: &str,

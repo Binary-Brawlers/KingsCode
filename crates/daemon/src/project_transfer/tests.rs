@@ -1,4 +1,6 @@
+use super::source::OPTIONAL_BYTES;
 use super::*;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::process::Command;
 
@@ -45,7 +47,9 @@ fn transfer(source: &mut Source, dest: &Path) -> Result<()> {
             break;
         }
     }
-    let hash = checked!(source.check());
+    let Checked::Unchanged(hash) = checked!(source.check()) else {
+        return Err("source changed".into());
+    };
     checked!(receiver.commit(&hash));
     Ok(())
 }
@@ -220,6 +224,9 @@ fn project_transfer_cancel_disconnect_corruption_and_source_changes_clean_up() {
             }
             "destination" => {
                 let last = ok(source.read());
+                let Checked::Unchanged(checksum) = ok(source.check()) else {
+                    panic!("source changed");
+                };
                 ok(jobs.run(
                     "filesystem.transfer.write",
                     json!({"id":id,"batch":last}),
@@ -230,7 +237,7 @@ fn project_transfer_cancel_disconnect_corruption_and_source_changes_clean_up() {
                 assert!(
                     jobs.run(
                         "filesystem.transfer.commit",
-                        json!({"id":id,"checksum":ok(source.check())}),
+                        json!({"id":id,"checksum":checksum}),
                         None
                     )
                     .is_err()
@@ -331,4 +338,233 @@ fn project_transfer_two_connections_skip_only_the_selected_build_tree() {
             .is_err()
     );
     assert!(root.join("app/node_modules/cache").exists());
+}
+
+/// Copies like the app does with two current machines, sending changed files again.
+fn sync(source: &mut Source, receiver: &mut Receiver) -> Result<String> {
+    loop {
+        while !source.done {
+            checked!(receiver.write(checked!(source.read())));
+        }
+        match checked!(source.check()) {
+            Checked::Unchanged(checksum) => return Ok(checksum),
+            Checked::Changed(amendment) => checked!(receiver.amend(amendment)),
+        }
+    }
+}
+
+#[test]
+fn project_transfer_applies_overtaken_batches_in_order() {
+    let (_temp, root, dest) = fixture();
+    let content: Vec<_> = (0..=255u8).cycle().take(BYTES * 5 + 3).collect();
+    ok(fs::write(root.join("big"), &content));
+    let mut source = ok(Source::scan(root));
+    let mut batches = Vec::new();
+    while !source.done {
+        batches.push(ok(source.read()));
+    }
+    let mut receiver = ok(Receiver::begin(dest.clone(), source.total, source.mode));
+    for batch in batches.into_iter().rev() {
+        assert_eq!(receiver.next, 0);
+        ok(receiver.write(batch));
+    }
+    assert_eq!(receiver.next, 6);
+    let checksum = ok(sync(&mut source, &mut receiver));
+    ok(receiver.commit(&checksum));
+    assert_eq!(ok(fs::read(dest.join("big"))), content);
+
+    // A gap wider than the window means the app lost a batch.
+    let mut receiver = ok(Receiver::begin(
+        dest.with_extension("gap"),
+        Totals::default(),
+        0o700,
+    ));
+    let ahead = Batch {
+        records: Vec::new(),
+        checksum: String::new(),
+        done: false,
+        seq: Some(WINDOW),
+    };
+    assert!(receiver.write(ahead).is_err());
+}
+
+#[test]
+fn project_transfer_sends_again_what_changed_during_the_copy() {
+    let (_temp, root, dest) = fixture();
+    git(&root, &["init", "-q"]);
+    ok(fs::write(root.join(".gitignore"), "node_modules/\n"));
+    ok(fs::create_dir_all(root.join("node_modules")));
+    ok(fs::create_dir_all(root.join("gone/deep")));
+    ok(fs::write(root.join("a-big"), vec![1; BYTES * 2]));
+    ok(fs::write(root.join("edited"), "old"));
+    ok(fs::write(root.join("gone/deep/file"), "old"));
+    ok(fs::write(root.join("swapped"), "a file"));
+    ok(fs::write(root.join("z-unsent"), "old"));
+    let mut source = ok(Source::scan(root.clone()));
+    ok(source.exclude(HashSet::from(["node_modules".to_owned()])));
+    source.resend = true;
+    let mut receiver = ok(Receiver::begin(dest.clone(), source.total, source.mode));
+
+    // Halfway through the first large file.
+    ok(receiver.write(ok(source.read())));
+    ok(fs::write(root.join("a-big"), vec![2; BYTES]));
+    ok(fs::remove_file(root.join("z-unsent")));
+    while !source.done {
+        ok(receiver.write(ok(source.read())));
+    }
+    ok(fs::write(root.join("edited"), "new"));
+    ok(fs::remove_dir_all(root.join("gone")));
+    ok(fs::remove_file(root.join("swapped")));
+    ok(fs::create_dir(root.join("swapped")));
+    ok(fs::write(root.join("swapped/child"), "now a folder"));
+    ok(fs::write(root.join("node_modules/cache"), "ignored"));
+    let checksum = ok(sync(&mut source, &mut receiver));
+    ok(receiver.commit(&checksum));
+
+    assert_eq!(ok(fs::read(dest.join("a-big"))), vec![2; BYTES]);
+    assert_eq!(ok(fs::read(dest.join("edited"))), b"new");
+    assert_eq!(ok(fs::read(dest.join("swapped/child"))), b"now a folder");
+    for missing in ["gone", "z-unsent", "node_modules"] {
+        assert!(!dest.join(missing).exists(), "{missing}");
+    }
+    assert_eq!(
+        git(&root, &["status", "--porcelain=v1", "-uall"]),
+        git(&dest, &["status", "--porcelain=v1", "-uall"])
+    );
+    // A build may go on in a folder the copy left out. Anything else still stops the removal.
+    ok(fs::write(root.join("node_modules/cache"), "rebuilt"));
+    ok(source.unchanged());
+    ok(fs::write(root.join("edited"), "newer"));
+    assert!(source.unchanged().is_err());
+}
+
+#[test]
+fn project_transfer_gives_up_on_a_project_that_keeps_changing() {
+    let (temp, root, dest) = fixture();
+    ok(fs::write(root.join("log"), "0"));
+    let mut source = ok(Source::scan(root.clone()));
+    source.resend = true;
+    let mut receiver = ok(Receiver::begin(dest, source.total, source.mode));
+    let mut rounds = 0;
+    loop {
+        while !source.done {
+            ok(receiver.write(ok(source.read())));
+        }
+        rounds += 1;
+        ok(fs::write(root.join("log"), "0".repeat(rounds + 1)));
+        match source.check() {
+            Ok(Checked::Changed(amendment)) => ok(receiver.amend(amendment)),
+            Ok(Checked::Unchanged(_)) => panic!("missed a change"),
+            Err(message) => {
+                assert!(message.contains("changed during transfer"));
+                break;
+            }
+        }
+        assert!(rounds < 20);
+    }
+    drop(receiver);
+    assert_eq!(ok(fs::read_dir(temp.path())).count(), 1);
+}
+
+#[test]
+fn project_transfer_only_skips_build_folders_by_default() {
+    let (_temp, root, _dest) = fixture();
+    let nested = root.join("nested");
+    ok(fs::create_dir(&nested));
+    for repo in [&root, &nested] {
+        git(repo, &["init", "-q"]);
+        ok(fs::write(
+            repo.join(".gitignore"),
+            "dist/\nbuild/\nuploads/\nsmall/\nios/\n",
+        ));
+    }
+    let large = vec![0; OPTIONAL_BYTES as usize];
+    for (path, content) in [
+        ("dist/bundle", b"built".as_slice()),
+        ("build/tracked", b"kept"),
+        ("src/build/output", b"built"),
+        ("uploads/photo", &large),
+        ("small/note", b"note"),
+        ("ios/Pods/pod", &large),
+        ("ios/App/app", b"app"),
+        ("nested/dist/bundle", b"built"),
+        ("coverage/report", b"not ignored"),
+    ] {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            ok(fs::create_dir_all(parent));
+        }
+        ok(fs::write(path, content));
+    }
+    git(&root, &["add", "-f", "build/tracked"]);
+    let mut source = ok(Source::scan(root));
+    let names = |set: &std::collections::BTreeMap<String, Totals>| {
+        set.keys().cloned().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        names(&source.folders),
+        "dist ios/Pods nested/dist src/build"
+    );
+    assert_eq!(names(&source.optional), "uploads");
+    assert!(source.exclude(HashSet::from(["small".to_owned()])).is_err());
+    ok(source.exclude(HashSet::from(["uploads".to_owned()])));
+}
+
+#[test]
+fn project_transfer_accepts_concurrent_requests_and_older_apps() {
+    let (temp, root, dest) = fixture();
+    let content = vec![7; BYTES * 20];
+    ok(fs::write(root.join("big"), &content));
+    let jobs = Transfers::default();
+    let scan = ok(jobs.run(
+        "filesystem.transfer.scan",
+        json!({}),
+        Some(root.to_string_lossy().into_owned()),
+    ));
+    assert_eq!(scan.get("window"), Some(&json!(WINDOW)));
+    let begin = ok(jobs.run(
+        "filesystem.transfer.begin",
+        json!({"path":dest,"total":scan.get("total"),"mode":scan.get("mode")}),
+        None,
+    ));
+    let (source, stage) = (ok(field(&scan, "id")), ok(field(&begin, "id")));
+    let copy = || {
+        loop {
+            let batch = ok(jobs.run("filesystem.transfer.read", json!({"id":source}), None));
+            if batch.get("end").is_some() {
+                return;
+            }
+            ok(jobs.run(
+                "filesystem.transfer.write",
+                json!({"id":stage,"batch":batch}),
+                None,
+            ));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(copy);
+        }
+    });
+    let checked = ok(jobs.run("filesystem.transfer.check", json!({"id":source}), None));
+    ok(jobs.run(
+        "filesystem.transfer.commit",
+        json!({"id":stage,"checksum":checked.get("checksum")}),
+        None,
+    ));
+    assert_eq!(ok(fs::read(dest.join("big"))), content);
+
+    // One batch at a time, without numbers.
+    let second = dest.with_extension("second");
+    let mut old = ok(Source::scan(root));
+    let mut receiver = ok(Receiver::begin(second.clone(), old.total, old.mode));
+    while !old.done {
+        let mut batch = ok(old.read());
+        batch.seq = None;
+        ok(receiver.write(batch));
+    }
+    let checksum = ok(sync(&mut old, &mut receiver));
+    ok(receiver.commit(&checksum));
+    assert_eq!(ok(fs::read(second.join("big"))), content);
+    assert_eq!(ok(fs::read_dir(temp.path())).count(), 3);
 }
