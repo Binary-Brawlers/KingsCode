@@ -35,7 +35,7 @@ const AUTH_TOKEN_EXCHANGE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:t
 const AUTH_ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 const AUTH_ENVIRONMENT_BOOTSTRAP_TOKEN_TYPE: &str =
     "urn:kingscode:params:oauth:token-type:environment-bootstrap";
-/// The same token type as clients send it, so they can also pair with daemons up to 0.3.5.
+/// The same token type under the name older clients send.
 const LEGACY_AUTH_ENVIRONMENT_BOOTSTRAP_TOKEN_TYPE: &str =
     "urn:t3:params:oauth:token-type:environment-bootstrap";
 

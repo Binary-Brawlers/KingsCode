@@ -236,7 +236,7 @@ export function createTauriSshBridge(): Pick<
     fetchSshEnvironmentDescriptor: (httpBaseUrl, signal) =>
       fetchSshJson(
         httpBaseUrl,
-        "/.well-known/t3/environment",
+        "/.well-known/kingscode/environment",
         Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor),
         { method: "GET", signal: signal ?? null },
       ),

@@ -23,14 +23,14 @@ const LOCAL_DESCRIPTOR_FETCH_TIMEOUT_MS = 3_000;
 const DEFAULT_LOCAL_LABEL = "KingsCode Local";
 
 /**
- * Fetches `/.well-known/t3/environment` from `httpBaseUrl` without credentials and parses its
+ * Fetches `/.well-known/kingscode/environment` from `httpBaseUrl` without credentials and parses its
  * environment identity. Returns `null` on any transport, HTTP, timeout, or schema failure.
  */
 export async function fetchKingsCodeEnvironmentDescriptor(
   httpBaseUrl: string,
 ): Promise<KingsCodeLocalEnvironmentIdentity | null> {
   try {
-    const url = `${httpBaseUrl.replace(/\/+$/, "")}/.well-known/t3/environment`;
+    const url = `${httpBaseUrl.replace(/\/+$/, "")}/.well-known/kingscode/environment`;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId =
       controller !== null
@@ -65,7 +65,7 @@ export async function fetchKingsCodeEnvironmentDescriptor(
 }
 
 /**
- * Fetches `/.well-known/t3/environment` from the local daemon, records the identity, and runs the
+ * Fetches `/.well-known/kingscode/environment` from the local daemon, records the identity, and runs the
  * one-time legacy id migration. The request omits credentials: the descriptor is public, and the
  * daemon's CORS policy does not allow credentialed requests. Returns `null` on any failure.
  */
@@ -84,7 +84,7 @@ export async function discoverKingsCodeLocalEnvironment(
 /**
  * Detects whether `apps/web` is being served directly by a KingsCode daemon in a regular browser
  * (not inside Tauri, no launch/test bootstrap active, not a guest or hosted-static page) by
- * probing the credential-free `GET <window.location.origin>/.well-known/t3/environment` endpoint.
+ * probing the credential-free `GET <window.location.origin>/.well-known/kingscode/environment` endpoint.
  */
 export async function detectKingsCodeBrowserDaemonMode(): Promise<KingsCodeBrowserDaemonMode | null> {
   if (isTauriRuntime() || getKingsCodeDaemonBootstrap() !== null) {
