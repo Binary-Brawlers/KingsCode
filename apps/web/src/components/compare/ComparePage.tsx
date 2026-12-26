@@ -47,6 +47,10 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 const refOf = (thread: EnvironmentThreadShell) => scopeThreadRef(thread.environmentId, thread.id);
 
+/** A small cost must not read as free. */
+const formatCost = (usd: number) =>
+  usd > 0 && usd < 0.01 ? `<${formatUsd(0.01)}` : formatUsd(usd);
+
 /** The threads one task was sent to several models in, side by side. */
 export function ComparePage() {
   const { groupId } = useParams({ from: "/_chat/compare/$groupId" });
@@ -65,7 +69,7 @@ export function ComparePage() {
     try {
       const confirmed = await readLocalApi()?.dialogs.confirm(
         gt(
-          "Keep {model} and archive {count, plural, one {the other thread} other {the other {count} threads}}?\nArchived threads keep their worktrees, and you can restore them.",
+          "Keep {model} and archive {count, plural, one {the other thread} other {the other {count} threads}}?\nArchiving deletes nothing, and you can restore the threads.",
           { model: label, count: others.length },
         ),
       );
@@ -119,7 +123,7 @@ export function ComparePage() {
         </Empty>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-          <ul className="grid min-h-full grid-flow-row gap-4 md:auto-cols-[minmax(20rem,1fr)] md:grid-flow-col">
+          <ul className="grid grid-flow-row gap-4 md:auto-cols-[minmax(20rem,1fr)] md:grid-flow-col">
             {threads.map((thread) => (
               <ComparedThread
                 key={`${thread.environmentId}:${thread.id}`}
@@ -258,7 +262,7 @@ function ComparedResult({ thread }: { readonly thread: EnvironmentThreadShell })
           {totals.workedMs === null ? unknown : formatDuration(totals.workedMs, messages)}
         </Fact>
         <Fact label={gt("Cost")}>
-          {totals.costUsd === null ? unknown : formatUsd(totals.costUsd)}
+          {totals.costUsd === null ? unknown : formatCost(totals.costUsd)}
         </Fact>
         <Fact label={gt("Changes")}>
           {files ? (
