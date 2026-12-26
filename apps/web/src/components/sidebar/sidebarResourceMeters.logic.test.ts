@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@kingscode/contracts";
+import { EnvironmentId, type HostResourcesSnapshot } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,7 +7,7 @@ import {
   formatUsedOfTotal,
   resourceMeters,
 } from "@kingscode/shared/hostResourceMeters";
-import { toggledResourceMeterMode } from "./sidebarResourceMeters.logic";
+import { resolveMeterMachine, toggledResourceMeterMode } from "./sidebarResourceMeters.logic";
 
 const GIB = 1024 ** 3;
 const GB = 1000 ** 3;
@@ -111,6 +111,39 @@ describe("diskLevel", () => {
     expect(diskLevel(18 * GB, 150 * GB)).toBe("warning");
     expect(diskLevel(9 * GB, 100 * GB)).toBe("critical");
     expect(diskLevel(20 * GB, 512 * GB)).toBe("critical");
+  });
+});
+
+describe("resolveMeterMachine", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const machines = [
+    { environmentId: remote, label: "Server", phase: "offline" as const },
+    { environmentId: local, label: "Laptop", phase: "connected" as const },
+  ];
+  const resolve = (overrides: Partial<Parameters<typeof resolveMeterMachine>[0]> = {}) => {
+    const shown = resolveMeterMachine({
+      machines,
+      pinnedId: null,
+      threadEnvironmentId: null,
+      primaryId: local,
+      ...overrides,
+    });
+    return shown && [shown.machine.environmentId, shown.pinned];
+  };
+
+  it("prefers the pin, then the open thread, then this machine", () => {
+    expect(resolve({ pinnedId: local, threadEnvironmentId: remote })).toEqual([local, true]);
+    expect(resolve({ threadEnvironmentId: remote })).toEqual([remote, false]);
+    expect(resolve()).toEqual([local, false]);
+  });
+
+  it("skips machines that are no longer listed", () => {
+    const gone = EnvironmentId.make("gone");
+    expect(resolve({ pinnedId: gone, threadEnvironmentId: remote })).toEqual([remote, false]);
+    expect(resolve({ threadEnvironmentId: gone })).toEqual([local, false]);
+    expect(resolve({ primaryId: null })).toEqual([remote, false]);
+    expect(resolve({ machines: [] })).toBeNull();
   });
 });
 
