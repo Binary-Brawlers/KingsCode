@@ -569,6 +569,11 @@ export class GhosttyTerminalCore {
     );
   }
 
+  isBracketedPasteEnabled(): boolean {
+    this.ensureActive();
+    return this.modeEnabled(2004);
+  }
+
   isApplicationCursorKeys(): boolean {
     this.ensureActive();
     return this.modeEnabled(1);
@@ -635,7 +640,7 @@ export class GhosttyTerminalCore {
     if (input.length === 0) return "";
     const inputPointer = this.runtime.alloc(input.length);
     this.runtime.bytes(inputPointer, input.length).set(input);
-    const bracketed = this.modeEnabled(2004);
+    const bracketed = this.isBracketedPasteEnabled();
     const written = this.runtime.call("ghostty_wasm_alloc_usize");
     let encoded = "";
     const sizeResult = this.runtime.call(

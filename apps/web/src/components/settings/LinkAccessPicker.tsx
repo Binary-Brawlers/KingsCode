@@ -57,11 +57,12 @@ export function LinkAccessPicker({
       </Select>
       <p className="text-xs text-muted-foreground">
         {m(selected.description)}{" "}
-        <T>
-          An agent never gets more access there than its own mode here. Below full access, it can
-          change only threads this link started, not that machine's own threads, projects or
-          settings.
-        </T>
+        {value !== "read-only" ? (
+          <T>
+            Agents can send messages only to threads started through this link. Their mode here
+            still limits what they can do there.
+          </T>
+        ) : null}
       </p>
     </div>
   );

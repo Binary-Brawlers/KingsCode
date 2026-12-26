@@ -48,21 +48,35 @@ const decodeEndpoints = Schema.decodeUnknownSync(
   Schema.Struct({ endpoints: Schema.Array(AdvertisedEndpoint) }),
 );
 
-async function readPeerEndpoints(connection: PreparedConnection, signal: AbortSignal) {
+/** Calls a daemon with this client's own session there. Null when the session cannot sign one. */
+export async function fetchFromConnection(
+  connection: PreparedConnection,
+  path: string,
+  signal: AbortSignal,
+  body?: unknown,
+): Promise<Response | null> {
   const authorization = connection.httpAuthorization;
-  if (authorization?._tag === "Dpop") return [];
+  if (authorization?._tag === "Dpop") return null;
   const token =
     authorization?.token ??
     (connection.target._tag === "PrimaryConnectionTarget"
       ? await readDesktopPrimaryBearerToken()
       : null);
-  const reply = await fetch(new URL("/api/exposure/endpoints", connection.httpBaseUrl), {
-    ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+  return fetch(new URL(path, connection.httpBaseUrl), {
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
     credentials: token ? "omit" : "include",
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
   });
-  if (!reply.ok) return [];
+}
+
+async function readPeerEndpoints(connection: PreparedConnection, signal: AbortSignal) {
+  const reply = await fetchFromConnection(connection, "/api/exposure/endpoints", signal);
+  if (!reply?.ok) return [];
   const available = decodeEndpoints(await reply.json()).endpoints.filter(
     ({ status }) => status === "available",
   );

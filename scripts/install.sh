@@ -9,6 +9,7 @@
 #                            https://github.com/Binary-Brawlers/KingsCode/releases/download/v<version>
 #                            file:///abs/dir is supported for tests (KINGSCODE_VERSION is then required).
 #   KINGSCODE_INSTALL_DIR    Where versions are installed; default: $HOME/.local/lib/kingscode
+#   KINGSCODE_STAGE_ONLY     Set to 1 to unpack a verified release without activating it.
 #   KINGSCODE_BIN_DIR        Where the `kingscode` symlink is created; default: $HOME/.local/bin
 #
 # Never uses sudo. Older versions are kept; `current` points at the installed one.
@@ -87,8 +88,12 @@ esac
 
 tmp=$(mktemp -d)
 staging=""
+switch_dir=""
 cleanup() {
   rm -rf "$tmp"
+  if [ -n "$switch_dir" ]; then
+    rm -rf "$switch_dir"
+  fi
   if [ -n "$staging" ] && [ -d "$staging" ]; then
     rm -rf "$staging"
   fi
@@ -109,6 +114,9 @@ if [ -z "$version" ]; then
   [ -n "$version" ] || error "could not read the latest version from ${API_LATEST}."
 fi
 version=${version#v}
+case "$version" in
+  "" | .* | *[!a-zA-Z0-9.+-]*) error "invalid KingsCode release version." ;;
+esac
 if [ -z "$base" ]; then
   base="https://github.com/${REPO}/releases/download/v${version}"
 fi
@@ -139,6 +147,10 @@ chmod +x "${staging}/bin/kingscode"
 [ -f "${staging}/share/kingscode/web/index.html" ] ||
   error "the archive is missing share/kingscode/web/index.html."
 
+if [ "${KINGSCODE_STAGE_ONLY:-}" = 1 ] && [ "$install_dir/current" -ef "$version_dir" ]; then
+  error "refusing to stage over the active KingsCode release."
+fi
+
 backup=""
 if [ -e "$version_dir" ]; then
   backup="${install_dir}/versions/.${version}.old.$$"
@@ -156,8 +168,30 @@ if [ -n "$backup" ]; then
   rm -rf "$backup"
 fi
 
-ln -sfn "$version_dir" "${install_dir}/current"
-ln -sfn "${install_dir}/current/bin/kingscode" "${bin_dir}/kingscode"
+if [ "${KINGSCODE_STAGE_ONLY:-}" = 1 ]; then
+  echo "Staged kingscode ${version} (${label}) in ${version_dir}"
+  exit 0
+fi
+
+# Stage each link on the destination filesystem. Without -T (GNU) or -h
+# (BSD), mv would put the new link inside the previous release directory.
+switch_link() {
+  destination="$2/$3"
+  if [ -d "$destination" ] && [ ! -L "$destination" ]; then
+    error "$destination is a directory, not a release symlink."
+  fi
+  switch_dir=$(mktemp -d "$2/.switch.XXXXXX")
+  ln -s "$1" "$switch_dir/link"
+  case "$system" in
+    Darwin) mv -fh "$switch_dir/link" "$destination" ;;
+    Linux) mv -fT "$switch_dir/link" "$destination" ;;
+  esac
+  rmdir "$switch_dir"
+  switch_dir=""
+}
+
+switch_link "$version_dir" "$install_dir" current
+switch_link "${install_dir}/current/bin/kingscode" "$bin_dir" kingscode
 
 # A service installed by an older version stops every agent when the kernel kills one of their
 # commands for using too much memory. Applies without a restart, and never fails the install.
@@ -181,7 +215,25 @@ case ":${PATH:-}:" in
 esac
 echo
 echo "Next steps:"
-echo "  kingscode service install"
+case "$system" in
+  Linux) definition="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kingscode.service" ;;
+  Darwin) definition="$HOME/Library/LaunchAgents/com.kingscode.daemon.plist" ;;
+esac
+if [ -f "$definition" ]; then
+  if ! "$version_dir/bin/kingscode" service repair; then
+    echo "Warning: service repair failed. Retry with kingscode service repair." >&2
+  fi
+  echo "  Restart when ready to use the installed version:"
+  case "$system" in
+    Linux) echo "  systemctl --user restart kingscode.service" ;;
+    Darwin)
+      echo '  launchctl bootout "gui/$(id -u)/com.kingscode.daemon"'
+      echo '  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.kingscode.daemon.plist"'
+      ;;
+  esac
+else
+  echo "  kingscode service install"
+fi
 echo "  kingscode pair"
 }
 

@@ -1,5 +1,9 @@
-//! Background service management (`kingscode service install|uninstall|status|logs`)
+//! Background service management (`kingscode service install|uninstall|repair|status|start|logs`)
 //! for Linux (`systemd --user`) and macOS (`launchd`).
+
+mod control;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod definition;
 
 use std::fmt::Write as _;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -142,6 +146,7 @@ pub fn render_systemd_unit(
     let _ = writeln!(unit, "ExecStart={exec_start}");
     let _ = writeln!(unit, "Restart=on-failure");
     let _ = writeln!(unit, "RestartSec=3");
+    let _ = writeln!(unit, "TimeoutStopSec=30");
     if let Some(path_value) = path_env
         && !path_value.trim().is_empty()
     {
@@ -209,6 +214,8 @@ pub fn render_launchd_plist(
         let _ = writeln!(plist, "    <string>{}</string>", escape_xml(arg));
     }
     let _ = writeln!(plist, "  </array>");
+    let _ = writeln!(plist, "  <key>ExitTimeOut</key>");
+    let _ = writeln!(plist, "  <integer>30</integer>");
     let _ = writeln!(plist, "  <key>RunAtLoad</key>");
     let _ = writeln!(plist, "  <true/>");
     let _ = writeln!(plist, "  <key>KeepAlive</key>");
@@ -269,7 +276,7 @@ fn current_exe_absolute() -> Result<PathBuf, String> {
         }
     };
     match fs::canonicalize(&exe) {
-        Ok(canon) => Ok(canon),
+        Ok(canon) => Ok(definition::stable_executable(&canon)),
         Err(_) => Ok(absolutize_path(&exe)),
     }
 }
@@ -305,7 +312,10 @@ async fn wait_for_healthy_daemon(data_dir: &Path) -> bool {
     let deadline = tokio::time::Instant::now() + HEALTH_WAIT_TIMEOUT;
     loop {
         if let Ok(client) = DaemonHttpClient::connect(data_dir)
-            && client.probe_health().await
+            && matches!(
+                tokio::time::timeout_at(deadline, client.probe_health()).await,
+                Ok(true)
+            )
         {
             return true;
         }
@@ -316,6 +326,78 @@ async fn wait_for_healthy_daemon(data_dir: &Path) -> bool {
         let remaining = deadline.saturating_duration_since(now);
         tokio::time::sleep(remaining.min(HEALTH_POLL_INTERVAL)).await;
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn repair() -> i32 {
+    let Some(path) = installed_service_path() else {
+        println!("No installed KingsCode service to repair.");
+        return 0;
+    };
+    let Ok(original) = fs::read_to_string(&path) else {
+        eprintln!("Error: Cannot read {}.", path.display());
+        return 1;
+    };
+    let Some(definition) = definition::Definition::parse(&original) else {
+        eprintln!("Error: Cannot parse {}. Left unchanged.", path.display());
+        return 1;
+    };
+    let updated = definition.repaired(&original);
+    if updated == original {
+        println!("Service definition is already up to date. No changes needed.");
+        return 0;
+    }
+    if let Err(err) = replace_definition(&path, &updated) {
+        eprintln!("Error: Cannot update {}: {err}", path.display());
+        return 1;
+    }
+    #[cfg(target_os = "linux")]
+    if !control::reload() {
+        eprintln!(
+            "Updated the service file. Run `systemctl --user daemon-reload` before the next restart."
+        );
+        return 1;
+    }
+    // launchd has no daemon-reload equivalent. Booting out a loaded job would stop it.
+    #[cfg(target_os = "macos")]
+    println!("Reload the LaunchAgent with bootout and bootstrap, or log out and back in.");
+    println!(
+        "Updated {}. Changes apply at the next restart. No service was restarted.",
+        path.display()
+    );
+    0
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn replace_definition(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = match path.canonicalize() {
+        Ok(path) => path,
+        Err(err) => return Err(err),
+    };
+    let permissions = match fs::metadata(&path) {
+        Ok(meta) => meta.permissions(),
+        Err(err) => return Err(err),
+    };
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = match fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)
+    {
+        Ok(file) => file,
+        Err(err) => return Err(err),
+    };
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.set_permissions(permissions))
+        .and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(target_os = "linux")]
@@ -426,6 +508,7 @@ async fn run_linux(command: ServiceCommand) -> i32 {
                 1
             }
         }
+        ServiceCommand::Repair => repair(),
         ServiceCommand::Uninstall => {
             let unit_path = match linux_unit_path() {
                 Ok(path) => path,
@@ -450,7 +533,9 @@ async fn run_linux(command: ServiceCommand) -> i32 {
             println!("Uninstalled {}.", unit_path.display());
             0
         }
-        ServiceCommand::Status => {
+        ServiceCommand::Start(args) => control::start(args).await,
+        ServiceCommand::Status(args) if args.json => control::status(&args.data_dir),
+        ServiceCommand::Status(_) => {
             match Command::new("systemctl")
                 .args(["--user", "status", SYSTEMD_UNIT_NAME, "--no-pager"])
                 .status()
@@ -586,6 +671,7 @@ async fn run_macos(command: ServiceCommand) -> i32 {
                 1
             }
         }
+        ServiceCommand::Repair => repair(),
         ServiceCommand::Uninstall => {
             let plist_path = match macos_plist_path() {
                 Ok(path) => path,
@@ -609,7 +695,9 @@ async fn run_macos(command: ServiceCommand) -> i32 {
             println!("Uninstalled {}.", plist_path.display());
             0
         }
-        ServiceCommand::Status => {
+        ServiceCommand::Start(args) => control::start(args).await,
+        ServiceCommand::Status(args) if args.json => control::status(&args.data_dir),
+        ServiceCommand::Status(_) => {
             let domain = match macos_gui_domain() {
                 Ok(d) => d,
                 Err(msg) => {
@@ -678,6 +766,12 @@ async fn run_macos(command: ServiceCommand) -> i32 {
 
 /// Runs `kingscode service`, returning the process exit code.
 pub async fn run(command: ServiceCommand) -> i32 {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    match command {
+        ServiceCommand::Start(args) => return control::start(args).await,
+        ServiceCommand::Status(args) if args.json => return control::status(&args.data_dir),
+        _ => {}
+    }
     #[cfg(target_os = "linux")]
     {
         run_linux(command).await
@@ -732,6 +826,7 @@ mod tests {
         ));
         assert!(unit.contains("Restart=on-failure"));
         assert!(unit.contains("RestartSec=3"));
+        assert!(unit.contains("TimeoutStopSec=30"));
         assert!(unit.contains("Environment=\"PATH=/usr/local/bin:/opt/My Tools/bin\""));
         assert!(unit.contains("\nOOMPolicy=continue\n"));
         assert!(unit.contains("WantedBy=default.target"));
@@ -762,6 +857,7 @@ mod tests {
         assert!(plist.contains("<string>com.kingscode.daemon</string>"));
         assert!(plist.contains("<string>/Applications/Kings&amp;Code/kingscode</string>"));
         assert!(plist.contains("<string>A&amp;B &quot;Box&quot; &apos;1&apos;</string>"));
+        assert!(plist.contains("<key>ExitTimeOut</key>\n  <integer>30</integer>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
         assert!(plist.contains("<key>KeepAlive</key>\n  <true/>"));
         assert!(plist.contains("<string>/Users/alice/Kings&lt;Code&gt;/logs/daemon.log</string>"));

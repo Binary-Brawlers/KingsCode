@@ -252,6 +252,25 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("keeps RPC metadata without requesting a ticket for first-frame bearer auth", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch();
+      const socketUrl = yield* resolveRemoteWebSocketConnectionUrl({
+        bearerAuth: "first-frame",
+        wsBaseUrl: "ws://127.0.0.1:4010/",
+        httpBaseUrl: "http://127.0.0.1:4010/",
+        bearerToken: "saved-token",
+        clientMetadata: { surface: "web", deviceType: "desktop" },
+        connectionMethod: "ssh",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+      expect(fetch.calls).toHaveLength(0);
+      expect(socketUrl).toBe(
+        "ws://127.0.0.1:4010/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=ssh",
+      );
+    }),
+  );
+
   it.effect("mints a websocket url that targets the rpc route with a short-lived ticket", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(

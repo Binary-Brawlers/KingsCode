@@ -667,6 +667,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "terminal-predictive-echo",
+    title: msg("Predictive typing in remote terminals"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta instant local echo latency keyboard shell")],
+  },
+  {
     id: "thread-groups",
     title: msg("Thread groups"),
     to: "/settings/labs",

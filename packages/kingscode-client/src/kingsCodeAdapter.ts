@@ -5149,6 +5149,9 @@ export class IncrementalThreadProjection {
               : {}),
             ...(typeof request.label === "string" ? { label: request.label } : {}),
             ...(typeof request.hint === "string" ? { hint: request.hint } : {}),
+            ...(typeof request.wantedThreadId === "string" && request.wantedThreadId.trim()
+              ? { wantedThreadId: ThreadId.make(request.wantedThreadId) }
+              : {}),
             ...(Schema.is(AuthMcpClientAccess)(request.requestedAccess)
               ? { requestedAccess: request.requestedAccess }
               : {}),
@@ -7883,6 +7886,7 @@ export function createKingsCodeRpcSessionLayer(
   return Layer.succeed(
     RpcSessionFactory,
     RpcSessionFactory.of({
+      bearerAuth: "first-frame",
       connect: Effect.fn("kingsCodeAdapter.connect")(function* (connection: PreparedConnection) {
         const localBootstrap = getKingsCodeDaemonBootstrap();
         const browserDaemon = getKingsCodeBrowserDaemonMode();
@@ -8434,24 +8438,33 @@ export function createKingsCodeRpcSessionLayer(
             (isLocalConnection ? platform.listLocalEditors?.() : undefined) ?? Promise.resolve([]),
         );
         const [info, envHealth, settingsRes, uiSettingsRes, keybindingsRes, detectedEditors] =
-          yield* Effect.all([
-            runDaemonRpc<SystemInfo>("system.info"),
-            runDaemonRpc<EnvHealth>("system.env_health", { refresh: false }),
-            runDaemonRpc<SystemSettingsGetResult>("system.settings_get"),
-            runDaemonRpc<SystemUiSettingsGetResult>("system.ui_settings_get"),
-            runDaemonRpc<SystemKeybindingsGetResult>("system.keybindings_get").pipe(
-              Effect.orElseSucceed((): SystemKeybindingsGetResult => ({ rules: [] })),
-            ),
-            listLocalEditors,
-          ]).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ConnectionTransientError({
-                  reason: "remote-unavailable",
-                  detail: cause.message,
-                  hop: "server",
-                  via: "direct",
-                }),
+          yield* Effect.all(
+            [
+              runDaemonRpc<SystemInfo>("system.info"),
+              runDaemonRpc<EnvHealth>("system.env_health", { refresh: false }),
+              runDaemonRpc<SystemSettingsGetResult>("system.settings_get"),
+              runDaemonRpc<SystemUiSettingsGetResult>("system.ui_settings_get"),
+              runDaemonRpc<SystemKeybindingsGetResult>("system.keybindings_get").pipe(
+                Effect.orElseSucceed((): SystemKeybindingsGetResult => ({ rules: [] })),
+              ),
+              listLocalEditors,
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.mapError((cause) =>
+              cause instanceof DaemonAuthError
+                ? new ConnectionBlockedError({
+                    reason: "authentication",
+                    detail: cause.message,
+                    hop: "server",
+                    via: "direct",
+                  })
+                : new ConnectionTransientError({
+                    reason: "remote-unavailable",
+                    detail: cause.message,
+                    hop: "server",
+                    via: "direct",
+                  }),
             ),
           );
 

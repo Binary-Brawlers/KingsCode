@@ -542,7 +542,10 @@ pub async fn oauth_token_handler(
         }
         return redeem_peer_token(&state, &body, candidate, &code_hash, attempt).await;
     }
-    if body.peer_environment_id.is_some()
+    if extensions
+        .get::<crate::peer_listener::PeerAuthority>()
+        .is_some()
+        || body.peer_environment_id.is_some()
         || body.expected_environment_id.is_some()
         || body.peer_access.is_some()
     {
@@ -899,7 +902,16 @@ pub async fn logout_handler(State(state): State<Arc<DaemonState>>, request: Requ
     let uri = request.uri().clone();
     let extensions = request.extensions().clone();
 
-    let client_id = match resolve_request_auth(&state, &headers).await {
+    // A forwarded peer endpoint never accepts browser cookies or non-peer sessions.
+    let auth = if extensions
+        .get::<crate::peer_listener::PeerAuthority>()
+        .is_some()
+    {
+        AuthResolution::InvalidCredential
+    } else {
+        resolve_request_auth(&state, &headers).await
+    };
+    let client_id = match auth {
         AuthResolution::Authenticated(ctx) => ctx.client_id().map(str::to_string),
         AuthResolution::InvalidCredential
             if headers.contains_key(header::AUTHORIZATION)

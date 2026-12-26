@@ -45,6 +45,8 @@ import {
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+const VISIBLE_RETRY_MAX_DELAY_MS = 30_000;
+const FOCUS_RETRY_INTERVAL_NANOS = 10_000_000_000n;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -157,8 +159,12 @@ export interface EnvironmentSupervisorOptions {
   }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(
+  failureCount: number,
+  random: number,
+  maxDelayMs = RETRY_MAX_DELAY_MS,
+): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -300,6 +306,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const retryCeiling = (wakeups.isVisible ?? Effect.succeed(false)).pipe(
+    Effect.map((visible) => (visible ? VISIBLE_RETRY_MAX_DELAY_MS : RETRY_MAX_DELAY_MS)),
+  );
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
   // still probes its live session, like any other network change.
@@ -1303,7 +1312,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(backoffFailures - 1, yield* Random.next, yield* retryCeiling);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1376,10 +1385,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     connectivity.changes.pipe(Stream.runForEach(applyNetwork)),
     connectivity.status.pipe(Effect.flatMap(applyNetwork)),
   );
+  // Only cut short an ordinary retry wait. Focus must never arm a live
+  // socket probe, wake a blocked host, or accelerate device approval polling.
+  let nextFocusRetryAt = 0n;
+  const shouldWake = Effect.fnUntraced(function* (reason: ConnectionWakeups.ConnectionWakeup) {
+    if (reason !== "application-focused") return true;
+    const current = yield* SubscriptionRef.get(state);
+    if (current.phase !== "backoff" || current.lastFailure?.reason === "approval-pending")
+      return false;
+    const now = yield* Clock.monotonicTimeNanos;
+    if (now < nextFocusRetryAt) return false;
+    nextFocusRetryAt = now + FOCUS_RETRY_INTERVAL_NANOS;
+    return true;
+  });
   yield* keepRunning(
     "wakeup-listener",
     wakeups.changes.pipe(
-      Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
+      Stream.filterEffect(shouldWake),
       Stream.runForEach((reason) =>
         // A long suspension can hide a network change the platform never reported.
         (reason === "network-changed" || reason === "application-active-long"
@@ -1401,6 +1423,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* logUnexpectedFailure("loop", cause);
         const currentIntent = yield* Ref.get(intent);
         const lastFailure = unexpectedFailure(target).error;
+        const delayMs = yield* retryCeiling;
         yield* setState(
           !currentIntent.desired
             ? availableState(currentIntent, generation)
@@ -1414,11 +1437,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                   attempt: 1,
                   generation,
                   lastFailure,
-                  retryAt: (yield* Clock.currentTimeMillis) + RETRY_MAX_DELAY_MS,
+                  retryAt: (yield* Clock.currentTimeMillis) + delayMs,
                   refusedRouteIds: NO_REFUSED_ROUTES,
                 },
         );
-        yield* waitForRetrySignal(RETRY_MAX_DELAY_MS);
+        yield* waitForRetrySignal(delayMs);
       }),
     ),
     Effect.forever,

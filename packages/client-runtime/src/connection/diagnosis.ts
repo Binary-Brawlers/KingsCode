@@ -75,6 +75,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   if (failure?.reason === "session-pending") {
     return { hop: "device", cause: "session_pending" };
   }
+  if (failure?.sshFailureCode !== undefined) {
+    return { hop: "server", cause: null, guessed: true };
+  }
   if (failure?.hop !== undefined) {
     return { hop: failure.hop, cause: failure.failureCause ?? null };
   }
@@ -169,7 +172,9 @@ function steps(
   resolve: MFunctionType,
 ): string[] {
   const checkHost = resolve(
-    msg("On {host}, check Settings > Sharing & access or run `kingscode connect status`.", { host }),
+    msg("On {host}, check Settings > Sharing & access or run `kingscode connect status`.", {
+      host,
+    }),
   );
   switch (located.cause) {
     case "offline":
@@ -358,7 +363,9 @@ function helpSection(
         ? "sign-in-account-or-link-problems"
         : "this-device-cant-reach-kingscode-connect";
     case "tunnel":
-      return onThisDevice ? "this-device-cant-reach-kingscode-connect" : "the-hosts-tunnel-is-offline";
+      return onThisDevice
+        ? "this-device-cant-reach-kingscode-connect"
+        : "the-hosts-tunnel-is-offline";
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
         ? "sign-in-account-or-link-problems"
@@ -386,6 +393,91 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: MFunctionType): str
   }
 }
 
+// SSH preparation happens before KingsCode sign-in. Pairing the device again
+// cannot fix an SSH key, forwarding or service-manager failure.
+function sshDiagnosis(
+  code: string,
+  host: string,
+  resolve: MFunctionType,
+): readonly [headline: string, step: string] {
+  switch (code) {
+    case "host-key-changed":
+      return [
+        resolve(msg("The SSH host key for {host} changed", { host })),
+        resolve(
+          msg(
+            "Verify the new fingerprint with the host administrator before changing known_hosts.",
+          ),
+        ),
+      ];
+    case "host-key-unknown":
+      return [
+        resolve(msg("The SSH host key for {host} is unknown", { host })),
+        resolve(
+          msg(
+            "Connect with SSH in a terminal and verify the fingerprint before accepting the key.",
+          ),
+        ),
+      ];
+    case "ssh-auth-failed":
+      return [
+        resolve(msg("SSH authentication failed on {host}", { host })),
+        resolve(msg("Check the SSH username, key and agent by connecting in a terminal.")),
+      ];
+    case "ssh-unreachable":
+    case "timeout":
+      return [
+        code === "timeout"
+          ? resolve(msg("SSH setup timed out on {host}", { host }))
+          : resolve(msg("SSH could not reach {host}", { host })),
+        resolve(
+          msg("Check that the host is online and that the SSH alias and port work in a terminal."),
+        ),
+      ];
+    case "forward-failed":
+      return [
+        resolve(msg("SSH port forwarding failed for {host}", { host })),
+        resolve(msg("Check whether the SSH server allows local port forwarding to loopback.")),
+      ];
+    case "service-disabled":
+      return [
+        resolve(msg("The KingsCode service on {host} is disabled", { host })),
+        resolve(
+          msg(
+            "Check `kingscode service status` on the host. Enable the service there before retrying.",
+          ),
+        ),
+      ];
+    case "service-failed":
+    case "daemon-unresponsive":
+      return [
+        code === "service-failed"
+          ? resolve(msg("The KingsCode service on {host} failed", { host }))
+          : resolve(msg("The daemon on {host} did not respond", { host })),
+        resolve(msg("Run `kingscode doctor` on the host and check the daemon or service logs.")),
+      ];
+    case "install-failed":
+      return [
+        resolve(msg("KingsCode installation failed on {host}", { host })),
+        resolve(msg("Check the host's disk space, permissions and access to GitHub Releases.")),
+      ];
+    case "unsupported-platform":
+      return [
+        resolve(msg("SSH setup is unavailable for {host}", { host })),
+        resolve(
+          msg(
+            "Check whether this device and the remote operating system and architecture support SSH setup.",
+          ),
+        ),
+      ];
+    default:
+      return [
+        resolve(msg("SSH setup failed for {host}", { host })),
+        resolve(msg("Check the SSH error below and try connecting in a terminal.")),
+      ];
+  }
+}
+
 /**
  * Turns a connection state into what failed, in order, and what to try. Returns
  * null when nothing has failed. Web and mobile render this same model.
@@ -398,16 +490,22 @@ export function presentConnectionDiagnosis(
   if (located === null) return null;
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
+  const sshCode = located.cause === null ? failure?.sshFailureCode : undefined;
+  const ssh = sshCode === undefined ? null : sshDiagnosis(sshCode, host, resolve);
   const relayPath =
-    located.hop === "relay" ||
-    located.hop === "tunnel" ||
-    (failure === null && input.relayStatus?.status === "offline") ||
-    (failure?.via ?? input.via) === "relay";
+    ssh === null &&
+    (located.hop === "relay" ||
+      located.hop === "tunnel" ||
+      (failure === null && input.relayStatus?.status === "offline") ||
+      (failure?.via ?? input.via) === "relay");
   const order: ReadonlyArray<ConnectionHop> = HOP_ORDER[relayPath ? "relay" : "direct"];
   const failedIndex = order.indexOf(located.hop);
   const hops = order.map((hop, index): ConnectionDiagnosisHop => ({
     hop,
-    label: hopLabel(hop, host, resolve),
+    label:
+      ssh && hop === "server"
+        ? resolve(msg("SSH to {host}", { host }))
+        : hopLabel(hop, host, resolve),
     result:
       index === failedIndex
         ? "failed"
@@ -424,7 +522,7 @@ export function presentConnectionDiagnosis(
   };
   add(
     resolve(msg("Cause", { $context: "diagnostics field label" })),
-    located.cause ?? failure?.reason,
+    sshCode ?? located.cause ?? failure?.reason,
   );
   add(resolve(msg("HTTP status")), httpStatus);
   add(
@@ -439,7 +537,11 @@ export function presentConnectionDiagnosis(
   );
   add(
     resolve(msg("Route", { $context: "diagnostics field label" })),
-    relayPath ? "KingsCode Connect" : resolve(msg("Direct", { $context: "connection route" })),
+    ssh
+      ? "SSH"
+      : relayPath
+        ? "KingsCode Connect"
+        : resolve(msg("Direct", { $context: "connection route" })),
   );
   add(resolve(msg("App version")), input.clientVersion);
   add(resolve(msg("Host version")), input.serverVersion);
@@ -447,9 +549,9 @@ export function presentConnectionDiagnosis(
   add(resolve(msg("Trace ID")), failure?.traceId);
 
   return {
-    headline: headline(host, located, failure, resolve),
+    headline: ssh?.[0] ?? headline(host, located, failure, resolve),
     hops,
-    steps: steps(host, located, failure, resolve),
+    steps: ssh ? [ssh[1]] : steps(host, located, failure, resolve),
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"

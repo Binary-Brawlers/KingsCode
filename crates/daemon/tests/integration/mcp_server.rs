@@ -1233,7 +1233,7 @@ async fn thread_tools_default_to_the_callers_project_and_reach_other_projects() 
     assert!(is_error);
     assert!(
         text.as_str()
-            .is_some_and(|text| text.contains("does not exist"))
+            .is_some_and(|text| text.contains("call peer_thread_read"))
     );
 
     // A thread cannot message or interrupt itself.
@@ -1319,6 +1319,34 @@ async fn a_bot_chat_stays_in_its_own_project() {
                 .is_some_and(|text| text.contains("does not exist")),
             "{tool}: {text}"
         );
+    }
+    // Nor does it reach other machines, or learn whether any are linked.
+    let (_, tools) = h.rpc(&token, "tools/list", json!({})).await;
+    assert!(
+        !tool_names(&tools)
+            .iter()
+            .any(|name| name.starts_with("peer_"))
+    );
+    for (tool, args) in [
+        ("peer_list", json!({})),
+        ("peer_thread_read", json!({ "threadId": stranger.id })),
+        (
+            "peer_thread_read",
+            json!({ "threadId": stranger.id, "environmentId": "other" }),
+        ),
+        (
+            "peer_thread_launch",
+            json!({ "environmentId": "other", "projectId": project, "prompt": "hi" }),
+        ),
+        (
+            "peer_thread_send",
+            json!({ "environmentId": "other", "threadId": sibling.id, "message": "hi" }),
+        ),
+        ("peer_link_request", json!({ "reason": "please" })),
+    ] {
+        let (is_error, text) = h.call_tool(&token, tool, args).await;
+        assert!(is_error, "{tool} must refuse");
+        assert_eq!(text, json!("A bot's chat cannot use other machines."));
     }
     h.handle.shutdown().await;
 }

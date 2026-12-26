@@ -36,6 +36,7 @@ pub async fn run(args: InfoArgs) -> i32 {
     let data_dir_str = args.data_dir.display().to_string();
 
     let mut running = false;
+    let mut healthy = false;
     let mut pid: Option<u32> = None;
     let mut environment_id: Option<String> = None;
     let mut label: Option<String> = None;
@@ -51,6 +52,9 @@ pub async fn run(args: InfoArgs) -> i32 {
         && let Ok(descriptor) = client.get_json("/.well-known/t3/environment").await
     {
         running = true;
+        if args.json {
+            healthy = client.probe_health().await;
+        }
         pid = Some(client.info().pid);
         port = Some(client.info().port);
         version = match descriptor.get("serverVersion").and_then(Value::as_str) {
@@ -92,6 +96,7 @@ pub async fn run(args: InfoArgs) -> i32 {
     if args.json {
         let payload = json!({
             "running": running,
+            "healthy": healthy,
             "pid": pid,
             "environmentId": environment_id,
             "label": label,

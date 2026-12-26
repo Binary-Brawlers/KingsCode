@@ -195,10 +195,14 @@ async fn mcp_post(State(state): State<Arc<DaemonState>>, request: Request) -> Re
     {
         return (StatusCode::SERVICE_UNAVAILABLE, "Daemon is shutting down").into_response();
     }
-    if let Some(session) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| state.mcp.sessions.lookup_bearer(value))
+    if request
+        .extensions()
+        .get::<crate::peer_listener::PeerAuthority>()
+        .is_none()
+        && let Some(session) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| state.mcp.sessions.lookup_bearer(value))
     {
         let ctx = ToolContext {
             state,

@@ -46,6 +46,7 @@ const server = vi.hoisted(() => ({
   answer: Promise.resolve(),
   machines: [] as LinkableMachine[],
   prepared: null as PreparedConnection | null,
+  host: null as PreparedConnection | null,
 }));
 
 const mintPairingCode = vi.hoisted(() => vi.fn());
@@ -74,16 +75,31 @@ vi.mock(import("~/state/entities"), async (original) => ({
     {
       environmentId: vmLink.environmentId,
       id: ProjectId.make("other"),
-      title: "Other environment",
+      title: "Build tools",
     },
   ]) as never,
+  useThreadShells: (() => [
+    {
+      environmentId: vmLink.environmentId,
+      id: ThreadId.make("wanted"),
+      projectId: ProjectId.make("other"),
+    },
+  ]) as never,
+}));
+const openRoute = vi.hoisted(() => vi.fn());
+vi.mock(import("~/state/peerRoutes"), async (original) => ({
+  ...(await original()),
+  canOpenPeerRoute: (source, target) => source !== null && target !== null,
+  openPeerRoute: openRoute,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
   usePreparedConnection: (id) =>
     Option.fromNullishOr(
-      id !== null && server.prepared?.environmentId === id ? server.prepared : null,
+      [server.prepared, server.host].find(
+        (connection) => id !== null && connection?.environmentId === id,
+      ),
     ),
   useEnvironmentScope: (id, scope) =>
     id !== null &&
@@ -98,6 +114,7 @@ function setup() {
   server.answer = Promise.resolve();
   server.machines = [];
   server.prepared = null;
+  server.host = null;
 }
 
 vi.mock(import("~/state/peerLinks"), async (original) => {
@@ -151,7 +168,7 @@ describe("LinkedEnvironmentsSettings", () => {
     await screen.getByText("All registered projects", { exact: true }).click();
     await expect.element(screen.getByRole("button", { name: "Create peer code" })).toBeDisabled();
     await screen.getByText("Build logs", { exact: true }).click();
-    expect(screen.getByText("Other environment", { exact: true }).query()).toBeNull();
+    expect(screen.getByText("Build tools", { exact: true }).query()).toBeNull();
     await screen.getByText("Also allow execution in local checkouts", { exact: true }).click();
     await screen.getByRole("button", { name: "Create peer code" }).click();
     await expect.element(screen.getByLabelText("Peer pairing code")).toHaveValue("SCOPED-FIXTURE");
@@ -344,6 +361,101 @@ describe("LinkedEnvironmentsSettings", () => {
       />,
     );
     await expect.element(screen.getByText("Linked boat-task")).toBeVisible();
+  });
+
+  it("links the machine that has the requested thread in one confirmation", async () => {
+    setup();
+    const environmentId = vmLink.environmentId;
+    const connection = (id: EnvironmentId): PreparedConnection => ({
+      environmentId: id,
+      label: id,
+      httpBaseUrl: "http://127.0.0.1:41001",
+      socketUrl: "ws://127.0.0.1:41001/ws",
+      target: BearerConnectionTarget.make({ environmentId: id, label: id, connectionId: id }),
+      httpAuthorization: { _tag: "Bearer", token: "fixture-owner" },
+      descriptor: {
+        environmentId: id,
+        label: id,
+        platform: { os: "linux", arch: "x64", machine: "server" },
+        serverVersion: "0.1.0",
+        orchestrationProtocolVersion: 2,
+        capabilities: { repositoryIdentity: false, peerLinkPairingCodes: true },
+      },
+    });
+    server.prepared = connection(environmentId);
+    server.host = connection(hostId);
+    server.machines = [
+      {
+        environmentId,
+        label: vmLink.label,
+        connected: true,
+        machine: "server",
+        connectOnly: false,
+        linked: false,
+        urls: [],
+      },
+    ];
+    const fetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) =>
+        String(input).endsWith("/api/exposure/endpoints")
+          ? Response.json({ endpoints: [] })
+          : fetch(input, init),
+      );
+    mintPairingCode.mockReset();
+    mintPairingCode.mockResolvedValue(Result.succeed("MINTED-FIXTURE"));
+    openRoute.mockResolvedValue("http://127.0.0.1:20001");
+    answerPeer.mockReset();
+    answerPeer.mockResolvedValue({ _tag: "Success", value: undefined });
+    const item: LinkRequestItem = {
+      id: TurnItemId.make("item-peer-link-request-2"),
+      threadId: ThreadId.make("test-thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "running",
+      title: null,
+      startedAt: vmLink.linkedAt,
+      completedAt: null,
+      updatedAt: vmLink.linkedAt,
+      type: "link_request",
+      reason: "Read the thread you named",
+      requestedAccess: "auto",
+      wantedThreadId: ThreadId.make("wanted"),
+      linkStatus: "pending",
+    };
+    await using screen = await render(
+      <LinkRequestCard environmentId={hostId} item={item} visibility="local" />,
+    );
+    await screen.getByRole("button", { name: "Review link…" }).click();
+    await expect.element(screen.getByText("Build tools", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Read only", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Link", exact: true }).click();
+    await expect.poll(() => answerPeer.mock.calls.length).toBe(1);
+    expect(mintPairingCode).toHaveBeenCalledWith(environmentId, "read-only", {
+      projectIds: ["other"],
+      workspace: "worktree-only",
+    });
+    expect(answerPeer).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: {
+        threadId: item.threadId,
+        turnItemId: item.id,
+        answer: {
+          type: "link",
+          environmentId,
+          label: vmLink.label,
+          urls: ["http://127.0.0.1:20001"],
+          access: "read-only",
+          pairingCode: "MINTED-FIXTURE",
+        },
+      },
+    });
   });
 
   it("shows a link made elsewhere while the composer keeps the list loaded", async () => {

@@ -8,7 +8,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use kingscode_ssh::{
     DiscoveredHost, EnsureOptions, EnsureOutcome, PasswordPromptRequest, PasswordPrompter,
-    SshBootstrap, SshManager, SshManagerConfig, SshTarget,
+    PeerForwardDirection, SshBootstrap, SshManager, SshManagerConfig, SshServiceInstallResult,
+    SshServiceStatus, SshTarget,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -147,6 +148,8 @@ impl PasswordPrompter for TauriPasswordPrompter {
 
 pub struct SshState {
     manager: SshManager,
+    #[cfg(unix)]
+    peer_listener: tokio::sync::OnceCell<tokio::task::JoinHandle<()>>,
     prompts: Arc<PasswordPrompts>,
 }
 
@@ -181,7 +184,12 @@ impl SshState {
                 prompts: Arc::clone(&prompts),
             }),
         );
-        Self { manager, prompts }
+        Self {
+            manager,
+            prompts,
+            #[cfg(unix)]
+            peer_listener: tokio::sync::OnceCell::new(),
+        }
     }
 }
 
@@ -189,6 +197,10 @@ pub async fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<SshState>() {
         state.prompts.close();
         state.manager.shutdown().await;
+        #[cfg(unix)]
+        if let Some(listener) = state.peer_listener.get() {
+            listener.abort();
+        }
     }
 }
 
@@ -218,12 +230,19 @@ pub async fn resolve_ssh_host(alias: String) -> Result<SshTarget, String> {
 pub struct SshEnsureOptions {
     #[serde(default)]
     issue_pairing_token: bool,
+    compression: Option<bool>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum SshEnsureResult {
     Ready(SshBootstrap),
+    Failed {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        code: &'static str,
+        message: String,
+    },
     PromptCancelled {
         #[serde(rename = "type")]
         kind: &'static str,
@@ -237,23 +256,60 @@ pub async fn ensure_ssh_environment(
     target: SshTarget,
     options: Option<SshEnsureOptions>,
 ) -> Result<SshEnsureResult, String> {
-    let issue_pairing_token = options.is_some_and(|options| options.issue_pairing_token);
+    let options = options.map_or_else(EnsureOptions::default, |options| EnsureOptions {
+        issue_pairing_token: options.issue_pairing_token,
+        compression: options.compression,
+    });
+    Ok(match state.manager.ensure(&target, options).await {
+        Ok(EnsureOutcome::Ready(bootstrap)) => SshEnsureResult::Ready(bootstrap),
+        Ok(EnsureOutcome::PromptCancelled { message }) => SshEnsureResult::PromptCancelled {
+            kind: "ssh-password-prompt-cancelled",
+            message,
+        },
+        Err(error) => SshEnsureResult::Failed {
+            kind: "ssh-environment-failed",
+            code: error.code(),
+            message: error.to_string(),
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn get_ssh_service_status(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+) -> Result<SshServiceStatus, String> {
     state
         .manager
-        .ensure(
-            &target,
-            EnsureOptions {
-                issue_pairing_token,
-            },
-        )
+        .get_ssh_service_status(&target)
         .await
-        .map(|outcome| match outcome {
-            EnsureOutcome::Ready(bootstrap) => SshEnsureResult::Ready(bootstrap),
-            EnsureOutcome::PromptCancelled { message } => SshEnsureResult::PromptCancelled {
-                kind: "ssh-password-prompt-cancelled",
-                message,
-            },
-        })
+        .map_err(|error| error.to_string())
+}
+
+/// Explicit user action. Agents on this host are interrupted and resume after the restart.
+#[tauri::command]
+pub async fn install_ssh_service(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+    expected_environment_id: String,
+) -> Result<SshServiceInstallResult, String> {
+    state
+        .manager
+        .install_ssh_service(&target, &expected_environment_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn update_ssh_environment(
+    state: tauri::State<'_, SshState>,
+    target: SshTarget,
+    expected_environment_id: String,
+) -> Result<String, String> {
+    state
+        .manager
+        .update_ssh_environment(&target, &expected_environment_id)
+        .await
         .map_err(|error| error.to_string())
 }
 
@@ -295,6 +351,57 @@ pub(crate) async fn close_ssh_preview_forward(
     state
         .manager
         .close_preview_forward(&target, local_port)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// A reverse forward can reach only the embedded daemon's private peer socket. Never use
+/// a server-supplied port as a destination on this computer.
+#[tauri::command]
+pub(crate) async fn open_ssh_peer_route(
+    state: tauri::State<'_, SshState>,
+    daemon: tauri::State<'_, crate::DesktopDaemonState>,
+    source: Option<SshTarget>,
+    target: Option<SshTarget>,
+    target_port: u16,
+) -> Result<(), String> {
+    use kingscode_daemon::peer_listener;
+    let (server, direction) = match (source, target) {
+        (None, Some(server)) if peer_listener::PEER_PORTS.contains(&target_port) => {
+            (server, PeerForwardDirection::FromServer)
+        }
+        (Some(server), None) => {
+            let daemon = match daemon.daemon().await {
+                Ok(daemon) => daemon,
+                Err(error) => return Err(error),
+            };
+            let local = daemon.state();
+            if target_port != peer_listener::peer_port(&local.environment_id) {
+                return Err("The peer port does not match this computer.".to_owned());
+            }
+            #[cfg(unix)]
+            if let Err(error) = state
+                .peer_listener
+                .get_or_try_init(|| async {
+                    state
+                        .manager
+                        .bind_peer_socket(target_port)
+                        .await
+                        .map(|listener| {
+                            tokio::spawn(peer_listener::serve_desktop(Arc::clone(local), listener))
+                        })
+                })
+                .await
+            {
+                return Err(error.to_string());
+            }
+            (server, PeerForwardDirection::ToServer)
+        }
+        _ => return Err("Unsupported SSH peer route.".to_owned()),
+    };
+    state
+        .manager
+        .open_peer_forward(&server, target_port, direction)
         .await
         .map_err(|error| error.to_string())
 }

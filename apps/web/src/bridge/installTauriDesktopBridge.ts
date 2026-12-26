@@ -13,10 +13,7 @@ import {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type AdvertisedEndpoint,
   type DesktopBridge,
-  type DesktopServerExposureMode,
-  type DesktopServerExposureState,
   type DesktopSshEnvironmentEnsureResultSchema,
   type DesktopSshPasswordPromptRequest,
   type DesktopUpdateActionResult,
@@ -32,6 +29,8 @@ import {
   loadTestBootstrapIfConfigured,
   setKingsCodeDaemonBootstrap,
 } from "@kingscode/client/daemonBootstrap";
+import { createDaemonExposureBridge } from "./daemonExposure";
+import { getSshCompression } from "../connection/sshPreferences";
 import { getKingsCodeDaemonClient } from "../client/webDaemonClient";
 import {
   detectKingsCodeBrowserDaemonMode,
@@ -153,15 +152,19 @@ async function fetchSshJson<T>(
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") {
     throw new Error("SSH requests require a forwarded loopback URL.");
   }
+  const timeout = AbortSignal.timeout(10_000);
   const response = await fetch(url.href, {
     ...init,
+    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     credentials: "omit",
     redirect: "error",
     cache: "no-store",
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    throw new Error(`[ssh_http:${response.status}] ${body || response.statusText}`);
+    throw Object.assign(new Error(`[ssh_http:${response.status}] ${body || response.statusText}`), {
+      httpStatus: response.status,
+    });
   }
   return decode(await response.json());
 }
@@ -171,7 +174,11 @@ export function createTauriSshBridge(): Pick<
   | "discoverSshHosts"
   | "resolveSshHost"
   | "ensureSshEnvironment"
+  | "getSshServiceStatus"
+  | "installSshService"
+  | "updateSshEnvironment"
   | "disconnectSshEnvironment"
+  | "openSshPeerRoute"
   | "fetchSshEnvironmentDescriptor"
   | "bootstrapSshBearerSession"
   | "fetchSshSessionState"
@@ -203,24 +210,40 @@ export function createTauriSshBridge(): Pick<
       await Promise.all(promptSubscriptions);
       const result = await invokeSsh<typeof DesktopSshEnvironmentEnsureResultSchema.Type>(
         "ensure_ssh_environment",
-        { target, options },
+        {
+          target,
+          options:
+            options?.compression === undefined && getSshCompression()
+              ? { ...options, compression: true }
+              : options,
+        },
       );
       if ("type" in result) {
+        if (result.type === "ssh-environment-failed") {
+          throw Object.assign(new Error(result.message), { sshFailureCode: result.code });
+        }
         throw new Error(result.message);
       }
       return result;
     },
+    getSshServiceStatus: (target) => invokeSsh("get_ssh_service_status", { target }),
+    installSshService: (target, expectedEnvironmentId) =>
+      invokeSsh("install_ssh_service", { target, expectedEnvironmentId }),
+    updateSshEnvironment: (target, expectedEnvironmentId) =>
+      invokeSsh("update_ssh_environment", { target, expectedEnvironmentId }),
     disconnectSshEnvironment: (target) => invokeSsh("disconnect_ssh_environment", { target }),
-    fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
+    openSshPeerRoute: (route) => invokeSsh("open_ssh_peer_route", { ...route }),
+    fetchSshEnvironmentDescriptor: (httpBaseUrl, signal) =>
       fetchSshJson(
         httpBaseUrl,
         "/.well-known/t3/environment",
         Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor),
-        { method: "GET" },
+        { method: "GET", signal: signal ?? null },
       ),
-    bootstrapSshBearerSession: (httpBaseUrl, credential) =>
+    bootstrapSshBearerSession: (httpBaseUrl, credential, signal) =>
       fetchSshJson(httpBaseUrl, "/oauth/token", Schema.decodeUnknownSync(AuthAccessTokenResult), {
         method: "POST",
+        signal: signal ?? null,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: AuthTokenExchangeGrantType,
@@ -231,13 +254,14 @@ export function createTauriSshBridge(): Pick<
           client_device_type: "desktop",
         }),
       }),
-    fetchSshSessionState: (httpBaseUrl, bearerToken) =>
+    fetchSshSessionState: (httpBaseUrl, bearerToken, signal) =>
       fetchSshJson(
         httpBaseUrl,
         "/api/auth/session",
         Schema.decodeUnknownSync(Schema.toCodecJson(AuthSessionState)),
         {
           method: "GET",
+          signal: signal ?? null,
           headers: { Authorization: `Bearer ${bearerToken}` },
         },
       ),
@@ -247,37 +271,6 @@ export function createTauriSshBridge(): Pick<
       subscribe<string>("kingscode://ssh-password-prompt-settled", listener),
     resolveSshPasswordPrompt: (requestId, password) =>
       invokeSsh("resolve_ssh_password_prompt", { requestId, password }),
-  };
-}
-
-/**
- * Bridges desktop network-exposure controls to the local KingsCode daemon's `exposure.*` RPCs.
- */
-export function createDaemonExposureBridge(
-  request: <TResult>(method: string, params?: unknown) => Promise<TResult> = (method, params) =>
-    getKingsCodeDaemonClient().request(method, params),
-): Pick<
-  DesktopBridge,
-  | "getServerExposureState"
-  | "setServerExposureMode"
-  | "setTailscaleServeEnabled"
-  | "getAdvertisedEndpoints"
-> {
-  return {
-    getServerExposureState: () => request<DesktopServerExposureState>("exposure.get_state", {}),
-    setServerExposureMode: (mode: DesktopServerExposureMode) =>
-      request<DesktopServerExposureState>("exposure.set_mode", { mode }),
-    setTailscaleServeEnabled: (input) =>
-      request<DesktopServerExposureState>("exposure.set_tailscale_serve", {
-        enabled: input.enabled,
-        ...(input.port !== undefined ? { port: input.port } : {}),
-      }),
-    getAdvertisedEndpoints: async () => {
-      const result = await request<
-        readonly AdvertisedEndpoint[] | { readonly endpoints: readonly AdvertisedEndpoint[] }
-      >("exposure.advertised_endpoints", {});
-      return "endpoints" in result ? result.endpoints : result;
-    },
   };
 }
 
@@ -762,7 +755,9 @@ export async function installTauriDesktopBridge(): Promise<void> {
     setSnapShotAnimationDestination: noopAsync,
     dismissSnapShotAnimation: noopAsync,
     acknowledgeSnapShot: noopAsync,
-    ...createDaemonExposureBridge(),
+    ...createDaemonExposureBridge((method, params) =>
+      getKingsCodeDaemonClient().request(method, params),
+    ),
     getWslState: async () => ({
       enabled: false,
       distro: null,
