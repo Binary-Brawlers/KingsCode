@@ -651,18 +651,21 @@ struct SubscriptionState {
 
 #[derive(Clone)]
 pub(crate) struct ConnectionSubscriptions {
+    transfers: crate::project_transfer::Transfers,
     inner: Arc<Mutex<SubscriptionState>>,
 }
 
 impl ConnectionSubscriptions {
     pub(crate) fn new() -> Self {
         Self {
+            transfers: Default::default(),
             inner: Arc::new(Mutex::new(SubscriptionState::default())),
         }
     }
 
     pub(crate) fn with_pty_sender(pty_tx: mpsc::WeakSender<WsOutbound>) -> Self {
         Self {
+            transfers: Default::default(),
             inner: Arc::new(Mutex::new(SubscriptionState {
                 pty_tx: Some(pty_tx),
                 ..SubscriptionState::default()
@@ -3497,6 +3500,16 @@ async fn dispatch_rpc_inner(
                 RawRpcResponseJson::from_static(r#"{"unsubscribed":false}"#)
             })
         }
+        "filesystem.transfer.scan"
+        | "filesystem.transfer.read"
+        | "filesystem.transfer.check"
+        | "filesystem.transfer.release"
+        | "filesystem.transfer.begin"
+        | "filesystem.transfer.write"
+        | "filesystem.transfer.commit"
+        | "filesystem.transfer.cancel"
+        | "filesystem.transfer.trash"
+        | "filesystem.mkdir" => subs.transfers.dispatch(state, method, params).await,
         "filesystem.browse" => crate::filesystem_rpc::dispatch(params).await,
         other
             if other == "thread.worktree_occupants"

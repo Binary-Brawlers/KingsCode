@@ -8,7 +8,7 @@ use kingscode_protocol::{
 };
 use serde_json::Value;
 
-fn expand_path(path: &str, cwd: Option<&str>) -> Result<PathBuf, String> {
+pub(crate) fn expand_path(path: &str, cwd: Option<&str>) -> Result<PathBuf, String> {
     let expanded = if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
         let Some(home) = home else {
@@ -72,7 +72,7 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn normalized_path(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    dunce::simplified(path).to_string_lossy().into_owned()
 }
 
 fn browse(partial_path: &str, cwd: Option<&str>) -> Result<FilesystemBrowseResult, String> {
@@ -111,7 +111,17 @@ fn browse(partial_path: &str, cwd: Option<&str>) -> Result<FilesystemBrowseResul
         if name.is_empty() {
             continue;
         }
+        #[cfg(windows)]
+        let hidden = {
+            use std::os::windows::fs::MetadataExt;
+            entry
+                .metadata()
+                .is_ok_and(|m| m.file_attributes() & 0x2 != 0)
+        };
+        #[cfg(not(windows))]
+        let hidden = false;
         entries.push(FilesystemBrowseEntry {
+            hidden: hidden.then_some(true),
             name,
             full_path: normalized_path(&entry.path()),
         });
@@ -175,7 +185,7 @@ mod tests {
     }
 
     fn canonical_path(path: &Path) -> String {
-        ok_or_panic(fs::canonicalize(path), "canonicalize test path")
+        ok_or_panic(dunce::canonicalize(path), "canonicalize test path")
             .to_string_lossy()
             .into_owned()
     }

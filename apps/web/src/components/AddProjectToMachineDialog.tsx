@@ -4,11 +4,17 @@ import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@kingscode/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
-  getCloneDestinationPath,
   getCloneDirectoryPath,
 } from "@kingscode/client-runtime/operations/projects";
-import { resolvePastedPath } from "@kingscode/shared/path";
+import { inferProjectTitleFromPath } from "@kingscode/client-runtime/state/projects";
+import { MachineFolderPicker } from "./MachineFolderPicker";
+import { MoveProjectForm } from "./MoveProjectForm";
+import { useEnvironmentScope } from "../state/session";
 import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   type EnvironmentId,
   type ProjectIgnoredFile,
   type ScopedProjectRef,
@@ -21,12 +27,12 @@ import {
   withoutRemoteUrlCredentials,
 } from "@kingscode/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { useAddProjectTargets, type AddProjectTarget } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import {
@@ -74,7 +80,7 @@ const useRequest = create<{ request: AddProjectToMachineRequest | null; session:
 
 let endRequestWithProject: (() => void) | null = null;
 
-/** Opens the dialog that clones a project onto another connected machine. */
+/** Opens the dialog that copies a project onto another connected machine. */
 export function openAddProjectToMachine(request: AddProjectToMachineRequest) {
   if (readProject(request.projectRef) === null) return;
   endRequestWithProject?.();
@@ -100,19 +106,25 @@ export function AddProjectToMachineDialogHost() {
 
 function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
   const gt = useGT();
-  const id = useId();
   const project = useProject(request.projectRef);
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();
   const targets = useAddProjectTargets(project, useLogicalProjectEnvironments(project, false));
-  const [targetId, setTargetId] = useState(request.targetEnvironmentId);
-  const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const [targetId, setTargetId] = useState(
+    request.targetEnvironmentId ?? targets[0]?.environmentId ?? null,
+  );
+  const [busyTarget, setBusyTarget] = useState<AddProjectTarget | null>(null);
+  const target =
+    busyTarget ??
+    (targetId ? targets.find((t) => t.environmentId === targetId) : targets[0]) ??
+    null;
+  const [choice, setChoice] = useState<"move" | "clone" | null>(null);
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
-    project?.repositoryIdentity?.origin?.remoteUrl ??
-      project?.repositoryIdentity?.locator.remoteUrl ??
+    project?.repositoryIdentity?.origin?.remoteUrl ||
+      project?.repositoryIdentity?.locator.remoteUrl ||
       "",
   );
   const [protocol, setProtocol] = useState<CloneProtocol | null>(() => cloneUrlProtocol(sourceUrl));
@@ -122,18 +134,31 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
 
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
-  const defaultPath = getCloneDestinationPath(
-    getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
-    getCloneDirectoryPath(
-      sourceUrl,
-      targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
-    ),
-  );
-  const [pathOverride, setPathOverride] = useState<string | null>(null);
-  const destinationPath = pathOverride ?? defaultPath;
-
+  const mode = busyTarget || !sourceUrl ? "move" : choice;
   const capabilities = source?.serverConfig?.environment.capabilities;
-  const canListFiles = capabilities?.ignoredFileListing === true;
+  const canRead = useEnvironmentScope(request.projectRef.environmentId, AuthFilesystemReadScope);
+  const canWrite = useEnvironmentScope(target?.environmentId ?? null, AuthFilesystemWriteScope);
+  const canAdd = useEnvironmentScope(target?.environmentId ?? null, AuthOrchestrationOperateScope);
+  const canClone = useEnvironmentScope(target?.environmentId ?? null, AuthSourceControlWriteScope);
+  const targetSupportsMove =
+    targetEnvironment?.serverConfig?.environment.capabilities?.projectTransfer === true;
+  const outdated = [
+    capabilities?.projectTransfer !== true ? source?.label : null,
+    !targetSupportsMove ? target?.label : null,
+  ].filter(Boolean);
+  const blocked =
+    !target || source?.connection.phase !== "connected"
+      ? gt("The machine is disconnected. Reconnect to continue.")
+      : mode === "move" && outdated.length > 0
+        ? gt("Update KingsCode on {machines} to move a folder.", { machines: outdated.join(", ") })
+        : !canAdd
+          ? gt("This connection cannot add projects.")
+          : mode === "move" && (!canRead || !canWrite)
+            ? gt("Moving requires read access on the source and write access on the destination.")
+            : mode === "clone" && !canClone
+              ? gt("This connection cannot clone repositories.")
+              : null;
+  const canListFiles = mode === "clone" && capabilities?.ignoredFileListing === true;
   const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
@@ -194,7 +219,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   // Lands the user on the new machine right away; its composer shows the clone
   // and holds sends until it finishes. A draft open on the source project moves
   // over with whatever was typed in it.
-  const openClonedProject = (targetRef: ScopedProjectRef) => {
+  const openAddedProject = (targetRef: ScopedProjectRef) => {
     const drafts = useComposerDraftStore.getState();
     const draftId = routeDraftId as DraftId | undefined;
     const draft = draftId ? drafts.getDraftSession(draftId) : null;
@@ -216,7 +241,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     void handleNewThread(targetRef);
   };
 
-  const submit = async () => {
+  const submit = async (destinationPath: string) => {
     if (!project || !target || submitting) return;
     if (destinationPath.trim().length === 0) {
       setError(gt("Choose a folder on the other machine."));
@@ -247,7 +272,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         const targetRef = scopeProjectRef(target.environmentId, projectId);
         silenceProjectCloneToasts(targetRef);
         close();
-        openClonedProject(targetRef);
+        openAddedProject(targetRef);
       }
     } catch (cause) {
       setError(thrownErrorMessage(cause, m) ?? gt("Could not start the clone."));
@@ -256,249 +281,328 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     releaseToastHold();
   };
 
+  const options = (
+    <>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+            <EnvironmentMachineIcon
+              kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
+              className="size-3.5 shrink-0"
+            />
+            <span className="truncate">{source?.label ?? gt("This machine")}</span>
+          </span>
+          <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
+            <MiddleTruncate value={project?.workspaceRoot ?? ""} />
+          </span>
+        </div>
+        <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
+          <span className="flex w-full items-center">
+            <span className="h-px flex-1 bg-border" />
+            <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
+          </span>
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          {targets.length > 1 || (!target && targets.length > 0) ? (
+            <Select
+              value={target?.environmentId ?? null}
+              onValueChange={(value) => {
+                if (value) {
+                  setTargetId(value);
+                  setError(null);
+                }
+              }}
+              items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
+            >
+              <SelectTrigger size="sm" aria-label={gt("Machine to add the project to")}>
+                {target ? (
+                  <EnvironmentMachineIcon kind={target.machine} className="size-3.5" />
+                ) : null}
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                {targets.map((t) => (
+                  <SelectItem key={t.environmentId} value={t.environmentId}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <EnvironmentMachineIcon kind={t.machine} className="size-3" />
+                      {t.label}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : (
+            <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+              {target ? (
+                <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
+              ) : null}
+              <span className="truncate">{target?.label ?? gt("No machine available")}</span>
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="grid gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            className="flex-1 aria-pressed:border-primary/60 aria-pressed:bg-primary/10"
+            variant={mode === "move" ? "secondary" : "outline"}
+            type="button"
+            aria-pressed={mode === "move"}
+            onClick={() => {
+              setChoice("move");
+              setError(null);
+            }}
+          >
+            <T>Move the whole folder</T>
+          </Button>
+          {sourceUrl && (
+            <Button
+              className="flex-1 aria-pressed:border-primary/60 aria-pressed:bg-primary/10"
+              variant={mode === "clone" ? "secondary" : "outline"}
+              type="button"
+              aria-pressed={mode === "clone"}
+              onClick={() => {
+                setChoice("clone");
+                setError(null);
+              }}
+            >
+              <T>Clone from Git</T>
+            </Button>
+          )}
+        </div>
+        <p className="text-muted-foreground text-xs">
+          {mode === null
+            ? gt("Move keeps local changes and .env files. Clone starts from the Git remote.")
+            : mode === "clone"
+              ? gt("Clone from the remote and bring selected ignored files.")
+              : gt(
+                  "Keep local changes, Git history, branches, stashes and .env files. The original stays unless you choose to remove it.",
+                )}
+        </p>
+        {!sourceUrl && (
+          <p className="text-muted-foreground text-xs">
+            <T>This project has no Git remote, so it can only be moved.</T>
+          </p>
+        )}
+      </div>
+      {blocked && (
+        <p role="alert" className="text-destructive-foreground text-sm">
+          {blocked}
+        </p>
+      )}
+    </>
+  );
+  const picker = target && project && (
+    <MachineFolderPicker
+      key={target.environmentId + mode}
+      environmentId={target.environmentId}
+      label={target.label}
+      base={getAddProjectInitialQuery(
+        targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory ||
+          targetEnvironment?.serverConfig?.newProjectsRoot,
+      )}
+      name={
+        mode === "move"
+          ? inferProjectTitleFromPath(project.workspaceRoot)
+          : getCloneDirectoryPath(
+              sourceUrl,
+              targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
+            )
+      }
+      windows={targetEnvironment?.serverConfig?.environment.platform.os === "windows"}
+      canCreate={canWrite && targetSupportsMove}
+    />
+  );
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !busyTarget) close();
       }}
     >
-      <DialogPopup className="sm:max-w-xl">
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <T>Add to another machine</T>
-            </DialogTitle>
-            <DialogDescription>
-              <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
-              </T>
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
-                  <EnvironmentMachineIcon
-                    kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className="truncate">{source?.label ?? gt("This machine")}</span>
-                </span>
-                <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
-                  <MiddleTruncate value={project?.workspaceRoot ?? ""} />
-                </span>
-              </div>
-              <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
-                {/* oxlint-disable-next-line kingscode/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
-                <span className="flex w-full items-center">
-                  <span className="h-px flex-1 bg-border" />
-                  <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
-                </span>
-                <span>
-                  {selectedFiles.size === 0
-                    ? gt("no files")
-                    : gt("{count, plural, one {+ {count} file} other {+ {count} files}}", {
-                        count: selectedFiles.size,
-                      })}
-                </span>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                {targets.length > 1 ? (
-                  <Select
-                    value={target?.environmentId ?? null}
-                    onValueChange={(value) => {
-                      if (value) setTargetId(value);
-                    }}
-                    items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt("Machine to add the project to")}>
-                      {target ? (
-                        <EnvironmentMachineIcon kind={target.machine} className="size-3.5" />
-                      ) : null}
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {targets.map((t) => (
-                        <SelectItem key={t.environmentId} value={t.environmentId}>
-                          <span className="inline-flex items-center gap-1.5">
-                            <EnvironmentMachineIcon kind={t.machine} className="size-3" />
-                            {t.label}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                ) : (
-                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
-                    {target ? (
-                      <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
-                    ) : null}
-                    <span className="truncate">{target?.label ?? gt("No machine available")}</span>
-                  </span>
-                )}
-                <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
-                  <MiddleTruncate value={destinationPath} />
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                <T>Clone over</T>
-              </Label>
-              {sshUrl && httpsUrl ? (
-                <ToggleGroup
-                  aria-label={gt("Clone protocol")}
-                  value={protocol ? [protocol] : []}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
-                  }}
-                >
-                  <Toggle value="ssh">SSH</Toggle>
-                  <Toggle value="https">HTTPS</Toggle>
-                </ToggleGroup>
-              ) : null}
-              <span className="truncate font-mono text-muted-foreground text-xs">{remoteUrl}</span>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${id}-path`}>
-                {target
-                  ? gt("Folder on {machine}", { machine: target.label })
-                  : gt("Folder on the other machine")}
-              </Label>
-              <Input
-                id={`${id}-path`}
-                value={destinationPath}
-                onChange={(event) =>
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value))
-                }
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </div>
-
-            {canListFiles ? (
+      <DialogPopup className="sm:max-w-xl" showCloseButton={!busyTarget}>
+        <DialogHeader>
+          <DialogTitle>
+            <T>Add to another machine</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              How would you like to bring over{" "}
+              <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var>?
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+        {project && target && mode === "move" && (busyTarget || !blocked) ? (
+          <MoveProjectForm
+            key={target.environmentId}
+            project={project}
+            target={target}
+            onBusy={(busy) => setBusyTarget(busy ? target : null)}
+            onCancel={close}
+            onFinish={(ref) => {
+              if (useRequest.getState().request === request) {
+                close();
+                openAddedProject(ref);
+              }
+            }}
+          >
+            {options}
+            {picker}
+          </MoveProjectForm>
+        ) : mode !== "clone" || blocked ? (
+          <>
+            <DialogPanel>{options}</DialogPanel>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={close}>
+                <T>Cancel</T>
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <form
+            className="flex min-h-0 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit(String(new FormData(event.currentTarget).get("destination") ?? ""));
+            }}
+          >
+            <DialogPanel>
+              {options}
               <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2">
-                  <Label className="flex-1">
-                    <T>Copy ignored files</T>
-                  </Label>
-                  {copyable.length > 0 ? (
-                    <>
-                      <span className="text-muted-foreground text-xs">
-                        {gt("{selected} of {total}", {
-                          selected: selectedFiles.size,
-                          total: allIgnoredFiles.data?.files.length ?? 0,
-                        })}
-                        {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
-                      </span>
-                      <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
-                        {allCopyableSelected
-                          ? gt("None", { $context: "select no files" })
-                          : gt("All", { $context: "select all files" })}
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-                {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
-                  // Native search inputs clear on Escape even during IME composition.
-                  <Input
-                    size="sm"
-                    type="text"
-                    role="searchbox"
-                    enterKeyHint="search"
-                    aria-label={gt("Search ignored files")}
-                    placeholder={gt("Search ignored files")}
-                    value={fileQuery}
-                    maxLength={256}
-                    onChange={(event) => setFileQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      // Enter would otherwise submit the clone.
-                      if (event.key === "Enter") event.preventDefault();
-                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                      if (event.key === "Escape" && (fileQuery || event.repeat)) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setFileQuery("");
-                      }
+                <Label>
+                  <T>Clone over</T>
+                </Label>
+                {sshUrl && httpsUrl ? (
+                  <ToggleGroup
+                    aria-label={gt("Clone protocol")}
+                    value={protocol ? [protocol] : []}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "ssh" || value === "https") setProtocol(value);
                     }}
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
+                  >
+                    <Toggle value="ssh">SSH</Toggle>
+                    <Toggle value="https">HTTPS</Toggle>
+                  </ToggleGroup>
                 ) : null}
-                {ignoredFiles.error ? (
-                  <p className="text-destructive-foreground text-xs">{ignoredFiles.error}</p>
-                ) : files.length === 0 ? (
-                  <p className="text-muted-foreground text-xs">
-                    {!ignoredFiles.isSuccess
-                      ? gt("Finding ignored files…")
-                      : searching
-                        ? gt("No ignored files match.")
-                        : gt("No ignored files to copy.")}
-                  </p>
-                ) : (
-                  <div className="max-h-52 overflow-y-auto rounded-md border">
-                    {files.map((file) => (
-                      <IgnoredFileRow
-                        key={file.path}
-                        file={file}
-                        checked={selectedFiles.has(file.path)}
-                        disabled={atSelectionLimit && !selectedFiles.has(file.path)}
-                        onCheckedChange={(checked) => toggleFile(file, checked)}
-                      />
-                    ))}
-                  </div>
-                )}
-                {ignoredFiles.data?.truncated ? (
-                  <p className="text-muted-foreground text-xs">
-                    {canSearchFiles
-                      ? gt(
-                          "{count, plural, one {Showing the first {count} files. Search to find the rest.} other {Showing the first {count} files. Search to find the rest.}}",
-                          {
-                            count: files.length,
-                          },
-                        )
-                      : gt(
-                          "{count, plural, one {Showing the first {count} files.} other {Showing the first {count} files.}}",
-                          { count: files.length },
-                        )}
-                  </p>
-                ) : null}
-                <p className="text-muted-foreground text-xs">
-                  <T>
-                    Files are copied after the clone finishes. Folders git ignores whole, like
-                    node_modules, are left out.
-                  </T>
-                </p>
+                <span className="truncate font-mono text-muted-foreground text-xs">
+                  {remoteUrl}
+                </span>
               </div>
-            ) : null}
 
-            {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              <T>Cancel</T>
-            </Button>
-            <Button type="submit" disabled={unavailable || submitting}>
-              {submitting
-                ? gt("Starting…")
-                : target
-                  ? gt("Clone to {machine}", { machine: target.label })
-                  : gt("Clone to machine")}
-            </Button>
-          </DialogFooter>
-        </form>
+              {picker}
+              {canListFiles ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <Label className="flex-1">
+                      <T>Copy ignored files</T>
+                    </Label>
+                    {copyable.length > 0 ? (
+                      <>
+                        <span className="text-muted-foreground text-xs">
+                          {gt("{selected} of {total}", {
+                            selected: selectedFiles.size,
+                            total: allIgnoredFiles.data?.files.length ?? 0,
+                          })}
+                          {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
+                        </span>
+                        <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
+                          {allCopyableSelected
+                            ? gt("None", { $context: "select no files" })
+                            : gt("All", { $context: "select all files" })}
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                  {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
+                    // Native search inputs clear on Escape even during IME composition.
+                    <Input
+                      size="sm"
+                      type="text"
+                      role="searchbox"
+                      enterKeyHint="search"
+                      aria-label={gt("Search ignored files")}
+                      placeholder={gt("Search ignored files")}
+                      value={fileQuery}
+                      maxLength={256}
+                      onChange={(event) => setFileQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        // Enter would otherwise submit the clone.
+                        if (event.key === "Enter") event.preventDefault();
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === "Escape" && (fileQuery || event.repeat)) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setFileQuery("");
+                        }
+                      }}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                  ) : null}
+                  {ignoredFiles.error ? (
+                    <p className="text-destructive-foreground text-xs">{ignoredFiles.error}</p>
+                  ) : files.length === 0 ? (
+                    <p className="text-muted-foreground text-xs">
+                      {!ignoredFiles.isSuccess
+                        ? gt("Finding ignored files…")
+                        : searching
+                          ? gt("No ignored files match.")
+                          : gt("No ignored files to copy.")}
+                    </p>
+                  ) : (
+                    <div className="max-h-52 overflow-y-auto rounded-md border">
+                      {files.map((file) => (
+                        <IgnoredFileRow
+                          key={file.path}
+                          file={file}
+                          checked={selectedFiles.has(file.path)}
+                          disabled={atSelectionLimit && !selectedFiles.has(file.path)}
+                          onCheckedChange={(checked) => toggleFile(file, checked)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {ignoredFiles.data?.truncated ? (
+                    <p className="text-muted-foreground text-xs">
+                      {canSearchFiles
+                        ? gt(
+                            "{count, plural, one {Showing the first {count} files. Search to find the rest.} other {Showing the first {count} files. Search to find the rest.}}",
+                            {
+                              count: files.length,
+                            },
+                          )
+                        : gt(
+                            "{count, plural, one {Showing the first {count} files.} other {Showing the first {count} files.}}",
+                            { count: files.length },
+                          )}
+                    </p>
+                  ) : null}
+                  <p className="text-muted-foreground text-xs">
+                    <T>
+                      Files are copied after the clone finishes. Folders git ignores whole, like
+                      node_modules, are left out.
+                    </T>
+                  </p>
+                </div>
+              ) : null}
+
+              {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
+            </DialogPanel>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={close}>
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" disabled={unavailable || submitting}>
+                {submitting
+                  ? gt("Starting…")
+                  : target
+                    ? gt("Clone to {machine}", { machine: target.label })
+                    : gt("Clone to machine")}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogPopup>
     </Dialog>
   );

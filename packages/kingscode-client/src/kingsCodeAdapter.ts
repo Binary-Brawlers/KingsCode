@@ -2754,6 +2754,7 @@ export function mapSystemToServerConfig(
         ? { scheduledMessages: environmentOverride.capabilities.scheduledMessages }
         : {}),
       repositoryIdentity: true,
+      projectTransfer: info.projectTransfer === true,
       storageCleanup: true,
       storageCleanupRun: true,
       projectWorktreeCleanup: true,

@@ -33,6 +33,7 @@ export const FilesystemBrowseInput = Schema.Struct({
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
 export const FilesystemBrowseEntry = Schema.Struct({
+  hidden: Schema.optionalKey(Schema.Boolean),
   name: TrimmedNonEmptyString,
   fullPath: TrimmedNonEmptyString,
 });
