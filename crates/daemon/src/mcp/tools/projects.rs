@@ -111,8 +111,7 @@ async fn resolve_folder(raw: &str) -> Result<PathBuf, &'static str> {
         return Err(NOT_ABSOLUTE);
     }
     let folder = match tokio::fs::canonicalize(&path).await {
-        // Projects are stored without the `\\?\` prefix Windows adds here.
-        Ok(folder) => dunce::simplified(&folder).to_path_buf(),
+        Ok(folder) => folder,
         Err(_) => return Err(NO_FOLDER),
     };
     match tokio::fs::metadata(&folder).await {
