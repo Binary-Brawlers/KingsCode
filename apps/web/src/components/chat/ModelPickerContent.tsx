@@ -1269,6 +1269,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {onToggleModel ? (
+              <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground pointer-coarse:hidden">
+                {gt("Shift-click to send one task to several models")}
+              </p>
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

@@ -2781,6 +2781,9 @@ export function mapSystemToServerConfig(
       threadPinning: true,
       threadPinReorder: true,
       threadGroups: true,
+      // `thread.create` in worktree mode fails when it cannot make the worktree, so one task sent
+      // to several models never puts two of them in the same folder.
+      requiredWorktreeBootstrap: true,
       commandOutputStreaming: true,
       // Without this the composer rejects non-image files; the daemon accepts them up to
       // `MAX_FILE_ATTACHMENT_BYTES` (crates/daemon/src/http.rs), which matches this limit.
