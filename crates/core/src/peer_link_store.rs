@@ -517,6 +517,22 @@ mod tests {
                 .await,
         );
         assert_eq!(thread.workspace_mode, WorkspaceMode::Worktree);
+        // The user's own thread can manage bots. A linked machine's never can, so apps hide it.
+        assert_eq!(
+            checked(store.get_thread("old-thread").await).can_manage_bots,
+            Some(false)
+        );
+        assert_eq!(thread.can_manage_bots, None);
+        assert_eq!(
+            checked(store.get_thread(&thread.id).await).can_manage_bots,
+            None
+        );
+        assert!(
+            store
+                .set_thread_can_manage_bots(&thread.id, true)
+                .await
+                .is_err()
+        );
         assert!(
             store
                 .update_thread_workspace(&thread.id, None, Some(None))

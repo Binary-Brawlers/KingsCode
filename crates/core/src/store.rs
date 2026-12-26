@@ -526,7 +526,10 @@ macro_rules! select_threads {
         concat!(
             "SELECT t.id, t.project_id, t.title, t.provider, t.provider_agent_id, t.model, t.config_values_json, \
              t.provider_session_id, t.workspace_mode, t.runtime_mode, t.interaction_mode, t.branch, t.base_ref, t.worktree_path, \
-             t.forked_from_thread_id, t.forked_from_turn_id, t.side_chat, t.bot_id, t.can_manage_bots, \
+             t.forked_from_thread_id, t.forked_from_turn_id, t.side_chat, t.bot_id, \
+             CASE WHEN t.bot_id IS NULL AND t.peer_client_id IS NULL \
+               AND COALESCE(t.relationship_to_parent, '') <> 'subagent' \
+               THEN t.can_manage_bots END AS can_manage_bots, \
              t.parent_thread_id, t.relationship_to_parent, t.delegated_task_id, \
              t.delegated_by_turn_id, t.delegated_prompt, t.delegated_role, \
              t.delegated_result_summary, \
@@ -697,8 +700,8 @@ fn row_to_thread(row: &SqliteRow) -> Result<Thread, CoreError> {
             Ok(v) => v,
             Err(e) => return Err(e),
         },
-        can_manage_bots: match row_i64(row, "can_manage_bots") {
-            Ok(v) => v != 0,
+        can_manage_bots: match row_opt_i64(row, "can_manage_bots") {
+            Ok(v) => v.map(|v| v != 0),
             Err(e) => return Err(e),
         },
         organization: match crate::organize::row_to_thread_organization(row) {
@@ -2303,6 +2306,8 @@ impl CoreStore {
             None => (None, None, None),
         };
 
+        // Only the user's own threads can be allowed to manage bots, and they start without it.
+        let can_manage_bots = (subagent.is_none() && origin.is_none()).then_some(false);
         if let Err(err) = sqlx::query(
             "INSERT INTO threads (id, project_id, title, provider, provider_agent_id, model, provider_session_id, \
              workspace_mode, runtime_mode, interaction_mode, branch, base_ref, worktree_path, \
@@ -2382,7 +2387,7 @@ impl CoreStore {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
-            can_manage_bots: false,
+            can_manage_bots,
             organization: initial_organization,
             links: None,
             usage_limit: None,

@@ -3020,6 +3020,94 @@ describe("kingsCodeAdapter", () => {
     expect(listed?.kind === "thread.updated" ? listed.thread.id : null).toBe("thread-launched");
   });
 
+  it("lists a changed bot setting with the sequence that answers the change", async () => {
+    // The optimistic change shows until the shell reaches the answered sequence. Answering 0
+    // dropped it at once, so the old setting flickered back until the daemon's broadcast.
+    const thread: Thread = {
+      id: "thread-bots",
+      projectId: "proj-1",
+      title: "Newer title",
+      provider: "claude_code",
+      providerAgentId: "claude-code",
+      model: "opus",
+      providerSessionId: null,
+      workspaceMode: "local",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      baseRef: null,
+      worktreePath: null,
+      status: "idle",
+      archived: false,
+      sideChat: false,
+      canManageBots: false,
+      lastSeq: 0,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+      latestTurnId: null,
+      latestTurnStatus: null,
+      latestTurnStartedAtMs: null,
+      latestTurnFinishedAtMs: null,
+    };
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: async <T>(method: string): Promise<T> => {
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") return sampleEnvHealth() as T;
+        if (method === "system.settings_get") {
+          return { settings: sampleAppSettings() } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return { settings: null } satisfies SystemUiSettingsGetResult as T;
+        }
+        if (method === "system.keybindings_get") return { rules: [] } as T;
+        if (method === "git.project_identities") return { identities: [] } as T;
+        if (method === "thread.set_bot_manager") {
+          return { thread: { ...thread, title: "Older title", canManageBots: true } } as T;
+        }
+        throw new Error(`Unexpected mock RPC method: ${method}`);
+      },
+      // No `thread_updated` event follows the reply.
+      subscribeGlobalThreads: (callbacks: GlobalThreadsCallbacks) => {
+        callbacks.onInitialSnapshot({ projects: [], threads: [thread], pendingApprovalsCount: 0 });
+        return () => undefined;
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    const { answer, shellEvents } = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          const fiber = yield* Effect.forkChild(
+            session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+              Stream.take(3),
+              Stream.runCollect,
+            ),
+          );
+          // Let the shell stream subscribe before the change.
+          yield* Effect.sleep("20 millis");
+          const answer = yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.bot-manager.set",
+            commandId: "command-bots",
+            threadId: "thread-bots",
+            enabled: true,
+          } as never);
+          return { answer, shellEvents: yield* Fiber.join(fiber) };
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+
+    const [snapshot, , updated] = shellEvents;
+    if (snapshot?.kind !== "snapshot" || updated?.kind !== "thread.updated") {
+      throw new Error("expected a snapshot and then the changed thread");
+    }
+    expect(snapshot.snapshot.threads[0]?.canManageBots).toBe(false);
+    expect(updated.thread).toMatchObject({ canManageBots: true, title: "Newer title" });
+    expect(answer.sequence).toBe(updated.sequence);
+    expect(answer.sequence).toBeGreaterThan(snapshot.snapshot.snapshotSequence);
+  });
+
   it("emits server lifecycle welcome/ready and shell snapshot/synchronized on connect", async () => {
     const project: Project = {
       id: "proj-connect-1",
