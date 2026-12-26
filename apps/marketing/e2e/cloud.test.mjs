@@ -98,6 +98,13 @@ for (const width of [320, 390, 1024, 1440]) {
       const box = await page.getByRole("columnheader", { name: new RegExp(`^${plan}`) }).boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width, `${plan} fits at ${width}px`);
     }
+    // The table cuts off anything outside it, so each tip has to open inside.
+    const table = await page.locator(".cloud-table table").boundingBox();
+    for (const tip of await page.locator(".cloud-table .tip").all()) {
+      await tip.getByRole("button").focus();
+      const box = await tip.getByRole("tooltip").boundingBox();
+      assert.ok(box.x >= table.x && box.x + box.width <= table.x + table.width, `tip fits at ${width}px`);
+    }
     await page.getByRole("switch", { name: "Pay yearly" }).click();
     await page.getByRole("columnheader", { name: /^Pro.*\$100/ }).waitFor();
 

@@ -43,24 +43,40 @@ export interface AppSize {
 export const STARTER: AppSize = { region: "weur", memory: 256, vcpu: 1, storage: 1, traffic: 10 };
 
 /** Cloud rounds up to the cent, so a price is never understated. */
-const toCents = (dollars: number) => Math.ceil(dollars * 100 - 1e-6) / 100;
+const toCents = (dollars: number) => Math.ceil(dollars * 100 - 1e-6);
+
+/**
+ * Split a total in cents among its parts. Each part is rounded down, then the
+ * cents left over go to the parts that lost the most, so they add up exactly.
+ */
+function shareCents(costs: readonly number[], total: number) {
+  const cents = costs.map((cost) => Math.floor(cost * 100 + 1e-6));
+  const lost = (i: number) => costs[i] * 100 - cents[i];
+  const left = total - cents.reduce((sum, part) => sum + part, 0);
+  for (const i of costs.map((_, i) => i).sort((a, b) => lost(b) - lost(a)).slice(0, left)) cents[i] += 1;
+  return cents;
+}
 
 export function estimate({ region, memory, vcpu, storage, traffic }: AppSize) {
   const rate = REGIONS[region];
-  const memoryCost = (memory / 256) * rate.memory;
-  const vcpuCost = vcpu * VCPU;
-  const storageCost = storage * rate.storage;
-  const trafficCost = (traffic / 10) * rate.traffic;
-  const exact = memoryCost + vcpuCost + storageCost + trafficCost;
+  const costs = [
+    (memory / 256) * rate.memory,
+    vcpu * VCPU,
+    storage * rate.storage,
+    (traffic / 10) * rate.traffic,
+  ];
+  const exact = costs.reduce((sum, cost) => sum + cost, 0);
+  const total = toCents(exact);
+  const parts = shareCents(costs, total);
   return {
-    /** Each part rounded up, as the dashboard lists them; they can add up to a cent or two more. */
+    /** Each part to the cent. They always add up to the total. */
     parts: {
-      memory: toCents(memoryCost),
-      vcpu: toCents(vcpuCost),
-      storage: toCents(storageCost),
-      traffic: toCents(trafficCost),
+      memory: parts[0] / 100,
+      vcpu: parts[1] / 100,
+      storage: parts[2] / 100,
+      traffic: parts[3] / 100,
     },
-    total: toCents(exact),
+    total: total / 100,
     /** Before rounding. The dashboard converts this figure to naira. */
     exact,
   };

@@ -837,13 +837,6 @@
   font-size: 15px;
   font-weight: 500;
 }
-.cloud-table thead em {
-  display: block;
-  margin-top: 10px;
-  font-size: 15px;
-  font-style: normal;
-  font-weight: 500;
-}
 .cloud-table tbody tr:last-child > * {
   padding-bottom: 34px;
 }
@@ -1353,13 +1346,16 @@
   .cloud-table tbody tr > :first-child {
     grid-column: 1 / -1;
     width: auto;
+    position: relative;
     padding: 20px 0 8px;
     font-size: 15px;
   }
+  /* A tip starts at the row's edge, since the table cuts off anything outside it. */
+  .cloud-table .tip { position: static; }
+  .cloud-table .tip [role="tooltip"] { bottom: calc(100% - 10px); left: 0; translate: none; }
   .cloud-table thead tr > :nth-child(n) { width: auto; padding: 14px 12px 18px; }
   .cloud-table thead strong { margin-top: 16px; font-size: 27px; }
   .cloud-table thead small { font-size: 13px; }
-  .cloud-table thead em { font-size: 13px; }
   .cloud-switch { flex-direction: column; align-items: start; gap: 4px; margin-top: 12px; font-size: 13px; }
   .cloud-month { gap: 2px; height: 230px; }
 }

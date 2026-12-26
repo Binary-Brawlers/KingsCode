@@ -110,14 +110,24 @@ export function CloudPricing() {
   );
 }
 
-const UPDATES = "Website updates a month";
 const ROWS: readonly [string, ReactNode, ReactNode, ReactNode][] = [
   ["Websites online at once", "3", "10", "50"],
-  [UPDATES, "30", "100", "500"],
+  ["Website updates a month", "30", "100", "500"],
   ["Apps with a server and databases", "No", "Pay for each", "Pay for each"],
   ["Your own domain", "1 for each website", "1 for each website or app", "3 for each website or app"],
+  ["Preview links", "No", "Pay for each", "Pay for each"],
+  ["AI credits", "No", "Pay from your wallet", "Pay from your wallet"],
+  ["Teams", "$8 per person a month", "$8 per person a month", "$8 per person a month"],
   ["Priority email support", "No", "No", "Yes"],
 ];
+
+/** What the "?" beside a row's name says. */
+const TIPS: Readonly<Record<string, string>> = {
+  "Website updates a month": "On the Free plan, all users also share one monthly limit.",
+  "Preview links": "A private copy of a running app, to try or show a client.",
+  "AI credits": "Use AI in the KingsCode app without a separate AI account. Top up your wallet to buy them.",
+  Teams: "Share a wallet and apps, and give each person a role.",
+};
 
 function Plans() {
   const [yearly, setYearly] = useState(false);
@@ -148,7 +158,6 @@ function Plans() {
                   onClick={() => setYearly(!yearly)}>
                   <i /> Pay yearly
                 </button>
-                <em>Opening soon</em>
               </th>
             </tr>
           </thead>
@@ -157,9 +166,7 @@ function Plans() {
               <tr key={name} role="row">
                 <th scope="row" role="rowheader">
                   {name}
-                  {name === UPDATES && (
-                    <Tip about="website updates">On the Free plan, all users also share one monthly limit.</Tip>
-                  )}
+                  {TIPS[name] && <Tip about={name}>{TIPS[name]}</Tip>}
                 </th>
                 {cells.map((cell, i) => (
                   <td key={i} role="cell" data-none={cell === "No"}>{cell}</td>

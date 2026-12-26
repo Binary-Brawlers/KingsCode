@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STARTER, WALLET_MOMENTS, estimate, formatMemory, formatNaira, walletAt } from "./cloud.ts";
+import { REGIONS, SIZES, STARTER, WALLET_MOMENTS, estimate, formatMemory, formatNaira, walletAt } from "./cloud.ts";
 
 const cents = (value) => Math.round(value * 100);
 
@@ -10,6 +10,20 @@ test("prices match the dashboard's estimator to the cent", () => {
   assert.equal(cents(estimate(larger).total), 3052);
   // The dashboard showed $69.92 with $33.00 of hourly backups.
   assert.ok(Math.abs(cents(estimate({ ...larger, region: "us-east" }).total) - 3692) <= 1);
+});
+
+test("the parts add up to the total for every size and region", () => {
+  for (const region of Object.keys(REGIONS))
+    for (const memory of SIZES.memory)
+      for (const vcpu of SIZES.vcpu)
+        for (const storage of SIZES.storage)
+          for (const traffic of SIZES.traffic) {
+            const size = { region, memory, vcpu, storage, traffic };
+            const { parts, total, exact } = estimate(size);
+            const sum = Object.values(parts).reduce((all, part) => all + cents(part), 0);
+            assert.equal(sum, cents(total), JSON.stringify(size));
+            assert.equal(cents(total), Math.ceil(exact * 100 - 1e-6), JSON.stringify(size));
+          }
 });
 
 test("money and sizes are formatted for reading", () => {
