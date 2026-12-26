@@ -104,6 +104,7 @@ const ConnectionFailureFields = {
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
   httpStatus: Schema.optionalKey(Schema.Number),
+  sshFailureCode: Schema.optionalKey(Schema.String),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
@@ -133,6 +134,13 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** The SSH route whose identity and grant were checked before protocol negotiation failed. */
+    sshUpdate: Schema.optionalKey(
+      Schema.Struct({
+        connectionId: Schema.String,
+        serverVersion: Schema.String,
+      }),
+    ),
   },
 ) {
   override get message(): string {
@@ -143,6 +151,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
 export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlockedError;
 
 export const DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+export type BearerSocketAuth = "first-frame" | "ticket";
 
 export type PreparedHttpAuthorization =
   | {
@@ -164,6 +174,7 @@ export interface DirectDpopConnection {
 }
 
 export interface PreparedConnection {
+  readonly sshMaintenanceGranted?: true;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;

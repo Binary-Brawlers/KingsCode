@@ -453,7 +453,11 @@ describe("install.sh", () => {
     return spawnSync("sh", [script], {
       env: {
         ...process.env,
+        HOME: fixture.root,
+        XDG_CONFIG_HOME: path.join(fixture.root, ".config"),
+        KINGSCODE_DATA_DIR: path.join(fixture.root, "data"),
         KINGSCODE_VERSION: fixture.version,
+        KINGSCODE_STAGE_ONLY: fixture.stageOnly ? "1" : "0",
         KINGSCODE_DOWNLOAD_BASE: `file://${fixture.assets}`,
         KINGSCODE_INSTALL_DIR: fixture.installDir,
         KINGSCODE_BIN_DIR: fixture.binDir,
@@ -463,15 +467,20 @@ describe("install.sh", () => {
   }
 
   /** A fake release: a tiny tarball with a stub binary + web app and its SHA256SUMS.txt. */
-  function makeFixture({ matchingChecksum = true } = {}) {
+  function makeFixture({ matchingChecksum = true, version = "9.9.9" } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "kingscode-install-"));
-    const version = "9.9.9";
     const name = `kingscode-daemon-${version}-${label}.tar.gz`;
     const stage = path.join(root, "stage");
     const tree = path.join(stage, `kingscode-daemon-${version}-${label}`);
     fs.mkdirSync(path.join(tree, "bin"), { recursive: true });
     fs.mkdirSync(path.join(tree, "share", "kingscode", "web"), { recursive: true });
-    fs.writeFileSync(path.join(tree, "bin", "kingscode"), "#!/bin/sh\necho kingscode\n");
+    fs.writeFileSync(
+      path.join(tree, "bin", "kingscode"),
+      `#!/bin/sh
+echo "${version} $*" >> "$HOME/calls"
+exit 1
+`,
+    );
     fs.chmodSync(path.join(tree, "bin", "kingscode"), 0o755);
     fs.writeFileSync(path.join(tree, "share", "kingscode", "web", "index.html"), "<html></html>");
     const assets = path.join(root, "assets");
@@ -520,6 +529,59 @@ describe("install.sh", () => {
       assert.match(result.stdout, /kingscode pair/);
     } finally {
       fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  it("switches current, retains rollback and tolerates failed service repair", { skip }, () => {
+    const fixture = makeFixture();
+    const upgrade = makeFixture({ version: "10.0.0" });
+    try {
+      const initial = runInstall(fixture);
+      assert.equal(initial.status, 0, initial.stderr);
+      const definition = path.join(
+        fixture.root,
+        process.platform === "darwin"
+          ? "Library/LaunchAgents/com.kingscode.daemon.plist"
+          : ".config/systemd/user/kingscode.service",
+      );
+      fs.mkdirSync(path.dirname(definition), { recursive: true });
+      fs.writeFileSync(definition, "user definition");
+      const active = path.join(fixture.installDir, "current");
+      const original = fs.realpathSync(active);
+      const next = { ...fixture, assets: upgrade.assets, version: upgrade.version };
+      const staged = runInstall({ ...next, stageOnly: true });
+      assert.equal(staged.status, 0, staged.stderr);
+      assert.ok(
+        fs.existsSync(
+          path.join(fixture.installDir, "versions", upgrade.version, "bin", "kingscode"),
+        ),
+      );
+      assert.equal(fs.realpathSync(active), original);
+      assert.equal(fs.existsSync(path.join(fixture.root, "calls")), false);
+      const conflict = runInstall({ ...fixture, stageOnly: true });
+      assert.notEqual(conflict.status, 0);
+      assert.match(conflict.stderr, /active KingsCode release/);
+      const result = runInstall(next);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /service repair failed/);
+      assert.match(result.stdout, /Restart when ready/);
+      assert.equal(
+        fs.readFileSync(path.join(fixture.root, "calls"), "utf8"),
+        "10.0.0 service repair\n",
+      );
+      const versions = path.join(fixture.installDir, "versions");
+      assert.equal(
+        fs.realpathSync(path.join(fixture.installDir, "current")),
+        fs.realpathSync(path.join(versions, upgrade.version)),
+      );
+      assert.deepEqual(fs.readdirSync(path.join(versions, fixture.version)).sort(), [
+        "bin",
+        "share",
+      ]);
+      assert.ok(fs.existsSync(path.join(versions, fixture.version, "bin", "kingscode")));
+    } finally {
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+      fs.rmSync(upgrade.root, { recursive: true, force: true });
     }
   });
 

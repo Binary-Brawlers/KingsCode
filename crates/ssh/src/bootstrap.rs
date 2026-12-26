@@ -10,14 +10,18 @@ use url::Url;
 
 use crate::manager::SshManager;
 use crate::process::{COMMAND_TIMEOUT, io_error};
-use crate::{RemoteServerKind, SshError, SshTarget};
+use crate::{
+    RemoteServerKind, SshError, SshServiceInstallResult, SshServiceStatus, SshTarget, version,
+};
 
 const RESULT_MARKER: &str = "KINGSCODE_SSH_RESULT\n";
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(35);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 const INSTALLER: &str = include_str!("../../../scripts/install.sh");
+const UPDATE: &str = include_str!("update.sh");
 const BOOTSTRAP: &str = include_str!("bootstrap.sh");
 
-struct Remote<'a> {
+pub(crate) struct Remote<'a> {
     manager: &'a SshManager,
     target: &'a SshTarget,
     socket: &'a Path,
@@ -26,19 +30,99 @@ struct Remote<'a> {
 #[derive(Deserialize)]
 struct DaemonInfo {
     running: bool,
+    #[serde(rename = "environmentId")]
+    environment_id: Option<String>,
+    healthy: Option<bool>,
     port: Option<u16>,
+    version: Option<String>,
+    pid: Option<u32>,
+    #[serde(rename = "dataDir")]
+    data_dir: Option<String>,
 }
 
 struct Inspection {
-    version: String,
+    version: Option<String>,
     daemon: DaemonInfo,
 }
 
+struct PreviousRelease<'a> {
+    version: &'a str,
+    data_dir: &'a str,
+    pid: u32,
+}
+
+impl Inspection {
+    fn update_from(
+        &self,
+        expected_id: &str,
+        port: u16,
+        desktop: &str,
+    ) -> Result<PreviousRelease<'_>, SshError> {
+        let info = &self.daemon;
+        if let Err(error) = info.check_identity(expected_id) {
+            return Err(error);
+        }
+        let (true, Some(version), Some(pid @ 2..=2_147_483_647), Some(data_dir)) = (
+            info.running && info.port == Some(port) && port != 0,
+            info.version
+                .as_deref()
+                .filter(|v| version::parse(v).is_some()),
+            info.pid,
+            info.data_dir
+                .as_deref()
+                .filter(|d| d.starts_with('/') && !d.contains('\0')),
+        ) else {
+            return Err(SshError::Bootstrap(
+                "Cannot verify the running KingsCode release. Reconnect before updating.".into(),
+            ));
+        };
+        match needs_install(Some(version), desktop) {
+            Ok(true) => {}
+            Ok(false) => return Err(SshError::InstallFailed(
+                "The remote daemon is already at this version or newer. Reconnect to refresh its version.".into(),
+            )),
+            Err(error) => return Err(error),
+        }
+        if self.version.as_deref() != Some(&format!("kingscode {version}")) {
+            return Err(SshError::InstallFailed(
+                "The installed KingsCode CLI and running daemon differ. Restart the remote daemon manually and reconnect before updating.".into(),
+            ));
+        }
+        Ok(PreviousRelease {
+            version,
+            data_dir,
+            pid,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Daemon {
+    pub port: u16,
+    pub kind: RemoteServerKind,
+    pub version: Option<String>,
+    pub pid: Option<u32>,
+}
+
 impl DaemonInfo {
-    fn running_port(&self) -> Result<Option<u16>, SshError> {
+    fn check_identity(&self, expected: &str) -> Result<(), SshError> {
+        if expected.is_empty() || self.environment_id.as_deref() != Some(expected) {
+            return Err(SshError::Bootstrap(
+                "The remote environment identity changed or could not be verified. Reconnect before continuing.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn running_daemon(&self, kind: RemoteServerKind) -> Result<Option<Daemon>, SshError> {
         match (self.running, self.port) {
             (false, _) => Ok(None),
-            (true, Some(port)) if port != 0 => Ok(Some(port)),
+            (true, Some(port)) if port != 0 => Ok(Some(Daemon {
+                port,
+                kind,
+                version: self.version.clone(),
+                pid: self.pid,
+            })),
             _ => Err(SshError::InvalidResponse(
                 "read the running KingsCode daemon port",
             )),
@@ -46,72 +130,413 @@ impl DaemonInfo {
     }
 }
 
-pub(crate) async fn ensure_daemon(
-    manager: &SshManager,
-    target: &SshTarget,
-    socket: &Path,
-) -> Result<(u16, RemoteServerKind), SshError> {
-    let remote = Remote {
-        manager,
-        target,
-        socket,
-    };
-    let inspection = match remote.inspect().await {
-        Ok(inspection) => inspection,
-        Err(error) => return Err(error),
-    };
-    match inspection.daemon.running_port() {
-        Ok(Some(port)) => return Ok((port, RemoteServerKind::External)),
-        Ok(None) => {}
-        Err(error) => return Err(error),
+impl<'a> Remote<'a> {
+    pub(crate) fn new(manager: &'a SshManager, target: &'a SshTarget, socket: &'a Path) -> Self {
+        Self {
+            manager,
+            target,
+            socket,
+        }
     }
 
-    let version = manager.config.app_version.trim_start_matches('v');
-    if !version_matches(&inspection.version, version) {
-        if !valid_version(version) {
-            return Err(SshError::Bootstrap(
-                "Invalid KingsCode release version.".into(),
-            ));
-        }
-        if let Err(error) = remote.install(version).await {
-            return Err(error);
-        }
-        match remote.inspect().await.and_then(|inspection| {
-            if let Some(port) = match inspection.daemon.running_port() {
-                Ok(port) => port,
-                Err(error) => return Err(error),
-            } {
-                return Ok(Some(port));
-            }
-            if !version_matches(&inspection.version, version) {
-                return Err(SshError::Bootstrap(format!(
-                    "The remote kingscode executable did not report version {version} after installation."
-                )));
-            }
-            Ok(None)
-        }) {
-            Ok(Some(port)) => return Ok((port, RemoteServerKind::External)),
+    pub(crate) async fn ensure_daemon(&self) -> Result<Daemon, SshError> {
+        let inspection = match self.inspect().await {
+            Ok(inspection) => inspection,
+            Err(error) => return Err(error),
+        };
+        match inspection.daemon.running_daemon(RemoteServerKind::External) {
+            Ok(Some(server)) => return Ok(server),
             Ok(None) => {}
             Err(error) => return Err(error),
         }
+
+        let version = self.manager.config.app_version.trim_start_matches('v');
+        // A stopped server should use the same release as a running one. Replacing
+        // it here would bypass user confirmation and the update rollback checks.
+        match needs_install(inspection.version.as_deref(), version) {
+            Err(error) => return Err(error),
+            Ok(true) if inspection.version.is_none() => {
+                if let Err(error) = self.install(version, None).await {
+                    return Err(match error {
+                        SshError::UnsupportedPlatform(_)
+                        | SshError::Timeout(_)
+                        | SshError::MissingAsset { .. } => error,
+                        _ => SshError::InstallFailed(error.to_string()),
+                    });
+                }
+                let installed = match self.inspect().await {
+                    Ok(inspection) => inspection,
+                    Err(error) => return Err(error),
+                };
+                match installed.daemon.running_daemon(RemoteServerKind::External) {
+                    Ok(Some(server)) => return Ok(server),
+                    Ok(None) => {}
+                    Err(error) => return Err(error),
+                }
+                if !matches!(
+                    needs_install(installed.version.as_deref(), version),
+                    Ok(false)
+                ) {
+                    return Err(SshError::InstallFailed(format!(
+                        "The remote kingscode executable did not report version {version} or later after installation."
+                    )));
+                }
+            }
+            Ok(_) => {}
+        }
+
+        let kind = match self.start_service().await {
+            Ok(true) => RemoteServerKind::External,
+            Ok(false) => {
+                if let Err(error) = self
+                    .action(
+                        "start",
+                        "start the remote KingsCode daemon",
+                        &[],
+                        COMMAND_TIMEOUT,
+                    )
+                    .await
+                {
+                    return Err(error);
+                }
+                RemoteServerKind::Managed
+            }
+            Err(error) => return Err(error),
+        };
+        match timeout(Duration::from_secs(15), self.wait_for_port(kind)).await {
+            Ok(result) => result,
+            Err(_) if kind == RemoteServerKind::External => Err(SshError::ServiceFailed(
+                "The remote KingsCode service did not become healthy.".into(),
+            )),
+            Err(_) => Err(SshError::DaemonUnresponsive(
+                "The remote KingsCode daemon did not become healthy. Check ssh-daemon.log in its data directory.".into(),
+            )),
+        }
     }
 
-    if let Err(error) = remote
-        .action(
-            "start",
-            "start the remote KingsCode daemon",
-            &[],
-            COMMAND_TIMEOUT,
-        )
-        .await
-    {
-        return Err(error);
+    async fn service_status(&self) -> Result<Option<SshServiceStatus>, SshError> {
+        self.read_service_status(None)
+            .await
+            .map(|status| status.map(|(parsed, _)| parsed))
     }
-    match timeout(Duration::from_secs(15), remote.wait_for_port()).await {
-        Ok(result) => result.map(|port| (port, RemoteServerKind::Managed)),
-        Err(_) => Err(SshError::Timeout(
-            "start the remote KingsCode daemon (see ssh-daemon.log in its data directory)",
-        )),
+
+    async fn read_service_status(
+        &self,
+        staged_version: Option<&str>,
+    ) -> Result<Option<(SshServiceStatus, String)>, SshError> {
+        const ACTION: &str = "inspect the remote KingsCode service";
+        let (name, overrides) = match staged_version {
+            Some(version) => (
+                "staged-service-status",
+                vec![("KINGSCODE_VERSION", version)],
+            ),
+            None => ("service-status", vec![]),
+        };
+        let output = match self.action(name, ACTION, &overrides, COMMAND_TIMEOUT).await {
+            Ok(output) => output,
+            Err(error) => return Err(SshError::ServiceFailed(error.to_string())),
+        };
+        let payload = match result_payload(&output, ACTION) {
+            Ok(payload) => payload.trim(),
+            Err(error) => return Err(error),
+        };
+        if !payload.starts_with('{') {
+            return Ok(None);
+        }
+        match serde_json::from_str::<SshServiceStatus>(payload) {
+            Ok(status) if status.schema == 1 => Ok(Some((status, payload.to_owned()))),
+            _ => Err(SshError::ServiceFailed(
+                "Invalid remote KingsCode service status.".into(),
+            )),
+        }
+    }
+
+    pub(crate) async fn require_service_status(&self) -> Result<SshServiceStatus, SshError> {
+        self.require_service_snapshot()
+            .await
+            .map(|(status, _)| status)
+    }
+
+    async fn require_service_snapshot(&self) -> Result<(SshServiceStatus, String), SshError> {
+        match self.read_service_status(None).await {
+            Ok(Some(snapshot)) => Ok(snapshot),
+            Ok(None) => Err(SshError::ServiceFailed(
+                "Update the remote KingsCode CLI to inspect and install its service.".into(),
+            )),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn update(&self, expected_id: &str, port: u16) -> Result<Daemon, SshError> {
+        const ACTION: &str = "update the remote KingsCode daemon";
+        let version = self.manager.config.app_version.trim_start_matches('v');
+        let inspection = match self.inspect().await {
+            Ok(inspection) => inspection,
+            Err(error) => return Err(error),
+        };
+        let previous = match inspection.update_from(expected_id, port, version) {
+            Ok(previous) => previous,
+            Err(error) => return Err(error),
+        };
+        // Stage with the same pinned checksums and upload fallback as first install.
+        // Keep the restart outside that retry path: it must run at most once.
+        if let Err(error) = self.install(version, Some(previous.version)).await {
+            return Err(error);
+        }
+        // Older CLIs have no machine-readable service status. Use the staged CLI
+        // to check the existing definition before any link or process changes.
+        let (status, snapshot) = match self.read_service_status(Some(version)).await {
+            Ok(Some(status)) => status,
+            Ok(None) => {
+                return Err(SshError::InvalidResponse(
+                    "inspect the service with the staged CLI",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        let executable = match status.installed {
+            true if status.enabled == Some(true)
+                && status.state == "active"
+                && status.data_dir_matches == Some(true) =>
+            {
+                status.executable.as_deref()
+            }
+            false if matches!(status.state.as_str(), "inactive" | "unknown") => Some(""),
+            _ => None,
+        };
+        let Some(executable) =
+            executable.filter(|s| !s.contains('\0') && (!status.installed || !s.is_empty()))
+        else {
+            return Err(SshError::ServiceFailed(
+                "Cannot verify an active, enabled KingsCode service for this data directory. Check `kingscode service status` and update manually.".into(),
+            ));
+        };
+        let output = match self
+            .action(
+                "update",
+                ACTION,
+                &[
+                    ("KINGSCODE_VERSION", version),
+                    ("KINGSCODE_SSH_PREVIOUS", previous.version),
+                    ("KINGSCODE_SSH_DATA_DIR", previous.data_dir),
+                    ("KINGSCODE_SSH_PID", &previous.pid.to_string()),
+                    (
+                        "KINGSCODE_SSH_ENVIRONMENT_JSON",
+                        &serde_json::json!(expected_id).to_string(),
+                    ),
+                    ("KINGSCODE_SSH_SERVICE_STATUS", &snapshot),
+                    ("KINGSCODE_SSH_SERVICE_BIN", executable),
+                ],
+                Duration::from_secs(180),
+            )
+            .await
+        {
+            Ok(output) => output,
+            Err(error) => return Err(error),
+        };
+        let payload = match result_payload(&output, ACTION) {
+            Ok(payload) => payload,
+            Err(error) => return Err(error),
+        };
+        let kind = if status.installed {
+            RemoteServerKind::External
+        } else {
+            RemoteServerKind::Managed
+        };
+        if let Ok(info) = serde_json::from_str::<DaemonInfo>(payload)
+            && info.check_identity(expected_id).is_ok()
+            && info.version.as_deref() == Some(version)
+            && info.healthy == Some(true)
+            && let Ok(Some(daemon)) = info.running_daemon(kind)
+        {
+            return Ok(daemon);
+        }
+        Err(SshError::InvalidResponse(ACTION))
+    }
+
+    pub(crate) async fn install_service(
+        &self,
+        managed_pid: Option<u32>,
+        expected_environment_id: &str,
+    ) -> Result<(SshServiceInstallResult, Option<RemoteServerKind>), SshError> {
+        const ACTION: &str = "install the remote KingsCode service";
+        let (status, snapshot) = match self.require_service_snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Err(error),
+        };
+        let refused = |code: &str, message: &str| {
+            Ok((
+                SshServiceInstallResult {
+                    ok: false,
+                    code: code.into(),
+                    message: message.into(),
+                    linger_enabled: status.linger,
+                },
+                None,
+            ))
+        };
+        if status.installed {
+            return refused(
+                "already-installed",
+                "A KingsCode service is already installed.",
+            );
+        }
+        if !status.supported {
+            return refused(
+                "unsupported-platform",
+                "The host does not support a KingsCode user service.",
+            );
+        }
+        if status.state != "inactive" || status.enabled == Some(false) {
+            return refused(
+                "manager-unavailable",
+                "Cannot confirm the user service manager is available and KingsCode is inactive. Check `kingscode service status` on the host before installing.",
+            );
+        }
+        let info = match self.inspect().await {
+            Ok(inspection) => inspection.daemon,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = info.check_identity(expected_environment_id) {
+            return Err(error);
+        }
+        let Some(data_dir) = info
+            .data_dir
+            .filter(|dir| !dir.is_empty() && !dir.contains('\0'))
+        else {
+            return Err(SshError::InvalidResponse(
+                "identify the remote KingsCode data directory",
+            ));
+        };
+        let pid = match (info.running, info.pid) {
+            (true, Some(pid @ 2..=2_147_483_647)) => pid.to_string(),
+            (false, None) => String::new(),
+            _ => return refused("daemon-conflict", "Cannot verify the current daemon PID."),
+        };
+        let managed = if managed_pid.is_some() && info.pid == managed_pid {
+            "yes"
+        } else {
+            "no"
+        };
+        let output = match self
+            .action(
+                "service-install",
+                ACTION,
+                &[
+                    ("KINGSCODE_SSH_DATA_DIR", &data_dir),
+                    ("KINGSCODE_SSH_PID", &pid),
+                    ("KINGSCODE_SSH_MANAGED", managed),
+                    ("KINGSCODE_SSH_SERVICE_STATUS", &snapshot),
+                ],
+                Duration::from_secs(90),
+            )
+            .await
+        {
+            Ok(output) => output,
+            Err(error) => return Err(error),
+        };
+        let payload = match result_payload(&output, ACTION) {
+            Ok(payload) => payload,
+            Err(error) => return Err(error),
+        };
+        let Some((code, message)) = payload.split_once('\n') else {
+            return Err(SshError::InvalidResponse(ACTION));
+        };
+        let restart = match code {
+            "installed" => Some(RemoteServerKind::External),
+            "install-failed" if !pid.is_empty() => Some(RemoteServerKind::Managed),
+            "install-failed" | "install-incomplete" | "daemon-conflict" | "stop-failed"
+            | "already-installed" => None,
+            _ => return Err(SshError::InvalidResponse(ACTION)),
+        };
+        let linger_enabled = match self.service_status().await {
+            Ok(Some(status)) => status.linger,
+            _ => None,
+        };
+        Ok((
+            SshServiceInstallResult {
+                ok: code == "installed",
+                code: code.to_owned(),
+                message: message.trim().to_owned(),
+                linger_enabled,
+            },
+            restart,
+        ))
+    }
+
+    // Only a confirmed absence or a definition for another data directory permits
+    // a detached launch. A service manager failure must never compete for the lock.
+    async fn start_service(&self) -> Result<bool, SshError> {
+        const ACTION: &str = "start the remote KingsCode service";
+        let legacy = match self.service_status().await {
+            Ok(Some(status)) => {
+                if !status.installed || status.data_dir_matches == Some(false) {
+                    return Ok(false);
+                }
+                if status.enabled == Some(false) {
+                    let message = match status.detail {
+                        Some(detail) if !detail.trim().is_empty() => detail,
+                        _ => "The remote KingsCode service is disabled.".into(),
+                    };
+                    return Err(SshError::ServiceDisabled(message));
+                }
+                if status.data_dir_matches.is_none() {
+                    return Err(SshError::ServiceFailed(
+                        "Cannot verify the installed KingsCode service's data directory.".into(),
+                    ));
+                }
+                false
+            }
+            Ok(None) => true,
+            Err(error) => return Err(error),
+        };
+        let command = if legacy {
+            "legacy-service-start"
+        } else {
+            "service-start"
+        };
+        let output = match self
+            .action(command, ACTION, &[], Duration::from_secs(30))
+            .await
+        {
+            Ok(output) => output,
+            Err(error) => return Err(SshError::ServiceFailed(error.to_string())),
+        };
+        let payload = match result_payload(&output, ACTION) {
+            Ok(payload) => payload.trim(),
+            Err(error) => return Err(error),
+        };
+        if legacy {
+            return match payload {
+                "started" => Ok(true),
+                "disabled" => Err(SshError::ServiceDisabled(
+                    "The remote KingsCode service is disabled.".into(),
+                )),
+                "absent" => Ok(false),
+                _ => Err(SshError::InvalidResponse(ACTION)),
+            };
+        }
+        #[derive(Deserialize)]
+        struct StartResult {
+            ok: bool,
+            code: String,
+            message: String,
+        }
+        let Some((exit, json)) = payload.split_once('\n') else {
+            return Err(SshError::ServiceFailed(
+                "Missing service start result.".into(),
+            ));
+        };
+        match serde_json::from_str::<StartResult>(json) {
+            Ok(result) if result.ok && exit == "success" => Ok(true),
+            Ok(result) if result.code == "disabled" => {
+                Err(SshError::ServiceDisabled(result.message))
+            }
+            Ok(result) => Err(SshError::ServiceFailed(result.message)),
+            Err(_) => Err(SshError::ServiceFailed(
+                "Invalid service start result.".into(),
+            )),
+        }
     }
 }
 
@@ -182,6 +607,9 @@ impl Remote<'_> {
             script.push_str(INSTALLER);
             script.push_str("\n)\n");
         }
+        if matches!(name, "install" | "update") {
+            script.push_str(UPDATE);
+        }
         script.push_str(BOOTSTRAP);
         let command = format!("sh -s -- {name}");
         self.execute(action, &command, Some(script.as_bytes()), duration)
@@ -209,7 +637,7 @@ impl Remote<'_> {
 
     async fn inspect(&self) -> Result<Inspection, SshError> {
         const ACTION: &str = "inspect the remote KingsCode daemon";
-        let output = match self.action("inspect", ACTION, &[], COMMAND_TIMEOUT).await {
+        let output = match self.action("inspect", ACTION, &[], INSPECT_TIMEOUT).await {
             Ok(output) => output,
             Err(error) => return Err(error),
         };
@@ -220,29 +648,31 @@ impl Remote<'_> {
         let Some((version, daemon_json)) = payload.split_once('\n') else {
             return Err(SshError::InvalidResponse(ACTION));
         };
+        let version = match version.strip_prefix("installed ") {
+            Some(version) => Some(version.to_owned()),
+            None if version == "missing" => None,
+            None => return Err(SshError::InvalidResponse(ACTION)),
+        };
         serde_json::from_str(daemon_json)
-            .map(|daemon| Inspection {
-                version: version.to_string(),
-                daemon,
-            })
+            .map(|daemon| Inspection { version, daemon })
             .map_err(|_| SshError::InvalidResponse(ACTION))
     }
 
-    async fn wait_for_port(&self) -> Result<u16, SshError> {
+    pub(crate) async fn wait_for_port(&self, kind: RemoteServerKind) -> Result<Daemon, SshError> {
         loop {
             let inspection = match self.inspect().await {
                 Ok(inspection) => inspection,
                 Err(error) => return Err(error),
             };
-            match inspection.daemon.running_port() {
-                Ok(Some(port)) => return Ok(port),
+            match inspection.daemon.running_daemon(kind) {
+                Ok(Some(daemon)) => return Ok(daemon),
                 Ok(None) => sleep(Duration::from_millis(300)).await,
                 Err(error) => return Err(error),
             }
         }
     }
 
-    async fn install(&self, version: &str) -> Result<(), SshError> {
+    async fn install(&self, version: &str, stage_from: Option<&str>) -> Result<(), SshError> {
         const ACTION: &str = "install KingsCode on the remote host";
         let base = match release_base(&self.manager.config.asset_base_url, version) {
             Ok(base) => base,
@@ -254,10 +684,7 @@ impl Remote<'_> {
                 .action(
                     "install",
                     ACTION,
-                    &[
-                        ("KINGSCODE_VERSION", version),
-                        ("KINGSCODE_DOWNLOAD_BASE", base.as_str()),
-                    ],
+                    &install_variables(version, base.as_str(), stage_from),
                     INSTALL_TIMEOUT,
                 )
                 .await
@@ -291,13 +718,19 @@ impl Remote<'_> {
                 });
             }
         };
-        self.install_from_upload(version, &filename, assets).await
+        self.install_from_upload(version, &filename, assets, stage_from)
+            .await
     }
 
     async fn platform(&self) -> Result<String, SshError> {
         const ACTION: &str = "detect the remote operating system and architecture";
         let output = match self.action("platform", ACTION, &[], COMMAND_TIMEOUT).await {
             Ok(output) => output,
+            Err(SshError::Command { detail, .. })
+                if detail.contains("does not ship a server package") =>
+            {
+                return Err(SshError::UnsupportedPlatform(detail));
+            }
             Err(error) => return Err(error),
         };
         let payload = match result_payload(&output, ACTION) {
@@ -317,6 +750,7 @@ impl Remote<'_> {
         version: &str,
         filename: &str,
         assets: Assets,
+        stage_from: Option<&str>,
     ) -> Result<(), SshError> {
         const ACTION: &str = "create a remote KingsCode staging directory";
         let output = match self.execute(
@@ -341,7 +775,7 @@ impl Remote<'_> {
             return Err(SshError::InvalidResponse(ACTION));
         }
         let result = self
-            .upload_and_install(version, filename, directory, assets)
+            .upload_and_install(version, filename, directory, assets, stage_from)
             .await;
         let cleanup = format!("rm -rf -- {}", shell_quote(directory));
         let _ = self
@@ -361,6 +795,7 @@ impl Remote<'_> {
         filename: &str,
         directory: &str,
         assets: Assets,
+        stage_from: Option<&str>,
     ) -> Result<(), SshError> {
         for (filename, bytes) in [
             (filename, assets.tarball),
@@ -384,15 +819,30 @@ impl Remote<'_> {
         self.action(
             "install",
             "install the uploaded KingsCode server package",
-            &[
-                ("KINGSCODE_VERSION", version),
-                ("KINGSCODE_DOWNLOAD_BASE", &base),
-            ],
+            &install_variables(version, &base, stage_from),
             INSTALL_TIMEOUT,
         )
         .await
         .map(|_| ())
     }
+}
+
+fn install_variables<'a>(
+    version: &'a str,
+    base: &'a str,
+    stage_from: Option<&'a str>,
+) -> Vec<(&'static str, &'a str)> {
+    let mut variables = vec![
+        ("KINGSCODE_VERSION", version),
+        ("KINGSCODE_DOWNLOAD_BASE", base),
+    ];
+    if let Some(previous) = stage_from {
+        variables.push(("KINGSCODE_SSH_PREVIOUS", previous));
+        variables.push(("KINGSCODE_STAGE_ONLY", "1"));
+    } else {
+        variables.push(("KINGSCODE_STAGE_ONLY", "0"));
+    }
+    variables
 }
 
 fn result_payload<'a>(output: &'a str, action: &'static str) -> Result<&'a str, SshError> {
@@ -418,20 +868,31 @@ fn parse_pairing_code(json: &str) -> Result<String, SshError> {
     }
 }
 
-fn version_matches(reported: &str, version: &str) -> bool {
+fn needs_install(reported: Option<&str>, desktop: &str) -> Result<bool, SshError> {
+    let Some(desktop) = version::parse(desktop) else {
+        return Err(SshError::InstallFailed(
+            "Invalid KingsCode release version.".into(),
+        ));
+    };
+    let Some(reported) = reported else {
+        return Ok(true);
+    };
     let reported = reported.trim();
     let reported = match reported.strip_prefix("kingscode ") {
-        Some(reported) => reported,
+        Some(value) => value,
         None => reported,
     };
-    reported.trim_start_matches('v') == version.trim_start_matches('v')
-}
-
-fn valid_version(version: &str) -> bool {
-    version.starts_with(|character: char| character.is_ascii_digit())
-        && version
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+    let reported = match reported.strip_prefix('v') {
+        Some(value) => value,
+        None => reported,
+    };
+    match version::parse(reported) {
+        Some(remote) => Ok(remote < desktop),
+        None => Err(SshError::InstallFailed(
+            "Cannot determine the remote KingsCode version. The executable was left untouched."
+                .into(),
+        )),
+    }
 }
 
 fn valid_variable_name(name: &str) -> bool {
@@ -633,12 +1094,222 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn old_cli_uses_the_native_manager_for_existing_definitions() {
+        for (path, expected) in [
+            (
+                "xdg/systemd/user/kingscode.service",
+                "systemctl --user start kingscode.service /run/user/123",
+            ),
+            (
+                "Library/LaunchAgents/com.kingscode.daemon.plist",
+                "launchctl kickstart gui/123/com.kingscode.daemon",
+            ),
+        ] {
+            let Ok(home) = tempfile::tempdir() else {
+                panic!("temporary home")
+            };
+            let definition = home.path().join(path);
+            let Some(parent) = definition.parent() else {
+                panic!("definition parent")
+            };
+            assert!(std::fs::create_dir_all(parent).is_ok());
+            assert!(std::fs::write(definition, "").is_ok());
+            // No external commands on PATH, including the real service managers.
+            let script = format!(
+                "id() {{ echo 123; }}\n\
+                 systemctl() {{ if [ \"$2\" = is-enabled ]; then echo enabled; else echo \"systemctl $* $XDG_RUNTIME_DIR\"; fi; }}\n\
+                 launchctl() {{ echo \"launchctl $*\"; }}\n\
+                 PATH=/nonexistent\n{BOOTSTRAP}"
+            );
+            let mut command = tokio::process::Command::new("sh");
+            command
+                .env_clear()
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path().join("xdg"))
+                .args(["-s", "--", "legacy-service-start"]);
+            let Ok(output) = crate::process::run(
+                command,
+                "start fixture service",
+                COMMAND_TIMEOUT,
+                Some(script.as_bytes()),
+            )
+            .await
+            else {
+                panic!("could not run the service fixture");
+            };
+            assert!(output.status.success());
+            assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), expected);
+            assert_eq!(
+                output.stdout,
+                format!("{RESULT_MARKER}started\n").into_bytes()
+            );
+        }
+    }
+
     #[test]
-    fn compares_exact_release_versions() {
-        assert!(version_matches("kingscode 0.1.0\n", "v0.1.0"));
-        assert!(version_matches("kingscode v0.1.0-rc.1", "0.1.0-rc.1"));
-        assert!(!version_matches("kingscode 0.1.0-rc.1", "0.1.0"));
-        assert!(!version_matches("kingscode 0.1.01", "0.1.0"));
+    fn update_requires_the_connected_environment_and_an_older_matching_release() {
+        let mut inspection = Inspection {
+            version: Some("kingscode 0.3.7".into()),
+            daemon: DaemonInfo {
+                environment_id: Some("expected".into()),
+                healthy: None,
+                running: true,
+                pid: Some(123),
+                version: Some("0.3.7".into()),
+                data_dir: Some("/data".into()),
+                port: Some(9876),
+            },
+        };
+        assert!(inspection.update_from("expected", 9876, "0.4.0").is_ok());
+        assert!(inspection.update_from("different", 9876, "0.4.0").is_err());
+        assert!(inspection.update_from("expected", 9877, "0.4.0").is_err());
+        for version in ["0.3.7", "0.3.6", "0.3.7-beta.1", "dev"] {
+            assert!(inspection.update_from("expected", 9876, version).is_err());
+        }
+        inspection.version = Some("kingscode 0.5.0".into());
+        assert!(inspection.update_from("expected", 9876, "0.4.0").is_err());
+    }
+
+    async fn run_service_fixture(home: &Path, action: &str, mode: &str) -> std::process::Output {
+        let Some((functions, dispatch)) =
+            BOOTSTRAP.split_once("# Dispatch the requested bootstrap action.")
+        else {
+            panic!("bootstrap dispatch")
+        };
+        let fixture = include_str!("../tests/fixtures/update.sh");
+        let script = format!("{UPDATE}{functions}{fixture}{dispatch}");
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .env_clear()
+            .env("MODE", mode)
+            .env("HOME", home)
+            .args(["-s", "--", action]);
+        match crate::process::run(
+            command,
+            "test service",
+            COMMAND_TIMEOUT,
+            Some(script.as_bytes()),
+        )
+        .await
+        {
+            Ok(output) => output,
+            Err(error) => panic!("could not run the service fixture: {error}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn service_install_refuses_changed_state_and_does_not_compete_with_partial_installs() {
+        for (mode, code) in [
+            ("partial-install", "install-incomplete"),
+            ("changed-service", "daemon-conflict"),
+        ] {
+            let Ok(home) = tempfile::tempdir() else {
+                panic!("temporary home")
+            };
+            let output = run_service_fixture(home.path(), "service-install", mode).await;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                stdout.starts_with(&format!("{RESULT_MARKER}{code}\n")),
+                "{stdout}"
+            );
+            assert_eq!(
+                home.path().join("stopped").exists(),
+                mode == "partial-install"
+            );
+            assert!(!home.path().join("restarted").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn update_rolls_back_the_release_and_pinned_service_on_failed_startup() {
+        use std::fs;
+        for (mode, expected, restarts) in [
+            ("success", "0.4.0", "0.4.0\n"),
+            ("unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("detached-failure", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("wrong-version", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("dropped-success", "0.4.0", "0.4.0\n"),
+            ("dropped-unhealthy", "0.3.7", "0.4.0\n0.3.7\n"),
+            ("wrong-owner", "0.3.7", ""),
+            ("custom-bin", "0.3.7", ""),
+        ] {
+            let Ok(home) = tempfile::tempdir() else {
+                panic!("temporary home")
+            };
+            let output = run_service_fixture(home.path(), "update", mode).await;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let succeeds = matches!(mode, "success" | "dropped-success");
+            assert_eq!(output.status.success(), succeeds, "{mode}: {stderr}");
+            let root = home.path().join("custom install");
+            assert_eq!(
+                fs::read_link(root.join("current")).ok(),
+                Some(root.join("versions").join(expected)),
+                "{mode}: {stderr}"
+            );
+            assert!(!root.join(".ssh-update").exists());
+            let service =
+                fs::read_to_string(home.path().join(".config/systemd/user/kingscode.service"));
+            let expected_unit = match mode {
+                "success" | "dropped-success" => Some("stable --label custom\n"),
+                "detached-failure" => None,
+                _ => Some("pinned --label custom\n"),
+            };
+            assert_eq!(service.as_deref().ok(), expected_unit, "{mode}: {stderr}");
+            let calls = fs::read_to_string(home.path().join("restarts"));
+            if restarts.is_empty() {
+                assert!(calls.is_err());
+            } else {
+                assert_eq!(calls.as_deref().ok(), Some(restarts), "{mode}: {stderr}");
+                assert_eq!(
+                    stderr.contains("Restored KingsCode 0.3.7"),
+                    !succeeds && !mode.starts_with("dropped-")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn installs_only_missing_or_older_releases() {
+        assert!(matches!(needs_install(None, "1.0.0"), Ok(true)));
+        assert!(matches!(
+            needs_install(Some("kingscode v1.0.0+foo"), "1.0.0+bar"),
+            Ok(false)
+        ));
+        let versions = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "1.0.10",
+            "1.10.0",
+            "2.0.0",
+        ];
+        for pair in versions.windows(2) {
+            let [older, newer] = pair else { unreachable!() };
+            assert!(matches!(needs_install(Some(older), newer), Ok(true)));
+            assert!(matches!(needs_install(Some(newer), older), Ok(false)));
+        }
+        for invalid in [
+            "",
+            "dev",
+            "1.0",
+            "1.0.01",
+            "1.0.0-01",
+            "1.0.0-a..b",
+            "1.0.0+",
+            "1.0.0++b",
+        ] {
+            assert!(needs_install(Some(invalid), "1.0.0").is_err());
+        }
     }
 
     #[test]

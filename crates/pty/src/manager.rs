@@ -14,7 +14,7 @@ use parking_lot::Mutex as ParkingMutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use thiserror::Error;
-use tokio::sync::{Notify, broadcast, mpsc as tokio_mpsc};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, mpsc as tokio_mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -231,12 +231,15 @@ struct PtySession {
     event_tx: broadcast::Sender<PtyLifecycleUpdate>,
 }
 
+type StartupLocks = HashMap<(String, String), Arc<AsyncMutex<()>>>;
+
 /// Coordinates active PTY sessions across threads and WebSocket connections.
 pub struct PtyManager {
     store: CoreStore,
     env_resolver: Arc<EnvResolver>,
     sessions: RwLock<HashMap<String, Arc<PtySession>>>,
     by_key: RwLock<HashMap<(String, String), String>>,
+    startup_locks: ParkingMutex<StartupLocks>,
     metadata_tx: broadcast::Sender<PtyMetadataUpdate>,
     next_sub_id: AtomicU64,
     shutting_down: AtomicBool,
@@ -707,6 +710,7 @@ impl PtyManager {
             env_resolver,
             sessions: RwLock::new(HashMap::new()),
             by_key: RwLock::new(HashMap::new()),
+            startup_locks: ParkingMutex::new(HashMap::new()),
             metadata_tx,
             next_sub_id: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
@@ -758,12 +762,28 @@ impl PtyManager {
             .collect()
     }
 
+    // Opening a tab and mounting its viewer can both spawn the shell. Keep the
+    // lookup and async spawn together per key so input and output use one PTY.
+    async fn lock_startup(&self, config: &PtySessionConfig) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.startup_locks.lock();
+            // A waiter or guard holds its own Arc. Discard idle keys on the next launch.
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            locks
+                .entry((config.thread_id.clone(), config.terminal_id.clone()))
+                .or_default()
+                .clone()
+        };
+        lock.lock_owned().await
+    }
+
     /// Opens a new PTY session for `(thread_id, terminal_id)` or returns the
     /// existing running session's snapshot.
     pub async fn open_or_get(
         self: &Arc<Self>,
         config: PtySessionConfig,
     ) -> Result<PtySnapshot, PtyError> {
+        let _startup = self.lock_startup(&config).await;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(PtyError::ShuttingDown);
         }
@@ -794,6 +814,7 @@ impl PtyManager {
         restart_if_not_running: bool,
         max_history_bytes: Option<usize>,
     ) -> Result<PtyAttachHandle, PtyError> {
+        let _startup = self.lock_startup(&config).await;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(PtyError::ShuttingDown);
         }
@@ -1347,7 +1368,11 @@ impl PtyManager {
         if is_attached {
             let (lock, cvar) = &*session.credit;
             if let Ok(mut tracker) = lock.lock() {
-                if tracker.attached_subscribers == 0 {
+                // Also with others attached: one that vanished without detaching used up the
+                // credit, and a new one gives none back until it has received something.
+                if tracker.attached_subscribers == 0
+                    || tracker.available_credit < session.initial_credit_bytes
+                {
                     tracker.available_credit = session.initial_credit_bytes;
                 }
                 tracker.attached_subscribers = tracker.attached_subscribers.saturating_add(1);

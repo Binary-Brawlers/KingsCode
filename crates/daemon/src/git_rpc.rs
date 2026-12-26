@@ -807,9 +807,10 @@ pub(crate) async fn prepare_worktree_for_thread(
     Ok((Some(project), Some(thread_id)))
 }
 
-/// Launches `project.setup_script` asynchronously for a newly created worktree thread.
-/// Returns whether there was setup to run (a worktree with a script or submodules).
-pub(crate) fn maybe_start_worktree_setup(
+/// Launches `project.setup_script` for a newly created worktree thread and lets it run on.
+/// Returns whether there was setup to run (a worktree with a script or submodules). The thread is
+/// already `setup_running` by then, so a caller that waits for setup never sees it idle first.
+pub(crate) async fn maybe_start_worktree_setup(
     state: &Arc<DaemonState>,
     project: Project,
     thread_id: String,
@@ -845,10 +846,13 @@ pub(crate) fn maybe_start_worktree_setup(
     let runner = Arc::clone(&state.setup_runner);
     let git_runner = Arc::clone(&state.git_runner);
     let agent_manager = Arc::clone(&state.agent_manager);
+    if let Err(err) = store
+        .update_thread_status(&tid, ThreadStatus::SetupRunning, None)
+        .await
+    {
+        warn!(thread_id = %tid, error = %err, "failed to mark worktree setup as running");
+    }
     tokio::spawn(async move {
-        let _ = store
-            .update_thread_status(&tid, ThreadStatus::SetupRunning, None)
-            .await;
         if let Some(args) = submodule_args {
             let outcome = git_runner
                 .run(
@@ -866,21 +870,13 @@ pub(crate) fn maybe_start_worktree_setup(
                 Err(err) => Some(err.to_string()),
             };
             if let Some(detail) = failure {
-                let _ = store
-                    .update_thread_status(
-                        &tid,
-                        ThreadStatus::SetupFailed,
-                        Some(format!("Initializing submodules failed: {detail}")),
-                    )
-                    .await;
+                let message = format!("Initializing submodules failed: {detail}");
+                finish_setup(&store, &agent_manager, &tid, Some(message)).await;
                 return;
             }
         }
         let Some(script) = script else {
-            let _ = store
-                .update_thread_status(&tid, ThreadStatus::Idle, None)
-                .await;
-            drain_queued_after_setup(&store, &agent_manager, &tid).await;
+            finish_setup(&store, &agent_manager, &tid, None).await;
             return;
         };
         let finish_store = store.clone();
@@ -891,22 +887,35 @@ pub(crate) fn maybe_start_worktree_setup(
             let id = finish_tid.clone();
             let agents = Arc::clone(&finish_agents);
             tokio::spawn(async move {
-                match res {
-                    Ok(()) => {
-                        let _ = st.update_thread_status(&id, ThreadStatus::Idle, None).await;
-                        drain_queued_after_setup(&st, &agents, &id).await;
-                    }
-                    Err(err_msg) => {
-                        let _ = st
-                            .update_thread_status(&id, ThreadStatus::SetupFailed, Some(err_msg))
-                            .await;
-                    }
-                }
+                finish_setup(&st, &agents, &id, res.err()).await;
             });
         });
         runner.spawn_setup_script(tid, wt_path, branch, base_ref, script, env_map, on_finish);
     });
     true
+}
+
+/// Ends worktree setup on `thread_id`. Queued messages start only when setup is what kept them
+/// waiting: starting one on a thread that is already running would interrupt its turn.
+async fn finish_setup(
+    store: &kingscode_core::CoreStore,
+    agent_manager: &kingscode_agents::AgentManager,
+    thread_id: &str,
+    failure: Option<String>,
+) {
+    let failed = failure.is_some();
+    match store.finish_thread_setup(thread_id, failure).await {
+        Ok(true) if !failed => drain_queued_after_setup(store, agent_manager, thread_id).await,
+        Ok(true) => {}
+        Ok(false) => {
+            if failed {
+                warn!(thread_id = %thread_id, "worktree setup failed while a turn was running");
+            }
+        }
+        Err(err) => {
+            warn!(thread_id = %thread_id, error = %err, "failed to record the end of worktree setup");
+        }
+    }
 }
 
 /// Starts the first queued message on `thread_id` if the user submitted one while worktree setup

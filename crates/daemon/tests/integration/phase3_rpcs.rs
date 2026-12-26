@@ -116,6 +116,22 @@ pub(super) async fn call(
     }
 }
 
+async fn next_topic_event(ws: &mut WsStream) -> (String, Value) {
+    let event = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let msg = ok_or_panic(some_or_panic(ws.next().await, "ws next"), "ws msg");
+            let WsMessage::Text(txt) = msg else {
+                continue;
+            };
+            let frame: ServerFrame = ok_or_panic(serde_json::from_str(&txt), "parse frame");
+            if let ServerFrame::TopicEvent { topic, payload } = frame {
+                return (topic, payload);
+            }
+        }
+    });
+    ok_or_panic(event.await, "wait for a topic event")
+}
+
 async fn call_ok(ws: &mut WsStream, method: &str, params: Value) -> Value {
     match call(ws, method, params).await {
         Ok(value) => value,
@@ -1053,6 +1069,102 @@ async fn install_latest_and_agent_env_settings_rpcs() {
     }
 }
 
+/// Two apps start from the same settings, and each changes something else.
+#[tokio::test]
+async fn settings_saves_from_two_apps_keep_both_changes_and_announce_them() {
+    let (_data_dir, _proj_dir, handle) = start_daemon().await;
+    let mut first = connect(&handle).await;
+    let mut second = connect(&handle).await;
+    let ui_base = json!({ "fastWorktreeCheckout": false, "defaultAutoPull": false });
+    call_ok(
+        &mut first,
+        "system.ui_settings_set",
+        json!({ "settings": ui_base }),
+    )
+    .await;
+    let base = some_or_panic(
+        call_ok(&mut first, "system.settings_get", Value::Null)
+            .await
+            .get("settings")
+            .cloned(),
+        "settings",
+    );
+    call_ok(&mut second, "system.settings_subscribe", json!({})).await;
+
+    call_ok(
+        &mut first,
+        "system.ui_settings_set",
+        json!({
+            "base": ui_base,
+            "settings": { "fastWorktreeCheckout": true, "defaultAutoPull": false },
+        }),
+    )
+    .await;
+    assert_eq!(
+        next_topic_event(&mut second).await,
+        ("system.settings".to_string(), json!({ "changed": true }))
+    );
+    let saved = call_ok(
+        &mut second,
+        "system.ui_settings_set",
+        json!({
+            "base": ui_base,
+            "settings": { "fastWorktreeCheckout": false, "defaultAutoPull": true },
+        }),
+    )
+    .await;
+    assert_eq!(
+        saved,
+        json!({ "settings": { "fastWorktreeCheckout": true, "defaultAutoPull": true } })
+    );
+
+    let mut with_agent = base.clone();
+    some_or_panic(
+        with_agent
+            .get_mut("acpAgents")
+            .and_then(Value::as_array_mut),
+        "acpAgents",
+    )
+    .push(json!({
+        "id": "first-agent", "displayName": "First", "command": "first", "args": [],
+        "defaultModel": null, "enabled": false, "provider": "acp", "env": [],
+    }));
+    call_ok(
+        &mut first,
+        "system.settings_set",
+        json!({ "base": base, "settings": with_agent }),
+    )
+    .await;
+    let mut with_folder = base.clone();
+    *some_or_panic(with_folder.get_mut("worktreesDir"), "worktreesDir") =
+        json!("/tmp/second-worktrees");
+    let saved = call_ok(
+        &mut second,
+        "system.settings_set",
+        json!({ "base": base, "settings": with_folder }),
+    )
+    .await;
+    assert_eq!(
+        saved.pointer("/settings/worktreesDir"),
+        Some(&json!("/tmp/second-worktrees"))
+    );
+    assert_eq!(
+        saved.pointer("/settings/acpAgents"),
+        with_agent.get("acpAgents")
+    );
+
+    // Older apps send no base, and their save replaces everything.
+    let replaced = call_ok(
+        &mut first,
+        "system.settings_set",
+        json!({ "settings": base }),
+    )
+    .await;
+    assert_eq!(replaced.get("settings"), Some(&base));
+
+    handle.shutdown().await;
+}
+
 /// A screenshot returned by a tool reaches the client through `thread.tool_output` as blob
 /// references, mints an authenticated asset URL, forks with the thread and goes with it.
 #[tokio::test]
@@ -1229,4 +1341,295 @@ async fn local_threads_share_the_project_folder_and_restores_protect_each_others
         Some(&json!("completed")),
         "{restored:?}"
     );
+}
+
+/// Adds a committed Git project whose worktree setup runs `script`. Worktrees go to `worktrees`.
+async fn add_worktree_project(
+    ws: &mut WsStream,
+    handle: &DaemonHandle,
+    root: &Path,
+    worktrees: &Path,
+    script: &str,
+) -> String {
+    git(root, &["init", "-q", "-b", "main"]);
+    ok_or_panic(std::fs::write(root.join("README.md"), "# Test\n"), "write");
+    git(root, &["add", "README.md"]);
+    git(root, &["commit", "-q", "-m", "initial"]);
+    let store = &handle.state().store;
+    let mut settings = ok_or_panic(store.get_settings().await, "settings");
+    settings.worktrees_dir = Some(worktrees.to_string_lossy().into_owned());
+    ok_or_panic(store.set_settings(&settings).await, "set settings");
+    let project = call_ok(
+        ws,
+        "project.add",
+        json!({ "rootPath": root.to_string_lossy(), "name": "Setup", "setupScript": script }),
+    )
+    .await;
+    some_or_panic(
+        project.pointer("/project/id").and_then(Value::as_str),
+        "project id",
+    )
+    .to_string()
+}
+
+/// A setup script that runs until `gate` exists, then creates `done`.
+fn wait_then_touch_script(gate: &Path, done: &Path) -> String {
+    let (gate, done) = (gate.display(), done.display());
+    if cfg!(windows) {
+        // Setup scripts run in cmd.exe there, which has no sleep; the ping takes a second.
+        format!(
+            "for /l %i in (0,0,1) do @if exist \"{gate}\" (type nul > \"{done}\" & exit 0) \
+             else (ping -n 2 127.0.0.1 > nul)"
+        )
+    } else {
+        format!("while [ ! -e '{gate}' ]; do sleep 0.05; done; touch '{done}'")
+    }
+}
+
+fn launch_params(project_id: &str, thread_id: &str, wait: bool) -> Value {
+    json!({
+        "id": thread_id,
+        "projectId": project_id,
+        "providerAgentId": "claude-code",
+        "title": "Launch",
+        "workspaceMode": "worktree",
+        "baseRef": "main",
+        "firstMessage": { "text": "hello", "messageId": format!("first-{thread_id}") },
+        "waitForSetup": wait,
+    })
+}
+
+async fn turn_count(handle: &DaemonHandle, thread_id: &str) -> usize {
+    ok_or_panic(handle.state().store.list_turns(thread_id).await, "turns").len()
+}
+
+async fn queue_len(handle: &DaemonHandle, thread_id: &str) -> usize {
+    ok_or_panic(
+        handle.state().store.list_queued_messages(thread_id).await,
+        "queue",
+    )
+    .len()
+}
+
+async fn wait_for_status(handle: &DaemonHandle, thread_id: &str, wanted: ThreadStatus) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let thread = handle.state().store.get_thread(thread_id).await;
+        if let Ok(thread) = &thread
+            && thread.status == wanted
+        {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never {wanted:?}: {thread:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_first_message_that_waits_for_setup_starts_once_after_it() {
+    let (_data, proj, handle) = start_daemon().await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
+    let gate = worktrees.path().join("go");
+    let script = wait_then_touch_script(&gate, &worktrees.path().join("done"));
+    let mut ws = connect(&handle).await;
+    let project =
+        add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), &script).await;
+
+    let created = call_ok(
+        &mut ws,
+        "thread.create",
+        launch_params(&project, "waits", true),
+    )
+    .await;
+    assert_eq!(
+        created.pointer("/thread/status").and_then(Value::as_str),
+        Some("setup_running")
+    );
+    assert_eq!(turn_count(&handle, "waits").await, 0);
+    assert_eq!(queue_len(&handle, "waits").await, 1);
+    // The held message already names the thread.
+    let context = ok_or_panic(
+        handle
+            .state()
+            .store
+            .read_thread_title_context("waits")
+            .await,
+        "title context",
+    );
+    assert_eq!(context.0.as_deref(), Some("hello"));
+
+    ok_or_panic(std::fs::write(&gate, ""), "open gate");
+    assert_eq!(
+        wait_for_turn_end(&handle, "waits").await,
+        TurnStatus::Completed
+    );
+    assert_eq!(turn_count(&handle, "waits").await, 1);
+    assert_eq!(queue_len(&handle, "waits").await, 0);
+}
+
+#[tokio::test]
+async fn a_failed_setup_keeps_the_first_message_queued() {
+    let (_data, proj, handle) = start_daemon().await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
+    let mut ws = connect(&handle).await;
+    let project =
+        add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), "exit 3").await;
+    call_ok(
+        &mut ws,
+        "thread.create",
+        launch_params(&project, "fails", true),
+    )
+    .await;
+    wait_for_status(&handle, "fails", ThreadStatus::SetupFailed).await;
+    assert_eq!(turn_count(&handle, "fails").await, 0);
+    assert_eq!(queue_len(&handle, "fails").await, 1);
+}
+
+#[tokio::test]
+async fn setup_ending_does_not_disturb_a_turn_that_did_not_wait() {
+    let (_data, proj, handle) = start_daemon().await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
+    let gate = worktrees.path().join("go");
+    let done = worktrees.path().join("done");
+    let script = wait_then_touch_script(&gate, &done);
+    let mut ws = connect(&handle).await;
+    let project =
+        add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), &script).await;
+    let mut params = launch_params(&project, "eager", false);
+    if let Some(text) = params.pointer_mut("/firstMessage/text") {
+        *text = json!("trigger_permission_cmd:ls");
+    }
+    call_ok(&mut ws, "thread.create", params).await;
+    wait_for_status(&handle, "eager", ThreadStatus::WaitingApproval).await;
+    call_ok(
+        &mut ws,
+        "turn.queue_add",
+        json!({ "threadId": "eager", "text": "next", "messageId": "next" }),
+    )
+    .await;
+
+    ok_or_panic(std::fs::write(&gate, ""), "open gate");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "setup never ended");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    // Long enough for the end of setup to be recorded, which must change nothing here.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let thread = ok_or_panic(handle.state().store.get_thread("eager").await, "thread");
+    assert_eq!(thread.status, ThreadStatus::WaitingApproval);
+    assert_eq!(turn_count(&handle, "eager").await, 1);
+    assert_eq!(queue_len(&handle, "eager").await, 1);
+}
+
+#[tokio::test]
+async fn resent_messages_and_threads_run_once() {
+    let (_data, proj, handle) = start_daemon().await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
+    let mut ws = connect(&handle).await;
+    let mut other = connect(&handle).await;
+    let project =
+        add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), "sleep 0.2").await;
+
+    // Two copies of one launch at the same time, as when a client resends after a lost socket.
+    let (first, second) = tokio::join!(
+        call(
+            &mut ws,
+            "thread.create",
+            launch_params(&project, "twice", true)
+        ),
+        call(
+            &mut other,
+            "thread.create",
+            launch_params(&project, "twice", true)
+        ),
+    );
+    for reply in [first, second] {
+        let reply = ok_or_panic(reply, "launch");
+        assert_eq!(
+            reply.pointer("/thread/id").and_then(Value::as_str),
+            Some("twice")
+        );
+    }
+    wait_for_turn_end(&handle, "twice").await;
+    assert_eq!(turn_count(&handle, "twice").await, 1);
+
+    // The same thread id with another message is a conflict, not a resend.
+    let mut conflicting = launch_params(&project, "twice", true);
+    if let Some(id) = conflicting.pointer_mut("/firstMessage/messageId") {
+        *id = json!("something-else");
+    }
+    assert!(call(&mut ws, "thread.create", conflicting).await.is_err());
+
+    let send = json!({ "threadId": "twice", "text": "again", "messageId": "again" });
+    let (first, second) = tokio::join!(
+        call(&mut ws, "turn.send", send.clone()),
+        call(&mut other, "turn.send", send),
+    );
+    let first = ok_or_panic(first, "send");
+    let second = ok_or_panic(second, "resend");
+    assert_eq!(first.pointer("/turn/id"), second.pointer("/turn/id"));
+    wait_for_turn_end(&handle, "twice").await;
+    assert_eq!(turn_count(&handle, "twice").await, 2);
+
+    call_ok(
+        &mut ws,
+        "turn.send",
+        json!({ "threadId": "twice", "text": "trigger_permission_cmd:ls", "messageId": "busy" }),
+    )
+    .await;
+    wait_for_status(&handle, "twice", ThreadStatus::WaitingApproval).await;
+    let queued = json!({ "threadId": "twice", "text": "later", "messageId": "later" });
+    call_ok(&mut ws, "turn.queue_add", queued.clone()).await;
+    call_ok(&mut ws, "turn.queue_add", queued).await;
+    assert_eq!(queue_len(&handle, "twice").await, 1);
+}
+
+#[tokio::test]
+async fn a_launch_outlives_its_connection() {
+    let (_data, proj, handle) = start_daemon().await;
+    let worktrees = ok_or_panic(tempfile::tempdir(), "worktrees");
+    let mut ws = connect(&handle).await;
+    let project =
+        add_worktree_project(&mut ws, &handle, proj.path(), worktrees.path(), "true").await;
+    let started = worktrees.path().join("checkout");
+    let hook = proj.path().join(".git/hooks/post-checkout");
+    ok_or_panic(
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\ntouch '{}'\nsleep 1\n", started.display()),
+        ),
+        "write hook",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ok_or_panic(
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)),
+            "chmod hook",
+        );
+    }
+    let frame = ClientFrame::Req {
+        id: "launch".to_string(),
+        method: "thread.create".to_string(),
+        params: launch_params(&project, "orphan", true),
+    };
+    let raw = ok_or_panic(serde_json::to_string(&frame), "serialize");
+    ok_or_panic(ws.send(WsMessage::Text(raw.into())).await, "send launch");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !started.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "no checkout");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    drop(ws);
+
+    wait_for_status(&handle, "orphan", ThreadStatus::Idle).await;
+    assert_eq!(
+        wait_for_turn_end(&handle, "orphan").await,
+        TurnStatus::Completed
+    );
+    assert_eq!(turn_count(&handle, "orphan").await, 1);
 }

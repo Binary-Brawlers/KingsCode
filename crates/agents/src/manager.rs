@@ -1846,6 +1846,25 @@ impl AgentManager {
         self.enqueue(thread_id, message, false).await
     }
 
+    /// Stores a message without starting it, whatever the thread is doing. Used for a new
+    /// thread's first message, which must be durable before its worktree setup begins.
+    pub async fn hold_message(
+        &self,
+        thread_id: &str,
+        message: NewQueuedMessage,
+    ) -> Result<kingscode_protocol::QueuedMessage, AgentError> {
+        match self.enqueue(thread_id, message, false).await {
+            Ok(TurnFollowUpResult {
+                queued: Some(queued),
+                ..
+            }) => Ok(queued),
+            Ok(_) => Err(AgentError::InvalidState(
+                "The message was not queued.".to_string(),
+            )),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Redirects the active turn. Native Claude Code and Codex can take the message straight
     /// into the running turn. ACP agents can't take input mid-turn (nor can a turn waiting on an approval), so
     /// the message goes to the front of the queue, the active turn is interrupted, and the
@@ -2134,7 +2153,20 @@ impl AgentManager {
             .await
         {
             Ok(turn) => turn,
-            Err(err) => return Err(err),
+            Err(err) => {
+                // The agent failed to launch after the turn recorded the message. Left queued
+                // too, it would run a second time after the next turn.
+                if let Some(message_id) = queued.message_id.as_deref()
+                    && let Ok(Some(_)) = self.store.find_message_turn(thread_id, message_id).await
+                    && let Err(err) = self
+                        .store
+                        .remove_queued_message(thread_id, &queued.id)
+                        .await
+                {
+                    warn!(error = %err, "failed to remove a failed queued message");
+                }
+                return Err(err);
+            }
         };
         // The turn already started, so a failure here only leaves a stale row; don't fail it.
         if let Err(err) = self
@@ -2514,7 +2546,7 @@ impl AgentManager {
     pub async fn evict_session(&self, thread_id: &str) {
         let handle_opt = self.sessions.lock().remove(thread_id);
         if let Some(handle) = handle_opt {
-            Self::stop_session(thread_id, handle).await;
+            Self::stop_session(thread_id, handle, SHUTDOWN_TIMEOUT).await;
         }
         // Settle any open tool calls even when no live handle remained (e.g. an earlier
         // session exited on its own or Shutdown timed out before handoff).
@@ -2523,22 +2555,24 @@ impl AgentManager {
 
     /// Asks a removed session's actor to shut down (its agent process, process-group watchdog,
     /// MCP lease and the MCP servers it started) and waits, bounded, for it to finish.
-    async fn stop_session(thread_id: &str, handle: SessionHandle) {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        if handle
-            .tx
-            .send(SessionCommand::Shutdown { reply: reply_tx })
-            .await
-            .is_err()
-        {
-            return;
+    async fn stop_session(thread_id: &str, handle: SessionHandle, limit: Duration) -> bool {
+        // A stalled actor may never free a slot. Include the send in the same budget as the ack.
+        let stop = async {
+            let (reply, ack) = oneshot::channel();
+            if handle
+                .tx
+                .send(SessionCommand::Shutdown { reply })
+                .await
+                .is_ok()
+            {
+                let _ = ack.await;
+            }
+        };
+        if tokio::time::timeout(limit, stop).await.is_err() {
+            warn!(thread_id = %thread_id, "timed out waiting for session to stop");
+            return false;
         }
-        if tokio::time::timeout(SHUTDOWN_TIMEOUT, reply_rx)
-            .await
-            .is_err()
-        {
-            warn!(thread_id = %thread_id, "timed out waiting for an evicted session to stop");
-        }
+        true
     }
 
     /// Stops sessions that are idle: those whose agent process exited, those idle for
@@ -2612,7 +2646,7 @@ impl AgentManager {
             return;
         };
         tracing::debug!(thread_id = %thread_id, "stopping idle agent session");
-        Self::stop_session(thread_id, handle).await;
+        Self::stop_session(thread_id, handle, SHUTDOWN_TIMEOUT).await;
         self.close_open_tool_calls(thread_id).await;
     }
 
@@ -2761,40 +2795,31 @@ impl AgentManager {
             }
         };
         tokio::join!(
-            self.shutdown_sessions(),
+            self.shutdown_sessions(SHUTDOWN_TIMEOUT),
             self.logins.shutdown(),
             self.installs.shutdown(),
             short_sessions_stopped
         );
     }
 
-    async fn shutdown_sessions(&self) {
-        let senders: Vec<mpsc::Sender<SessionCommand>> = {
-            let mut guard = self.sessions.lock();
-            guard.drain().map(|(_, handle)| handle.tx).collect()
-        };
-
-        if senders.is_empty() {
-            return;
-        }
-
-        let mut waiters = Vec::with_capacity(senders.len());
-        for tx in senders {
-            let (reply_tx, reply_rx) = oneshot::channel();
-            if tx
-                .send(SessionCommand::Shutdown { reply: reply_tx })
-                .await
-                .is_ok()
-            {
-                waiters.push(reply_rx);
-            }
-        }
-
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async move {
-            for rx in waiters {
-                let _ = rx.await;
-            }
-        })
+    async fn shutdown_sessions(&self, limit: Duration) {
+        let sessions = std::mem::take(&mut *self.sessions.lock());
+        futures_util::future::join_all(sessions.into_iter().map(
+            |(thread_id, handle)| async move {
+                if !Self::stop_session(&thread_id, handle, limit).await {
+                    // A blocked actor cannot perform its normal process-group escalation.
+                    eprintln!(
+                        "KingsCode shutdown: agent session timed out after {} ms, stopping tracked processes",
+                        limit.as_millis()
+                    );
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(1),
+                        kill_thread_agent_processes(&self.store, &thread_id),
+                    )
+                    .await;
+                }
+            },
+        ))
         .await;
     }
 }
@@ -3180,6 +3205,47 @@ mod tests {
     fn agent_env_leaves_tildes_alone_without_home() {
         let merged = merge_agent_env(BTreeMap::new(), &vars(&[("DIR", "~/data")]));
         assert_eq!(merged, env_map(&[("DIR", "~/data")]));
+    }
+
+    #[tokio::test]
+    async fn shutdown_sessions_bounds_a_full_channel_without_starving_other_actors() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir")
+        };
+        let Ok(db) = CoreDb::open(dir.path()).await else {
+            panic!("open db")
+        };
+        let manager = AgentManager::new(
+            CoreStore::new(db),
+            EnvResolver::new(dir.path().to_path_buf(), Vec::new()),
+            None,
+        );
+        let (full, _undrained) = mpsc::channel(1);
+        let (reply, _) = tokio::sync::oneshot::channel();
+        assert!(full.try_send(SessionCommand::Shutdown { reply }).is_ok());
+        let (ready, mut receiver) = mpsc::channel(1);
+        for (id, tx) in [("blocked", full), ("ready", ready)] {
+            manager.sessions.lock().insert(
+                id.to_string(),
+                super::SessionHandle {
+                    tx,
+                    supports_mid_turn_input: false,
+                    last_activity: Instant::now(),
+                },
+            );
+        }
+        let actor = async {
+            let Some(SessionCommand::Shutdown { reply }) = receiver.recv().await else {
+                panic!("missing shutdown");
+            };
+            assert!(reply.send(()).is_ok());
+        };
+        let result = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(manager.shutdown_sessions(Duration::from_millis(100)), actor);
+        })
+        .await;
+        assert!(result.is_ok());
+        assert!(manager.sessions.lock().is_empty());
     }
 
     #[tokio::test]

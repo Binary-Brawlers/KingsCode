@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   SQLX_OFFLINE: "true"
@@ -20,6 +20,39 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
+  changes:
+    name: Select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      rust: ${{ steps.plan.outputs.rust }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Include the PR base parent or a few recent main pushes.
+          fetch-depth: ${{ github.event_name == 'push' && 10 || 2 }}
+      - name: Find the last successful main push, including any superseded changes in the diff
+        if: github.event_name == 'push'
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty') || base=""
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Test check selection
+        run: node --test scripts/ci-jobs.test.mjs
+      - name: Select checks from changed paths
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.baseline.outputs.sha }}
+        run: node scripts/ci-jobs.mjs | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+
   js-ts:
     name: JS / TS Checks (Linux)
     runs-on: ubuntu-latest
@@ -52,9 +85,6 @@ jobs:
           pnpm --filter @kingscode/push-gateway typecheck
           pnpm --filter @kingscode/push-gateway lint
           pnpm --filter @kingscode/push-gateway test
-
-      - name: Build web frontend
-        run: pnpm build:web
 
       - name: Run release script tests
         run: node --test scripts/release/lib.test.mjs
@@ -131,7 +161,9 @@ jobs:
         run: pnpm typecheck:web
 
   rust-macos:
-    name: Rust & E2E (macOS)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    name: Rust (macOS)
     runs-on: macos-latest
     timeout-minutes: 60
 
@@ -166,6 +198,29 @@ jobs:
           KINGSCODE_TEST_FIXTURE_DIR: ${{ github.workspace }}/target/ci-fixtures/debug
         run: cargo nextest run --workspace --no-fail-fast
 
+  # The smoke suite builds only the daemon and fixtures it needs. Keep the
+  # platform-specific headless installer check on macOS for packaging changes.
+  e2e:
+    name: Browser E2E (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.e2e != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.e2e) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
@@ -182,26 +237,19 @@ jobs:
         run: pnpm build:web
 
       - name: Install Playwright Chromium
-        run: pnpm --filter @kingscode/web exec playwright install chromium
+        run: pnpm --filter @kingscode/web exec playwright install --with-deps chromium
 
-      - name: Run Playwright E2E smoke suite
+      - name: Run smoke and browser-mode suites, including the Linux PTY preview
+        if: runner.os == 'Linux'
         run: pnpm test:e2e
 
-  # Preserve the required check for main after splitting up the old macOS job.
-  verify:
-    name: Verify (macOS)
-    needs: [js-ts, web-unit, web-typecheck, rust-macos]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require every verification job to succeed
-        run: |
-          test "${{ needs.js-ts.result }}" = success
-          test "${{ needs.web-unit.result }}" = success
-          test "${{ needs.web-typecheck.result }}" = success
-          test "${{ needs.rust-macos.result }}" = success
+      - name: Verify macOS headless packaging and installation
+        if: runner.os == 'macOS'
+        run: node apps/web/e2e/browserMode.mjs
 
   rust-linux:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Rust (Linux)
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -290,25 +338,9 @@ jobs:
             sudo cat "$RUNNER_TEMP/kc-password-sshd.log"
           fi
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter @kingscode/web exec playwright install --with-deps chromium
-
-      - name: Verify live remote Vite preview over a Linux PTY
-        run: node apps/web/e2e/browserMode.mjs
-
   rust-windows:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Rust (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -343,3 +375,23 @@ jobs:
           # Match the native path returned by the fixture's current_exe().
           KINGSCODE_TEST_FIXTURE_DIR: ${{ github.workspace }}\target\ci-fixtures\debug
         run: cargo nextest run --workspace --no-fail-fast
+
+  # Branch protection requires this name plus Rust (Linux) and Rust (Windows).
+  # Accept skips only when the path selection explicitly requested them.
+  verify:
+    name: Verify (macOS)
+    needs: [changes, js-ts, web-unit, web-typecheck, e2e, rust-macos, rust-linux, rust-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected job to succeed
+        run: |
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.js-ts.result }}" = success
+          test "${{ needs.web-unit.result }}" = success
+          test "${{ needs.web-typecheck.result }}" = success
+          test "${{ needs.e2e.result }}" = "${{ needs.changes.outputs.e2e == '[]' && 'skipped' || 'success' }}"
+          rust="${{ needs.changes.outputs.rust == 'false' && 'skipped' || 'success' }}"
+          test "${{ needs.rust-macos.result }}" = "$rust"
+          test "${{ needs.rust-linux.result }}" = "$rust"
+          test "${{ needs.rust-windows.result }}" = "$rust"

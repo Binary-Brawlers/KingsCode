@@ -30,6 +30,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/threads"
+  | "/settings/bots"
   | "/settings/browser"
   | "/settings/computer-use"
   | "/settings/deployments"
@@ -111,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
+  "/settings/bots": msg("Bots"),
   "/settings/browser": msg("Browser"),
   "/settings/computer-use": msg("Computer use"),
   "/settings/deployments": msg("Deployments"),
@@ -164,6 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/threads",
+      "/settings/bots",
       "/settings/browser",
       "/settings/computer-use",
       "/settings/devices",
@@ -203,6 +206,8 @@ export function isSettingsPathSupported(pathname: string): boolean {
       return KINGSCODE_SUPPORTS.voice;
     case "/settings/snap-shot":
       return KINGSCODE_SUPPORTS.snapShots;
+    case "/settings/bots":
+      return KINGSCODE_SUPPORTS.bots;
     case "/settings/browser":
       return KINGSCODE_SUPPORTS.preview;
     case "/settings/devices":
@@ -419,6 +424,27 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
+    ],
+  },
+  {
+    id: "sidebar-bots",
+    title: msg("Show bots above threads"),
+    to: "/settings/bots",
+    searchTerms: [msg("sidebar shortcuts avatars hide row")],
+  },
+  {
+    id: "bot-motion",
+    title: msg("Bot motion"),
+    to: "/settings/bots",
+    searchTerms: [msg("avatar animation gentle reduced")],
+  },
+  {
+    id: "bot-settings",
+    title: msg("Individual bots"),
+    to: "/settings/bots",
+    searchTerms: [
+      msg("setup notifications sound voice spoken replies companion desktop pet"),
+      msg("profile instructions schedule memory guides access permissions model limits"),
     ],
   },
   {
@@ -639,6 +665,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+  },
+  {
+    id: "terminal-predictive-echo",
+    title: msg("Predictive typing in remote terminals"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta instant local echo latency keyboard shell")],
   },
   {
     id: "thread-groups",
@@ -1731,6 +1763,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
+  "/settings/bots": null,
   "/settings/browser": null,
   "/settings/computer-use": "environment-defaults",
   "/settings/deployments": "environment",

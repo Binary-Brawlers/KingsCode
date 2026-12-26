@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
@@ -35,14 +36,11 @@ export function shouldRelistAccountAfterWakeup(reason: ConnectionWakeup): boolea
   );
 }
 
-// Focus fires on every window switch; any wakeup would arm a running probe's silent-socket check.
-export function reachesConnectionSupervisor(reason: ConnectionWakeup): boolean {
-  return reason !== "application-focused";
-}
-
 export class ConnectionWakeups extends Context.Service<
   ConnectionWakeups,
   {
+    /** Platforms without visibility information retain the background retry ceiling. */
+    readonly isVisible?: Effect.Effect<boolean>;
     readonly changes: Stream.Stream<ConnectionWakeup>;
   }
 >()("@kingscode/client-runtime/connection/wakeups/ConnectionWakeups") {}

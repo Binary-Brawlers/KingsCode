@@ -50,6 +50,14 @@ export class DaemonAuthError extends Error {
   }
 }
 
+/** The socket went away, so whether the daemon handled the request is unknown. */
+export class DaemonTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonTransportError";
+  }
+}
+
 export class DaemonRpcError extends Error {
   readonly code: string;
 
@@ -199,6 +207,8 @@ export class KingsCodeDaemonClient {
   private authTimeout: ReturnType<typeof setTimeout> | null = null;
   private lastInboundAtMs = 0;
   private pingCounter = 0;
+  private pendingPing: { id: string; sentAt: number } | null = null;
+  private latencyMs: number | null = null;
   private disposed = false;
   private readonly reconnectOnRequest: boolean;
   private readonly threadsSubscribeParams: ThreadsSubscribeParams;
@@ -218,6 +228,18 @@ export class KingsCodeDaemonClient {
 
   getState(): DaemonConnectionState {
     return this.connectionState;
+  }
+
+  getHeartbeatLatency(): number | null {
+    return this.latencyMs;
+  }
+
+  private setHeartbeatLatency(value: number | null): void {
+    if (this.latencyMs === value) return;
+    this.latencyMs = value;
+    for (const [id, client] of environmentClients) {
+      if (client === this) notifyLatencyListeners(id);
+    }
   }
 
   getInboundFrameCount(): number {
@@ -331,7 +353,7 @@ export class KingsCodeDaemonClient {
     this.connectPromise = null;
     this.reconnectAttempt = 0;
     this.setState("disconnected");
-    this.rejectAllPending(new Error(reason));
+    this.rejectAllPending(new DaemonTransportError(reason));
     for (const ws of sockets) {
       try {
         ws.close();
@@ -344,7 +366,7 @@ export class KingsCodeDaemonClient {
   async request<TResult>(method: string, params: unknown = {}): Promise<TResult> {
     if (this.reconnectOnRequest) await this.ensureConnected();
     else if (this.connectionState !== "connected" || this.socket?.readyState !== WebSocket.OPEN) {
-      throw new Error("The machine is disconnected.");
+      throw new DaemonTransportError("The machine is disconnected.");
     }
     return this.sendRpcOverOpenSocket<TResult>(method, params);
   }
@@ -731,7 +753,7 @@ export class KingsCodeDaemonClient {
           return;
         }
         if (this.socket === ws) {
-          this.dropConnection(ws, new Error("KingsCode daemon socket disconnected"));
+          this.dropConnection(ws, new DaemonTransportError("KingsCode daemon socket disconnected"));
         }
       });
     });
@@ -740,7 +762,9 @@ export class KingsCodeDaemonClient {
   private sendRpcOverOpenSocket<TResult>(method: string, params: unknown): Promise<TResult> {
     const ws = this.socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error(`Cannot send RPC '${method}': socket not open`));
+      return Promise.reject(
+        new DaemonTransportError(`Cannot send RPC '${method}': socket not open`),
+      );
     }
 
     const id =
@@ -775,6 +799,12 @@ export class KingsCodeDaemonClient {
   private handleServerFrame(frame: ServerFrame): void {
     switch (frame.type) {
       case "res": {
+        if (frame.id === this.pendingPing?.id) {
+          const elapsed = performance.now() - this.pendingPing.sentAt;
+          this.pendingPing = null;
+          this.setHeartbeatLatency(frame.ok ? Math.max(1, Math.round(elapsed)) : null);
+          return;
+        }
         const pending = this.pendingRpcs.get(frame.id);
         if (!pending) {
           return;
@@ -1084,7 +1114,7 @@ export class KingsCodeDaemonClient {
       if (Date.now() - this.lastInboundAtMs >= PING_TIMEOUT_MS) {
         this.dropConnection(
           ws,
-          new Error(
+          new DaemonTransportError(
             `KingsCode daemon stopped responding for ${Math.round(PING_TIMEOUT_MS / 1000)}s`,
           ),
         );
@@ -1095,6 +1125,8 @@ export class KingsCodeDaemonClient {
   }
 
   private stopHeartbeat(): void {
+    this.pendingPing = null;
+    this.setHeartbeatLatency(null);
     if (this.heartbeatTimer !== null) {
       globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -1110,6 +1142,10 @@ export class KingsCodeDaemonClient {
       params: null,
     };
     try {
+      // Only the most recent heartbeat can describe this socket. Don't show a
+      // stale sample if other inbound traffic is keeping a hung ping alive.
+      if (this.pendingPing !== null) this.setHeartbeatLatency(null);
+      this.pendingPing = { id: frame.id, sentAt: performance.now() };
       ws.send(JSON.stringify(frame));
     } catch {
       // A failed send is followed by the socket's close event, which drops the connection.
@@ -1141,14 +1177,38 @@ export class KingsCodeDaemonClient {
 
 const environmentClients = new Map<EnvironmentId, KingsCodeDaemonClient>();
 
+const latencyListeners = new Map<EnvironmentId, Set<() => void>>();
+
+function notifyLatencyListeners(id: EnvironmentId): void {
+  for (const listener of latencyListeners.get(id) ?? []) listener();
+}
+
+/** Round-trip time of the active daemon socket's last successful system.ping. */
+export function getEnvironmentLatency(id: EnvironmentId): number | null {
+  return environmentClients.get(id)?.getHeartbeatLatency?.() ?? null;
+}
+
+export function subscribeEnvironmentLatency(id: EnvironmentId, onChange: () => void): () => void {
+  const listeners = latencyListeners.get(id) ?? new Set<() => void>();
+  latencyListeners.set(id, listeners);
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+    if (listeners.size === 0) latencyListeners.delete(id);
+  };
+}
+
 /** Registers an authenticated session and returns its scoped cleanup. */
 export function registerKingsCodeDaemonClient(
   environmentId: EnvironmentId,
   client: KingsCodeDaemonClient,
 ): () => void {
   environmentClients.set(environmentId, client);
+  notifyLatencyListeners(environmentId);
   return () => {
-    if (environmentClients.get(environmentId) === client) environmentClients.delete(environmentId);
+    if (environmentClients.get(environmentId) !== client) return;
+    environmentClients.delete(environmentId);
+    notifyLatencyListeners(environmentId);
   };
 }
 

@@ -399,6 +399,7 @@ pub(crate) async fn environment_descriptor_handler(
             "kingsCodePeerLinkProtocol": 1,
             "peerPublicKey": state.peer_identity.public_key(),
             "threadStop": true,
+            "serverOwnedFirstMessage": true,
         },
     });
     if let (Some(proof), Some(fields)) = (proof, descriptor.as_object_mut()) {

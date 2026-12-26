@@ -54,6 +54,30 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
+  it.each([
+    ["ssh-auth-failed", "SSH authentication failed", "username"],
+    ["host-key-changed", "host key", "fingerprint"],
+    ["service-disabled", "disabled", "service status"],
+    ["forward-failed", "forwarding failed", "loopback"],
+    ["future-ssh-error", "SSH setup failed", "terminal"],
+  ])("diagnoses %s before suggesting KingsCode sign-in fixes", (sshFailureCode, headline, hint) => {
+    const state = backoff(
+      new ConnectionBlockedError({
+        reason: "authentication",
+        sshFailureCode,
+        detail: "SSH diagnostic",
+      }),
+    );
+    const diagnosis = diagnose(state);
+    expect(diagnosis?.headline).toContain(headline);
+    expect(diagnosis?.steps.join(" ")).toContain(hint);
+    expect(diagnosis?.facts).toContainEqual(["Route", "SSH"]);
+    expect(diagnosis?.facts).toContainEqual(["Cause", sshFailureCode]);
+    expect(diagnosis?.facts).toContainEqual(["Error", "SSH diagnostic"]);
+    expect(diagnosis?.moreInfoUrl).toBeNull();
+    expect(diagnose({ ...state, network: "offline" })?.headline).toBe("This device is offline");
+  });
+
   it("tells a working tunnel apart from KingsCode not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       "Tunnel works, but KingsCode on Mac mini did not answer",

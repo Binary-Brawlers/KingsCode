@@ -70,7 +70,7 @@ import type {
   ThreadsSubscribeResult,
   Turn,
 } from "@kingscode/protocol";
-import { DaemonRpcError } from "./daemonClient.ts";
+import { DaemonTransportError, DaemonRpcError } from "./daemonClient.ts";
 import type {
   DaemonConnectionState,
   GlobalThreadsCallbacks,
@@ -248,6 +248,7 @@ describe("KingsCode peer link RPCs", () => {
         return () => undefined;
       },
       subscribeTopic: (topic: string, listener: (payload: unknown) => void) => {
+        if (!topic.startsWith("peer-thread:")) return () => undefined;
         topics.set(topic, listener);
         return () => topics.delete(topic);
       },
@@ -1734,6 +1735,166 @@ describe("kingsCodeAdapter", () => {
     });
   });
 
+  describe("a server that owns the first message", () => {
+    const connectionTo = (ownsFirstMessage: boolean) => ({
+      ...preparedKingsCodeConnection(),
+      descriptor: {
+        environmentId: preparedKingsCodeConnection().environmentId,
+        label: "Server",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        orchestrationProtocolVersion: 2,
+        capabilities: {
+          repositoryIdentity: false,
+          ...(ownsFirstMessage ? { serverOwnedFirstMessage: true } : {}),
+        },
+      } as never,
+    });
+    const run = async (
+      ownsFirstMessage: boolean,
+      method: "launchThread" | "dispatchCommand",
+      input: unknown,
+      failWith?: { readonly on: string; readonly error: Error },
+    ) => {
+      const calls: Array<[string, unknown]> = [];
+      const mockClient = {
+        ensureConnected: async () => undefined,
+        request: async <T>(rpc: string, params?: unknown): Promise<T> => {
+          if (rpc === "system.info") return sampleSystemInfo() as T;
+          if (rpc === "system.env_health") return sampleEnvHealth() as T;
+          if (rpc === "system.settings_get") return { settings: sampleAppSettings() } as T;
+          if (rpc === "system.ui_settings_get") return { settings: null } as T;
+          if (rpc === "system.keybindings_get") return { rules: [] } as T;
+          calls.push([rpc, params]);
+          if (rpc === failWith?.on) throw failWith.error;
+          if (rpc === "thread.create" || rpc === "thread.get") {
+            return {
+              thread: {
+                id: "thread-new",
+                projectId: "proj-1",
+                title: "Hello",
+                provider: "acp",
+                providerAgentId: "claude-agent-acp",
+                model: "opus",
+                providerSessionId: null,
+                workspaceMode: "worktree",
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                baseRef: null,
+                worktreePath: "/tmp/wt",
+                status: "setup_running",
+                archived: false,
+                sideChat: false,
+                lastSeq: 0,
+                createdAtMs: 1_700_000_000_000,
+                updatedAtMs: 1_700_000_000_000,
+                latestTurnId: null,
+                latestTurnStatus: null,
+                latestTurnStartedAtMs: null,
+                latestTurnFinishedAtMs: null,
+              },
+              turns: [],
+              pendingApprovals: [],
+            } as T;
+          }
+          return {} as T;
+        },
+      } as unknown as KingsCodeDaemonClient;
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const factory = yield* RpcSessionFactory;
+            const session = yield* factory.connect(connectionTo(ownsFirstMessage));
+            return yield* session.client[ORCHESTRATION_V2_WS_METHODS[method]](
+              input as never,
+            ) as Effect.Effect<unknown, Error>;
+          }),
+        ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+      );
+      return { calls, exit };
+    };
+    const launchInput = {
+      commandId: "command-1",
+      threadId: "thread-new",
+      projectId: "proj-1",
+      title: "Hello",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "opus",
+        options: [{ id: "effort", value: "high" }],
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "worktree", baseRef: "main" },
+      initialMessage: { messageId: "message-new", text: "Hello", attachments: [] },
+    };
+    const sendInput = {
+      type: "message.dispatch",
+      threadId: "thread-1",
+      messageId: "message-1",
+      text: "Hello",
+      dispatchMode: { type: "start_immediately" },
+    };
+    const failureTag = (exit: Awaited<ReturnType<typeof run>>["exit"]) => {
+      if (exit._tag !== "Failure") return "none";
+      const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+      const error = failure?._tag === "Fail" ? (failure.error as { _tag?: string }) : undefined;
+      return error?._tag ?? "plain";
+    };
+
+    it("creates the thread and its first message in one request", async () => {
+      const { calls, exit } = await run(true, "launchThread", launchInput);
+      expect(exit._tag).toBe("Success");
+      expect(calls.map(([rpc]) => rpc)).not.toContain("turn.send");
+      expect(calls[0]?.[0]).toBe("thread.create");
+      expect(calls[0]?.[1]).toMatchObject({
+        id: "thread-new",
+        waitForSetup: false,
+        firstMessage: {
+          text: "Hello",
+          messageId: "message-new",
+          model: "opus",
+          configValues: [{ configId: "effort", value: "high" }],
+        },
+      });
+    });
+
+    it("keeps sending the message separately to an older server", async () => {
+      const { calls } = await run(false, "launchThread", launchInput);
+      expect(calls.slice(0, 2).map(([rpc]) => rpc)).toEqual(["thread.create", "turn.send"]);
+      expect(calls[0]?.[1]).not.toHaveProperty("firstMessage");
+    });
+
+    it("reports a lost socket as resendable only when the server recognises the resend", async () => {
+      const lost = new DaemonTransportError("KingsCode daemon socket disconnected");
+      const launchLost = { on: "thread.create", error: lost };
+      const sendLost = { on: "turn.send", error: lost };
+      expect(failureTag((await run(true, "launchThread", launchInput, launchLost)).exit)).toBe(
+        "RpcClientError",
+      );
+      expect(failureTag((await run(true, "dispatchCommand", sendInput, sendLost)).exit)).toBe(
+        "RpcClientError",
+      );
+      expect(failureTag((await run(false, "launchThread", launchInput, launchLost)).exit)).toBe(
+        "plain",
+      );
+      expect(failureTag((await run(false, "dispatchCommand", sendInput, sendLost)).exit)).toBe(
+        "plain",
+      );
+      // A command the server cannot recognise is never resendable, nor is a real refusal.
+      const interrupt = { type: "run.interrupt", threadId: "thread-1" };
+      const interruptLost = { on: "turn.interrupt", error: lost };
+      expect(failureTag((await run(true, "dispatchCommand", interrupt, interruptLost)).exit)).toBe(
+        "plain",
+      );
+      const refused = { on: "turn.send", error: new Error("busy") };
+      expect(failureTag((await run(true, "dispatchCommand", sendInput, refused)).exit)).toBe(
+        "plain",
+      );
+    });
+  });
+
   it("sends the selected model and its string options with a turn", async () => {
     const sentTurns: Array<unknown> = [];
     const mockClient = {
@@ -3018,6 +3179,147 @@ describe("kingsCodeAdapter", () => {
     if (statusesEvent?.type === "providerStatuses") {
       expect(statusesEvent.payload.providers).toEqual(expect.any(Array));
     }
+  });
+
+  describe("settings another app changes", () => {
+    /** A server whose stored settings a test can change the way another app would. */
+    const settingsServer = (announcesChanges = true) => {
+      const listeners = new Map<string, (payload: unknown) => void>();
+      const calls: Array<[string, unknown]> = [];
+      const stored = {
+        app: sampleAppSettings(),
+        ui: { fastWorktreeCheckout: false } as Record<string, unknown>,
+        rules: [] as Array<unknown>,
+      };
+      const client = {
+        ensureConnected: async () => undefined,
+        subscribeTopic: (topic: string, listener: (payload: unknown) => void) => {
+          listeners.set(topic, listener);
+          return () => listeners.delete(topic);
+        },
+        request: async <T>(method: string, params?: unknown): Promise<T> => {
+          calls.push([method, params]);
+          if (method === "system.info") return sampleSystemInfo() as T;
+          if (method === "system.env_health") return sampleEnvHealth() as T;
+          if (method === "system.settings_get") return { settings: stored.app } as T;
+          if (method === "system.ui_settings_get") return { settings: stored.ui } as T;
+          if (method === "system.keybindings_get") return { rules: stored.rules } as T;
+          if (method === "system.settings_subscribe" && announcesChanges) {
+            return { subscribed: true } as T;
+          }
+          if (method === "system.settings_set") {
+            return { settings: (params as { readonly settings: AppSettings }).settings } as T;
+          }
+          if (method === "system.ui_settings_set") {
+            // Another app turned update checks off after we connected.
+            const { settings } = params as { readonly settings: Record<string, unknown> };
+            stored.ui = { ...settings, enableProviderUpdateChecks: false };
+            return { settings: stored.ui } as T;
+          }
+          throw new Error(`Unexpected mock RPC method: ${method}`);
+        },
+      } as unknown as KingsCodeDaemonClient;
+      return {
+        client,
+        stored,
+        params: (method: string) =>
+          calls.filter(([name]) => name === method).map(([, params]) => params),
+        announce: () => listeners.get("system.settings")?.({ changed: true }),
+      };
+    };
+    const withSession = <A>(
+      client: KingsCodeDaemonClient,
+      use: (session: { readonly client: WsRpcProtocolClient }) => Effect.Effect<A, Error>,
+    ) =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const factory = yield* RpcSessionFactory;
+            return yield* use(yield* factory.connect(preparedKingsCodeConnection()));
+          }),
+        ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, client))),
+      );
+
+    it("sends what each save started from and keeps what the server merged", async () => {
+      const server = settingsServer();
+      const first = await withSession(server.client, (session) =>
+        Effect.gen(function* () {
+          const saved = yield* session.client[WS_METHODS.serverUpdateSettings]({
+            patch: { fastWorktreeCheckout: true, worktreesDirectory: "/tmp/trees" },
+          });
+          yield* session.client[WS_METHODS.serverUpdateSettings]({
+            patch: { fastWorktreeCheckout: false },
+          });
+          return saved;
+        }),
+      );
+
+      expect(first).toMatchObject({
+        fastWorktreeCheckout: true,
+        enableProviderUpdateChecks: false,
+      });
+      expect(server.params("system.settings_set")).toEqual([
+        {
+          base: sampleAppSettings(),
+          settings: { ...sampleAppSettings(), worktreesDir: "/tmp/trees" },
+        },
+      ]);
+      expect(server.params("system.ui_settings_set")).toMatchObject([
+        {
+          base: { fastWorktreeCheckout: false, enableProviderUpdateChecks: true },
+          settings: { fastWorktreeCheckout: true, enableProviderUpdateChecks: true },
+        },
+        {
+          base: { fastWorktreeCheckout: true, enableProviderUpdateChecks: false },
+          settings: { fastWorktreeCheckout: false, enableProviderUpdateChecks: false },
+        },
+      ]);
+    });
+
+    it("shows settings, agents and keybindings another app saved", async () => {
+      const server = settingsServer();
+      const config = await withSession(server.client, (session) =>
+        Effect.gen(function* () {
+          yield* Effect.sleep("50 millis");
+          const [agent, ...agents] = sampleAppSettings().acpAgents;
+          server.stored.app = {
+            ...sampleAppSettings(),
+            acpAgents: [{ ...agent!, displayName: "Renamed elsewhere" }, ...agents],
+          };
+          server.stored.ui = { fastWorktreeCheckout: true };
+          server.stored.rules = [{ key: "mod+j", command: "terminal.toggle" }];
+          server.announce();
+          server.announce();
+          yield* Effect.sleep("50 millis");
+          return yield* session.client[WS_METHODS.serverGetConfig]({});
+        }),
+      );
+
+      expect(config.settings.fastWorktreeCheckout).toBe(true);
+      expect(config.providers.map((provider) => provider.displayName)).toContain(
+        "Renamed elsewhere",
+      );
+      expect(config.keybindings.map((rule) => rule.command)).toContain("terminal.toggle");
+      // One read to connect, one after subscribing and one for both announcements.
+      expect(server.params("system.ui_settings_get")).toHaveLength(3);
+      expect(server.params("system.env_health")).toHaveLength(1);
+    });
+
+    it("connects to an older server that doesn't announce changes", async () => {
+      const server = settingsServer(false);
+      const saved = await withSession(server.client, (session) =>
+        Effect.sleep("50 millis").pipe(
+          Effect.andThen(
+            session.client[WS_METHODS.serverUpdateSettings]({
+              patch: { fastWorktreeCheckout: true },
+            }),
+          ),
+        ),
+      );
+      expect(saved.fastWorktreeCheckout).toBe(true);
+      expect(server.params("system.settings_subscribe")).toHaveLength(1);
+      expect(server.params("system.ui_settings_get")).toHaveLength(1);
+    });
   });
 
   it("tells the user how to install a missing bundled agent, and keeps the generic reason for others", () => {
@@ -4633,6 +4935,7 @@ describe("kingsCodeAdapter", () => {
       },
       subscribePtyBinary: (ptyId: string, listener: (bytes: Uint8Array) => void) => {
         binaryCallbacks.set(ptyId, listener);
+        listener(new TextEncoder().encode("\x1b[6n"));
         return () => binaryCallbacks.delete(ptyId);
       },
       sendPtyBinary: (ptyId: string, payload: Uint8Array) => {
@@ -4748,7 +5051,8 @@ describe("kingsCodeAdapter", () => {
             )
             .map((e) => e.data)
             .join("");
-          expect(outputText.startsWith("😀")).toBe(true);
+          expect(collected[0]).toMatchObject({ type: "snapshot" });
+          expect(outputText.startsWith("\x1b[6n😀")).toBe(true);
           expect(outputText.length).toBeGreaterThanOrEqual(65_538);
 
           expect(
@@ -5313,9 +5617,8 @@ describe("kingsCodeAdapter", () => {
               Stream.runForEach((ev) => Effect.sync(() => collected.push(ev))),
             ),
           );
-          yield* Effect.sleep("20 millis");
-          // Snapshot must already be emitted before git.pr_status resolves.
-          expect(collected).toHaveLength(1);
+          // The snapshot must be emitted before git.pr_status resolves.
+          yield* Effect.promise(() => vi.waitFor(() => expect(collected).toHaveLength(1)));
           expect(collected[0]).toMatchObject({
             _tag: "snapshot",
             local: { refName: "feat/pr-badge" },
@@ -5333,8 +5636,7 @@ describe("kingsCodeAdapter", () => {
               updatedAt: "2026-11-29T10:00:00Z",
             },
           });
-          yield* Effect.sleep("20 millis");
-          void fiber;
+          yield* Fiber.join(fiber);
           return collected;
         }),
       ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),

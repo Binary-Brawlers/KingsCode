@@ -48,7 +48,7 @@ Commands:
   serve       Run the KingsCode daemon in the foreground
   pair        Create a one-time pairing code and URL/QR for a remote client
   clients     List or revoke paired remote clients
-  service     Install, uninstall, inspect, or tail the background user service
+  service     Manage the background user service
   info        Show environment identity, endpoints, and daemon status
   doctor      Check data dir, port, git, agent CLIs, Tailscale, linger, and service
 
@@ -114,7 +114,11 @@ Usage: kingscode service <subcommand> [options]
 Subcommands:
   install                      Install and start the user background service
   uninstall                    Stop and remove the user background service
-  status                       Show background service status
+  repair                       Update an installed service without restarting it
+  status [--json] [--data-dir <path>]
+                               Inspect status and check the configured data directory
+  start [--json] [--data-dir <path>]
+                               Start an enabled service and wait for daemon health
   logs [-f|--follow]           Show background service logs
 
 Install options:
@@ -303,11 +307,13 @@ pub struct ServiceLogsArgs {
 pub enum ServiceCommand {
     Install(ServiceInstallArgs),
     Uninstall,
-    Status,
+    Repair,
+    Status(InfoArgs),
+    Start(InfoArgs),
     Logs(ServiceLogsArgs),
 }
 
-/// Arguments for `kingscode info`.
+/// Shared options for info, service status and service start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoArgs {
     pub json: bool,
@@ -640,7 +646,12 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, C
         "pair" => parse_pair(&mut stream),
         "clients" => parse_clients(&mut stream),
         "service" => parse_service(&mut stream),
-        "info" => parse_info(&mut stream),
+        "info" => parse_info(
+            &mut stream,
+            default_data_dir(),
+            HelpTopic::Info,
+            CliAction::Info,
+        ),
         "doctor" => parse_doctor(&mut stream),
         other if other.starts_with('-') => Err(CliParseError::new(
             HelpTopic::Root,
@@ -1180,19 +1191,25 @@ fn parse_service(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
     let Some(sub) = subcommand else {
         return Err(CliParseError::new(
             topic,
-            "Missing service subcommand (expected install, uninstall, status, or logs).",
+            "Missing service subcommand (expected install, uninstall, repair, status, start, or logs).",
         ));
     };
 
     match sub.as_str() {
         "install" => parse_service_install(stream, data_dir, topic),
         "uninstall" => parse_service_no_args(stream, ServiceCommand::Uninstall, topic),
-        "status" => parse_service_no_args(stream, ServiceCommand::Status, topic),
+        "repair" => parse_service_no_args(stream, ServiceCommand::Repair, topic),
+        "status" => parse_info(stream, data_dir, topic, |args| {
+            CliAction::Service(ServiceCommand::Status(args))
+        }),
+        "start" => parse_info(stream, data_dir, topic, |args| {
+            CliAction::Service(ServiceCommand::Start(args))
+        }),
         "logs" => parse_service_logs(stream, data_dir, topic),
         other => Err(CliParseError::new(
             topic,
             format!(
-                "Unknown service subcommand '{other}' (expected install, uninstall, status, or logs)."
+                "Unknown service subcommand '{other}' (expected install, uninstall, repair, status, start, or logs)."
             ),
         )),
     }
@@ -1401,11 +1418,15 @@ fn parse_service_logs(
     Ok(CliAction::Service(ServiceCommand::Logs(parsed)))
 }
 
-fn parse_info(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
-    let topic = HelpTopic::Info;
+fn parse_info(
+    stream: &mut TokenStream,
+    data_dir: PathBuf,
+    topic: HelpTopic,
+    action: impl FnOnce(InfoArgs) -> CliAction,
+) -> Result<CliAction, CliParseError> {
     let mut parsed = InfoArgs {
         json: false,
-        data_dir: default_data_dir(),
+        data_dir,
     };
 
     while let Some(raw) = stream.next() {
@@ -1449,7 +1470,7 @@ fn parse_info(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
         }
     }
 
-    Ok(CliAction::Info(parsed))
+    Ok(action(parsed))
 }
 
 fn parse_doctor(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
@@ -1779,6 +1800,31 @@ mod tests {
         assert!(parse_args(vec_args(&["pair", "--project", "alpha"])).is_err());
         assert!(parse_args(vec_args(&["pair", "--allow-local"])).is_err());
         assert!(parse_args(vec_args(&["pair", "--allow-client-pairing"])).is_err());
+    }
+
+    #[test]
+    fn parses_service_control_options() {
+        for cmd in ["status", "start"] {
+            let action = parse_args(vec_args(&["service", cmd, "--json", "--data-dir=/a b"]));
+            let args = match action {
+                Ok(CliAction::Service(ServiceCommand::Status(args))) if cmd == "status" => args,
+                Ok(CliAction::Service(ServiceCommand::Start(args))) if cmd == "start" => args,
+                other => panic!("unexpected action: {other:?}"),
+            };
+            assert!(args.json);
+            assert_eq!(args.data_dir, PathBuf::from("/a b"));
+            assert!(parse_args(vec_args(&["service", cmd, "--json=true"])).is_err());
+            assert!(parse_args(vec_args(&["service", cmd, "--data-dir", ""])).is_err());
+        }
+        assert!(
+            matches!(parse_args(vec_args(&["service", "--data-dir", "/d", "status"])),
+            Ok(CliAction::Service(ServiceCommand::Status(args))) if !args.json && args.data_dir == std::path::Path::new("/d"))
+        );
+        assert_eq!(
+            parse_args(vec_args(&["service", "repair"])),
+            Ok(CliAction::Service(ServiceCommand::Repair))
+        );
+        assert!(parse_args(vec_args(&["service", "repair", "--json"])).is_err());
     }
 
     #[test]
