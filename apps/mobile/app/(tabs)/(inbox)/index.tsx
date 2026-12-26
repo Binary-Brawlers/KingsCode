@@ -1,5 +1,6 @@
-import { Stack, useIsFocused, useRouter } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { HeaderAction } from "../../../src/HeaderAction.tsx";
+import { useIsFocused, useRouter } from "expo-router";
+import { SymbolView } from "../../../src/SymbolView.tsx";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,7 +13,6 @@ import {
 } from "react-native";
 
 import {
-  BrowserRow,
   browserStyles,
   ConnectionIndicator,
   OfflineCacheIndicator,
@@ -25,6 +25,8 @@ import {
   collectLiveThreadKeys,
   groupInboxThreads,
   listEnvironmentThreads,
+  recentInboxThreads,
+  getRowStatus,
 } from "../../../src/inbox.ts";
 import { useMobileEnvironments } from "../../../src/mobileEnvironments.tsx";
 import { isSelectedThread } from "../../../src/threadSplit.ts";
@@ -43,26 +45,34 @@ export default function InboxScreen() {
   const [nowMs, setNowMs] = useState(Date.now);
   const isFocused = useIsFocused();
   const { wide, selected, select } = useThreadSplitSelection();
-  const allSections = useMemo(() => {
+  const [view, setView] = useState<"Recent" | "Action" | "Grouped">("Recent");
+  const threads = useMemo(() => {
     const machines = environments.map(({ id }) => ({ id, shell: browserShells.get(id)?.data }));
     const visibleThreadKeys = collectLiveThreadKeys(machines);
     // A parent in a cached shell must not hide a delegated thread with live activity.
     const liveThreadKeys = collectLiveThreadKeys(
       machines.filter(({ id }) => browserShells.get(id)?.cachedAtMs === undefined),
     );
-    return groupInboxThreads(
-      environments.flatMap((environment) =>
-        listEnvironmentThreads(
-          environment,
-          browserShells.get(environment.id)?.data,
-          undefined,
-          browserShells.get(environment.id)?.cachedAtMs === undefined
-            ? liveThreadKeys
-            : visibleThreadKeys,
-        ),
+    return environments.flatMap((environment) =>
+      listEnvironmentThreads(
+        environment,
+        browserShells.get(environment.id)?.data,
+        undefined,
+        browserShells.get(environment.id)?.cachedAtMs === undefined
+          ? liveThreadKeys
+          : visibleThreadKeys,
       ),
     );
   }, [environments, browserShells]);
+  const actionCount = useMemo(
+    () => threads.filter((thread) => getRowStatus(thread).section === "Needs Action").length,
+    [threads],
+  );
+  const allSections = useMemo(() => {
+    if (view === "Recent") return recentInboxThreads(threads);
+    const grouped = groupInboxThreads(threads);
+    return view === "Action" ? grouped.filter(({ tone }) => tone === "action") : grouped;
+  }, [threads, view]);
   const sections = useMemo(
     () =>
       allSections.map((section) =>
@@ -113,14 +123,13 @@ export default function InboxScreen() {
   return (
     <ThreadSplitView wide={wide} selected={selected}>
       {hasMachines && (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="square.and.pencil"
-            accessibilityLabel="New thread"
-            disabled={!hasLiveMachine}
-            onPress={() => router.navigate("/new-thread")}
-          />
-        </Stack.Toolbar>
+        <HeaderAction
+          placement="right"
+          icon="square.and.pencil"
+          accessibilityLabel="New thread"
+          disabled={!hasLiveMachine}
+          onPress={() => router.navigate("/new-thread")}
+        />
       )}
       <SectionList
         contentInsetAdjustmentBehavior="automatic"
@@ -141,7 +150,8 @@ export default function InboxScreen() {
             cachedAtMs={browserShells.get(item.environmentId)?.cachedAtMs}
             selected={wide ? isSelectedThread(selected, item) : undefined}
             onPress={wide ? () => select(item) : undefined}
-            showGroupBadge={section.tone === "action" || section.tone === "active"}
+            showGroupBadge={section.tone !== "group"}
+            showEnvironment={environments.length > 1}
           />
         )}
         renderSectionHeader={({ section }) =>
@@ -188,50 +198,78 @@ export default function InboxScreen() {
         ListHeaderComponent={
           hasMachines ? (
             <View style={styles.summary}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.machines}
-              >
-                {environments.map(({ id, label }) => {
-                  const cachedAtMs = browserShells.get(id)?.cachedAtMs;
-                  return (
-                    <Pressable
-                      key={id}
-                      accessibilityRole="link"
-                      onPress={() =>
-                        router.push({
-                          pathname: "/workspaces/[environmentId]",
-                          params: { environmentId: id },
-                        })
-                      }
-                      style={({ pressed }) => [
-                        styles.machine,
-                        { backgroundColor: pressed ? colors.raised : colors.card },
+              <View style={styles.machineBar}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.machines}
+                >
+                  {environments.map(({ id, label }) => {
+                    const cachedAtMs = browserShells.get(id)?.cachedAtMs;
+                    return (
+                      <Pressable
+                        key={id}
+                        accessibilityRole="link"
+                        onPress={() =>
+                          router.push({
+                            pathname: "/workspaces/[environmentId]",
+                            params: { environmentId: id },
+                          })
+                        }
+                        style={({ pressed }) => [styles.machine, { opacity: pressed ? 0.6 : 1 }]}
+                      >
+                        <SymbolView name="desktopcomputer" size={22} tintColor={colors.muted} />
+                        <View style={styles.machineLabel}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.machineName, { color: colors.text }]}
+                          >
+                            {label}
+                          </Text>
+                          {cachedAtMs === undefined ? (
+                            <ConnectionIndicator status={connections[id]?.status} />
+                          ) : (
+                            <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />
+                          )}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={unread ? `Notifications, ${unread} unread` : "Notifications"}
+                  onPress={() => router.push("/(tabs)/(inbox)/notifications")}
+                  style={({ pressed }) => [
+                    styles.notifications,
+                    { backgroundColor: pressed ? colors.raised : colors.card },
+                  ]}
+                >
+                  <SymbolView name="bell" size={22} tintColor={colors.text} />
+                  {unread > 0 && (
+                    <View style={[styles.unread, { backgroundColor: colors.danger }]} />
+                  )}
+                </Pressable>
+              </View>
+              <View style={[styles.filters, { backgroundColor: colors.card }]}>
+                {(["Recent", "Action", "Grouped"] as const).map((name) => (
+                  <Pressable
+                    key={name}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: view === name }}
+                    onPress={() => setView(name)}
+                    style={[styles.filter, view === name && { backgroundColor: colors.raised }]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterText,
+                        { color: view === name ? colors.text : colors.muted },
                       ]}
                     >
-                      <Text numberOfLines={1} style={[styles.machineName, { color: colors.text }]}>
-                        {label}
-                      </Text>
-                      {cachedAtMs === undefined ? (
-                        <ConnectionIndicator status={connections[id]?.status} />
-                      ) : (
-                        <OfflineCacheIndicator updatedAtMs={cachedAtMs} nowMs={nowMs} />
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-              <View style={styles.notifications}>
-                <BrowserRow
-                  icon="bell.fill"
-                  title="Notifications"
-                  href="/(tabs)/(inbox)/notifications"
-                >
-                  {unread > 0 && (
-                    <Text style={{ color: colors.accent, fontSize: 13 }}>{unread} unread</Text>
-                  )}
-                </BrowserRow>
+                      {name === "Action" && actionCount ? `Action (${actionCount})` : name}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
             </View>
           ) : undefined
@@ -242,6 +280,10 @@ export default function InboxScreen() {
           ) : storageError ? (
             <Text accessibilityRole="alert" style={[browserStyles.empty, { color: colors.text }]}>
               {storageError}
+            </Text>
+          ) : view === "Action" && hasShell && hasMachines ? (
+            <Text style={[browserStyles.empty, { color: colors.muted }]}>
+              No threads need your attention.
             </Text>
           ) : !hasMachines ? (
             <ConnectComputerCard />
@@ -264,19 +306,35 @@ export default function InboxScreen() {
 }
 
 const styles = StyleSheet.create({
-  summary: { gap: spacing.sm, marginHorizontal: -spacing.lg },
-  notifications: { marginHorizontal: spacing.lg, marginTop: spacing.sm },
-  machines: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs },
+  summary: { gap: spacing.md },
+  machineBar: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  machines: { gap: spacing.xl },
   machine: {
-    minWidth: 150,
-    maxWidth: 220,
-    gap: 6,
-    borderRadius: 18,
-    borderCurve: "continuous",
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    minHeight: 48,
+    maxWidth: 265,
   },
-  machineName: { fontSize: 16, fontWeight: "600" },
+  machineLabel: { flexShrink: 1, gap: 2 },
+  machineName: { fontSize: 15, fontWeight: "600" },
+  notifications: {
+    height: 46,
+    width: 46,
+    borderRadius: 23,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unread: { position: "absolute", top: 8, right: 9, height: 9, width: 9, borderRadius: 5 },
+  filters: { flexDirection: "row", borderRadius: 14, padding: 3 },
+  filter: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 11,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  filterText: { fontSize: 14, fontWeight: "600", textAlign: "center" },
   empty: { alignItems: "center", gap: spacing.sm, paddingTop: spacing.xxl * 2 },
   emptyTitle: { fontSize: 20, fontWeight: "700" },
   emptyBody: { fontSize: 15, lineHeight: 21, textAlign: "center", maxWidth: 300 },

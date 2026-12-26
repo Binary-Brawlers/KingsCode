@@ -4,7 +4,7 @@ import {
   worktreeSetupProgress,
 } from "@kingscode/client-runtime/worktree-setup";
 import type { ThreadId, WorktreeSetupSnapshot, WorktreeSetupStage } from "@kingscode/contracts";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
@@ -19,7 +19,7 @@ const stageIcons = {
   skipped: "minus.circle",
   warning: "exclamationmark.circle.fill",
   failed: "xmark.circle.fill",
-} as const satisfies Record<Exclude<WorktreeSetupStage["status"], "running">, SFSymbol>;
+} as const satisfies Record<Exclude<WorktreeSetupStage["status"], "running">, SymbolName>;
 
 /** Shows the steps that create a thread's worktree while they run, as web's setup card does. */
 export function WorktreeSetupSteps({

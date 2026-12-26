@@ -6,7 +6,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@kingscode/shared/usageLimits";
 import { randomUUID } from "expo-crypto";
-import { SymbolView } from "expo-symbols";
+import { SymbolView } from "./SymbolView.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Share, StyleSheet, Text, View } from "react-native";
 

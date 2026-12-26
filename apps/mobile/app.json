@@ -1,11 +1,14 @@
 {
   "expo": {
     "name": "KingsCode",
+    "owner": "binary-ltd",
     "slug": "kingscode",
     "version": "0.1.0",
+    "icon": "../web/public/icon-512x512.png",
     "platforms": ["ios", "android"],
     "scheme": "kingscode",
     "ios": {
+      "icon": "../desktop/src-tauri/icons/ios/AppIcon-512@2x.png",
       "supportsTablet": true,
       "bundleIdentifier": "com.kingscode.mobile",
       "userInterfaceStyle": "automatic",
@@ -17,7 +20,11 @@
       }
     },
     "android": {
-      "package": "com.kingscode.mobile"
+      "package": "com.kingscode.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "../desktop/src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png",
+        "backgroundColor": "#FFFFFF"
+      }
     },
     "plugins": [
       "expo-router",
@@ -88,6 +95,11 @@
           "recordAudioAndroid": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "1d5e3da7-3ac2-4719-ab40-6144450062c0"
+      }
+    }
   }
 }

@@ -1,7 +1,7 @@
 // Renders chat markdown natively with the same parser the desktop uses (remark + GFM), so
 // headings, lists, tables, code and Mermaid diagrams read the same on both.
 import type { PhrasingContent, RootContent, Table } from "mdast";
-import { SymbolView } from "expo-symbols";
+import { SymbolView } from "./SymbolView.tsx";
 import { useMemo, useState, type ReactNode } from "react";
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 

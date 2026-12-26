@@ -1,5 +1,5 @@
 import { useRouter, type Href } from "expo-router";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, useColorScheme, View } from "react-native";
 
@@ -60,7 +60,7 @@ export const browserStyles = StyleSheet.create({
   },
   empty: { paddingVertical: spacing.xl, fontSize: 16, textAlign: "center" },
   heading: {
-    paddingTop: spacing.xl,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.sm,
     paddingHorizontal: spacing.xs,
     fontSize: 13,
@@ -70,11 +70,11 @@ export const browserStyles = StyleSheet.create({
   },
 });
 
-/** A rounded square holding an SF Symbol, used to lead list rows. */
-export function IconTile({ name, color }: { readonly name: SFSymbol; readonly color: string }) {
+/** A rounded square holding a platform symbol, used to lead list rows. */
+export function IconTile({ name, color }: { readonly name: SymbolName; readonly color: string }) {
   return (
     <View style={[styles.iconTile, { backgroundColor: withAlpha(color, 0.14) }]}>
-      <SymbolView name={name} size={17} weight="semibold" tintColor={color} />
+      <SymbolView name={name} size={20} weight="semibold" tintColor={color} />
     </View>
   );
 }
@@ -90,7 +90,7 @@ export function CapsuleButton({
   accessibilityLabel,
 }: {
   readonly title: string;
-  readonly icon?: SFSymbol;
+  readonly icon?: SymbolName;
   readonly onPress: () => void;
   readonly prominent?: boolean;
   readonly disabled?: boolean;
@@ -140,8 +140,8 @@ export function BrowserRow({
   | { readonly href?: never; readonly onPress: () => void }
 ) & {
   readonly title: string;
-  /** Optional SF Symbol shown in a tinted tile before the title. */
-  readonly icon?: SFSymbol;
+  /** Optional symbol shown in a tinted tile before the title. */
+  readonly icon?: SymbolName;
   readonly iconColor?: string;
   readonly children?: ReactNode;
   readonly disabled?: boolean;
@@ -283,6 +283,7 @@ export function ThreadRow({
   sourceProjectId,
   groupHeading,
   showGroupBadge = false,
+  showEnvironment = true,
 }: {
   readonly thread: ThreadRowData;
   readonly nowMs: number;
@@ -292,6 +293,7 @@ export function ThreadRow({
   readonly sourceProjectId?: string;
   readonly groupHeading?: string;
   readonly showGroupBadge?: boolean;
+  readonly showEnvironment?: boolean;
 }) {
   const colors = useBrowserColors();
   const target = onPress
@@ -315,7 +317,8 @@ export function ThreadRow({
       <BrowserRow {...target} title={thread.title} selected={selected}>
         <Text numberOfLines={1} style={[styles.subtitle, { color: colors.muted }]}>
           {showGroupBadge && thread.group ? `${thread.group.name} · ` : ""}
-          {thread.projectTitle} · {thread.environmentLabel}
+          {thread.projectTitle}
+          {showEnvironment ? ` · ${thread.environmentLabel}` : ""}
         </Text>
         <View style={styles.threadMetadata}>
           <ThreadStatusPill activity={thread.activity} childNeedsAction={thread.childNeedsAction} />
@@ -335,7 +338,7 @@ const styles = StyleSheet.create({
   row: {
     minHeight: 56,
     marginBottom: spacing.sm,
-    borderRadius: 18,
+    borderRadius: 14,
     borderCurve: "continuous",
     flexDirection: "row",
     alignItems: "center",
@@ -345,7 +348,7 @@ const styles = StyleSheet.create({
   },
   rowBody: { flex: 1, gap: spacing.xs },
   groupedRow: { marginBottom: 0, borderRadius: 0 },
-  title: { fontSize: 17, fontWeight: "600" },
+  title: { fontSize: 16, lineHeight: 21, fontWeight: "600" },
   subtitle: { fontSize: 14 },
   chevron: { width: 13, height: 13 },
   iconTile: {

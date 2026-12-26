@@ -1,6 +1,6 @@
 // First-run prompt shown wherever the app has no paired machine yet.
 import { useRouter } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { SymbolView } from "./SymbolView.tsx";
 import { StyleSheet, Text, View } from "react-native";
 
 import { CapsuleButton, spacing, useBrowserColors, withAlpha } from "./browserRows.tsx";

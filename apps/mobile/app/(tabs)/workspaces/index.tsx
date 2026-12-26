@@ -1,4 +1,5 @@
-import { useIsFocused, useRouter, Stack } from "expo-router";
+import { HeaderAction } from "../../../src/HeaderAction.tsx";
+import { useIsFocused, useRouter } from "expo-router";
 import { ActivityIndicator, ScrollView, Text } from "react-native";
 
 import {
@@ -21,13 +22,12 @@ export default function WorkspacesScreen() {
   return (
     <>
       {environments.length > 0 && (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="plus"
-            accessibilityLabel="Connect a computer"
-            onPress={() => router.navigate("/pair")}
-          />
-        </Stack.Toolbar>
+        <HeaderAction
+          placement="right"
+          icon="plus"
+          accessibilityLabel="Connect a computer"
+          onPress={() => router.navigate("/pair")}
+        />
       )}
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"

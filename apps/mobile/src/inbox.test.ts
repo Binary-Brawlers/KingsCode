@@ -9,6 +9,7 @@ import {
   getThreadStatus,
   groupInboxThreads,
   listEnvironmentThreads,
+  recentInboxThreads,
   type ThreadRowData,
 } from "./inbox.ts";
 
@@ -79,6 +80,15 @@ test("merges machines with duplicate thread IDs, placing urgent groups first, th
     ],
   );
   assert.deepEqual(groupInboxThreads([]), []);
+  const grouped = { ...oldest, group: { id: "group", name: "Older work" } };
+  const running = { ...active, childNeedsAction: true };
+  assert.deepEqual(
+    recentInboxThreads([grouped, running, limited, newest]).map(({ title, data }) => [title, data]),
+    [
+      ["Running now", [running]],
+      ["Recent chats", [newest, limited, grouped]],
+    ],
+  );
 });
 
 test("lists only live threads in the selected project, newest first", () => {
@@ -116,6 +126,13 @@ test("lists only live threads in the selected project, newest first", () => {
       ["older", "Project"],
     ],
   );
+  const latest = { ...older, latestUserMessageAt: makeUnsafe(200) };
+  const refreshed = listEnvironmentThreads(
+    { id: "desktop", label: "Desktop" },
+    { ...shell, threads: [newer, latest] },
+  );
+  assert.equal(refreshed[0]?.id, older.id);
+  assert.equal(refreshed[0]?.updatedAtMs, 200);
   const needsAction = { ...newer, lastErrorClass: "usage_limit" } as const;
   assert.equal(getNeedsActionBadge().count, 0);
   assert.equal(
@@ -150,6 +167,7 @@ test("nests subagents and tasks delegated from a listed thread under their paren
   const subagent: Thread = {
     ...parent,
     id: "subagent" as Thread["id"],
+    activityRunStatus: "waiting",
     lineage: { ...parent.lineage, parentThreadId: parent.id, relationshipToParent: "subagent" },
     pendingRuntimeRequest: { ...request, kind: "permission" },
   };
@@ -184,6 +202,17 @@ test("nests subagents and tasks delegated from a listed thread under their paren
   const badge = getNeedsActionBadge(shell, liveThreadKeys);
   assert.equal(badge.count, 1);
   assert.deepEqual([...badge.threadIds], ["parent", "subagent"]);
+  for (const finished of [
+    { ...subagent, activityRunStatus: null, status: "completed" as const },
+    { ...subagent, pendingRuntimeRequest: null, lastErrorClass: "usage_limit" as const },
+  ]) {
+    const stale = { ...shell, threads: [parent, finished] };
+    assert.equal(getNeedsActionBadge(stale).count, 0);
+    assert.equal(
+      listEnvironmentThreads({ id: "desktop", label: "Desktop" }, stale)[0]?.childNeedsAction,
+      false,
+    );
+  }
 });
 
 test("groups cross-project and cross-machine threads into thread group sections above projects, while keeping urgent threads at the top", () => {

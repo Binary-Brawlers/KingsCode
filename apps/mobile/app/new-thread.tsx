@@ -1,6 +1,7 @@
 // Starts a thread from the phone, laid out like KingsCode's new-task screen: an empty page with
 // the message field at the bottom and chips above it for the machine, project, model, effort and
 // workspace. Sending launches the thread and its first message, then opens it.
+import { HeaderAction } from "../src/HeaderAction.tsx";
 import {
   CommandId,
   MessageId,
@@ -15,9 +16,9 @@ import { resolveSendEnvMode } from "@kingscode/shared/projectSettings";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import * as Haptics from "expo-haptics";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "../src/SymbolView.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -410,13 +411,12 @@ export default function NewThreadScreen() {
       edges={["bottom", "left", "right"]}
       style={[styles.screen, { backgroundColor: colors.background }]}
     >
-      <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button
-          icon="xmark"
-          accessibilityLabel="Cancel"
-          onPress={() => router.back()}
-        />
-      </Stack.Toolbar>
+      <HeaderAction
+        placement="left"
+        icon="xmark"
+        accessibilityLabel="Cancel"
+        onPress={() => router.back()}
+      />
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         keyboardVerticalOffset={headerHeight}
@@ -568,7 +568,7 @@ function Chip({
   showChevron = true,
   onPress,
 }: {
-  readonly icon: SFSymbol;
+  readonly icon: SymbolName;
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly accessibilityHint?: string;

@@ -1,15 +1,17 @@
 // Connect-a-computer flow: full-screen QR scan, manual entry as a fallback, then a confirm
 // step that names the computer before its one-time code is spent.
+import { HeaderAction } from "../src/HeaderAction.tsx";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import * as Haptics from "expo-haptics";
 import { Stack, useIsFocused, useRouter } from "expo-router";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView, type SymbolName } from "../src/SymbolView.tsx";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import {
   ActivityIndicator,
   Keyboard,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -175,26 +177,20 @@ export default function PairScreen() {
         options={{
           title: STEP_TITLES[step],
           // The camera stays dark in both appearances, so its title is always light.
-          headerTitleStyle: { color: step === "scan" ? CAMERA_INK : colors.text },
+          headerTitleStyle: {
+            color: step === "scan" && Platform.OS === "ios" ? CAMERA_INK : colors.text,
+          },
         }}
       />
-      <Stack.Toolbar placement="left">
-        {step === "scan" ? (
-          <Stack.Toolbar.Button
-            icon="xmark"
-            accessibilityLabel="Close"
-            disabled={isPairing}
-            onPress={() => router.back()}
-          />
-        ) : (
-          <Stack.Toolbar.Button
-            icon="chevron.left"
-            accessibilityLabel="Back"
-            disabled={isPairing}
-            onPress={() => goTo(step === "confirm" && address ? "manual" : "scan")}
-          />
-        )}
-      </Stack.Toolbar>
+      <HeaderAction
+        placement="left"
+        icon={step === "scan" ? "xmark" : "chevron.left"}
+        accessibilityLabel={step === "scan" ? "Close" : "Back"}
+        disabled={isPairing}
+        onPress={() =>
+          step === "scan" ? router.back() : goTo(step === "confirm" && address ? "manual" : "scan")
+        }
+      />
 
       {step === "scan" ? (
         <View style={styles.camera}>
@@ -398,7 +394,7 @@ function CameraPill({
   title,
   onPress,
 }: {
-  readonly icon: SFSymbol;
+  readonly icon: SymbolName;
   readonly title: string;
   readonly onPress: () => void;
 }) {

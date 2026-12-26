@@ -2,7 +2,8 @@ import { hasCompactableConversation } from "@kingscode/client-runtime/state/cont
 import { EnvironmentId, ThreadId, type RunId } from "@kingscode/contracts";
 import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { HeaderAction } from "./HeaderAction.tsx";
+import { SymbolView, type SymbolName } from "./SymbolView.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -243,7 +244,7 @@ function ThreadDetail({
   }
 
   const title = headerMetadata?.title ?? "Thread";
-  const tools: { id: string; title: string; icon: SFSymbol; open: () => void }[] = [
+  const tools: { id: string; title: string; icon: SymbolName; open: () => void }[] = [
     {
       id: "terminal",
       title: "Terminal",
@@ -311,22 +312,32 @@ function ThreadDetail({
         ) : (
           <>
             <Stack.Screen options={{ title }} />
-            {hasTools && (
-              <Stack.Toolbar placement="right">
-                <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="Thread tools">
-                  {tools.map((tool) => (
-                    <Stack.Toolbar.MenuAction
-                      key={tool.id}
-                      icon={tool.icon}
-                      disabled={!actionSession}
-                      onPress={tool.open}
-                    >
-                      {tool.title}
-                    </Stack.Toolbar.MenuAction>
-                  ))}
-                </Stack.Toolbar.Menu>
-              </Stack.Toolbar>
-            )}
+            {hasTools &&
+              (Platform.OS === "android" ? (
+                <HeaderAction
+                  icon="ellipsis"
+                  accessibilityLabel="Thread tools"
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setToolsOpen(true);
+                  }}
+                />
+              ) : (
+                <Stack.Toolbar placement="right">
+                  <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="Thread tools">
+                    {tools.map((tool) => (
+                      <Stack.Toolbar.MenuAction
+                        key={tool.id}
+                        icon={tool.icon}
+                        disabled={!actionSession}
+                        onPress={tool.open}
+                      >
+                        {tool.title}
+                      </Stack.Toolbar.MenuAction>
+                    ))}
+                  </Stack.Toolbar.Menu>
+                </Stack.Toolbar>
+              ))}
           </>
         )}
         <View style={[styles.header, { borderColor: colors.line }]}>
@@ -469,7 +480,7 @@ function ThreadDetail({
               }
             />
           ))}
-        {embedded && toolsOpen && hasTools && (
+        {toolsOpen && hasTools && (
           <PickerSheet
             title="Thread tools"
             sections={[

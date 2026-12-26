@@ -1,5 +1,5 @@
 import type { NotificationAction, NotificationLevel } from "@kingscode/protocol";
-import { SymbolView } from "expo-symbols";
+import { SymbolView } from "./SymbolView.tsx";
 import { useMemo, useRef, type ReactNode } from "react";
 import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 

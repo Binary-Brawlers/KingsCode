@@ -1,0 +1,15 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "pnpm": "12.21.0",
+      "android": {
+        "buildType": "apk"
+      }
+    }
+  }
+}
