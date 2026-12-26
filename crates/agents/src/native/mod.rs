@@ -69,6 +69,14 @@ pub(crate) trait NativeProvider: Send + Sync {
     ) -> PrepareTurnFuture<'a>;
     /// Translate a failed response into a user-facing error.
     fn status_error(&self, code: u16, body: &str, retry_after_secs: Option<u64>) -> api::ApiError;
+    /// Replace a credential that is close to expiring. Runs before every request, so it must be
+    /// cheap when there is nothing to do.
+    fn refresh_key<'a>(
+        &'a self,
+        _endpoint: &'a mut api::Endpoint,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), api::ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
     /// Handle a definitively rejected credential before retrying a request.
     fn renew_key<'a>(
         &'a self,
@@ -1228,7 +1236,7 @@ impl TurnRunner {
         let mut response = tokio::select! {
             biased;
             () = self.cancel.cancelled() => return Err(StreamStop::Cancelled(Box::default())),
-            sent = api::post_chat(provider.as_ref(), &self.client, &self.endpoint, body, true) => match sent {
+            sent = api::post_chat(provider.as_ref(), &self.client, &mut self.endpoint, body, true) => match sent {
                 Ok(response)=>response,
                 Err(error)=>return Err(StreamStop::Failed(Box::new((error,api::StreamedReply::default())))),
             },

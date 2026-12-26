@@ -1,4 +1,4 @@
-//! KingsCode Cloud catalog, device credentials, pricing and safe request recovery.
+//! KingsCode Cloud catalog, credentials, pricing and safe request recovery.
 
 use kingscode_protocol::{
     AgentAuthState, AgentConfigChoice, AgentConfigOption, AgentConfigValue, AgentProbe,
@@ -39,6 +39,10 @@ fn key_error(error: CloudAiKeyError) -> ApiError {
     match error {
         CloudAiKeyError::SignedOut => auth_error(SIGN_IN),
         CloudAiKeyError::Failed(message) => ApiError::new(message),
+        CloudAiKeyError::Unavailable(message) => ApiError {
+            retryable: true,
+            ..ApiError::new(message)
+        },
     }
 }
 
@@ -147,10 +151,15 @@ impl CloudProvider {
                 Ok(key) => key,
                 Err(error) => return Err(key_error(error)),
             };
+            let headers = match self.0.client_headers() {
+                Ok(headers) => headers,
+                Err(message) => return Err(ApiError::new(message)),
+            };
             return Ok((
                 Endpoint {
                     base_url: self.0.base_url(),
                     api_key,
+                    headers,
                 },
                 model_settings(selected, config, short),
             ));
@@ -222,7 +231,7 @@ impl CloudProvider {
         }
     }
 
-    /// Probing needs only the catalog and never issues a device key.
+    /// Probing needs only the catalog and never asks for a token.
     pub(crate) async fn probe(
         &self,
         id: &str,
@@ -380,6 +389,8 @@ impl NativeProvider for CloudProvider {
                 recovery: Some(Recovery::RenewKey),
                 ..auth_error("Sign in to KingsCode Cloud again in Settings → Deployments.")
             },
+            // Cloud words these for the user, and no prompt or model setting would help.
+            (_, Some("ai_key_retired" | "ai_app_only")) => ApiError::new(detail),
             (_, Some("ai_denied")) => ApiError {
                 recovery: Some(Recovery::CheckFunds),
                 ..ApiError::new(format!(
@@ -409,6 +420,21 @@ impl NativeProvider for CloudProvider {
                 "KingsCode Cloud rejected the request: {detail} Check the prompt and model settings."
             )),
         }
+    }
+
+    fn refresh_key<'a>(
+        &'a self,
+        endpoint: &'a mut Endpoint,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            match self.0.refresh_key(endpoint.api_key.clone()).await {
+                Ok(key) => {
+                    endpoint.api_key = key;
+                    Ok(())
+                }
+                Err(error) => Err(key_error(error)),
+            }
+        })
     }
 
     fn renew_key<'a>(

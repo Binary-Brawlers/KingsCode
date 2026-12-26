@@ -1,7 +1,8 @@
-//! The daemon owns the device key. Clients can read balances and manage spending through RPCs.
+//! The daemon owns the AI token and the device ID. Clients can read balances and manage spending
+//! through RPCs.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use kingscode_agents::cloud_ai::{
     CloudAi, CloudAiCatalog, CloudAiFunds, CloudAiFuture, CloudAiKeyError, CloudAiModel,
@@ -9,8 +10,10 @@ use kingscode_agents::cloud_ai::{
 use kingscode_protocol::{
     CloudAiCredits, CloudAiModelSpend, CloudBuyAiCreditsParams, CloudSetAiDailyLimitParams,
 };
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tracing::warn;
 use uuid::Uuid;
 
 use super::{Cloud, SIGNED_OUT, read_account, text};
@@ -19,10 +22,38 @@ const CATALOG_LIFETIME: Duration = Duration::from_secs(600);
 const SESSION_CHANGED: &str = "Your KingsCode Cloud account changed. Reload and try again.";
 const UNKNOWN_PURCHASE: &str = "KingsCode could not confirm whether the purchase went through. It is safe to try again with the same purchase ID. The same purchase is only charged once.";
 const CREDITS_PATH: &str = "/v1/ai/credits";
+const DEVICE_FILE: &str = "kingscode-cloud-device";
+/// A token this close to expiring is replaced before it is used.
+const TOKEN_MARGIN: Duration = Duration::from_secs(120);
+const NO_TOKEN: &str = "KingsCode could not get AI access from KingsCode Cloud. Try again.";
+
+/// The AI token requests use now. Never saved, logged or sent to a client.
+pub(super) struct AiToken {
+    token: String,
+    asked_at: Instant,
+    /// `Instant` can stop while the computer sleeps, and the clock can be set back, so the longer
+    /// of the two ages counts.
+    asked_at_clock: SystemTime,
+    lifetime: Duration,
+}
+
+impl AiToken {
+    fn is_fresh(&self) -> bool {
+        let age = match self.asked_at_clock.elapsed() {
+            Ok(age) => age.max(self.asked_at.elapsed()),
+            Err(_) => self.asked_at.elapsed(),
+        };
+        age.saturating_add(TOKEN_MARGIN) < self.lifetime
+    }
+}
 
 impl CloudAi for Cloud {
     fn base_url(&self) -> String {
         format!("{}/v1/ai/v1", self.origin)
+    }
+
+    fn client_headers(&self) -> Result<HeaderMap, String> {
+        self.ai_client_headers()
     }
 
     fn catalog(&self, refresh: bool) -> CloudAiFuture<'_, Result<CloudAiCatalog, String>> {
@@ -30,7 +61,12 @@ impl CloudAi for Cloud {
     }
 
     fn key(&self, rejected: Option<String>) -> CloudAiFuture<'_, Result<String, CloudAiKeyError>> {
-        Box::pin(self.ai_key(rejected))
+        let is_rejected = rejected.is_some();
+        Box::pin(self.ai_token(rejected, is_rejected))
+    }
+
+    fn refresh_key(&self, held: String) -> CloudAiFuture<'_, Result<String, CloudAiKeyError>> {
+        Box::pin(self.ai_token(Some(held), false))
     }
 
     fn funds(&self) -> CloudAiFuture<'_, Result<CloudAiFunds, String>> {
@@ -49,77 +85,152 @@ impl CloudAi for Cloud {
 }
 
 impl Cloud {
-    pub(super) fn ai_key_path(&self) -> PathBuf {
+    /// Where earlier versions saved a long-lived AI key. It is only ever deleted.
+    pub(super) fn old_ai_key_path(&self) -> PathBuf {
         self.token_path.with_file_name("kingscode-cloud-ai-key")
     }
 
-    /// Serialize rotations, but let sign-out proceed even while Cloud is answering.
-    async fn ai_key(&self, rejected: Option<String>) -> Result<String, CloudAiKeyError> {
-        use CloudAiKeyError::{Failed, SignedOut};
+    /// This installation's random ID, created on first need and kept across sign-outs. Cloud ties
+    /// a session to the first ID it sees, so an ID that can't be kept is an error: a temporary one
+    /// would sign the user out after a restart.
+    fn device_id(&self) -> Result<String, String> {
+        let _creating = self.device_lock.lock();
+        let path = self.token_path.with_file_name(DEVICE_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(saved) => match Uuid::parse_str(saved.trim()) {
+                Ok(id) => Ok(id.to_string()),
+                Err(_) => Err(format!(
+                    "This computer's saved ID for KingsCode Cloud is damaged. Delete {DEVICE_FILE} from KingsCode's data folder, then sign in to KingsCode Cloud again."
+                )),
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let id = Uuid::new_v4().to_string();
+                match Self::save_secret(&path, &id) {
+                    Ok(()) => Ok(id),
+                    Err(_) => Err("KingsCode could not save this computer's ID for KingsCode Cloud. Check that KingsCode can write to its data folder, then try again.".to_string()),
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to read the KingsCode Cloud device ID");
+                Err("KingsCode could not read this computer's ID for KingsCode Cloud. Check that KingsCode can read its data folder, then try again.".to_string())
+            }
+        }
+    }
+
+    fn ai_client_headers(&self) -> Result<HeaderMap, String> {
+        let device = match self.device_id() {
+            Ok(id) => id,
+            Err(message) => return Err(message),
+        };
+        let Ok(mut device) = HeaderValue::from_str(&device) else {
+            return Err("KingsCode could not use this computer's ID.".to_string());
+        };
+        // Keeps the ID out of the HTTP client's debug output.
+        device.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-kingscode-client",
+            HeaderValue::from_static("kingscode-app"),
+        );
+        headers.insert(
+            "x-kingscode-version",
+            HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+        );
+        headers.insert("x-kingscode-device", device);
+        Ok(headers)
+    }
+
+    /// The current token, or a new one when it is close to expiring or is the one Cloud rejected.
+    /// `held` is the token the caller already has. Requests for a token run one at a time, but
+    /// sign-out proceeds even while Cloud is answering.
+    async fn ai_token(
+        &self,
+        held: Option<String>,
+        rejected: bool,
+    ) -> Result<String, CloudAiKeyError> {
+        use CloudAiKeyError::{Failed, SignedOut, Unavailable};
         let version = self.session_id();
-        let _rotation = self.ai_key_lock.lock().await;
-        let path = self.ai_key_path();
-        let token = {
+        let _asking = self.ai_key_lock.lock().await;
+        let session_token = {
             let mut session = self.session.lock();
             if session.version != version {
                 return Err(Failed(SESSION_CHANGED.to_string()));
             }
-            let token = match self.token() {
+            let session_token = match self.token() {
                 Ok(token) => token,
                 Err(message) if message == SIGNED_OUT => return Err(SignedOut),
                 Err(message) => return Err(Failed(message)),
             };
-            // A saved key bypasses request(), which normally checks the origin.
+            // A kept token bypasses request_with(), which normally checks the origin.
             if !super::is_allowed_origin(&self.origin) {
                 return Err(Failed(
                     "KingsCode Cloud's address is not secure.".to_string(),
                 ));
             }
-            if let Some(rejected) = &rejected
-                && !session.ai_keys.contains(rejected)
+            if let Some(held) = &held
+                && !session.ai_keys.contains(held)
             {
                 return Err(Failed(SESSION_CHANGED.to_string()));
             }
-            match std::fs::read_to_string(&path) {
-                Ok(key) if Self::valid_secret(&key) && rejected.as_ref() != Some(&key) => {
-                    if !session.ai_keys.contains(&key) {
-                        session.ai_keys.push(key.clone());
-                    }
-                    return Ok(key);
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => {
-                    return Err(Failed(
-                        "KingsCode could not read the saved AI key.".to_string(),
-                    ));
-                }
+            if let Some(current) = &session.ai_token
+                && current.is_fresh()
+                && !(rejected && held.as_ref() == Some(&current.token))
+            {
+                return Ok(current.token.clone());
             }
-            token
+            // Cloud may replace this token even if its answer never arrives.
+            session.ai_token = None;
+            session_token
         };
+        let headers = match self.ai_client_headers() {
+            Ok(headers) => headers,
+            Err(message) => return Err(Failed(message)),
+        };
+        // Counted from before the request, so the token never seems to last longer than it does.
+        let (asked_at, asked_at_clock) = (Instant::now(), SystemTime::now());
         let answer = match self
-            .request(Method::POST, "/v1/ai/key", None, Some(&token))
+            .request_with(
+                Method::POST,
+                "/v1/ai/token",
+                None,
+                Some(&session_token),
+                headers,
+            )
             .await
         {
             Ok(answer) if answer.status == StatusCode::UNAUTHORIZED => {
-                return match self.forget_rejected_token(&token) {
+                return match self.forget_rejected_token(&session_token) {
                     Ok(()) => Err(SignedOut),
                     Err(message) => Err(Failed(message)),
                 };
             }
             Ok(answer) if answer.status.is_success() => answer,
-            // Never expose a response from the key endpoint in an error.
-            _ => {
-                return Err(Failed(
-                    "KingsCode could not obtain an AI key from KingsCode Cloud.".to_string(),
-                ));
+            // Cloud says what to do, such as accepting its policies.
+            Ok(answer) if answer.status == StatusCode::FORBIDDEN => {
+                return Err(Failed(answer.error_message()));
             }
+            // Never expose any other response from this endpoint in an error.
+            Ok(answer)
+                if !answer.status.is_server_error()
+                    && answer.status != StatusCode::TOO_MANY_REQUESTS =>
+            {
+                return Err(Failed(NO_TOKEN.to_string()));
+            }
+            _ => return Err(Unavailable(NO_TOKEN.to_string())),
         };
-        let key = match text(&answer.body, "key") {
-            Some(key) if Self::valid_secret(&key) => key,
+        let (token, lifetime) = match (
+            text(&answer.body, "token"),
+            answer
+                .body
+                .get("expires_in_seconds")
+                .and_then(Value::as_u64),
+        ) {
+            (Some(token), Some(seconds)) if Self::valid_secret(&token) => {
+                (token, Duration::from_secs(seconds))
+            }
             _ => {
                 return Err(Failed(
-                    "KingsCode Cloud sent an invalid AI key.".to_string(),
+                    "KingsCode Cloud sent an invalid AI token.".to_string(),
                 ));
             }
         };
@@ -127,13 +238,16 @@ impl Cloud {
         if session.version != version {
             return Err(Failed(SESSION_CHANGED.to_string()));
         }
-        match Self::save_secret(&path, &key) {
-            Ok(()) => {
-                session.ai_keys.push(key.clone());
-                Ok(key)
-            }
-            Err(message) => Err(Failed(message)),
-        }
+        // A file that can't be deleted is logged, and must not stop AI from working.
+        let _ = Self::delete_secret(&self.old_ai_key_path());
+        session.ai_keys.push(token.clone());
+        session.ai_token = Some(AiToken {
+            token: token.clone(),
+            asked_at,
+            asked_at_clock,
+            lifetime,
+        });
+        Ok(token)
     }
 
     /// A rejected read means the session expired. A write can instead reject the account ID.
