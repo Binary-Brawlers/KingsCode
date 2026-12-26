@@ -1438,6 +1438,8 @@ export interface DesktopPreviewBridge {
   openDevTools: (tabId: string) => Promise<void>;
   clearCookies: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
   clearCache: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
+  /** Deletes everything a profile stored: cookies, cache, and site storage such as saved logins. */
+  clearProfileData: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
   getPreviewConfig: (
     environmentId: EnvironmentId,
     profileId?: string,

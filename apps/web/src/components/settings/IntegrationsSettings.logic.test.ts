@@ -12,15 +12,11 @@ const secondEnvironmentId = "environment-b" as EnvironmentId;
 
 describe("clearBrowserProfileData", () => {
   it("does not report success without an environment or bridge", async () => {
-    const bridge = {
-      clearCookies: vi.fn().mockResolvedValue(undefined),
-      clearCache: vi.fn().mockResolvedValue(undefined),
-    };
+    const bridge = { clearProfileData: vi.fn().mockResolvedValue(undefined) };
 
     await expect(clearBrowserProfileData(bridge, [], "profile-a")).rejects.toThrow();
     await expect(clearBrowserProfileData(null, [environmentId], "profile-a")).rejects.toThrow();
-    expect(bridge.clearCookies).not.toHaveBeenCalled();
-    expect(bridge.clearCache).not.toHaveBeenCalled();
+    expect(bridge.clearProfileData).not.toHaveBeenCalled();
   });
 });
 
@@ -35,10 +31,7 @@ describe("clearBrowserProfileData with server browsers", () => {
   });
 
   it("clears both copies and fails when the server copy fails", async () => {
-    const bridge = {
-      clearCookies: vi.fn().mockResolvedValue(undefined),
-      clearCache: vi.fn().mockResolvedValue(undefined),
-    };
+    const bridge = { clearProfileData: vi.fn().mockResolvedValue(undefined) };
     const failure = new Error("server failed");
     await expect(
       clearBrowserProfileData(bridge, [environmentId], "profile-a", {
@@ -46,7 +39,7 @@ describe("clearBrowserProfileData with server browsers", () => {
         clear: vi.fn().mockRejectedValue(failure),
       }),
     ).rejects.toBe(failure);
-    expect(bridge.clearCookies).toHaveBeenCalledWith(environmentId, "profile-a");
+    expect(bridge.clearProfileData).toHaveBeenCalledExactlyOnceWith(environmentId, "profile-a");
   });
 });
 

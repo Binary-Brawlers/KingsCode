@@ -75,6 +75,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
     resetZoom: vi.fn(async () => undefined),
     clearCookies: vi.fn(async () => undefined),
     clearCache: vi.fn(async () => undefined),
+    clearProfileData: vi.fn(async () => undefined),
     pictureInPicture: {
       open: mocks.openPictureInPicture,
       close: mocks.closePictureInPicture,

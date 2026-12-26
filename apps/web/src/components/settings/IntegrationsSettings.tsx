@@ -126,10 +126,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const FILL_VALUE = "fill";
 const RESPONSIVE_VALUE = "responsive";
 
-type BrowserProfileDataBridge = Pick<
-  NonNullable<typeof previewBridge>,
-  "clearCookies" | "clearCache"
->;
+type BrowserProfileDataBridge = Pick<NonNullable<typeof previewBridge>, "clearProfileData">;
 
 export interface ServerProfileData {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
@@ -148,10 +145,9 @@ export async function clearBrowserProfileData(
     throw new Error(resolveNow(msg("Browser profile data is not available to clear.")));
   }
   await Promise.all([
-    ...desktopEnvironmentIds.flatMap((environmentId) => [
-      bridge!.clearCookies(environmentId, profileId),
-      bridge!.clearCache(environmentId, profileId),
-    ]),
+    ...desktopEnvironmentIds.map((environmentId) =>
+      bridge!.clearProfileData(environmentId, profileId),
+    ),
     ...serverEnvironmentIds.map((environmentId) => server!.clear(environmentId, profileId)),
   ]);
 }

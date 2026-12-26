@@ -360,7 +360,7 @@ export function createTauriPreviewBridge(deps: TauriPreviewBridgeDeps = {}): Des
   const clearBrowsingData = async (
     _environmentId: EnvironmentId,
     profileId: string | undefined,
-    kind: "cookies" | "cache",
+    kind: "cookies" | "cache" | "all",
   ): Promise<void> => {
     if (!checkTauri()) return;
     await invokeFn<void>("preview_clear_browsing_data", {
@@ -474,6 +474,8 @@ export function createTauriPreviewBridge(deps: TauriPreviewBridgeDeps = {}): Des
     clearCookies: (environmentId, profileId) =>
       clearBrowsingData(environmentId, profileId, "cookies"),
     clearCache: (environmentId, profileId) => clearBrowsingData(environmentId, profileId, "cache"),
+    clearProfileData: (environmentId, profileId) =>
+      clearBrowsingData(environmentId, profileId, "all"),
 
     getPreviewConfig: async (_environmentId, profileId) => ({
       partition: profileId ?? "default",
