@@ -93,9 +93,11 @@ case "$MODE" in
     dropped-*)
         # The SSH client went away: every later write raises SIGPIPE.
         mkfifo "$HOME/closed"
-        : < "$HOME/closed" &
+        # Hold a reader open while stdout attaches, then drop it. A background reader can
+        # exit first, and its SIGCHLD interrupts the open on macOS.
+        exec 3<> "$HOME/closed"
         exec > "$HOME/closed" 2>&1
-        wait
+        exec 3<&-
         ;;
     detached-failure)
         rm "$UNIT"
