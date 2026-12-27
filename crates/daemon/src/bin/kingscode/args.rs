@@ -2092,7 +2092,7 @@ mod tests {
         assert!(parse_args(vec_args(&["connect", "accept", "dev-1", "bad"])).is_err());
         assert!(matches!(
             parse_args(vec_args(&["connect", "assistant", "--data-dir", "/tmp/kc"])),
-            Ok(CliAction::Connect(ConnectCommand::Assistant { data_dir })) if data_dir == PathBuf::from("/tmp/kc")
+            Ok(CliAction::Connect(ConnectCommand::Assistant { data_dir })) if data_dir.as_path() == std::path::Path::new("/tmp/kc")
         ));
         assert!(parse_args(vec_args(&["connect", "approve"])).is_err());
         assert!(parse_args(vec_args(&["connect", "enable", "--secret", "123"])).is_err());
