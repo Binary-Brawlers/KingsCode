@@ -393,7 +393,11 @@ test(
         new Request(connectOrigin + req.url, { headers: req.headers }),
         relay.env,
       );
-      assert.equal(response.status, 101);
+      // A replaced account turns its computers away.
+      if (response.status !== 101) {
+        socket.end(`HTTP/1.1 ${response.status} Refused\r\nConnection: close\r\n\r\n`);
+        return;
+      }
       const entry = relay.entry(req.url.split("/")[2]);
       const { ws } = entry.sockets.at(-1);
       sockets.handleUpgrade(req, socket, head, (client) => {
