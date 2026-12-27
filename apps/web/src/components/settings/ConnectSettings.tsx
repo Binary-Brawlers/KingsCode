@@ -1118,8 +1118,6 @@ export function PluginAccess({
   const [app, setApp] = useState("Claude");
   const [customName, setCustomName] = useState("");
   const label = app === "other" ? customName.trim() : app;
-  // The daemon counts bytes, not characters.
-  const labelTooLong = new TextEncoder().encode(label).length > 100;
   const [operate, setOperate] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const projectIds = projects
@@ -1233,7 +1231,6 @@ export function PluginAccess({
               busy ||
               !status.reachable ||
               !label ||
-              labelTooLong ||
               projectIds.length === 0 ||
               projectIds.length > 64
             }

@@ -12,6 +12,7 @@ What to enter at [claude.ai/directory/manage](https://claude.ai/directory/manage
 | Documentation | https://github.com/Binary-Brawlers/KingsCode/blob/main/workers/connect/plugins.md |
 | Privacy policy | https://connect.kingscode.dev/privacy |
 | Website | https://kingscode.dev |
+| Support contact | support@kingscode.dev |
 | Icon | [icon-512x512.png](../../apps/web/public/icon-512x512.png) |
 
 ## Description

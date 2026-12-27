@@ -201,7 +201,7 @@ This service connects your chosen assistant to your own computer running KingsCo
 
 The gateway forwards tool requests and results without writing their bodies to its database. It stores registration and OAuth records in Workers KV, including encrypted grant properties. The relay stores machine details and one-time code hashes. Unused codes expire after five minutes and are removed on a later invitation. Access tokens last one hour. Machine grants expire after 90 days. Expiration stops access and does not necessarily erase associated records.
 
-Revoke access under Connect an assistant in KingsCode and disconnect the plugin in your assistant. Started threads remain on your machine. Messages already sent to an assistant may remain in its history. Contact the operator of this Connect deployment about access logs, retention or deletion of server records.`;
+Revoke access under Connect an assistant in KingsCode and disconnect the plugin in your assistant. Started threads remain on your machine. Messages already sent to an assistant may remain in its history. For connect.kingscode.dev, email support@kingscode.dev about access logs, retention or deletion of server records. For any other deployment, contact its operator.`;
 
 // Public discovery (SEP-2127). Tool names, machine identity and grants remain private.
 function discovery(method: string, url: URL): Response {
