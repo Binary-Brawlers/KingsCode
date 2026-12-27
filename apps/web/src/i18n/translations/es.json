@@ -3254,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "en el ordenador que abrió esta página"]
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3266,7 +3269,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quien lo ejecute obtiene este acceso"]
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -13080,5 +13086,14 @@
   "a56454d007c1f351": "Mostrar actividad en Discord",
   "67799c2f5695a1b1": "Discord",
   "fe3bc1f871e76936": "Muestra en tu perfil de Discord qué agentes y modelos están trabajando. Los nombres de proyectos, los títulos de hilos y los prompts nunca se comparten. Requiere la app de escritorio de Discord en este equipo.",
-  "5bfef996c69d4c25": "discord rich presence rpc estado perfil jugando agentes modelos"
+  "5bfef996c69d4c25": "discord rich presence rpc estado perfil jugando agentes modelos",
+  "6b67076d6106f134": "Assistant name",
+  "4fd2c987e7115c70": "Create code",
+  "fee70d468179ab3a": "Can start agents",
+  "eabc769eade569ba": "Connect an assistant (Claude, Grok, ChatGPT)",
+  "9a22d15ad221b7cc": "Choose what to share, then paste the code on the KingsCode page your assistant opens. The assistant and the Connect server can read conversations in these projects for up to 90 days, or until you revoke access.",
+  "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
+  "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
+  "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
 }

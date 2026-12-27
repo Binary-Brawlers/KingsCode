@@ -6,8 +6,42 @@ import { failure, readBody, tokenId } from "./contract.ts";
 export { ConnectAccount } from "./account.ts";
 export { CloudAccount } from "./cloud.ts";
 
-interface OAuthEnv extends Env {
+interface GatewayEnv extends Env {
+  /** Per address, for creating OAuth clients. Assistants share addresses, so keep it generous. */
+  REGISTER_LIMIT?: RateLimit;
+  /** Per KingsCode account, for tool calls. */
+  CALL_LIMIT?: RateLimit;
+}
+
+interface OAuthEnv extends GatewayEnv {
   OAUTH_PROVIDER: OAuthHelpers;
+}
+
+async function limited(limit: RateLimit | undefined, key: string): Promise<boolean> {
+  return limit !== undefined && !(await limit.limit({ key })).success;
+}
+
+const OFFLINE =
+  "The computer running KingsCode is offline. Ask the user to turn it on and open KingsCode, then try again.";
+const TIMED_OUT =
+  "KingsCode did not answer in time. The request may still have gone through, so check thread_list before trying again.";
+
+/** Assistants hide HTTP errors, so tell the model why a tool call could not reach the computer. */
+function explain(response: Response, data: string): Response {
+  const text = response.status === 503 ? OFFLINE : response.status === 504 ? TIMED_OUT : null;
+  if (text === null) return response;
+  try {
+    const { id, method } = JSON.parse(data) ?? {};
+    if (method !== "tools/call" || (typeof id !== "string" && typeof id !== "number"))
+      return response;
+    const result = { content: [{ type: "text", text }], isError: true };
+    return Response.json(
+      { jsonrpc: "2.0", id, result },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch {
+    return response;
+  }
 }
 
 type Grant = { account: string; machine: string; secret: string };
@@ -45,14 +79,15 @@ async function authorize(request: Request, env: OAuthEnv): Promise<Response> {
       `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Connect to KingsCode</title><style>body{color-scheme:light dark;background:Canvas;color:CanvasText;font:16px/1.55 system-ui;max-width:32rem;margin:8vh auto;padding:1.4rem;overflow-wrap:anywhere}input,button{font:inherit;padding:.65rem;border-radius:.5rem;border:1px solid #8888}input{width:100%;box-sizing:border-box;margin:.5rem 0 1rem}button{cursor:pointer}button:first-of-type{background:#2850b5;color:white}</style>
     <h1>Connect to KingsCode</h1>
-    <p>Only continue if you started this connection and trust the destination <strong>${escapeHtml(client.redirectHost)}</strong>.</p>
+    <ol><li>Open KingsCode on the computer with your projects. New here? <a href="https://kingscode.dev" target="_blank" rel="noreferrer">Get KingsCode</a>.</li>
+    <li>Go to <strong>Settings → Environments → Connect an assistant</strong>. Turn on KingsCode Connect first if it is off. On a server, run <code>kingscode connect assistant</code>.</li>
+    <li>Choose your projects, copy the code and paste it here.</li></ol>
     ${client.redirectIsLoopback ? "<p><strong>Local callback.</strong> Any process on your computer may receive this code. Continue only if you started a trusted local client.</p>" : ""}
-    <p>Callback: ${escapeHtml(client.redirectUri)}</p>
-    <p>In KingsCode → Settings → Environments, choose the projects and access level. This app and the Connect server can read those conversations and, if enabled, start and message agents for up to 90 days. Revoke access in KingsCode at any time.</p>
-    <p><a href="/privacy" target="_blank" rel="noreferrer">Data and privacy</a></p>
     <form method="post" action="/authorize"><input type="hidden" name="handle" value="${escapeHtml(handle)}">
-    <label>One-time KingsCode plugin code<input type="password" name="code" required autocomplete="off" spellcheck="false"></label>
-    <button>Allow selected access</button> <button formnovalidate name="deny" value="yes">Cancel</button></form></html>`,
+    <label>Code from KingsCode<input type="password" name="code" required autocomplete="off" spellcheck="false"></label>
+    <button>Allow selected access</button> <button formnovalidate name="deny" value="yes">Cancel</button></form>
+    <p>Only continue if you started this and trust <strong>${escapeHtml(client.redirectHost)}</strong>. It and the KingsCode Connect server can read conversations in the projects you chose and, if you allowed it, start agents. Access ends after 90 days, or when you revoke it in KingsCode. <a href="/privacy" target="_blank" rel="noreferrer">Data and privacy</a></p>
+    <p><small>Returns to ${escapeHtml(client.redirectUri)}</small></p></html>`,
       { headers },
     );
   }
@@ -77,7 +112,7 @@ async function authorize(request: Request, env: OAuthEnv): Promise<Response> {
   );
   if (!result.ok)
     return new Response(
-      "Invalid, expired or used plugin code. Restart sign-in and create a new code in KingsCode.",
+      "That code is wrong, expired or already used. Go back to your assistant, choose Connect again and create a new code in KingsCode.",
       { status: 403 },
     );
   const { machine } = await result.json<{ machine: string }>();
@@ -94,7 +129,7 @@ async function authorize(request: Request, env: OAuthEnv): Promise<Response> {
   return new Response(null, { status: 303, headers: approved.headers });
 }
 
-async function invoke(request: Request, env: Env, grant: Grant) {
+async function invoke(request: Request, env: GatewayEnv, grant: Grant) {
   const url = new URL(request.url);
   if (url.pathname !== "/mcp" || url.search) return failure(404, "not_found");
   if (request.method !== "POST")
@@ -105,7 +140,8 @@ async function invoke(request: Request, env: Env, grant: Grant) {
   if (!mayServe(account, env)) return failure(403, "account_disabled");
   const data = await readBody(request, 256 * 1024);
   if (!data) return failure(400, "invalid_body");
-  return reachAccount(
+  if (await limited(env.CALL_LIMIT, account)) return failure(429, "busy");
+  const response = await reachAccount(
     env,
     account,
     new Request("https://internal/invoke", {
@@ -113,6 +149,7 @@ async function invoke(request: Request, env: Env, grant: Grant) {
       body: JSON.stringify({ machine, secret, data }),
     }),
   );
+  return explain(response, data);
 }
 
 export default {
@@ -123,6 +160,12 @@ export default {
       return failure(404, "not_found");
     if (url.pathname === "/.well-known/ai-catalog.json" || url.pathname === "/mcp/server-card") {
       return discovery(request.method, url);
+    }
+    if (
+      url.pathname === "/register" &&
+      (await limited(env.REGISTER_LIMIT, request.headers.get("CF-Connecting-IP") ?? ""))
+    ) {
+      return failure(429, "busy");
     }
     if (url.pathname === "/privacy" && request.method === "GET") {
       return new Response(privacy, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -154,11 +197,11 @@ export default {
 
 const privacy = `KingsCode Connect plugin privacy
 
-This self-hosted service connects your chosen assistant to your KingsCode machine. It processes project and thread identifiers, names, agent prompts, recent messages and tool results to fulfill requests. The assistant and this server can see that traffic. Connect runs on Cloudflare. The assistant provider and any coding agents you use process data under their own policies.
+This service connects your chosen assistant to your own computer running KingsCode. Nothing is shared until you choose projects in KingsCode and paste a one-time code. It processes project and thread identifiers, names, agent prompts, recent messages and tool results to fulfill requests. The assistant and this server can see that traffic. Connect runs on Cloudflare. The assistant provider and any coding agents you use process data under their own policies.
 
 The gateway forwards tool requests and results without writing their bodies to its database. It stores registration and OAuth records in Workers KV, including encrypted grant properties. The relay stores machine details and one-time code hashes. Unused codes expire after five minutes and are removed on a later invitation. Access tokens last one hour. Machine grants expire after 90 days. Expiration stops access and does not necessarily erase associated records.
 
-Revoke access under Agent plugins in KingsCode and disconnect the plugin in your assistant. Started threads remain on your machine. Messages already sent to an assistant may remain in its history. Contact the operator of this Connect deployment about access logs, retention or deletion of server records.`;
+Revoke access under Connect an assistant in KingsCode and disconnect the plugin in your assistant. Started threads remain on your machine. Messages already sent to an assistant may remain in its history. For connect.kingscode.dev, email support@kingscode.dev about access logs, retention or deletion of server records. For any other deployment, contact its operator.`;
 
 // Public discovery (SEP-2127). Tool names, machine identity and grants remain private.
 function discovery(method: string, url: URL): Response {

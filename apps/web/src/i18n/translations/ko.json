@@ -3253,7 +3253,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "(이 페이지를 연 컴퓨터)"]
+      "c": [
+        " ",
+        "(이 페이지를 연 컴퓨터)"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3265,7 +3268,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 실행하는 사람이 이 액세스 권한을 얻습니다"]
+      "c": [
+        " ",
+        "· 실행하는 사람이 이 액세스 권한을 얻습니다"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "방금 시작한 로그인만 승인하세요.",
@@ -13018,5 +13024,14 @@
   "a56454d007c1f351": "Discord에 활동 표시",
   "67799c2f5695a1b1": "Discord",
   "fe3bc1f871e76936": "작업 중인 에이전트와 모델을 Discord 프로필에 표시합니다. 프로젝트 이름, 스레드 제목, 프롬프트는 절대 공유되지 않습니다. 이 컴퓨터에 Discord 데스크톱 앱이 필요합니다.",
-  "5bfef996c69d4c25": "discord rich presence rpc 상태 프로필 플레이 중 에이전트 모델"
+  "5bfef996c69d4c25": "discord rich presence rpc 상태 프로필 플레이 중 에이전트 모델",
+  "6b67076d6106f134": "Assistant name",
+  "4fd2c987e7115c70": "Create code",
+  "fee70d468179ab3a": "Can start agents",
+  "eabc769eade569ba": "Connect an assistant (Claude, Grok, ChatGPT)",
+  "9a22d15ad221b7cc": "Choose what to share, then paste the code on the KingsCode page your assistant opens. The assistant and the Connect server can read conversations in these projects for up to 90 days, or until you revoke access.",
+  "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
+  "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
+  "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
 }

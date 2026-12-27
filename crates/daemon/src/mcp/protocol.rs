@@ -25,10 +25,14 @@ pub(super) enum Caller<'a> {
 }
 
 // Keep this list explicit so adding a peer tool never widens existing plugin grants.
-fn plugin_read_only(name: &str) -> Option<bool> {
+/// Whether a plugin tool only reads, and the title assistants show for it.
+fn plugin_tool(name: &str) -> Option<(bool, &'static str)> {
     match name {
-        "project_list" | "thread_list" | "thread_read" => Some(true),
-        "thread_launch" | "thread_send" => Some(false),
+        "project_list" => Some((true, "List shared projects")),
+        "thread_list" => Some((true, "List threads")),
+        "thread_read" => Some((true, "Read a thread")),
+        "thread_launch" => Some((false, "Start a coding agent")),
+        "thread_send" => Some((false, "Message a coding agent")),
         _ => None,
     }
 }
@@ -54,17 +58,19 @@ impl Caller<'_> {
             Self::Connector { principal, .. } => {
                 let mut tools = Vec::new();
                 for mut spec in peers::inbound_specs(principal, false) {
-                    let Some(read) = spec
+                    let Some((read, title)) = spec
                         .get("name")
                         .and_then(Value::as_str)
-                        .and_then(plugin_read_only)
+                        .and_then(plugin_tool)
                     else {
                         continue;
                     };
                     if let Some(fields) = spec.as_object_mut() {
+                        fields.insert("title".into(), json!(title));
                         fields.insert(
                             "annotations".into(),
                             json!({
+                                "title": title,
                                 "readOnlyHint": read,
                                 "destructiveHint": !read,
                                 "openWorldHint": !read,
@@ -92,7 +98,7 @@ impl Caller<'_> {
             // The local dispatcher can enter another RPC while it is running a tool.
             Self::Local(ctx) => Box::pin(tools::call(ctx, name, arguments)).await,
             Self::Connector { state, principal } => {
-                if plugin_read_only(name).is_none() {
+                if plugin_tool(name).is_none() {
                     return None;
                 }
                 peers::inbound_call(

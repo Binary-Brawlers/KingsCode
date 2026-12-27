@@ -456,5 +456,20 @@ describe("remote MCP", () => {
     assert.deepEqual(await (await pending).json(), body);
     relay.disconnect(ws);
     assert.equal((await invoke()).status, 503);
+    // The model gets a tool result it can explain instead of an HTTP error.
+    message.method = "tools/call";
+    const offline = await invoke();
+    assert.equal(offline.status, 200);
+    const { id, result } = await offline.json();
+    assert.equal(id, 1);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /offline/);
+    const keys = [];
+    const refuse = { limit: async ({ key }) => (keys.push(key), { success: false }) };
+    relay.env.CALL_LIMIT = refuse;
+    relay.env.REGISTER_LIMIT = refuse;
+    assert.equal((await invoke()).status, 429);
+    assert.equal((await call("/register", { method: "POST" })).status, 429);
+    assert.deepEqual(keys, [relay.account, ""]);
   });
 });

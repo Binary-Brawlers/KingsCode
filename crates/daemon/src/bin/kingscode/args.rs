@@ -49,7 +49,7 @@ Commands:
   pair        Create a one-time pairing code and URL/QR for a remote client
   clients     List or revoke paired remote clients
   service     Manage the background user service
-  connect     Manage Connect: sign-in [--label NAME] [--email EMAIL] [--replace], accept ID CODE, reject ID, status, enable or mcp-invite (JSON stdin), mcp-revoke ID, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
+  connect     Manage Connect: sign-in [--label NAME] [--email EMAIL] [--replace], assistant (code for Claude, Grok or ChatGPT), accept ID CODE, reject ID, status, enable or mcp-invite (JSON stdin), mcp-revoke ID, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
   info        Show environment identity, endpoints, and daemon status
   doctor      Check data dir, port, git, agent CLIs, Tailscale, linger, and service
 
@@ -341,6 +341,10 @@ pub struct ConnectSignInArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectCommand {
     SignIn(ConnectSignInArgs),
+    /// Pick projects interactively and print a one-time code for an AI assistant.
+    Assistant {
+        data_dir: PathBuf,
+    },
     Action {
         data_dir: PathBuf,
         action: String,
@@ -1346,6 +1350,11 @@ fn parse_connect(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
                 })
             })
         }
+        "assistant" => parse_info(stream, default_data_dir(), topic, |args| {
+            CliAction::Connect(ConnectCommand::Assistant {
+                data_dir: args.data_dir,
+            })
+        }),
         "enable" | "mcp-invite" | "status" | "disable" => {
             parse_info(stream, default_data_dir(), topic, |args| {
                 CliAction::Connect(ConnectCommand::Action {
@@ -2081,6 +2090,10 @@ mod tests {
                 if code == "1234 5678"
         ));
         assert!(parse_args(vec_args(&["connect", "accept", "dev-1", "bad"])).is_err());
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "assistant", "--data-dir", "/tmp/kc"])),
+            Ok(CliAction::Connect(ConnectCommand::Assistant { data_dir })) if data_dir.as_path() == std::path::Path::new("/tmp/kc")
+        ));
         assert!(parse_args(vec_args(&["connect", "approve"])).is_err());
         assert!(parse_args(vec_args(&["connect", "enable", "--secret", "123"])).is_err());
     }
