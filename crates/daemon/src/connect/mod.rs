@@ -1,5 +1,6 @@
 //! Owner-managed Connect enrollment. Only a derived account credential goes to the
 //! directory. Each device gets a distinct transport key and each approval a fresh session.
+pub(crate) mod computers;
 mod mcp;
 mod pairing;
 pub mod preview;
@@ -33,6 +34,8 @@ pub(super) struct Runtime {
     origin: String,
     requests: pairing::Requests,
     joining: parking_lot::Mutex<Option<pairing::Joining>>,
+    /// Held while the sessions of the account's other computers change.
+    sessions: Mutex<()>,
 }
 impl Runtime {
     pub fn new(origin: String) -> Self {
@@ -41,6 +44,7 @@ impl Runtime {
             origin,
             requests: pairing::Requests::default(),
             joining: parking_lot::Mutex::default(),
+            sessions: Mutex::default(),
         }
     }
     pub async fn stop(&self) {
@@ -180,7 +184,12 @@ impl Config {
         let bytes = self.request("GET", "devices", None).await;
         bytes
             .and_then(|v| serde_json::from_slice::<Directory>(&v).ok())
-            .map(|d| d.devices)
+            .map(|mut d| {
+                // Not a device the owner could approve or remove.
+                let computers = self.computers_device();
+                d.devices.retain(|device| device.device_id != computers);
+                d.devices
+            })
     }
     /// The devices approved here, from local records. The directory knows the rest of the account.
     async fn approved_devices(&self, state: &DaemonState) -> Result<Vec<Device>, StatusCode> {
@@ -564,6 +573,7 @@ fn launch(state: &Arc<DaemonState>, cfg: Config) -> JoinHandle<()> {
                         }
                     }
                 }
+                computers::sync(&state, &cfg).await;
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
         };
@@ -773,11 +783,16 @@ pub(super) async fn manage(
                 return Err(internal);
             }
         }
-        if state.store.set_setting_value(STORAGE, None).await.is_err() {
-            return Err(internal);
-        }
         if let Some(task) = job.take() {
-            task.abort()
+            task.abort();
+            // Until it has stopped, it could still link the computers forgotten below.
+            let _ = task.await;
+        }
+        if !computers::clear(&state, &cfg).await
+            || state.store.set_setting_value(STORAGE, None).await.is_err()
+        {
+            *job = Some(launch(&state, cfg));
+            return Err(internal);
         }
         let _ = cfg
             .request(

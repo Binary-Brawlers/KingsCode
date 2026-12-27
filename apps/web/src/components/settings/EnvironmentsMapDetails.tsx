@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { connectAddressLabel } from "../media/connectMedia";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
@@ -302,7 +303,7 @@ function LinkButton({
           {m(accessConfig[edge.link.access].label)}
         </span>
         <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-          {edge.link.urls[0]}
+          {connectAddressLabel(edge.link.urls[0] ?? "")}
         </span>
         <span
           className={cn(
@@ -852,7 +853,7 @@ function LinkDetails({
         <dd className="min-w-0 font-mono text-2xs break-all text-foreground">
           {link.urls.map((url) => (
             <span key={url} className="block">
-              {url}
+              {connectAddressLabel(url)}
             </span>
           ))}
         </dd>
