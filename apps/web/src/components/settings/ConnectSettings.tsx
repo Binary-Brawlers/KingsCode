@@ -253,7 +253,7 @@ function ConnectMachinesSection() {
 }
 
 /** Shares the computer this app runs on, and manages the devices that may reach it. */
-function ConnectHostSection() {
+export function ConnectHostSection() {
   const gt = useGT();
   const [status, setStatus] = useState<ConnectHostStatus | null>(null);
   // Both are shown once and kept only here, until dismissed or the page closes.
@@ -361,7 +361,7 @@ function ConnectHostSection() {
       ) : null}
       {status === null ? (
         error ? (
-          // The daemon can't list devices while the service is down, but it can still stop sharing.
+          // Without a status there is nothing to list, but the daemon may still stop sharing.
           <SettingsRow
             title={gt("Sharing status unavailable")}
             control={
@@ -406,6 +406,24 @@ function ConnectHostSection() {
       ) : (
         <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
       )}
+      {status?.enabled && !status.reachable ? (
+        <SettingsRow
+          title={gt("KingsCode Connect can't be reached")}
+          description={gt(
+            "Only devices approved on this computer are listed. You can still revoke them.",
+          )}
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void send({ action: "status" })}
+            >
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      ) : null}
       {secret !== null ? (
         <ItemRow
           title={gt("Save your account secret")}
@@ -433,7 +451,7 @@ function ConnectHostSection() {
               placeholder={gt("New device name, such as My phone")}
               value={inviteLabel}
               maxLength={100}
-              disabled={busy}
+              disabled={busy || !status.reachable}
               onChange={(event) => setInviteLabel(event.target.value)}
             />
             <Button
@@ -441,7 +459,7 @@ function ConnectHostSection() {
               size="sm"
               variant="outline"
               className="shrink-0"
-              disabled={busy || inviteLabel.trim() === ""}
+              disabled={busy || !status.reachable || inviteLabel.trim() === ""}
             >
               <T>Create link</T>
             </Button>
@@ -502,7 +520,7 @@ function ConnectHostSection() {
               <Button
                 size="xs"
                 variant="destructive-outline"
-                disabled={busy}
+                disabled={busy || !status.reachable}
                 onClick={() => void removeDevice(device)}
               >
                 <T>Remove</T>
@@ -742,7 +760,13 @@ export function PluginAccess({
           <Button
             size="xs"
             variant="outline"
-            disabled={busy || !label || projectIds.length === 0 || projectIds.length > 64}
+            disabled={
+              busy ||
+              !status.reachable ||
+              !label ||
+              projectIds.length === 0 ||
+              projectIds.length > 64
+            }
             onClick={() => void create()}
           >
             {operate ? gt("Create agent access code") : gt("Create read-only code")}

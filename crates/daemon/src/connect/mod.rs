@@ -19,6 +19,8 @@ use tokio::{sync::Mutex, task::JoinHandle};
 pub(super) use tunnel::lan;
 
 const STORAGE: &str = "connect.v1";
+/// Marks an approved device's session among the other signed-in clients.
+const LABEL_PREFIX: &str = "Connect · ";
 #[derive(Default)]
 pub(super) struct Runtime(Mutex<Option<JoinHandle<()>>>);
 impl Runtime {
@@ -128,6 +130,25 @@ impl Config {
         bytes
             .and_then(|v| serde_json::from_slice::<Directory>(&v).ok())
             .map(|d| d.devices)
+    }
+    /// The devices approved here, from local records. The directory knows the rest of the account.
+    async fn approved_devices(&self, state: &DaemonState) -> Result<Vec<Device>, StatusCode> {
+        let Ok(rows) = state.store.list_active_auth_clients(now_ms()).await else {
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let label = row.label.strip_prefix(LABEL_PREFIX);
+                self.grants
+                    .iter()
+                    .find(|(_, id)| *id == &row.id)
+                    .map(|(device, _)| Device {
+                        device_id: device.clone(),
+                        label: label.map_or_else(|| row.label.clone(), str::to_owned),
+                    })
+            })
+            .collect())
     }
     async fn revoke(&mut self, state: &DaemonState, device: &str) -> bool {
         if let Some(id) = self.grants.get(device) {
@@ -336,9 +357,17 @@ pub(super) async fn manage(
         }
         cfg.mcp_clients.retain(|id| id != &device);
     }
-    let devices = match cfg.devices().await {
+    let directory = cfg.devices().await;
+    out.insert("reachable".into(), json!(directory.is_some()));
+    // Direct connections outlive an outage, so the owner must still see and revoke them.
+    let devices = match directory {
         Some(list) => list,
-        None if matches!(action, "revoke" | "remove" | "mcp-revoke") => vec![],
+        None if matches!(action, "status" | "revoke" | "remove" | "mcp-revoke") => {
+            match cfg.approved_devices(&state).await {
+                Ok(list) => list,
+                Err(err) => return Err(err),
+            }
+        }
         None => return Err(unavailable),
     };
     match action {
@@ -381,7 +410,7 @@ pub(super) async fn manage(
             };
             let client = NewAuthClient {
                 id: id.clone(),
-                label: format!("Connect · {}", target.label),
+                label: format!("{LABEL_PREFIX}{}", target.label),
                 client_surface: "connect".into(),
                 token_hash: sha256_hex(&cfg.bearer(&id)),
                 scopes_json,
@@ -443,4 +472,117 @@ pub(super) async fn manage(
     out.insert("label".into(), json!(cfg.label));
     out.insert("routes".into(), json!(cfg.routes));
     Ok(Json(Value::Object(out)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DaemonConfig, DaemonHandle};
+
+    fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(err) => panic!("unexpected error: {err:?}"),
+        }
+    }
+    async fn send(
+        state: &Arc<DaemonState>,
+        action: &str,
+        device_id: &str,
+    ) -> Result<Value, StatusCode> {
+        let input = Input {
+            action: action.into(),
+            label: "New device".into(),
+            device_id: device_id.into(),
+            ..Input::default()
+        };
+        manage(
+            State(state.clone()),
+            Extension(AuthContext::owner()),
+            Json(input),
+        )
+        .await
+        .map(|Json(value)| value)
+    }
+
+    #[tokio::test]
+    async fn approved_devices_stay_listed_and_revocable_while_the_directory_is_down() {
+        let dir = ok(tempfile::tempdir());
+        let handle = ok(DaemonHandle::start(
+            ok(tokio::net::TcpListener::bind("127.0.0.1:0").await),
+            DaemonConfig::new(dir.path().to_path_buf(), "test"),
+        )
+        .await);
+        let state = handle.state();
+        // Drops every connection, so requests to the directory fail at once.
+        let directory = ok(tokio::net::TcpListener::bind("127.0.0.1:0").await);
+        let origin = format!("https://{}", ok(directory.local_addr()));
+        let refusing = tokio::spawn(async move { while directory.accept().await.is_ok() {} });
+
+        let (phone, laptop) = ("a".repeat(64), "b".repeat(64));
+        let cfg = Config {
+            origin,
+            secret: "c".repeat(64),
+            label: "Studio".into(),
+            routes: vec![],
+            grants: HashMap::from([
+                (phone.clone(), "phone-session".into()),
+                (laptop.clone(), "laptop-session".into()),
+            ]),
+            mcp_clients: vec![],
+        };
+        for (id, label, created_at_ms) in [
+            ("phone-session", "Phone", 2),
+            ("laptop-session", "Laptop", 1),
+        ] {
+            ok(state
+                .store
+                .insert_auth_client(NewAuthClient {
+                    id: id.into(),
+                    label: format!("{LABEL_PREFIX}{label}"),
+                    client_surface: "connect".into(),
+                    token_hash: sha256_hex(&cfg.bearer(id)),
+                    scopes_json: ok(auth::serialize_stored_scopes(&AuthScope::PAIRING_DEFAULT)),
+                    peer_environment_id: None,
+                    mcp_access_json: None,
+                    created_at_ms,
+                    expires_at_ms: None,
+                })
+                .await);
+        }
+        ok(state
+            .store
+            .set_setting_value(STORAGE, Some(&json!(cfg)))
+            .await);
+
+        let laptop_row = json!({"deviceId":laptop,"label":"Laptop","approved":true});
+        let status = ok(send(state, "status", "").await);
+        assert_eq!(status.get("reachable"), Some(&json!(false)));
+        assert_eq!(
+            status.get("devices"),
+            Some(&json!([{"deviceId":phone,"label":"Phone","approved":true}, laptop_row]))
+        );
+
+        // Revoking one device leaves the other listed and signed in.
+        let revoked = ok(send(state, "revoke", &phone).await);
+        assert_eq!(revoked.get("devices"), Some(&json!([laptop_row])));
+        for (id, active) in [("phone-session", false), ("laptop-session", true)] {
+            let session = ok(state
+                .store
+                .find_active_auth_client_by_id(id, now_ms())
+                .await);
+            assert_eq!(session.is_some(), active, "{id}");
+        }
+
+        // Anything that needs the account still reports the outage.
+        for action in ["invite", "approve", "remove"] {
+            assert_eq!(
+                send(state, action, &laptop).await,
+                Err(StatusCode::BAD_GATEWAY),
+                "{action}"
+            );
+        }
+        refusing.abort();
+        handle.shutdown().await;
+    }
 }
