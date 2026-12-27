@@ -21,6 +21,8 @@ use tokio::{sync::Mutex, task::JoinHandle};
 pub(super) use tunnel::lan;
 
 const STORAGE: &str = "connect.v1";
+/// The secret of an account this computer asked for without yet hearing back.
+const CLAIM: &str = "connect.claim.v1";
 /// Marks an approved device's session among the other signed-in clients.
 const LABEL_PREFIX: &str = "Connect · ";
 /// The relay for people who sign in with KingsCode Cloud.
@@ -47,6 +49,14 @@ impl Runtime {
             job.abort()
         }
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Claim {
+    origin: String,
+    /// Fingerprint of the Cloud session that asked, so another user never gets this account.
+    session: String,
+    secret: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -286,6 +296,7 @@ async fn save(
     {
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
+    let _ = state.store.set_setting_value(CLAIM, None).await;
     if let Some(task) = job.take() {
         task.abort()
     }
@@ -315,7 +326,7 @@ async fn join_device_with_cloud(state: &DaemonState, label: &str) -> Result<Valu
         return Err("KingsCode could not create keys for KingsCode Connect.".into());
     };
     let ticket = match state.cloud.connect_ticket().await {
-        Ok(ticket) => ticket,
+        Ok((ticket, _)) => ticket,
         Err(message) => return Err(message),
     };
     let origin = state.connect.origin.clone();
@@ -365,6 +376,38 @@ async fn join_device_with_cloud(state: &DaemonState, label: &str) -> Result<Valu
     }
 }
 
+/// The secret to create an account with. It is kept until the outcome is known, because the relay
+/// may create the account and its answer still get lost. A retry then continues that account.
+async fn claim_secret(state: &DaemonState, session: String) -> Option<String> {
+    let origin = state.connect.origin.clone();
+    let Ok(stored) = state.store.get_setting_value(CLAIM).await else {
+        return None;
+    };
+    if let Some(claim) = stored.and_then(|v| serde_json::from_value::<Claim>(v).ok())
+        && claim.origin == origin
+        && claim.session == session
+        && valid_id(&claim.secret)
+    {
+        return Some(claim.secret);
+    }
+    let Ok(secret) = generate_random_hex_256() else {
+        return None;
+    };
+    let claim = Claim {
+        origin,
+        session,
+        secret,
+    };
+    match state
+        .store
+        .set_setting_value(CLAIM, Some(&json!(claim)))
+        .await
+    {
+        Ok(_) => Some(claim.secret),
+        Err(_) => None,
+    }
+}
+
 /// Joins the account of the KingsCode Cloud user signed in here. Errors are shown as they are.
 async fn join_with_cloud(
     state: &DaemonState,
@@ -372,12 +415,16 @@ async fn join_with_cloud(
     replace: bool,
 ) -> Result<Joined, String> {
     const UNREACHABLE: &str = "Could not reach KingsCode Connect. Try again.";
-    let (Ok(secret), Ok(token), Some(client)) = (
-        generate_random_hex_256(),
-        generate_random_hex_256(),
-        http_client(),
-    ) else {
-        return Err("KingsCode could not create keys for KingsCode Connect.".into());
+    const NO_KEYS: &str = "KingsCode could not create keys for KingsCode Connect.";
+    let (Ok(token), Some(client)) = (generate_random_hex_256(), http_client()) else {
+        return Err(NO_KEYS.into());
+    };
+    let (ticket, session) = match state.cloud.connect_ticket().await {
+        Ok(issued) => issued,
+        Err(message) => return Err(message),
+    };
+    let Some(secret) = claim_secret(state, session).await else {
+        return Err(NO_KEYS.into());
     };
     let cfg = Config {
         origin: state.connect.origin.clone(),
@@ -388,10 +435,6 @@ async fn join_with_cloud(
         mcp_clients: Vec::new(),
         cloud: true,
         denied: Vec::new(),
-    };
-    let ticket = match state.cloud.connect_ticket().await {
-        Ok(ticket) => ticket,
-        Err(message) => return Err(message),
     };
     let body = json!({
         "deviceId":sha256_hex(&token),
@@ -419,15 +462,19 @@ async fn join_with_cloud(
     };
     match serde_json::from_slice::<JoinAnswer>(&answer) {
         Ok(answer) if answer.claimed => Ok(Joined::Created(cfg)),
-        Ok(answer) if valid_id(&answer.account) => Ok(Joined::Asked(pairing::Joining::start(
-            pairing::Newcomer {
-                origin: cfg.origin,
-                account: answer.account,
-                token,
-                label: label.into(),
-            },
-            answer.machines,
-        ))),
+        Ok(answer) if valid_id(&answer.account) => {
+            // The user's account is another one, so this secret was never used.
+            let _ = state.store.set_setting_value(CLAIM, None).await;
+            Ok(Joined::Asked(pairing::Joining::start(
+                pairing::Newcomer {
+                    origin: cfg.origin,
+                    account: answer.account,
+                    token,
+                    label: label.into(),
+                },
+                answer.machines,
+            )))
+        }
         _ => Err(UNREACHABLE.into()),
     }
 }

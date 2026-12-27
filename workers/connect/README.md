@@ -28,7 +28,7 @@ To let KingsCode Cloud users join automatically without managing account secrets
 
 When `CLOUD_ORIGIN` is set:
 - Clients exchange a single-use Cloud ticket at `POST /v1/cloud/join` (`Authorization: Bearer <ticket>`). The relay redeems the ticket at `{CLOUD_ORIGIN}/v1/connect/redeem` to obtain Cloud's opaque `subject` ID.
-- The first computer creates the Connect account and pins its machine identity.
+- The first computer creates the Connect account and pins its machine identity. If the answer is lost, repeating the request with the same account secret and machine finishes it.
 - Later computers and devices are registered as temporary joiners (15 minutes, max 16 per account) so they can connect to online computers on the account and perform an X25519 pairing handshake. Both sides display an 8-digit code derived from the commitment, ephemeral keys, and machine identity; only after the owner approves the matching code on an existing computer and confirms it on the newcomer are the account secret (for computers) or device key (for devices) delivered end-to-end encrypted.
 - If all computers on an account are lost, a computer can pass `"replace": true` to start a fresh account and retire the old one. The old account's computers then get `410` from `GET devices` and end the sessions of the devices they approved.
 

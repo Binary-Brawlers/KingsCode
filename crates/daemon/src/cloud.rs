@@ -445,11 +445,12 @@ impl Cloud {
     }
 
     /// A single-use ticket that proves to KingsCode Connect who is signed in here. The session
-    /// itself is never sent to Connect.
+    /// itself is never sent to Connect. Comes with a fingerprint of that session, so that keys
+    /// kept for a retry are never used for another user.
     ///
     /// # Errors
     /// When signed out, or Cloud refuses or cannot be reached.
-    pub(crate) async fn connect_ticket(&self) -> Result<String, String> {
+    pub(crate) async fn connect_ticket(&self) -> Result<(String, String), String> {
         let session = match self.token() {
             Ok(token) => token,
             Err(message) => return Err(message),
@@ -465,7 +466,9 @@ impl Cloud {
                 }
             }
             Ok(answer) if answer.status.is_success() => match text(&answer.body, "token") {
-                Some(ticket) if Self::valid_secret(&ticket) => Ok(ticket),
+                Some(ticket) if Self::valid_secret(&ticket) => {
+                    Ok((ticket, crate::auth::sha256_hex(&session)))
+                }
                 _ => Err("KingsCode Cloud sent a ticket KingsCode cannot read.".to_string()),
             },
             Ok(answer) => Err(answer.error_message()),

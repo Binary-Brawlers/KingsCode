@@ -108,8 +108,11 @@ export class CloudAccount {
       const roster = await this.#call(current, "/roster");
       if (!roster.ok && roster.status !== 404) return failure(503, "unavailable");
       const { machines } = roster.ok ? await roster.json<Roster>() : { machines: [] };
+      // Only a computer whose first attempt created this account holds its secret without having
+      // been accepted. It never got the answer, so let it finish.
+      const resumes = claim !== null && (await tokenId(claim.admin)) === current;
       // Nobody is left to accept a device once the last computer has gone, so start afresh.
-      if (machines.length > 0) {
+      if (machines.length > 0 && !resumes) {
         const added = await this.#call(current, "/joiner", device satisfies Device);
         return added.ok ? json({ account: current, claimed: false, machines }) : added;
       }
