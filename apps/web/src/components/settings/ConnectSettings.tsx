@@ -253,7 +253,7 @@ function ConnectMachinesSection() {
 }
 
 /** Shares the computer this app runs on, and manages the devices that may reach it. */
-function ConnectHostSection() {
+export function ConnectHostSection() {
   const gt = useGT();
   const [status, setStatus] = useState<ConnectHostStatus | null>(null);
   // Both are shown once and kept only here, until dismissed or the page closes.
@@ -352,8 +352,27 @@ function ConnectHostSection() {
     if (confirmed === true) await send({ action: "remove", deviceId: device.deviceId });
   };
 
+  const outage =
+    status?.enabled && !status.reachable
+      ? {
+          title: gt("KingsCode Connect can't be reached"),
+          detail: gt(
+            "Only devices approved on this computer are listed. You can still revoke them.",
+          ),
+        }
+      : null;
+
   return (
-    <SettingsSection id="connect-host" title={gt("Share this computer with KingsCode Connect")}>
+    <SettingsSection
+      id="connect-host"
+      title={gt("Share this computer with KingsCode Connect")}
+      headerAction={
+        // Always mounted, so screen readers announce an outage when it starts.
+        <span role="status" className="sr-only">
+          {outage ? `${outage.title}. ${outage.detail}` : null}
+        </span>
+      }
+    >
       {error ? (
         <p role="alert" className="px-3 py-3 text-xs text-destructive sm:px-4">
           {error}
@@ -361,7 +380,7 @@ function ConnectHostSection() {
       ) : null}
       {status === null ? (
         error ? (
-          // The daemon can't list devices while the service is down, but it can still stop sharing.
+          // Without a status there is nothing to list, but the daemon may still stop sharing.
           <SettingsRow
             title={gt("Sharing status unavailable")}
             control={
@@ -406,6 +425,22 @@ function ConnectHostSection() {
       ) : (
         <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
       )}
+      {outage ? (
+        <SettingsRow
+          title={outage.title}
+          description={outage.detail}
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void send({ action: "status" })}
+            >
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      ) : null}
       {secret !== null ? (
         <ItemRow
           title={gt("Save your account secret")}
@@ -433,7 +468,7 @@ function ConnectHostSection() {
               placeholder={gt("New device name, such as My phone")}
               value={inviteLabel}
               maxLength={100}
-              disabled={busy}
+              disabled={busy || !status.reachable}
               onChange={(event) => setInviteLabel(event.target.value)}
             />
             <Button
@@ -441,7 +476,7 @@ function ConnectHostSection() {
               size="sm"
               variant="outline"
               className="shrink-0"
-              disabled={busy || inviteLabel.trim() === ""}
+              disabled={busy || !status.reachable || inviteLabel.trim() === ""}
             >
               <T>Create link</T>
             </Button>
@@ -502,7 +537,7 @@ function ConnectHostSection() {
               <Button
                 size="xs"
                 variant="destructive-outline"
-                disabled={busy}
+                disabled={busy || !status.reachable}
                 onClick={() => void removeDevice(device)}
               >
                 <T>Remove</T>
@@ -742,7 +777,13 @@ export function PluginAccess({
           <Button
             size="xs"
             variant="outline"
-            disabled={busy || !label || projectIds.length === 0 || projectIds.length > 64}
+            disabled={
+              busy ||
+              !status.reachable ||
+              !label ||
+              projectIds.length === 0 ||
+              projectIds.length > 64
+            }
             onClick={() => void create()}
           >
             {operate ? gt("Create agent access code") : gt("Create read-only code")}

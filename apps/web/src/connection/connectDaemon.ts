@@ -43,6 +43,7 @@ const McpClient = Schema.Struct({
 
 const ConnectDaemonResponse = Schema.Struct({
   enabled: Schema.Boolean,
+  reachable: Schema.optionalKey(Schema.Boolean),
   mcpCode: Schema.optionalKey(Schema.String),
   mcpClients: Schema.optionalKey(Schema.Array(McpClient)),
   origin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -65,6 +66,8 @@ const decodeResponse = Schema.decodeUnknownOption(ConnectDaemonResponse);
 
 export interface ConnectHostStatus {
   readonly enabled: boolean;
+  /** False while the service is down. `devices` then has only those approved on this computer. */
+  readonly reachable: boolean;
   readonly mcpClients: ReadonlyArray<typeof McpClient.Type>;
   readonly origin: string | null;
   readonly label: string | null;
@@ -123,6 +126,7 @@ export async function requestConnectDaemon(
   return {
     status: {
       enabled,
+      reachable: decoded.value.reachable ?? true,
       mcpClients: decoded.value.mcpClients ?? [],
       origin: origin ?? null,
       label: label ?? null,
