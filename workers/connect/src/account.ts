@@ -38,6 +38,7 @@ const CLOSE = {
   protocol: 1008,
   tooBig: 1009,
   unauthorized: 4401,
+  suspended: 4403,
   offline: 4404,
   timeout: 4408,
   replaced: 4409,
@@ -109,6 +110,8 @@ export class ConnectAccount {
   #registered: boolean;
   /** Whether a Cloud user created this account. Listed accounts do not need it. */
   #admitted: boolean;
+  /** Whether the Cloud user is suspended. Everything is kept for when that is lifted. */
+  #paused: boolean;
   #calls = new Map<string, { hostId: string; finish: (response: Response) => void }>();
 
   constructor(state: DurableObjectState) {
@@ -118,6 +121,7 @@ export class ConnectAccount {
     this.#registered = this.#hasTable("machines");
     // Dropped again when the account is retired.
     this.#admitted = this.#hasTable("joiners");
+    this.#paused = this.#hasTable("paused");
   }
 
   #hasTable(name: string): boolean {
@@ -152,9 +156,15 @@ export class ConnectAccount {
         ? failure(410, "account_replaced")
         : failure(404, "not_found");
     }
+    if (path === "/pause") return this.#pause();
+    if (path === "/resume") return this.#resume();
+    if (path === "/retire") return this.#retire();
+    // An account its operator listed does not depend on Cloud.
+    if (this.#paused && request.headers.get(ADMISSION_HEADER) === "cloud") {
+      return failure(403, "account_suspended");
+    }
     if (path === "/roster") return json({ machines: this.#machines() });
     if (path === "/joiner") return this.#addJoiner(await request.json());
-    if (path === "/retire") return this.#retire();
     if (path === "/redeem") return this.#redeem(await request.text());
     if (path === "/invoke") return this.#invoke(await request.json());
     const route = parseRoute(path);
@@ -210,6 +220,25 @@ export class ConnectAccount {
       "DELETE FROM joiners WHERE device_id NOT IN (SELECT device_id FROM joiners ORDER BY expires DESC, rowid DESC LIMIT ?)",
       MAX_JOINERS,
     );
+    return empty(204);
+  }
+
+  /** Disconnect a suspended user's computers and devices, and refuse them until resumed. */
+  #pause(): Response {
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS paused (at INTEGER)");
+    this.#paused = true;
+    for (const role of ["pending", "client"] as const) {
+      for (const { ws } of this.#live(role)) end(ws, CLOSE.suspended, "account suspended");
+    }
+    for (const host of this.#live("host")) {
+      this.#endHost(host, CLOSE.suspended, "account suspended");
+    }
+    return empty(204);
+  }
+
+  #resume(): Response {
+    this.#sql.exec("DROP TABLE IF EXISTS paused");
+    this.#paused = false;
     return empty(204);
   }
 
