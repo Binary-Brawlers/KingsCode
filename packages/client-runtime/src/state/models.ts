@@ -364,7 +364,7 @@ export function presentThreadShell(
     limitRecovery: thread.limitRecovery ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
-    // The server refuses it for a bot's own chat and for delegated subagents.
+    // The server leaves it out where it refuses it. 0.4.1 still sends it for these two.
     canManageBots:
       thread.lineage.botId === undefined && thread.lineage.relationshipToParent !== "subagent"
         ? thread.canManageBots
