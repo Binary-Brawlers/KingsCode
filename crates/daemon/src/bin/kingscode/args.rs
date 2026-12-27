@@ -49,7 +49,7 @@ Commands:
   pair        Create a one-time pairing code and URL/QR for a remote client
   clients     List or revoke paired remote clients
   service     Manage the background user service
-  connect     Manage Connect: enable or mcp-invite (JSON stdin), mcp-revoke ID, status, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
+  connect     Manage Connect: sign-in [--label NAME] [--email EMAIL] [--replace], accept ID CODE, reject ID, status, enable or mcp-invite (JSON stdin), mcp-revoke ID, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
   info        Show environment identity, endpoints, and daemon status
   doctor      Check data dir, port, git, agent CLIs, Tailscale, linger, and service
 
@@ -328,6 +328,27 @@ pub struct DoctorArgs {
     pub data_dir: PathBuf,
 }
 
+/// Parsed arguments for `kingscode connect sign-in`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectSignInArgs {
+    pub data_dir: PathBuf,
+    pub label: Option<String>,
+    pub email: Option<String>,
+    pub replace: bool,
+}
+
+/// Parsed `kingscode connect` subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectCommand {
+    SignIn(ConnectSignInArgs),
+    Action {
+        data_dir: PathBuf,
+        action: String,
+        value: Option<String>,
+        code: Option<String>,
+    },
+}
+
 /// Parsed top-level CLI invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliAction {
@@ -338,7 +359,7 @@ pub enum CliAction {
     Clients(ClientsCommand),
     Service(ServiceCommand),
     Info(InfoArgs),
-    Connect(InfoArgs, String, Option<String>),
+    Connect(ConnectCommand),
     Doctor(DoctorArgs),
     /// Hidden: a database step of `crates/ssh/src/update.sh`. Servers on older releases call this
     /// on the release they update to, so its interface must not change.
@@ -660,35 +681,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, C
         "pair" => parse_pair(&mut stream),
         "clients" => parse_clients(&mut stream),
         "service" => parse_service(&mut stream),
-        "connect" => {
-            let Some(action) = stream.next() else {
-                return Ok(CliAction::Help(HelpTopic::Root));
-            };
-            let value = match action.as_str() {
-                "--help" | "-h" => return Ok(CliAction::Help(HelpTopic::Root)),
-                "enable" | "mcp-invite" | "status" | "disable" => None,
-                "invite" | "mcp-revoke" | "approve" | "remove" | "revoke" => match stream.next() {
-                    Some(value) if !value.starts_with('-') && !value.trim().is_empty() => {
-                        Some(value)
-                    }
-                    _ => {
-                        return Err(CliParseError::new(
-                            HelpTopic::Root,
-                            "Expected a device label or ID.",
-                        ));
-                    }
-                },
-                _ => {
-                    return Err(CliParseError::new(
-                        HelpTopic::Root,
-                        "Unknown connect command.",
-                    ));
-                }
-            };
-            parse_info(&mut stream, default_data_dir(), HelpTopic::Root, |args| {
-                CliAction::Connect(args, action, value)
-            })
-        }
+        "connect" => parse_connect(&mut stream),
         "info" => parse_info(
             &mut stream,
             default_data_dir(),
@@ -1210,6 +1203,179 @@ fn parse_clients_revoke(
     )))
 }
 
+fn normalize_pairing_code(raw: &str) -> Option<String> {
+    let digits: String = raw.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        let (Some(first), Some(second)) = (digits.get(..4), digits.get(4..)) else {
+            return None;
+        };
+        Some(format!("{first} {second}"))
+    } else {
+        None
+    }
+}
+
+fn parse_connect(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
+    let topic = HelpTopic::Root;
+    let Some(action) = stream.next() else {
+        return Ok(CliAction::Help(topic));
+    };
+    match action.as_str() {
+        "--help" | "-h" => Ok(CliAction::Help(topic)),
+        "sign-in" => {
+            let mut data_dir = default_data_dir();
+            let mut label: Option<String> = None;
+            let mut email: Option<String> = None;
+            let mut replace = false;
+            while let Some(raw) = stream.next() {
+                match classify_arg(raw) {
+                    FlagToken::Short('h') => return Ok(CliAction::Help(topic)),
+                    FlagToken::Long { name, inline } if name == "help" => {
+                        if let Err(err) = reject_inline(&name, inline, topic) {
+                            return Err(err);
+                        }
+                        return Ok(CliAction::Help(topic));
+                    }
+                    FlagToken::Long { name, inline } if name == "data-dir" => {
+                        let value = match take_value(&name, inline, stream, topic) {
+                            Ok(val) => val,
+                            Err(err) => return Err(err),
+                        };
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() {
+                            return Err(CliParseError::new(topic, "--data-dir cannot be empty."));
+                        }
+                        data_dir = expand_tilde_path(trimmed);
+                    }
+                    FlagToken::Long { name, inline } if name == "label" => {
+                        let value = match take_value(&name, inline, stream, topic) {
+                            Ok(val) => val,
+                            Err(err) => return Err(err),
+                        };
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() {
+                            return Err(CliParseError::new(topic, "--label cannot be empty."));
+                        }
+                        label = Some(trimmed.to_string());
+                    }
+                    FlagToken::Long { name, inline } if name == "email" => {
+                        let value = match take_value(&name, inline, stream, topic) {
+                            Ok(val) => val,
+                            Err(err) => return Err(err),
+                        };
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() {
+                            return Err(CliParseError::new(topic, "--email cannot be empty."));
+                        }
+                        email = Some(trimmed.to_string());
+                    }
+                    FlagToken::Long { name, inline } if name == "replace" => {
+                        if let Err(err) = reject_inline(&name, inline, topic) {
+                            return Err(err);
+                        }
+                        replace = true;
+                    }
+                    FlagToken::Long { name, .. } => {
+                        return Err(CliParseError::new(topic, format!("Unknown flag --{name}.")));
+                    }
+                    FlagToken::Short(ch) => {
+                        return Err(CliParseError::new(topic, format!("Unknown flag -{ch}.")));
+                    }
+                    FlagToken::Positional(arg) => {
+                        return Err(CliParseError::new(
+                            topic,
+                            format!("Unexpected argument '{arg}'."),
+                        ));
+                    }
+                }
+            }
+            Ok(CliAction::Connect(ConnectCommand::SignIn(
+                ConnectSignInArgs {
+                    data_dir,
+                    label,
+                    email,
+                    replace,
+                },
+            )))
+        }
+        "accept" => {
+            let Some(device_id) = stream.next() else {
+                return Err(CliParseError::new(
+                    topic,
+                    "Expected a device ID and 8-digit pairing code.",
+                ));
+            };
+            if device_id.starts_with('-') || device_id.trim().is_empty() {
+                return Err(CliParseError::new(topic, "Expected a device ID."));
+            }
+            let Some(first_part) = stream.next() else {
+                return Err(CliParseError::new(
+                    topic,
+                    "Expected an 8-digit pairing code (e.g. 1234 5678).",
+                ));
+            };
+            let code = match normalize_pairing_code(&first_part) {
+                Some(code) => code,
+                None => match stream.next() {
+                    Some(second_part) => {
+                        let combined = format!("{first_part} {second_part}");
+                        match normalize_pairing_code(&combined) {
+                            Some(code) => code,
+                            None => {
+                                return Err(CliParseError::new(
+                                    topic,
+                                    "Expected an 8-digit pairing code (e.g. 1234 5678).",
+                                ));
+                            }
+                        }
+                    }
+                    None => {
+                        return Err(CliParseError::new(
+                            topic,
+                            "Expected an 8-digit pairing code (e.g. 1234 5678).",
+                        ));
+                    }
+                },
+            };
+            parse_info(stream, default_data_dir(), topic, |args| {
+                CliAction::Connect(ConnectCommand::Action {
+                    data_dir: args.data_dir,
+                    action,
+                    value: Some(device_id),
+                    code: Some(code),
+                })
+            })
+        }
+        "enable" | "mcp-invite" | "status" | "disable" => {
+            parse_info(stream, default_data_dir(), topic, |args| {
+                CliAction::Connect(ConnectCommand::Action {
+                    data_dir: args.data_dir,
+                    action,
+                    value: None,
+                    code: None,
+                })
+            })
+        }
+        "invite" | "mcp-revoke" | "approve" | "remove" | "revoke" | "reject" => {
+            let value = match stream.next() {
+                Some(value) if !value.starts_with('-') && !value.trim().is_empty() => Some(value),
+                _ => {
+                    return Err(CliParseError::new(topic, "Expected a device label or ID."));
+                }
+            };
+            parse_info(stream, default_data_dir(), topic, |args| {
+                CliAction::Connect(ConnectCommand::Action {
+                    data_dir: args.data_dir,
+                    action,
+                    value,
+                    code: None,
+                })
+            })
+        }
+        _ => Err(CliParseError::new(topic, "Unknown connect command.")),
+    }
+}
+
 fn parse_service(stream: &mut TokenStream) -> Result<CliAction, CliParseError> {
     let topic = HelpTopic::Service;
     let mut data_dir = default_data_dir();
@@ -1596,9 +1762,9 @@ mod tests {
     use kingscode_daemon::auth_scope::AuthScope;
 
     use super::{
-        CliAction, ClientsCommand, ExposureArg, HelpTopic, OPERATOR_SCOPES, PeerAccess, QrMode,
-        READONLY_SCOPES, RevokeTarget, ServiceCommand, parse_args, parse_scopes_arg, parse_ttl_ms,
-        resolve_data_dir,
+        CliAction, ClientsCommand, ConnectCommand, ExposureArg, HelpTopic, OPERATOR_SCOPES,
+        PeerAccess, QrMode, READONLY_SCOPES, RevokeTarget, ServiceCommand, parse_args,
+        parse_scopes_arg, parse_ttl_ms, resolve_data_dir,
     };
 
     fn vec_args(items: &[&str]) -> Vec<String> {
@@ -1889,12 +2055,32 @@ mod tests {
 
     #[test]
     fn connect_commands_keep_secrets_out_of_arguments() {
-        assert!(
-            matches!(parse_args(vec_args(&["connect","invite","Phone"])), Ok(CliAction::Connect(_,action,Some(label))) if action=="invite" && label=="Phone")
-        );
-        assert!(
-            matches!(parse_args(vec_args(&["connect","enable","--data-dir","/tmp/kc"])), Ok(CliAction::Connect(_,action,None)) if action=="enable")
-        );
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "invite", "Phone"])),
+            Ok(CliAction::Connect(ConnectCommand::Action { action, value: Some(label), .. }))
+                if action == "invite" && label == "Phone"
+        ));
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "enable", "--data-dir", "/tmp/kc"])),
+            Ok(CliAction::Connect(ConnectCommand::Action { action, value: None, .. }))
+                if action == "enable"
+        ));
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "sign-in", "--label", "VPS", "--replace", "--data-dir", "/tmp/kc"])),
+            Ok(CliAction::Connect(ConnectCommand::SignIn(args)))
+                if args.label.as_deref() == Some("VPS") && args.replace && args.data_dir == std::path::Path::new("/tmp/kc")
+        ));
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "accept", "dev-1", "1234", "5678"])),
+            Ok(CliAction::Connect(ConnectCommand::Action { action, value: Some(id), code: Some(code), .. }))
+                if action == "accept" && id == "dev-1" && code == "1234 5678"
+        ));
+        assert!(matches!(
+            parse_args(vec_args(&["connect", "accept", "dev-1", "12345678"])),
+            Ok(CliAction::Connect(ConnectCommand::Action { code: Some(code), .. }))
+                if code == "1234 5678"
+        ));
+        assert!(parse_args(vec_args(&["connect", "accept", "dev-1", "bad"])).is_err());
         assert!(parse_args(vec_args(&["connect", "approve"])).is_err());
         assert!(parse_args(vec_args(&["connect", "enable", "--secret", "123"])).is_err());
     }

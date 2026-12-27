@@ -128,9 +128,14 @@ pub(crate) async fn lan(
         }))
 }
 
+/// How this computer introduces itself to the relay.
+pub(super) fn machine_header(state: &DaemonState, label: &str) -> String {
+    let meta = json!({"environmentId":state.environment_id,"kind":state.machine_kind,"label":label,"publicKey":state.peer_identity.public_key()});
+    B64.encode(meta.to_string())
+}
+
 /// Serves one relay connection until it ends. Returns whether to reconnect.
 pub(super) async fn run(state: &Arc<DaemonState>, cfg: &Config) -> bool {
-    let meta = json!({"environmentId":state.environment_id,"kind":state.machine_kind,"label":cfg.label,"publicKey":state.peer_identity.public_key()});
     let Ok(mut req) =
         format!("{}/host", cfg.base().replacen("https:", "wss:", 1)).into_client_request()
     else {
@@ -138,7 +143,7 @@ pub(super) async fn run(state: &Arc<DaemonState>, cfg: &Config) -> bool {
     };
     let (Ok(admin), Ok(machine)) = (
         format!("Bearer {}", cfg.admin()).parse(),
-        B64.encode(meta.to_string()).parse(),
+        machine_header(state, &cfg.label).parse(),
     ) else {
         return true;
     };
@@ -243,10 +248,13 @@ where
                         frame(&stream,None)
                     }
                 } else {
-                    let Some(nonce)=data.strip_prefix("window:") else {continue};
-                    let window=Some(Arc::new(Semaphore::new(WINDOW)));
+                    // A device without keys asks for them. Only accounts joined with Cloud do this.
+                    let commitment=data.strip_prefix("pair:").filter(|_| cfg.cloud);
+                    let Some(nonce)=commitment.or_else(|| data.strip_prefix("window:")) else {continue};
+                    let window=commitment.is_none().then(|| Arc::new(Semaphore::new(WINDOW)));
                     if !valid_id(&device_id)||!valid_id(nonce){continue}
-                    let pending=!cfg.grants.contains_key(&device_id);
+                    let pairing=commitment.is_some();
+                    let pending=pairing||!cfg.grants.contains_key(&device_id);
                     if tasks.len()>=MAX_STREAMS || (pending && streams.values().filter(|q|q.pending).count()>=8) {
                         if tx.try_send(frame(&stream,None)).is_err(){return true}
                         continue;
@@ -259,7 +267,11 @@ where
                     let out = Output { frames: tx.clone(), id: stream, window };
                     let (cfg, state) = (cfg.clone(), state.clone());
                     tasks.spawn(async move {
-                        serve(&out, input, &state, &cfg, &device_id, &data).await;
+                        if pairing {
+                            pairing::host(&out, input, &state, &device_id, &data).await;
+                        } else {
+                            serve(&out, input, &state, &cfg, &device_id, &data).await;
+                        }
                         // Follows the stream's own fragments through the same queue.
                         out.send(None).await;
                         out.id
@@ -279,8 +291,8 @@ fn frame(id: &str, data: Option<String>) -> Message {
 }
 
 /// An encoded fragment that holds its share of the queue budgets until it is consumed.
-struct Fragment {
-    data: String,
+pub(super) struct Fragment {
+    pub(super) data: String,
     _budget: [OwnedSemaphorePermit; 2],
 }
 
@@ -381,13 +393,13 @@ impl Cipher {
 }
 
 /// Where a stream's frames go. Waiting here is the backpressure on local responses.
-struct Output {
+pub(super) struct Output {
     window: Option<Arc<Semaphore>>,
     frames: mpsc::Sender<Message>,
     id: String,
 }
 impl Output {
-    async fn send(&self, data: Option<String>) -> bool {
+    pub(super) async fn send(&self, data: Option<String>) -> bool {
         let message = if self.id.is_empty() {
             match data {
                 Some(raw) => Message::Text(raw.into()),
@@ -462,7 +474,7 @@ impl Receiver {
 async fn serve(
     out: &Output,
     input: mpsc::UnboundedReceiver<Fragment>,
-    state: &DaemonState,
+    state: &Arc<DaemonState>,
     cfg: &Config,
     device: &str,
     client_nonce: &str,
@@ -522,6 +534,10 @@ async fn serve(
     };
     let Some(id) = active else {
         tx.send(json!({"pending":true})).await;
+        // Only a computer on the account hands out device keys, and the request was sealed with one.
+        if grant.is_none() && cfg.cloud && !cfg.denied.iter().any(|denied| denied == device) {
+            super::accept_known_device(state, device);
+        }
         return;
     };
     if request.get("kind").and_then(Value::as_str) == Some("info") {
@@ -1087,6 +1103,8 @@ mod tests {
             label: "Test".into(),
             routes: vec![],
             mcp_clients: vec![],
+            cloud: false,
+            denied: vec![],
             grants: HashMap::new(),
         };
         for name in ["shared", "private"] {
@@ -1188,6 +1206,8 @@ mod tests {
             label: "Test".into(),
             routes: vec!["https://direct.example".into()],
             mcp_clients: vec![],
+            cloud: false,
+            denied: vec![],
             grants: HashMap::from([(approved.clone(), "client-1".into())]),
         };
         ok(state

@@ -234,6 +234,21 @@ pub async fn run(args: ServeArgs) -> i32 {
             .ok()
             .filter(|base| !base.is_empty()),
     });
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(origin) = std::env::var("KINGSCODE_TEST_CLOUD_ORIGIN") {
+            let trimmed = origin.trim();
+            if !trimmed.is_empty() {
+                config.cloud_origin = trimmed.to_string();
+            }
+        }
+        if let Ok(origin) = std::env::var("KINGSCODE_TEST_CONNECT_ORIGIN") {
+            let trimmed = origin.trim();
+            if !trimmed.is_empty() {
+                config.connect_origin = trimmed.to_string();
+            }
+        }
+    }
 
     let daemon = match DaemonHandle::start(listener, config).await {
         Ok(handle) => handle,

@@ -291,6 +291,85 @@ describe("Connect daemon API", () => {
     }
   });
 
+  it("decodes Cloud sign-in status, joining progress, incoming requests, and device join info", async () => {
+    setKingsCodeDaemonBootstrap({
+      httpUrl: "http://127.0.0.1:4100",
+      wsUrl: "ws://127.0.0.1:4100/ws",
+      token: "owner",
+    } as Parameters<typeof setKingsCodeDaemonBootstrap>[0]);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            enabled: false,
+            signedIn: true,
+            joining: [
+              {
+                environmentId: "env-1",
+                label: "MacBook",
+                progress: "waiting",
+                code: "1234 5678",
+              },
+            ],
+            error: null,
+          }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            enabled: true,
+            cloud: true,
+            origin: "https://connect.kingscode.dev",
+            label: "Studio",
+            routes: [],
+            devices: [],
+            requests: [
+              {
+                deviceId: "a".repeat(64),
+                label: "iPhone",
+                kind: "device",
+                code: "4321 8765",
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            enabled: false,
+            join: {
+              origin: "https://connect.kingscode.dev",
+              account: "b".repeat(64),
+              token: "c".repeat(64),
+              label: "Laptop",
+              machines: [
+                {
+                  environmentId: "env-1",
+                  label: "MacBook",
+                  publicKey: "A".repeat(43),
+                  online: true,
+                },
+              ],
+            },
+          }),
+        ),
+    );
+
+    const joining = await requestConnectDaemon({ action: "status" });
+    expect(joining.status.signedIn).toBe(true);
+    expect(joining.status.joining).toEqual([
+      { environmentId: "env-1", label: "MacBook", progress: "waiting", code: "1234 5678" },
+    ]);
+
+    const host = await requestConnectDaemon({ action: "status" });
+    expect(host.status.cloud).toBe(true);
+    expect(host.status.requests).toHaveLength(1);
+
+    const deviceJoin = await requestConnectDaemon({ action: "cloud-join" });
+    expect(deviceJoin.join?.account).toBe("b".repeat(64));
+    expect(deviceJoin.join?.machines).toHaveLength(1);
+  });
+
   it("validates the sharing form and keeps the order of direct addresses", () => {
     const form = {
       origin: "https://connect.example.com/",
