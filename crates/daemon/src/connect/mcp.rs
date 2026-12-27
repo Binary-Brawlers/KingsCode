@@ -28,7 +28,7 @@ pub(super) async fn invite(
     if ids.is_empty()
         || ids.len() > 64
         || label.is_empty()
-        || label.len() > 100
+        || !label_fits(label)
         || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
         || ids.iter().any(|id| !projects.iter().any(|p| &p.id == id))
     {

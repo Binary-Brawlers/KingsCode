@@ -3254,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3266,7 +3269,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13082,6 +13088,10 @@
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
   "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Afficher l’activité dans Discord",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "Affiche sur votre profil Discord les agents et modèles en cours d’exécution. Les noms de projets, titres de fils et prompts ne sont jamais partagés. Nécessite l’application de bureau Discord sur cet ordinateur.",
+  "5bfef996c69d4c25": "discord rich presence rpc statut profil joue agents modèles",
   "6b67076d6106f134": "Assistant name",
   "4fd2c987e7115c70": "Create code",
   "fee70d468179ab3a": "Can start agents",

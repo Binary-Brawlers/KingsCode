@@ -3254,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3266,7 +3269,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -13089,6 +13095,10 @@
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
   "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Visa aktivitet i Discord",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "Visar på din Discord-profil vilka agenter och modeller som arbetar. Projektnamn, trådtitlar och promptar delas aldrig. Kräver Discords skrivbordsapp på den här datorn.",
+  "5bfef996c69d4c25": "discord rich presence rpc status profil spelar agenter modeller",
   "6b67076d6106f134": "Assistant name",
   "4fd2c987e7115c70": "Create code",
   "fee70d468179ab3a": "Can start agents",

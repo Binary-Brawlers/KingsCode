@@ -93,6 +93,8 @@ export function deployment(t, vars = {}) {
         const storage = {
           get: async (key) => saved.get(key),
           put: async (key, value) => void saved.set(key, value),
+          getAlarm: async () => saved.get("alarm") ?? null,
+          setAlarm: async (time) => void saved.set("alarm", time),
         };
         users.set(name, new CloudAccount({ storage }, env));
       }

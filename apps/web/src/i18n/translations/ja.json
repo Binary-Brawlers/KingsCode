@@ -3252,7 +3252,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "(このページを開いたコンピューター上)"]
+      "c": [
+        " ",
+        "(このページを開いたコンピューター上)"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3264,7 +3267,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 実行した人にこのアクセス権が付与されます"]
+      "c": [
+        " ",
+        "· 実行した人にこのアクセス権が付与されます"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
@@ -13018,6 +13024,10 @@
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
   "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Discord にアクティビティを表示",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "作業中のエージェントとモデルを Discord プロフィールに表示します。プロジェクト名、スレッドのタイトル、プロンプトは共有されません。このコンピューターに Discord デスクトップアプリが必要です。",
+  "5bfef996c69d4c25": "discord rich presence rpc ステータス プロフィール プレイ中 エージェント モデル",
   "6b67076d6106f134": "Assistant name",
   "4fd2c987e7115c70": "Create code",
   "fee70d468179ab3a": "Can start agents",

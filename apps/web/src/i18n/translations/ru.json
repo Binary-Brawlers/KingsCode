@@ -3253,7 +3253,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "на компьютере, который открыл эту страницу"]
+      "c": [
+        " ",
+        "на компьютере, который открыл эту страницу"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3265,7 +3268,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· этот доступ получит любой, кто это запустит"]
+      "c": [
+        " ",
+        "· этот доступ получит любой, кто это запустит"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Подтверждайте только тот вход, который вы только что начали.",
@@ -13081,6 +13087,10 @@
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
   "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Показывать активность в Discord",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "Показывает в вашем профиле Discord, какие агенты и модели работают. Названия проектов, заголовки тредов и промпты никогда не передаются. Требуется приложение Discord на этом компьютере.",
+  "5bfef996c69d4c25": "discord rich presence rpc статус профиль играет агенты модели",
   "6b67076d6106f134": "Assistant name",
   "4fd2c987e7115c70": "Create code",
   "fee70d468179ab3a": "Can start agents",

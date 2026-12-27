@@ -22,6 +22,7 @@ kingscode-daemon = { path = "../../../crates/daemon" }
 kingscode-env = { path = "../../../crates/env" }
 kingscode-core = { path = "../../../crates/core" }
 kingscode-ssh = { path = "../../../crates/ssh" }
+discord-rich-presence = "1.2"
 futures-util.workspace = true
 getrandom.workspace = true
 jiff.workspace = true

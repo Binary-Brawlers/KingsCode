@@ -3258,7 +3258,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "位于打开此页面的计算机上"]
+      "c": [
+        " ",
+        "位于打开此页面的计算机上"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3270,7 +3273,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 运行它的任何人都会获得此访问权限"]
+      "c": [
+        " ",
+        "· 运行它的任何人都会获得此访问权限"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "请只批准你刚刚发起的登录。",
@@ -13096,6 +13102,10 @@
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
   "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "在 Discord 中显示活动",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "在你的 Discord 个人资料中显示正在工作的智能体和模型。绝不会分享项目名称、线程标题和提示词。需要在此电脑上安装 Discord 桌面应用。",
+  "5bfef996c69d4c25": "discord rich presence rpc 状态 个人资料 正在玩 智能体 模型",
   "6b67076d6106f134": "Assistant name",
   "4fd2c987e7115c70": "Create code",
   "fee70d468179ab3a": "Can start agents",

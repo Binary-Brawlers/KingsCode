@@ -550,6 +550,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt("In-app notifications")]
       : []),
+    ...(settings.discordPresenceEnabled !== DEFAULT_UNIFIED_SETTINGS.discordPresenceEnabled
+      ? [gt("Show activity in Discord")]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt("Project Grouping")]
       : []),
@@ -731,6 +734,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      discordPresenceEnabled: DEFAULT_UNIFIED_SETTINGS.discordPresenceEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
@@ -889,6 +893,28 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {isTauriRuntime() ? (
+        <SettingsSection id="discord" title={gt("Discord")}>
+          <SettingsRow
+            {...setting("discord-presence")}
+            description={
+              <T>
+                Show which agents and models are working on your Discord profile. Project names,
+                thread titles and prompts are never shared. Needs the Discord desktop app on this
+                computer.
+              </T>
+            }
+            control={
+              <Switch
+                checked={settings.discordPresenceEnabled}
+                onCheckedChange={(checked) => updateSettings({ discordPresenceEnabled: checked })}
+                aria-label={gt("Show activity in Discord")}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="sidebar" title={gt("Sidebar")}>
         {KINGSCODE_SUPPORTS.projectGrouping ? (
