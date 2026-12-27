@@ -562,6 +562,10 @@ it("limits a custom MCP plugin to selected local projects and defaults to read-o
     <PluginAccess
       status={{
         enabled: true,
+        signedIn: false,
+        cloud: false,
+        joining: null,
+        requests: [],
         reachable: true,
         origin,
         label: "Studio",
@@ -596,6 +600,10 @@ it("keeps approved devices revocable while KingsCode Connect is down", async () 
     status: {
       enabled: true,
       reachable,
+      signedIn: false,
+      cloud: false,
+      joining: null,
+      requests: [],
       origin: "https://connect.example.org",
       label: "Studio",
       routes: [],

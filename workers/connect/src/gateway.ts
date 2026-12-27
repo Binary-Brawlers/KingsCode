@@ -1,9 +1,10 @@
 // Optional OAuth resource on the same trusted HTTPS origin as KingsCode Connect.
 // Never forward arbitrary paths, bearer tokens or headers to a machine.
 import { OAuthProvider, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import relay, { isAllowed, type Env } from "./index.ts";
+import relay, { mayServe, reachAccount, type Env } from "./index.ts";
 import { failure, readBody, tokenId } from "./contract.ts";
 export { ConnectAccount } from "./account.ts";
+export { CloudAccount } from "./cloud.ts";
 
 interface OAuthEnv extends Env {
   OAUTH_PROVIDER: OAuthHelpers;
@@ -67,9 +68,11 @@ async function authorize(request: Request, env: OAuthEnv): Promise<Response> {
   const [, account, secret] =
     /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(form.get("code")?.trim() ?? "") ?? [];
   const digest = await tokenId(secret);
-  if (!account || !secret || !digest || !isAllowed(account, env.ALLOWED_ACCOUNTS))
+  if (!account || !secret || !digest || !mayServe(account, env))
     return failure(403, "invalid_code");
-  const result = await env.CONNECT_ACCOUNTS.getByName(account).fetch(
+  const result = await reachAccount(
+    env,
+    account,
     new Request("https://internal/redeem", { method: "POST", body: digest }),
   );
   if (!result.ok)
@@ -99,10 +102,12 @@ async function invoke(request: Request, env: Env, grant: Grant) {
   if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json")
     return failure(415, "expected_json");
   const { account, machine, secret } = grant;
-  if (!isAllowed(account, env.ALLOWED_ACCOUNTS)) return failure(403, "account_disabled");
+  if (!mayServe(account, env)) return failure(403, "account_disabled");
   const data = await readBody(request, 256 * 1024);
   if (!data) return failure(400, "invalid_body");
-  return env.CONNECT_ACCOUNTS.getByName(account).fetch(
+  return reachAccount(
+    env,
+    account,
     new Request("https://internal/invoke", {
       method: "POST",
       body: JSON.stringify({ machine, secret, data }),

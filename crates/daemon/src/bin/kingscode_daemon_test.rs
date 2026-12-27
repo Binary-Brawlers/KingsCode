@@ -53,6 +53,15 @@ async fn main() {
 
     let mut config = DaemonConfig::new(data_dir.clone(), "0.1.0-test");
     config.extra_allowed_origins = extra_origins;
+    if let Some(origin) = env_trimmed("KINGSCODE_TEST_CLOUD_ORIGIN") {
+        config.cloud_origin = origin;
+    }
+    if let Some(origin) = env_trimmed("KINGSCODE_TEST_CONNECT_ORIGIN") {
+        config.connect_origin = origin;
+    }
+    if let Some(label) = env_trimmed("KINGSCODE_TEST_LABEL") {
+        config.label = Some(label);
+    }
 
     let daemon = match DaemonHandle::start(listener, config).await {
         Ok(d) => d,

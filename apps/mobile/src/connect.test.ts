@@ -103,12 +103,17 @@ test("never changes or removes a computer paired directly", () => {
   assert.deepEqual(reconcileConnect([manual], [], new Map()), unchanged);
 });
 
-test("stores a pasted link after it syncs and publishes no secrets", async () => {
+test("stores a pasted link or paired link after it syncs and publishes no secrets", async () => {
   const { calls, controller } = setup();
   await controller.connect(" link \n");
   assert.deepEqual(calls, ["sync", "store", "apply 1"]);
   assert.equal(controller.getState().status, "linked");
   assert.equal(JSON.stringify(controller.getState()).includes("secret"), false);
+
+  const paired = setup();
+  await paired.controller.connect(link);
+  assert.deepEqual(paired.calls, ["sync", "store", "apply 1"]);
+  assert.equal(paired.controller.getState().status, "linked");
 });
 
 test("rejects bad links and failed first syncs without storing or quoting them", async () => {

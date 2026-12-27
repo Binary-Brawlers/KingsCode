@@ -150,6 +150,8 @@ pub struct DaemonConfig {
     pub runs_in_desktop_app: bool,
     /// KingsCode Cloud, where users sign in to deploy. Tests point it at a server of their own.
     pub cloud_origin: String,
+    /// The KingsCode Connect relay that people signed in to Cloud use. Tests run their own.
+    pub connect_origin: String,
     /// Waits and caps for scheduled messages. Tests hold the daemon's own loop back with it.
     pub scheduled_message_timing: scheduled_messages::DispatchTiming,
     /// Lets clients update this server. `None` where something else updates it, as the desktop
@@ -177,6 +179,7 @@ impl DaemonConfig {
             scheduled_message_timing: scheduled_messages::DispatchTiming::default(),
             server_update: None,
             cloud_origin: cloud::DEFAULT_ORIGIN.to_string(),
+            connect_origin: connect::DEFAULT_ORIGIN.to_string(),
         }
     }
 }
@@ -807,7 +810,7 @@ impl DaemonHandle {
             computer_use,
             peer_links: peer_links::PeerLinks::new(),
             peer_identity,
-            connect: connect::Runtime::default(),
+            connect: connect::Runtime::new(config.connect_origin),
             peer_listener: peer_listener::PeerListener::default(),
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),
             telemetry,
