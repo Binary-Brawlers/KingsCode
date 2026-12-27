@@ -193,6 +193,16 @@ describe("Cloud sign-in", () => {
     assert.equal(ws.closed.code, 4410);
   });
 
+  test("two computers signing in together share one account", async (t) => {
+    const { join } = cloudRelay(t);
+    const results = await Promise.all([
+      join("ada", { admin: newToken() }),
+      join("ada", { admin: newToken() }),
+    ]);
+    assert.deepEqual(results.map(({ body }) => body.claimed).sort(), [false, true]);
+    assert.equal(results[0].body.account, results[1].body.account);
+  });
+
   test("a computer that never heard its account was created can finish", async (t) => {
     const { relay, join, machines } = cloudRelay(t);
     const claim = { admin: newToken(), machine: machineHeader() };
@@ -215,16 +225,6 @@ describe("Cloud sign-in", () => {
       assert.deepEqual(body, { account: sha256(next.admin), claimed: true, machines: [] });
     }
     assert.equal((await relay.call("devices", { account, token: claim.admin })).status, 410);
-  });
-
-  test("two computers signing in together share one account", async (t) => {
-    const { join } = cloudRelay(t);
-    const results = await Promise.all([
-      join("ada", { admin: newToken() }),
-      join("ada", { admin: newToken() }),
-    ]);
-    assert.deepEqual(results.map(({ body }) => body.claimed).sort(), [false, true]);
-    assert.equal(results[0].body.account, results[1].body.account);
   });
 
   test("tickets work once and bad requests do not use them up", async (t) => {
