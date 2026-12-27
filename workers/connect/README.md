@@ -20,7 +20,17 @@ const admin = crypto.createHmac("sha256", secret).update("kc-admin-v1").digest("
 console.log(crypto.createHash("sha256").update(admin).digest("hex"))' "$secret_file"
 ```
 
-Set `ALLOWED_ACCOUNTS` in `wrangler.toml` to the printed ID, separating multiple IDs with commas. No Clerk keys, shared Worker secrets, per-machine Cloudflare Tunnels or public daemon ports are needed. An empty or missing allowlist denies access to every account. Use a dedicated HTTPS hostname with no redirects, restrict Cloudflare account access and configure rate limits before exposing the service.
+Set `ALLOWED_ACCOUNTS` in `wrangler.toml` to the printed ID, separating multiple IDs with commas. No Clerk keys, shared Worker secrets, per-machine Cloudflare Tunnels or public daemon ports are needed. An empty or missing allowlist denies access to every account unless `CLOUD_ORIGIN` is configured. Use a dedicated HTTPS hostname with no redirects, restrict Cloudflare account access and configure rate limits before exposing the service.
+
+### Hosted sign-in with KingsCode Cloud
+
+To let KingsCode Cloud users join automatically without managing account secrets, set `CLOUD_ORIGIN` in `wrangler.toml` (for example `https://cloud.kingscode.dev`). Leave `CLOUD_ORIGIN` empty on a private self-hosted relay, or any Cloud user can create an account on it.
+
+When `CLOUD_ORIGIN` is set:
+- Clients exchange a single-use Cloud ticket at `POST /v1/cloud/join` (`Authorization: Bearer <ticket>`). The relay redeems the ticket at `{CLOUD_ORIGIN}/v1/connect/redeem` to obtain Cloud's opaque `subject` ID.
+- The first computer creates the Connect account and pins its machine identity.
+- Later computers and devices are registered as temporary joiners (15 minutes, max 16 per account) so they can connect to online computers on the account and perform an X25519 pairing handshake. Both sides display an 8-digit code derived from the commitment, ephemeral keys, and machine identity; only after the owner approves the matching code on an existing computer and confirms it on the newcomer are the account secret (for computers) or device key (for devices) delivered end-to-end encrypted.
+- If all computers on an account are lost, a computer can pass `"replace": true` to start a fresh account and retire the old one.
 
 ## 2. Deploy
 
@@ -78,6 +88,7 @@ Every path is `/v1/{account}/{action}`. Send tokens as `Authorization: Bearer <t
 
 | Request                                | Token           | Result                                                                 |
 | -------------------------------------- | --------------- | ---------------------------------------------------------------------- |
+| `POST /v1/cloud/join`                  | Cloud ticket    | Creates or asks to join the Cloud user's Connect account               |
 | `GET devices`                          | Admin           | `{"devices":[{"deviceId","label"}]}`                                   |
 | `POST devices`                         | Admin           | Adds or relabels `{"deviceId","label"}` and returns it                 |
 | `DELETE devices/{deviceId}`            | Admin           | `204`. Revokes the device and closes its sockets                       |

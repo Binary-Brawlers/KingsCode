@@ -1,0 +1,221 @@
+// Joining an account by signing in to KingsCode Cloud.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import worker from "../src/index.ts";
+import { deployment, environmentId, newPublicKey, newToken, sha256 } from "./fixtures.mjs";
+
+const CLOUD = "https://cloud.example.org";
+
+function machineHeader(machine = {}) {
+  const value = { environmentId, label: "Laptop", kind: "desktop", publicKey: newPublicKey() };
+  return Buffer.from(JSON.stringify({ ...value, ...machine })).toString("base64url");
+}
+
+/** A relay that accepts Cloud users, with a Cloud whose tickets work once. */
+function cloudRelay(t, vars = {}) {
+  const relay = deployment(t, { ALLOWED_ACCOUNTS: "", CLOUD_ORIGIN: CLOUD, ...vars });
+  const tickets = new Map();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push(String(url));
+    assert.equal(String(url), CLOUD + "/v1/connect/redeem");
+    const { token } = JSON.parse(init.body);
+    const subject = tickets.get(token);
+    tickets.delete(token);
+    return subject
+      ? Response.json({ subject })
+      : Response.json({ error: { code: "unauthorized" } }, { status: 401 });
+  });
+  const ticket = (subject) => {
+    const token = "kcct_" + newToken();
+    tickets.set(token, subject);
+    return token;
+  };
+  const post = (token, body, init = {}) =>
+    worker.fetch(
+      new Request("https://connect.example.org/v1/cloud/join", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        ...init,
+      }),
+      relay.env,
+    );
+  async function join(subject, { admin, machine, ...rest } = {}) {
+    const token = newToken();
+    const response = await post(ticket(subject), {
+      deviceId: sha256(token),
+      label: "Phone",
+      ...(admin && { admin, machine: machine ?? machineHeader() }),
+      ...rest,
+    });
+    return { token, status: response.status, body: await response.json() };
+  }
+  const machines = (account, token) => relay.call("machines", { account, token });
+  return { relay, requests, ticket, post, join, machines };
+}
+
+describe("Cloud sign-in", () => {
+  test("the first computer creates the account and later devices only ask to join it", async (t) => {
+    const { relay, join, machines } = cloudRelay(t);
+    const admin = newToken();
+    const account = sha256(admin);
+    assert.deepEqual(await join("ada").then(({ status, body }) => [status, body]), [
+      404,
+      { error: "no_account" },
+    ]);
+
+    const first = await join("ada", { admin });
+    assert.deepEqual(first.body, { account, claimed: true, machines: [] });
+    assert.equal((await machines(account, admin)).status, 200);
+
+    const phone = await join("ada");
+    assert.equal(phone.body.account, account);
+    assert.equal(phone.body.claimed, false);
+    assert.deepEqual(
+      phone.body.machines.map(({ label, online }) => [label, online]),
+      [["Laptop", false]],
+    );
+    // A second computer's own account is ignored, so it has to ask too.
+    const second = await join("ada", { admin: newToken() });
+    assert.equal(second.body.account, account);
+    // Waiting devices are not on the account and cannot read it.
+    const devices = await relay.call("devices", { account, token: admin });
+    assert.deepEqual(await devices.json(), { devices: [] });
+    assert.equal((await machines(account, phone.token)).status, 401);
+
+    const other = await join("grace", { admin: newToken() });
+    assert.notEqual(other.body.account, account);
+    assert.equal((await machines(account, other.token)).status, 401);
+  });
+
+  test("a waiting device can reach a computer until it is accepted or time runs out", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+    const { relay, join } = cloudRelay(t);
+    const admin = newToken();
+    const account = sha256(admin);
+    const publicKey = newPublicKey();
+    await join("ada", { admin, machine: machineHeader({ publicKey }) });
+    const header = machineHeader({ publicKey });
+    const hosted = await relay.call("host", {
+      account,
+      token: admin,
+      headers: { Upgrade: "websocket", "X-KC-Machine": header },
+    });
+    assert.equal(hosted.status, 101);
+    const object = relay.entry(account);
+    const sockets = () => object.sockets.at(-1).ws;
+    const connect = async (token) => {
+      await relay.call(`join/${environmentId}`, {
+        account,
+        token: null,
+        headers: { Upgrade: "websocket" },
+      });
+      const ws = sockets();
+      await object.object.webSocketMessage(ws, JSON.stringify({ token }));
+      return ws;
+    };
+    const { token } = await join("ada");
+    assert.deepEqual((await connect(token)).sent, ["ready"]);
+    t.mock.timers.tick(15 * 60_000);
+    assert.equal((await connect(token)).closed.code, 4401);
+
+    // The accepting computer adds it for good through the ordinary device list.
+    const body = { deviceId: sha256(token), label: "Phone" };
+    assert.equal(
+      (await relay.call("devices", { account, token: admin, method: "POST", body })).status,
+      200,
+    );
+    assert.deepEqual((await connect(token)).sent, ["ready"]);
+  });
+
+  test("an account without computers, or one given up on purpose, starts afresh", async (t) => {
+    const { relay, join, machines } = cloudRelay(t);
+    const [lost, next, last] = [newToken(), newToken(), newToken()];
+    await join("ada", { admin: lost });
+    const phone = await join("ada");
+    assert.equal((await join("ada", { admin: next })).body.claimed, false);
+
+    const replaced = await join("ada", { admin: next, replace: true });
+    assert.deepEqual(replaced.body, { account: sha256(next), claimed: true, machines: [] });
+    // Everything that used the old account is locked out, including its administrator.
+    assert.equal((await machines(sha256(lost), lost)).status, 404);
+    assert.equal((await machines(sha256(lost), phone.token)).status, 404);
+
+    const path = `machines/${environmentId}`;
+    await relay.call(path, { account: sha256(next), token: next, method: "DELETE" });
+    assert.equal((await join("ada", { admin: last })).body.account, sha256(last));
+  });
+
+  test("two computers signing in together share one account", async (t) => {
+    const { join } = cloudRelay(t);
+    const results = await Promise.all([
+      join("ada", { admin: newToken() }),
+      join("ada", { admin: newToken() }),
+    ]);
+    assert.deepEqual(results.map(({ body }) => body.claimed).sort(), [false, true]);
+    assert.equal(results[0].body.account, results[1].body.account);
+  });
+
+  test("tickets work once and bad requests do not use them up", async (t) => {
+    const { requests, ticket, post } = cloudRelay(t);
+    const deviceId = sha256(newToken());
+    const valid = { deviceId, label: "Laptop", admin: newToken(), machine: machineHeader() };
+    const token = ticket("ada");
+    for (const body of [
+      "",
+      "[]",
+      { ...valid, deviceId: "short" },
+      { ...valid, label: "" },
+      { ...valid, admin: "short" },
+      { ...valid, machine: undefined },
+      { ...valid, machine: "bad" },
+      { deviceId, label: "Phone", replace: true },
+      { ...valid, replace: "yes" },
+    ]) {
+      assert.equal((await post(token, body)).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await post(null, valid)).status, 401);
+    assert.equal((await post("a b", valid)).status, 401);
+    assert.equal(
+      (await post(null, undefined, { method: "OPTIONS", body: undefined })).status,
+      204,
+    );
+    assert.equal((await post(token, undefined, { method: "GET", body: undefined })).status, 405);
+    assert.equal(requests.length, 0);
+    assert.equal((await post(token, valid)).status, 200);
+    assert.equal((await post(token, valid)).status, 401);
+  });
+
+  test("is off without a Cloud address and never opens unlisted accounts", async (t) => {
+    const off = cloudRelay(t, { CLOUD_ORIGIN: "" });
+    const claim = { deviceId: sha256(newToken()), label: "Laptop" };
+    assert.equal((await off.post(off.ticket("ada"), claim)).status, 404);
+
+    const { relay, machines } = cloudRelay(t);
+    const stranger = newToken();
+    assert.equal((await machines(sha256(stranger), stranger)).status, 404);
+    const upgrade = await relay.call(`join/${environmentId}`, {
+      account: sha256(stranger),
+      token: null,
+      headers: { Upgrade: "websocket", "X-KC-Admission": "listed" },
+    });
+    assert.equal(upgrade.status, 404);
+  });
+
+  test("reports a Cloud outage without blaming the sign-in", async (t) => {
+    const { relay } = cloudRelay(t);
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(globalThis, "fetch", async () => new Response("down", { status: 502 }));
+    const response = await worker.fetch(
+      new Request("https://connect.example.org/v1/cloud/join", {
+        method: "POST",
+        headers: { Authorization: "Bearer kcct_" + newToken() },
+        body: JSON.stringify({ deviceId: sha256(newToken()), label: "Phone" }),
+      }),
+      relay.env,
+    );
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "cloud_unavailable" });
+  });
+});

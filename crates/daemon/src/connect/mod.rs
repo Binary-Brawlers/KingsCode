@@ -1,6 +1,7 @@
 //! Owner-managed Connect enrollment. Only a derived account credential goes to the
 //! directory. Each device gets a distinct transport key and each approval a fresh session.
 mod mcp;
+mod pairing;
 pub mod preview;
 mod tunnel;
 use crate::{
@@ -19,11 +20,27 @@ use tokio::{sync::Mutex, task::JoinHandle};
 pub(super) use tunnel::lan;
 
 const STORAGE: &str = "connect.v1";
-#[derive(Default)]
-pub(super) struct Runtime(Mutex<Option<JoinHandle<()>>>);
+/// The relay for people who sign in with KingsCode Cloud.
+pub const DEFAULT_ORIGIN: &str = "https://connect.kingscode.dev";
+
+pub(super) struct Runtime {
+    job: Mutex<Option<JoinHandle<()>>>,
+    origin: String,
+    requests: pairing::Requests,
+    joining: parking_lot::Mutex<Option<pairing::Joining>>,
+}
 impl Runtime {
+    pub fn new(origin: String) -> Self {
+        Self {
+            job: Mutex::default(),
+            origin,
+            requests: pairing::Requests::default(),
+            joining: parking_lot::Mutex::default(),
+        }
+    }
     pub async fn stop(&self) {
-        if let Some(job) = self.0.lock().await.take() {
+        self.joining.lock().take();
+        if let Some(job) = self.job.lock().await.take() {
             job.abort()
         }
     }
@@ -39,6 +56,21 @@ struct Config {
     grants: HashMap<String, String>,
     #[serde(default)]
     mcp_clients: Vec<String>,
+    /// Joined by signing in with KingsCode Cloud. A device then only gets its key once a computer
+    /// on the account accepted it, so holding the key is enough for all the others.
+    #[serde(default)]
+    cloud: bool,
+    /// Devices revoked on this computer alone. Their key must not let them back in.
+    #[serde(default)]
+    denied: Vec<String>,
+}
+
+fn http_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()
 }
 
 fn mac(key: &str, message: &str) -> String {
@@ -87,11 +119,7 @@ impl Config {
         mac(&self.secret, &format!("kc-bearer-v1:{id}"))
     }
     async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Option<Vec<u8>> {
-        let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(8))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-        else {
+        let Some(client) = http_client() else {
             return None;
         };
         let Ok(method) = method.parse() else {
@@ -138,6 +166,241 @@ impl Config {
         }
         true
     }
+    /// Gives a device a fresh session on this computer.
+    async fn grant(
+        &mut self,
+        state: &DaemonState,
+        device: &str,
+        label: &str,
+    ) -> Result<(), StatusCode> {
+        let internal = StatusCode::INTERNAL_SERVER_ERROR;
+        if !self.revoke(state, device).await {
+            return Err(internal);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let Ok(scopes_json) = auth::serialize_stored_scopes(&AuthScope::PAIRING_DEFAULT) else {
+            return Err(internal);
+        };
+        let client = NewAuthClient {
+            id: id.clone(),
+            label: format!("Connect · {label}"),
+            client_surface: "connect".into(),
+            token_hash: sha256_hex(&self.bearer(&id)),
+            scopes_json,
+            peer_environment_id: None,
+            mcp_access_json: None,
+            created_at_ms: now_ms(),
+            expires_at_ms: None,
+        };
+        let Ok(record) = state.store.insert_auth_client(client).await else {
+            return Err(internal);
+        };
+        state
+            .auth
+            .publish_access_change(auth::AuthAccessChangeKind::ClientUpserted {
+                record,
+                connected: false,
+            });
+        self.denied.retain(|denied| denied != device);
+        self.grants.insert(device.to_owned(), id);
+        Ok(())
+    }
+}
+
+/// Grants a device that another computer on the account accepted. It runs apart from the stream
+/// that proved the device's key, because saving the grant restarts that stream's connection.
+fn accept_known_device(state: &Arc<DaemonState>, device: &str) {
+    let (state, device) = (state.clone(), device.to_owned());
+    tokio::spawn(async move {
+        let mut job = state.connect.job.lock().await;
+        let Ok(Some(mut cfg)) = load(&state).await else {
+            return;
+        };
+        if !cfg.cloud || cfg.grants.contains_key(&device) || cfg.denied.contains(&device) {
+            return;
+        }
+        // A device removed from the account still has its key, but is no longer listed.
+        let Some(devices) = cfg.devices().await else {
+            return;
+        };
+        let Some(known) = devices.iter().find(|d| d.device_id == device) else {
+            return;
+        };
+        if cfg.grant(&state, &device, &known.label).await.is_ok() {
+            let _ = save(&state, &cfg, &mut job).await;
+        }
+    });
+}
+
+/// Stores the account and reconnects with it.
+async fn save(
+    state: &Arc<DaemonState>,
+    cfg: &Config,
+    job: &mut Option<JoinHandle<()>>,
+) -> Result<(), StatusCode> {
+    if state
+        .store
+        .set_setting_value(STORAGE, Some(&json!(cfg)))
+        .await
+        .is_err()
+    {
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    if let Some(task) = job.take() {
+        task.abort()
+    }
+    *job = Some(launch(state, cfg.clone()));
+    Ok(())
+}
+
+enum Joined {
+    /// The first computer creates the account.
+    Created(Config),
+    /// Others are on it already, and one of them has to accept this computer.
+    Asked(pairing::Joining),
+}
+
+#[derive(Deserialize)]
+struct JoinAnswer {
+    account: String,
+    claimed: bool,
+    machines: Vec<pairing::Machine>,
+}
+
+/// Registers this desktop app as a waiting device on the signed-in Cloud user's Connect account,
+/// without turning this computer into a shared host.
+async fn join_device_with_cloud(state: &DaemonState, label: &str) -> Result<Value, String> {
+    const UNREACHABLE: &str = "Could not reach KingsCode Connect. Try again.";
+    let (Ok(token), Some(client)) = (generate_random_hex_256(), http_client()) else {
+        return Err("KingsCode could not create keys for KingsCode Connect.".into());
+    };
+    let ticket = match state.cloud.connect_ticket().await {
+        Ok(ticket) => ticket,
+        Err(message) => return Err(message),
+    };
+    let origin = state.connect.origin.clone();
+    let body = json!({
+        "deviceId": sha256_hex(&token),
+        "label": label,
+    });
+    let sent = client
+        .post(format!("{origin}/v1/cloud/join"))
+        .bearer_auth(ticket)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await;
+    let response = match sent {
+        Ok(response) => response,
+        Err(_) => return Err(UNREACHABLE.into()),
+    };
+    let status = response.status();
+    let Ok(bytes) = response.bytes().await else {
+        return Err(UNREACHABLE.into());
+    };
+    if status == StatusCode::NOT_FOUND {
+        let code = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
+        if code.as_deref() == Some("no_account") {
+            return Err(
+                "No computer is on this account yet. On your computer, open KingsCode → Settings → Environments and turn on KingsCode Connect."
+                    .into(),
+            );
+        }
+        return Err("This KingsCode Connect service does not support signing in.".into());
+    }
+    if !status.is_success() {
+        return Err(UNREACHABLE.into());
+    }
+    match serde_json::from_slice::<JoinAnswer>(&bytes) {
+        Ok(answer) if valid_id(&answer.account) => Ok(json!({
+            "origin": origin,
+            "account": answer.account,
+            "token": token,
+            "label": label,
+            "machines": answer.machines,
+        })),
+        _ => Err(UNREACHABLE.into()),
+    }
+}
+
+/// Joins the account of the KingsCode Cloud user signed in here. Errors are shown as they are.
+async fn join_with_cloud(
+    state: &DaemonState,
+    label: &str,
+    replace: bool,
+) -> Result<Joined, String> {
+    const UNREACHABLE: &str = "Could not reach KingsCode Connect. Try again.";
+    let (Ok(secret), Ok(token), Some(client)) = (
+        generate_random_hex_256(),
+        generate_random_hex_256(),
+        http_client(),
+    ) else {
+        return Err("KingsCode could not create keys for KingsCode Connect.".into());
+    };
+    let cfg = Config {
+        origin: state.connect.origin.clone(),
+        secret,
+        label: label.into(),
+        routes: Vec::new(),
+        grants: HashMap::new(),
+        mcp_clients: Vec::new(),
+        cloud: true,
+        denied: Vec::new(),
+    };
+    let ticket = match state.cloud.connect_ticket().await {
+        Ok(ticket) => ticket,
+        Err(message) => return Err(message),
+    };
+    let body = json!({
+        "deviceId":sha256_hex(&token),
+        "label":label,
+        "admin":cfg.admin(),
+        "machine":tunnel::machine_header(state, label),
+        "replace":replace,
+    });
+    let sent = client
+        .post(format!("{}/v1/cloud/join", cfg.origin))
+        .bearer_auth(ticket)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await;
+    let response = match sent {
+        Ok(response) if response.status().is_success() => response,
+        Ok(response) if response.status() == StatusCode::NOT_FOUND => {
+            return Err("This KingsCode Connect service does not support signing in.".into());
+        }
+        _ => return Err(UNREACHABLE.into()),
+    };
+    let Ok(answer) = response.bytes().await else {
+        return Err(UNREACHABLE.into());
+    };
+    match serde_json::from_slice::<JoinAnswer>(&answer) {
+        Ok(answer) if answer.claimed => Ok(Joined::Created(cfg)),
+        Ok(answer) if valid_id(&answer.account) => Ok(Joined::Asked(pairing::Joining::start(
+            pairing::Newcomer {
+                origin: cfg.origin,
+                account: answer.account,
+                token,
+                label: label.into(),
+            },
+            answer.machines,
+        ))),
+        _ => Err(UNREACHABLE.into()),
+    }
+}
+
+/// What to show while this computer is not on an account.
+fn off_status(state: &DaemonState, error: Option<String>) -> Value {
+    let joining = state.connect.joining.lock();
+    json!({
+        "enabled":false,
+        "signedIn":state.cloud.status().signed_in,
+        "joining":joining.as_ref().map(pairing::Joining::list),
+        "error":error,
+    })
 }
 
 async fn revoke_session(state: &DaemonState, id: &str) -> bool {
@@ -218,7 +481,7 @@ fn launch(state: &Arc<DaemonState>, cfg: Config) -> JoinHandle<()> {
 
 pub(super) async fn resume(state: &Arc<DaemonState>) {
     if let Ok(Some(cfg)) = load(state).await {
-        *state.connect.0.lock().await = Some(launch(state, cfg))
+        *state.connect.job.lock().await = Some(launch(state, cfg))
     }
 }
 
@@ -228,11 +491,48 @@ pub(super) struct Input {
     action: String,
     origin: String,
     label: String,
+    email: String,
     secret: Option<String>,
     routes: Vec<String>,
     device_id: String,
     access: String,
     project_ids: Vec<String>,
+    /// The code the owner compared, or a sign-in code.
+    code: String,
+    attempt_id: String,
+    replace: bool,
+}
+
+/// Signing in to KingsCode Cloud from a terminal, for computers without the desktop app.
+async fn sign_in(state: &DaemonState, input: &Input) -> Value {
+    let result = match input.action.as_str() {
+        "cloud-sign-in" => {
+            return match state.cloud.sign_in_github().await {
+                Ok(started) => json!({"enabled":false,"started":started}),
+                Err(message) => json!({"enabled":false,"error":message}),
+            };
+        }
+        "cloud-email-start" => {
+            return match state.cloud.sign_in_email(&input.email).await {
+                Ok(started) => json!({"enabled":false,"started":started}),
+                Err(message) => json!({"enabled":false,"error":message}),
+            };
+        }
+        "cloud-email-verify" => {
+            state
+                .cloud
+                .verify_email(&input.attempt_id, &input.code)
+                .await
+        }
+        "cloud-poll" => state.cloud.poll(&input.attempt_id).await,
+        _ => {
+            state
+                .cloud
+                .verify_two_factor(&input.attempt_id, &input.code)
+                .await
+        }
+    };
+    json!({"enabled":false,"result":result})
 }
 
 pub(super) async fn manage(
@@ -243,7 +543,32 @@ pub(super) async fn manage(
     if !ctx.is_owner() {
         return Err(StatusCode::FORBIDDEN);
     }
-    let mut job = state.connect.0.lock().await;
+    if matches!(
+        input.action.as_str(),
+        "cloud-sign-in"
+            | "cloud-email-start"
+            | "cloud-email-verify"
+            | "cloud-poll"
+            | "cloud-verify"
+    ) {
+        return Ok(Json(sign_in(&state, &input).await));
+    }
+    if input.action == "cloud-join" {
+        let label = input.label.trim();
+        let label = if label.is_empty() {
+            state.environment_label.as_str()
+        } else {
+            label
+        };
+        if label.chars().count() > 100 || label.chars().any(char::is_control) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        return match join_device_with_cloud(&state, label).await {
+            Ok(join) => Ok(Json(json!({"enabled":false,"join":join}))),
+            Err(message) => Ok(Json(json!({"enabled":false,"error":message}))),
+        };
+    }
+    let mut job = state.connect.job.lock().await;
     let Ok(existing) = load(&state).await else {
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     };
@@ -278,10 +603,54 @@ pub(super) async fn manage(
                 routes: input.routes.clone(),
                 grants: HashMap::new(),
                 mcp_clients: Vec::new(),
+                cloud: false,
+                denied: Vec::new(),
             }
         }
         ("enable", _) => return Err(bad),
-        ("status", None) => return Ok(Json(json!({"enabled":false}))),
+        ("cloud-enable", None)
+            if label.chars().count() <= 100 && !label.chars().any(char::is_control) =>
+        {
+            state.connect.joining.lock().take();
+            let label = if label.is_empty() {
+                state.environment_label.as_str()
+            } else {
+                label
+            };
+            match join_with_cloud(&state, label, input.replace).await {
+                Ok(Joined::Created(cfg)) => cfg,
+                Ok(Joined::Asked(joining)) => {
+                    *state.connect.joining.lock() = Some(joining);
+                    return Ok(Json(off_status(&state, None)));
+                }
+                Err(message) => return Ok(Json(off_status(&state, Some(message)))),
+            }
+        }
+        ("cloud-confirm", None) => {
+            let joined = state.connect.joining.lock().as_ref().and_then(|joining| {
+                joining
+                    .confirm(&input.device_id, &input.code)
+                    .map(|secret| Config {
+                        origin: joining.origin.clone(),
+                        secret,
+                        label: joining.label.clone(),
+                        routes: Vec::new(),
+                        grants: HashMap::new(),
+                        mcp_clients: Vec::new(),
+                        cloud: true,
+                        denied: Vec::new(),
+                    })
+            });
+            match joined {
+                Some(cfg) => cfg,
+                None => return Err(StatusCode::CONFLICT),
+            }
+        }
+        ("cloud-cancel", None) => {
+            state.connect.joining.lock().take();
+            return Ok(Json(off_status(&state, None)));
+        }
+        ("status", None) => return Ok(Json(off_status(&state, None))),
         (_, Some(cfg)) => cfg,
         _ => return Err(bad),
     };
@@ -310,10 +679,48 @@ pub(super) async fn manage(
                 None,
             )
             .await;
-        return Ok(Json(json!({"enabled":false})));
+        return Ok(Json(off_status(&state, None)));
     }
-    if matches!(action, "approve" | "remove" | "revoke") && !valid_id(&device) {
+    if matches!(
+        action,
+        "approve" | "remove" | "revoke" | "accept" | "reject"
+    ) && !valid_id(&device)
+    {
         return Err(bad);
+    }
+    // Saving reconnects this computer, so only do it for a real change.
+    let mut changed = !matches!(action, "status" | "invite" | "reject");
+    if action == "reject" {
+        state.connect.requests.reject(&device);
+    }
+    if action == "accept" {
+        let requests = &state.connect.requests;
+        let Some((kind, label)) = requests.find(&device, &input.code) else {
+            return Err(StatusCode::CONFLICT);
+        };
+        if kind == pairing::Kind::Computer {
+            let payload = json!({"secret":cfg.secret});
+            if !requests.accept(&device, &input.code, payload).await {
+                return Err(unavailable);
+            }
+            changed = false;
+        } else {
+            // Listed first, or the other computers would not know a device that has its key.
+            let entry = json!({"deviceId":device,"label":label});
+            if cfg.request("POST", "devices", Some(entry)).await.is_none() {
+                return Err(unavailable);
+            }
+            let payload = json!({"key":cfg.key(&device)});
+            if !requests.accept(&device, &input.code, payload).await {
+                let _ = cfg
+                    .request("DELETE", &format!("devices/{device}"), None)
+                    .await;
+                return Err(unavailable);
+            }
+            if let Err(err) = cfg.grant(&state, &device, &label).await {
+                return Err(err);
+            }
+        }
     }
     if action == "remove"
         && cfg
@@ -326,6 +733,9 @@ pub(super) async fn manage(
     // Local revocation must take effect even if the directory cannot be reached.
     if matches!(action, "revoke" | "remove") && !cfg.revoke(&state, &device).await {
         return Err(internal);
+    }
+    if action == "revoke" && cfg.cloud && !cfg.denied.contains(&device) {
+        cfg.denied.push(device.clone());
     }
     if action == "mcp-revoke" {
         if !cfg.mcp_clients.contains(&device) {
@@ -372,36 +782,12 @@ pub(super) async fn manage(
             let Some(target) = devices.iter().find(|d| d.device_id == device) else {
                 return Err(bad);
             };
-            if !cfg.revoke(&state, &device).await {
-                return Err(internal);
+            if let Err(err) = cfg.grant(&state, &device, &target.label).await {
+                return Err(err);
             }
-            let id = uuid::Uuid::new_v4().to_string();
-            let Ok(scopes_json) = auth::serialize_stored_scopes(&AuthScope::PAIRING_DEFAULT) else {
-                return Err(internal);
-            };
-            let client = NewAuthClient {
-                id: id.clone(),
-                label: format!("Connect · {}", target.label),
-                client_surface: "connect".into(),
-                token_hash: sha256_hex(&cfg.bearer(&id)),
-                scopes_json,
-                peer_environment_id: None,
-                mcp_access_json: None,
-                created_at_ms: now_ms(),
-                expires_at_ms: None,
-            };
-            let Ok(record) = state.store.insert_auth_client(client).await else {
-                return Err(internal);
-            };
-            state
-                .auth
-                .publish_access_change(auth::AuthAccessChangeKind::ClientUpserted {
-                    record,
-                    connected: false,
-                });
-            cfg.grants.insert(device, id);
         }
-        "revoke" | "remove" | "status" | "enable" => {}
+        "revoke" | "remove" | "status" | "enable" | "cloud-enable" | "cloud-confirm" | "accept"
+        | "reject" => {}
         _ => return Err(bad),
     }
     let clients = match mcp::list(&state, &mut cfg).await {
@@ -409,19 +795,11 @@ pub(super) async fn manage(
         Err(err) => return Err(err),
     };
     out.insert("mcpClients".into(), json!(clients));
-    if !matches!(action, "status" | "invite") {
-        if state
-            .store
-            .set_setting_value(STORAGE, Some(&json!(cfg)))
-            .await
-            .is_err()
-        {
-            return Err(internal);
+    if changed {
+        if let Err(err) = save(&state, &cfg, &mut job).await {
+            return Err(err);
         }
-        if let Some(task) = job.take() {
-            task.abort()
-        }
-        *job = Some(launch(&state, cfg.clone()));
+        state.connect.joining.lock().take();
     }
     let mut rows = vec![];
     for d in devices {
@@ -442,5 +820,7 @@ pub(super) async fn manage(
     out.insert("origin".into(), json!(cfg.origin));
     out.insert("label".into(), json!(cfg.label));
     out.insert("routes".into(), json!(cfg.routes));
+    out.insert("cloud".into(), json!(cfg.cloud));
+    out.insert("requests".into(), state.connect.requests.list());
     Ok(Json(Value::Object(out)))
 }

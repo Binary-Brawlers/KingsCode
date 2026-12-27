@@ -1,6 +1,7 @@
 // One account's device and machine registry, plus its hibernating relay sockets.
 
 import {
+  ADMISSION_HEADER,
   type Device,
   ENVIRONMENT_ID,
   readBody,
@@ -20,6 +21,9 @@ import {
 } from "./contract.ts";
 
 const JOIN_TIMEOUT_MS = 10_000;
+/** How long a device that signed in with Cloud may wait for a computer to accept it. */
+const JOINER_LIFETIME_MS = 15 * 60_000;
+const MAX_JOINERS = 16;
 const MAX_DEVICES = 64;
 const MAX_MACHINES = 64;
 // Clients open one socket per HTTP request, so both limits must sit well above a page-load burst.
@@ -103,14 +107,23 @@ export class ConnectAccount {
   #state: DurableObjectState;
   #sql: SqlStorage;
   #registered: boolean;
+  /** Whether a Cloud user created this account. Listed accounts do not need it. */
+  #admitted: boolean;
   #calls = new Map<string, { hostId: string; finish: (response: Response) => void }>();
 
   constructor(state: DurableObjectState) {
     this.#state = state;
     this.#sql = state.storage.sql;
     // Unauthenticated requests can name any account, so they must not create tables.
-    this.#registered =
-      this.#sql.exec("SELECT name FROM sqlite_master WHERE name = 'machines'").toArray().length > 0;
+    this.#registered = this.#hasTable("machines");
+    // Dropped again when the account is retired.
+    this.#admitted = this.#hasTable("joiners");
+  }
+
+  #hasTable(name: string): boolean {
+    return (
+      this.#sql.exec("SELECT name FROM sqlite_master WHERE name = ?", name).toArray().length > 0
+    );
   }
 
   #register(): void {
@@ -129,6 +142,13 @@ export class ConnectAccount {
     // Only the OAuth handler has access to these internal paths. The public
     // relay entry point admits /v1 routes exclusively.
     const path = new URL(request.url).pathname;
+    if (path === "/admit") return this.#admit(await request.json());
+    if (!this.#admitted && request.headers.get(ADMISSION_HEADER) === "cloud") {
+      return failure(404, "not_found");
+    }
+    if (path === "/roster") return json({ machines: this.#machines() });
+    if (path === "/joiner") return this.#addJoiner(await request.json());
+    if (path === "/retire") return this.#retire();
     if (path === "/redeem") return this.#redeem(await request.text());
     if (path === "/invoke") return this.#invoke(await request.json());
     const route = parseRoute(path);
@@ -156,6 +176,48 @@ export class ConnectAccount {
       case "host":
         return this.#host(request);
     }
+  }
+
+  /** Create the account for a Cloud user, along with the computer that asked for it. */
+  #admit(machine: Machine): Response {
+    this.#register();
+    const refused = this.#pin(machine);
+    if (refused) return refused;
+    this.#sql.exec(
+      "CREATE TABLE IF NOT EXISTS joiners (device_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
+    );
+    this.#admitted = true;
+    return empty(204);
+  }
+
+  /** Let a device connect for long enough to be accepted. It is not on the account until then. */
+  #addJoiner({ deviceId }: Device): Response {
+    if (!this.#admitted) return failure(404, "not_found");
+    this.#sql.exec("DELETE FROM joiners WHERE expires <= ?", Date.now());
+    this.#sql.exec(
+      "INSERT INTO joiners VALUES (?, ?) ON CONFLICT (device_id) DO UPDATE SET expires = excluded.expires",
+      deviceId,
+      Date.now() + JOINER_LIFETIME_MS,
+    );
+    this.#sql.exec(
+      "DELETE FROM joiners WHERE device_id NOT IN (SELECT device_id FROM joiners ORDER BY expires DESC, rowid DESC LIMIT ?)",
+      MAX_JOINERS,
+    );
+    return empty(204);
+  }
+
+  /** Forget an account its owner replaced, and disconnect everything still using it. */
+  #retire(): Response {
+    if (this.#registered) {
+      this.#sql.exec("DELETE FROM devices");
+      this.#sql.exec("DELETE FROM machines");
+    }
+    if (this.#hasTable("mcp_codes")) this.#sql.exec("DELETE FROM mcp_codes");
+    this.#sql.exec("DROP TABLE IF EXISTS joiners");
+    this.#admitted = false;
+    for (const host of this.#live("host")) this.#endHost(host, CLOSE.removed, "account replaced");
+    for (const { ws } of this.#live("pending")) end(ws, CLOSE.unauthorized, "account replaced");
+    return empty(204);
   }
 
   async #invite(request: Request): Promise<Response> {
@@ -190,11 +252,7 @@ export class ConnectAccount {
   }
 
   #redeem(digest: string): Response {
-    if (
-      !this.#registered ||
-      !this.#sql.exec("SELECT name FROM sqlite_master WHERE name = 'mcp_codes'").toArray().length
-    )
-      return failure(403, "invalid_code");
+    if (!this.#registered || !this.#hasTable("mcp_codes")) return failure(403, "invalid_code");
     const [row] = this.#sql
       .exec<{ machine: string }>(
         "DELETE FROM mcp_codes WHERE digest = ? AND expires > ? RETURNING machine",
@@ -239,6 +297,15 @@ export class ConnectAccount {
     );
   }
 
+  #isJoining(deviceId: string): boolean {
+    return (
+      this.#admitted &&
+      this.#sql
+        .exec("SELECT 1 FROM joiners WHERE device_id = ? AND expires > ?", deviceId, Date.now())
+        .toArray().length > 0
+    );
+  }
+
   #devices(): Device[] {
     if (!this.#registered) return [];
     return this.#sql
@@ -264,6 +331,7 @@ export class ConnectAccount {
 
   #revokeDevice(deviceId: string): Response {
     if (this.#registered) this.#sql.exec("DELETE FROM devices WHERE device_id = ?", deviceId);
+    if (this.#admitted) this.#sql.exec("DELETE FROM joiners WHERE device_id = ?", deviceId);
     for (const { ws } of this.#live("host")) {
       send(ws, JSON.stringify({ stream: "revoke", deviceId, data: null }));
     }
@@ -302,12 +370,8 @@ export class ConnectAccount {
     return empty(204);
   }
 
-  /** Accept a machine's daemon. The newest connection wins because the old one may be half-open. */
-  #host(request: Request): Response {
-    const machine = parseMachine(request.headers.get("X-KC-Machine"));
-    if (!machine) return failure(400, "invalid_machine");
-    const { environmentId, label, kind, publicKey } = machine;
-    this.#register();
+  /** Save a machine under its public key, or say why not. */
+  #pin({ environmentId, label, kind, publicKey }: Machine): Response | null {
     const stored = this.#storedMachines();
     const pinned = stored.find((entry) => entry.environmentId === environmentId);
     if (pinned && pinned.publicKey !== publicKey) return failure(409, "public_key_mismatch");
@@ -321,6 +385,17 @@ export class ConnectAccount {
         publicKey,
       );
     }
+    return null;
+  }
+
+  /** Accept a machine's daemon. The newest connection wins because the old one may be half-open. */
+  #host(request: Request): Response {
+    const machine = parseMachine(request.headers.get("X-KC-Machine"));
+    if (!machine) return failure(400, "invalid_machine");
+    const { environmentId } = machine;
+    this.#register();
+    const refused = this.#pin(machine);
+    if (refused) return refused;
     for (const host of this.#live("host", `host:${environmentId}`)) {
       this.#endHost(host, CLOSE.replaced, "replaced by a newer connection");
     }
@@ -426,7 +501,7 @@ export class ConnectAccount {
     const deviceId = await tokenId(parseJoin(message));
     // The socket may have closed, timed out or been evicted meanwhile.
     if (attachment(ws).role !== "pending") return;
-    if (!deviceId || !this.#hasDevice(deviceId)) {
+    if (!deviceId || !(this.#hasDevice(deviceId) || this.#isJoining(deviceId))) {
       end(ws, CLOSE.unauthorized, "unauthorized");
       return;
     }

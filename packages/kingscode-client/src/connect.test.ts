@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ed25519 } from "@noble/curves/ed25519";
-import { concatBytes, utf8ToBytes } from "@noble/hashes/utils";
+import { ed25519, x25519 } from "@noble/curves/ed25519";
+import { hmac } from "@noble/hashes/hmac";
+import { sha256 } from "@noble/hashes/sha256";
+import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils";
 import { base64urlnopad as b64 } from "@scure/base";
 import { connectCipher } from "./connectCipher.ts";
 import { clearConnect, parseConnectLink, syncConnect } from "./connect.ts";
+import { ConnectCloudError, createConnectCloud } from "./connectCloud.ts";
+import { requestConnectKey, type ConnectRequest } from "./connectPairing.ts";
 
 const link = {
   origin: "https://relay.test",
@@ -172,6 +176,200 @@ describe("Connect device transport", () => {
       socket.close();
       clearConnect();
       await expect(fetch(base + "/api/test")).rejects.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Connect Cloud sign-in and pairing", () => {
+  it("completes the pairing handshake, verifies codes, and handles declines", async () => {
+    const token = "a".repeat(64);
+    const deviceId = bytesToHex(sha256(utf8ToBytes(token)));
+    const grantedKey = "f".repeat(64);
+    const hostPrivate = new Uint8Array(32).fill(7);
+    const hostPublic = b64.encode(x25519.getPublicKey(hostPrivate));
+    const machinePublicKey = b64.encode(new Uint8Array(32).fill(9));
+
+    const hostSeen: Record<string, { code: string; send: (payload: unknown) => void }> = {};
+    const doneFrames: string[] = [];
+
+    class PairingBroker {
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: () => void;
+      envId: string;
+      step: "auth" | "commit" | "hello" | "wait" = "auth";
+      commitment = "";
+      constructor(url: string) {
+        this.envId = new URL(url).pathname.split("/").at(-1) ?? "";
+        queueMicrotask(() => this.onopen?.());
+      }
+      close() {
+        queueMicrotask(() => this.onclose?.());
+      }
+      emit(data: string) {
+        queueMicrotask(() => this.onmessage?.({ data }));
+      }
+      send(data: string) {
+        if (this.step === "auth") {
+          expect(data).toBe(JSON.stringify({ token }));
+          this.step = "commit";
+          this.emit("ready");
+        } else if (this.step === "commit") {
+          expect(data.startsWith("pair:")).toBe(true);
+          this.commitment = data.slice(5);
+          this.step = "hello";
+          this.emit(hostPublic);
+        } else if (this.step === "hello") {
+          expect(bytesToHex(sha256(utf8ToBytes(data)))).toBe(this.commitment);
+          const hello = JSON.parse(data) as { kind: string; label: string; public: string };
+          expect(hello.kind).toBe("device");
+          expect(hello.label).toBe("My Phone");
+          const ctx = `${this.envId}:${machinePublicKey}:${deviceId}`;
+          // Compute host side exactly as `crates/daemon/src/connect/pairing.rs` does.
+          const shared = bytesToHex(x25519.getSharedSecret(hostPrivate, b64.decode(hello.public)));
+          const transcript = bytesToHex(
+            sha256(
+              utf8ToBytes(
+                `kc-pair-v1\n${ctx}\n${bytesToHex(sha256(utf8ToBytes(data)))}\n${hostPublic}\n${data}`,
+              ),
+            ),
+          );
+          const digits = String(Number.parseInt(transcript.slice(0, 12), 16) % 100_000_000).padStart(
+            8,
+            "0",
+          );
+          const code = `${digits.slice(0, 4)} ${digits.slice(4)}`;
+          const key = bytesToHex(
+            hmac(sha256, utf8ToBytes(shared), utf8ToBytes(`kc-pair-key-v1:${transcript}`)),
+          );
+          const writer = connectCipher(key, "kc-pair-v1:out");
+          this.step = "wait";
+          hostSeen[this.envId] = {
+            code,
+            send: (payload) => writer.send(payload, (frame) => this.emit(frame)),
+          };
+        } else if (data === "done") {
+          doneFrames.push(this.envId);
+        }
+      }
+    }
+
+    vi.stubGlobal("WebSocket", PairingBroker);
+    try {
+      let latest: readonly ConnectRequest[] = [];
+      const session = requestConnectKey(
+        {
+          origin: "https://connect.test",
+          account: "b".repeat(64),
+          token,
+          label: "My Phone",
+          machines: [
+            { environmentId: "mac", label: "Mac", publicKey: machinePublicKey, online: true },
+            { environmentId: "linux", label: "Linux", publicKey: machinePublicKey, online: true },
+            { environmentId: "asleep", label: "Sleep", publicKey: machinePublicKey, online: false },
+          ],
+        },
+        (size) => new Uint8Array(size).fill(3),
+        (requests) => {
+          latest = requests;
+        },
+      );
+
+      await vi.waitFor(() => {
+        expect(latest.find((r) => r.environmentId === "mac")?.progress).toBe("waiting");
+        expect(latest.find((r) => r.environmentId === "linux")?.progress).toBe("waiting");
+      });
+      expect(latest.find((r) => r.environmentId === "asleep")?.progress).toBe("offline");
+      // The host-computed code matches the client-computed code exactly.
+      expect(latest.find((r) => r.environmentId === "mac")?.code).toBe(hostSeen.mac?.code);
+      expect(latest.find((r) => r.environmentId === "linux")?.code).toBe(hostSeen.linux?.code);
+
+      hostSeen.linux?.send({ declined: true });
+      await vi.waitFor(() => {
+        expect(latest.find((r) => r.environmentId === "linux")?.progress).toBe("declined");
+      });
+      expect(() => session.confirm("linux")).toThrow();
+
+      hostSeen.mac?.send({ key: grantedKey });
+      await vi.waitFor(() => {
+        expect(latest.find((r) => r.environmentId === "mac")?.progress).toBe("accepted");
+      });
+      expect(doneFrames).toContain("mac");
+
+      const confirmed = session.confirm("mac");
+      expect(confirmed).toEqual({
+        origin: "https://connect.test",
+        account: "b".repeat(64),
+        token,
+        key: grantedKey,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("signs in via Cloud, redeems a one-time Connect ticket, and always logs out", async () => {
+    const calls: string[] = [];
+    const account = "c".repeat(64);
+    let noAccount = false;
+
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      if (url === "https://cloud.test/v1/auth/email/start") {
+        return Response.json({ request_id: "req-1" });
+      }
+      if (url === "https://cloud.test/v1/auth/email/verify") {
+        return Response.json({ challenge_id: "ch-1" }, { status: 202 });
+      }
+      if (url === "https://cloud.test/v1/auth/2fa/verify") {
+        return Response.json({ token: "session-secret" });
+      }
+      if (url === "https://cloud.test/v1/connect/token") {
+        expect(init?.headers).toMatchObject({ Authorization: "Bearer session-secret" });
+        return Response.json({ token: "kcct_ticket_1234567890" });
+      }
+      if (url === "https://connect.test/v1/cloud/join") {
+        expect(init?.headers).toMatchObject({ Authorization: "Bearer kcct_ticket_1234567890" });
+        if (noAccount) return Response.json({ error: "no_account" }, { status: 404 });
+        return Response.json({
+          account,
+          claimed: false,
+          machines: [
+            { environmentId: "mac", label: "Mac", publicKey: "A".repeat(43), online: true },
+          ],
+        });
+      }
+      if (url === "https://cloud.test/v1/auth/logout") {
+        return Response.json({ ok: true });
+      }
+      throw Error("Unexpected URL: " + url);
+    });
+
+    try {
+      const cloud = createConnectCloud({
+        cloudOrigin: "https://cloud.test",
+        connectOrigin: "https://connect.test",
+        deviceLabel: "My Phone",
+      });
+      const requestId = await cloud.startEmail("ada@example.com");
+      const challenged = await cloud.verifyEmail(requestId, "123456");
+      expect(challenged).toEqual({ status: "twoFactor", challengeId: "ch-1" });
+      const signedIn = await cloud.verifyTwoFactor("ch-1", "654321");
+      expect(signedIn).toEqual({ status: "signedIn", session: "session-secret" });
+
+      const joined = await cloud.join("session-secret", (size) => new Uint8Array(size).fill(1));
+      expect(joined.account).toBe(account);
+      expect(joined.origin).toBe("https://connect.test");
+      expect(joined.machines).toHaveLength(1);
+      expect(calls.at(-1)).toBe("https://cloud.test/v1/auth/logout");
+
+      noAccount = true;
+      await expect(
+        cloud.join("session-secret", (size) => new Uint8Array(size).fill(2)),
+      ).rejects.toThrow(ConnectCloudError);
+      expect(calls.at(-1)).toBe("https://cloud.test/v1/auth/logout");
     } finally {
       vi.unstubAllGlobals();
     }

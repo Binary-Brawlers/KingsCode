@@ -1,9 +1,15 @@
 import { getKingsCodeLocalEnvironmentId } from "@kingscode/client/daemonBootstrap";
+import { EnvironmentId } from "@kingscode/contracts";
 import { useProjects } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { ConnectLink, ConnectMachine } from "@kingscode/client/connect";
+import {
+  type ConnectJoin,
+  type ConnectRequest,
+  requestConnectKey,
+} from "@kingscode/client/connectPairing";
 import { T, useGT } from "gt-react";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -22,6 +28,8 @@ import {
   type ConnectDevice,
   type ConnectHostFormError,
   type ConnectHostStatus,
+  type ConnectJoiningMachine,
+  type ConnectPairingRequest,
   parseConnectHostForm,
   requestConnectDaemon,
 } from "~/connection/connectDaemon";
@@ -31,15 +39,31 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { type CloudSignInMethod, CloudSignInDialog } from "./CloudSignInDialog";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const SERVICE_ORIGIN_EXAMPLE = "https://connect.example.com";
 const ROUTES_EXAMPLE = "https://studio.example.com";
+const JOINING_POLL_MS = 2_000;
+const REQUESTS_POLL_MS = 3_000;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function localEnvId(): EnvironmentId | null {
+  const id = getKingsCodeLocalEnvironmentId();
+  return id === null ? null : EnvironmentId.make(id);
+}
+
+function PairingCode({ code }: { readonly code: string }) {
+  return (
+    <code className="rounded-md border border-border bg-muted/40 px-2.5 py-1 font-mono text-sm tracking-widest text-foreground">
+      {code}
+    </code>
+  );
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -103,15 +127,70 @@ export function ConnectSettings() {
   );
 }
 
-/** The account this app is signed in to with a link, and the machines on it. */
+function pairingProgressDetail(
+  gt: ReturnType<typeof useGT>,
+  label: string,
+  progress: ConnectRequest["progress"],
+): string {
+  switch (progress) {
+    case "connecting":
+      return gt("Connecting…");
+    case "waiting":
+      return gt("Approve this device on {label} if the codes match.", { label });
+    case "accepted":
+      return gt("Approved on {label}. Confirm the codes matched to finish.", { label });
+    case "declined":
+      return gt("Declined on {label}.", { label });
+    case "offline":
+      return gt("Offline");
+    case "failed":
+      return gt("Could not reach {label}.", { label });
+  }
+}
+
+/** The account this app is signed in to, and the machines on it. */
 function ConnectMachinesSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const state = useAtomValue(connectStateAtom);
   const dismissed = useAtomValue(connectDismissedAtom);
+  const hasDaemon = canManageConnectHost();
+  const localId = localEnvId();
   const [linkText, setLinkText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signInMethod, setSignInMethod] = useState<CloudSignInMethod | null>(null);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [pairingRequests, setPairingRequests] = useState<readonly ConnectRequest[] | null>(null);
+  const pairingRef = useRef<ReturnType<typeof requestConnectKey> | null>(null);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads whether the local daemon is signed in to Cloud when the page opens
+  useEffect(() => {
+    if (!hasDaemon || state.status !== "off") return;
+    let active = true;
+    requestConnectDaemon({ action: "status" }).then(
+      (result) => {
+        if (active) setSignedIn(result.status.signedIn || result.status.cloud);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [hasDaemon, state.status]);
+
+  useEffect(() => {
+    return () => {
+      pairingRef.current?.cancel();
+      pairingRef.current = null;
+    };
+  }, []);
+
+  const cancelPairing = () => {
+    pairingRef.current?.cancel();
+    pairingRef.current = null;
+    setPairingRequests(null);
+  };
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -123,6 +202,36 @@ function ConnectMachinesSection() {
     }
     setBusy(false);
   };
+
+  const startCloudJoin = () =>
+    run(async () => {
+      cancelPairing();
+      const result = await requestConnectDaemon({ action: "cloud-join" });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      const join: ConnectJoin | null = result.join;
+      if (join === null) {
+        setError(gt("Could not start KingsCode Connect sign-in."));
+        return;
+      }
+      pairingRef.current = requestConnectKey(
+        join,
+        (size) => crypto.getRandomValues(new Uint8Array(size)),
+        (requests) => setPairingRequests(requests),
+      );
+    });
+
+  const confirmPairing = (environmentId: string) =>
+    run(async () => {
+      const session = pairingRef.current;
+      if (session === null) return;
+      const link = session.confirm(environmentId);
+      pairingRef.current = null;
+      setPairingRequests(null);
+      await connectWithLink(link);
+    });
 
   const connect = (event: FormEvent) => {
     event.preventDefault();
@@ -152,6 +261,36 @@ function ConnectMachinesSection() {
   };
 
   const shownError = error ?? state.error;
+
+  const linkForm = (
+    <form className="space-y-3" onSubmit={connect}>
+      <p className="text-xs text-muted-foreground">
+        <T>
+          Paste a link created on one of your machines to reach all of them from this app. The link
+          is a credential: don't share it.
+        </T>
+      </p>
+      {/* A password field keeps the credential off the screen. */}
+      <Input
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={gt("Connect link")}
+        placeholder={gt("Connect link")}
+        value={linkText}
+        disabled={busy}
+        onChange={(event) => setLinkText(event.target.value)}
+      />
+      <Button
+        type="submit"
+        size="sm"
+        variant="outline"
+        disabled={busy || state.status === "connecting" || linkText.trim() === ""}
+      >
+        {busy || state.status === "connecting" ? gt("Connecting…") : gt("Connect")}
+      </Button>
+    </form>
+  );
 
   return (
     <SettingsSection
@@ -193,39 +332,108 @@ function ConnectMachinesSection() {
         />
       ) : state.status === "loading" ? (
         <SettingsRow title={gt("Loading…")} />
-      ) : (
-        <form className="space-y-3 px-3 py-3 sm:px-4" onSubmit={connect}>
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Paste a link created on one of your machines to reach all of them from this app. The
-              link is a credential: don't share it.
-            </T>
-          </p>
-          {/* A password field keeps the credential off the screen. */}
-          <Input
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={gt("Connect link")}
-            placeholder={gt("Connect link")}
-            value={linkText}
-            disabled={busy}
-            onChange={(event) => setLinkText(event.target.value)}
-          />
+      ) : hasDaemon && localId !== null ? (
+        <div className="space-y-3 px-3 py-3 sm:px-4">
+          {pairingRequests !== null ? (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Approve this app on one of your computers, then confirm the matching code here.
+                </T>
+              </p>
+              {pairingRequests.map((request) => (
+                <ItemRow
+                  key={request.environmentId}
+                  title={request.label}
+                  detail={pairingProgressDetail(gt, request.label, request.progress)}
+                >
+                  {request.code ? <PairingCode code={request.code} /> : null}
+                  {request.progress === "accepted" ? (
+                    <Button
+                      size="xs"
+                      disabled={busy}
+                      onClick={() => void confirmPairing(request.environmentId)}
+                    >
+                      <T>Codes match</T>
+                    </Button>
+                  ) : null}
+                </ItemRow>
+              ))}
+              <Button size="xs" variant="ghost-muted" disabled={busy} onClick={cancelPairing}>
+                <T>Cancel</T>
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Sign in with KingsCode Cloud to reach your other computers from this app.
+                  Everything stays end-to-end encrypted.
+                </T>
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {signedIn ? (
+                  <Button
+                    size="sm"
+                    disabled={busy || state.status === "connecting"}
+                    onClick={() => void startCloudJoin()}
+                  >
+                    {busy ? gt("Connecting…") : gt("Connect with KingsCode Cloud")}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setSignInMethod("github")}
+                    >
+                      <T>Sign in with GitHub</T>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setSignInMethod("email")}
+                    >
+                      <T>Sign in with email</T>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           {shownError ? (
             <p role="alert" className="text-xs text-destructive">
               {shownError}
             </p>
           ) : null}
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            disabled={busy || state.status === "connecting" || linkText.trim() === ""}
-          >
-            {busy || state.status === "connecting" ? gt("Connecting…") : gt("Connect")}
-          </Button>
-        </form>
+          <details className="pt-1 text-xs">
+            <summary className="cursor-pointer font-medium text-muted-foreground">
+              <T>Connect with a link instead (self-hosted)</T>
+            </summary>
+            <div className="mt-3">{linkForm}</div>
+          </details>
+          <CloudSignInDialog
+            environmentId={localId}
+            method={signInMethod}
+            onClose={() => setSignInMethod(null)}
+            onSignedIn={() => {
+              setSignInMethod(null);
+              setSignedIn(true);
+              void startCloudJoin();
+            }}
+            onLateSignIn={() => setSignedIn(true)}
+          />
+        </div>
+      ) : (
+        <div className="space-y-3 px-3 py-3 sm:px-4">
+          {linkForm}
+          {shownError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {shownError}
+            </p>
+          ) : null}
+        </div>
       )}
       {state.machines.map((machine) => (
         <ItemRow
@@ -255,6 +463,8 @@ function ConnectMachinesSection() {
 /** Shares the computer this app runs on, and manages the devices that may reach it. */
 function ConnectHostSection() {
   const gt = useGT();
+  const clientState = useAtomValue(connectStateAtom);
+  const localId = localEnvId();
   const [status, setStatus] = useState<ConnectHostStatus | null>(null);
   // Both are shown once and kept only here, until dismissed or the page closes.
   const [secret, setSecret] = useState<string | null>(null);
@@ -263,6 +473,8 @@ function ConnectHostSection() {
     readonly link: ConnectLink;
   } | null>(null);
   const [inviteLabel, setInviteLabel] = useState("");
+  const [computerLabel, setComputerLabel] = useState("");
+  const [signInMethod, setSignInMethod] = useState<CloudSignInMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -282,6 +494,28 @@ function ConnectHostSection() {
     };
   }, []);
 
+  const isJoining = status !== null && !status.enabled && status.joining !== null;
+  const isWatchingRequests = status !== null && status.enabled && status.cloud;
+
+  // Poll the local daemon while waiting for pairing codes or incoming requests.
+  useEffect(() => {
+    if (!isJoining && !isWatchingRequests) return;
+    let active = true;
+    const intervalMs = isJoining ? JOINING_POLL_MS : REQUESTS_POLL_MS;
+    const timer = window.setInterval(() => {
+      requestConnectDaemon({ action: "status" }).then(
+        (result) => {
+          if (active) setStatus(result.status);
+        },
+        () => undefined,
+      );
+    }, intervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isJoining, isWatchingRequests]);
+
   const send = async (request: ConnectDaemonRequest): Promise<ConnectDaemonResult | null> => {
     setBusy(true);
     setError(null);
@@ -289,6 +523,7 @@ function ConnectHostSection() {
     try {
       result = await requestConnectDaemon(request);
       setStatus(result.status);
+      if (result.error) setError(result.error);
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -296,9 +531,62 @@ function ConnectHostSection() {
     return result;
   };
 
+  /** Once this computer is on a Cloud account, connect this desktop app too so other computers appear automatically. */
+  const autoLinkDesktopApp = async (hostLabel: string) => {
+    if (clientState.status !== "off") return;
+    try {
+      const created = await requestConnectDaemon({
+        action: "invite",
+        label: hostLabel.trim() || gt("This computer"),
+      });
+      if (created.link !== null) {
+        await connectWithLink(created.link);
+        const latest = await requestConnectDaemon({ action: "status" });
+        setStatus(latest.status);
+      }
+    } catch {
+      // Host sharing already succeeded; the user can link manually if needed.
+    }
+  };
+
   const enable = async (request: ConnectDaemonRequest) => {
     const result = await send(request);
     if (result?.secret) setSecret(result.secret);
+  };
+
+  const enableWithCloud = async (replace = false) => {
+    const label = computerLabel.trim();
+    const result = await send({
+      action: "cloud-enable",
+      ...(label === "" ? {} : { label }),
+      ...(replace ? { replace: true } : {}),
+    });
+    if (result?.status.enabled) {
+      setComputerLabel("");
+      await autoLinkDesktopApp(result.status.label ?? label);
+    }
+  };
+
+  const confirmJoin = async (machine: ConnectJoiningMachine) => {
+    if (machine.code === null) return;
+    const result = await send({
+      action: "cloud-confirm",
+      deviceId: machine.environmentId,
+      code: machine.code,
+    });
+    if (result?.status.enabled) {
+      await autoLinkDesktopApp(result.status.label ?? "");
+    }
+  };
+
+  const replaceAccount = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt(
+        "Start a new KingsCode Connect account?\nEvery other computer and phone on your previous account will be disconnected and will need to join again.",
+      ),
+      { variant: "destructive" },
+    );
+    if (confirmed === true) await enableWithCloud(true);
   };
 
   const disable = async () => {
@@ -352,6 +640,94 @@ function ConnectHostSection() {
     if (confirmed === true) await send({ action: "remove", deviceId: device.deviceId });
   };
 
+  const renderRequestRow = (request: ConnectPairingRequest) => (
+    <ItemRow
+      key={request.deviceId}
+      title={request.label}
+      detail={
+        request.kind === "computer"
+          ? gt("New computer asking to join. Check that it shows this exact code.")
+          : gt("New device asking to join. Check that it shows this exact code.")
+      }
+    >
+      <PairingCode code={request.code} />
+      <Button
+        size="xs"
+        disabled={busy}
+        onClick={() =>
+          void send({ action: "accept", deviceId: request.deviceId, code: request.code })
+        }
+      >
+        <T>Approve</T>
+      </Button>
+      <Button
+        size="xs"
+        variant="destructive-outline"
+        disabled={busy}
+        onClick={() => void send({ action: "reject", deviceId: request.deviceId })}
+      >
+        <T>Decline</T>
+      </Button>
+    </ItemRow>
+  );
+
+  const manualInviteForm = (
+    <>
+      <form
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+        onSubmit={(event) => void createInvite(event)}
+      >
+        <Input
+          aria-label={gt("New device name")}
+          placeholder={gt("New device name, such as My phone")}
+          value={inviteLabel}
+          maxLength={100}
+          disabled={busy}
+          onChange={(event) => setInviteLabel(event.target.value)}
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          disabled={busy || inviteLabel.trim() === ""}
+        >
+          <T>Create link</T>
+        </Button>
+      </form>
+      {invite && (
+        <QRCodeSvg
+          className="mx-auto my-3"
+          size={240}
+          marginSize={4}
+          value={JSON.stringify(invite.link)}
+          title={gt("Scan in KingsCode Connect")}
+        />
+      )}
+      {invite !== null ? (
+        <ItemRow
+          title={gt("Link for {device}", { device: invite.label })}
+          detail={gt(
+            "Paste it into KingsCode on that device, or use it in this app. It's a credential and won't be shown again.",
+          )}
+        >
+          <CopySecretButton value={JSON.stringify(invite.link)} label={gt("Copy link")} />
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void linkThisApp(invite.link)}
+          >
+            <T>Use in this app</T>
+          </Button>
+          <Button size="xs" variant="ghost-muted" onClick={() => setInvite(null)}>
+            <T>Done</T>
+          </Button>
+        </ItemRow>
+      ) : null}
+    </>
+  );
+
   return (
     <SettingsSection id="connect-host" title={gt("Share this computer with KingsCode Connect")}>
       {error ? (
@@ -403,9 +779,123 @@ function ConnectHostSection() {
             </Button>
           }
         />
+      ) : status.joining !== null ? (
+        <div className="space-y-3 px-3 py-3 sm:px-4">
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Approve this computer on one of your other computers, then confirm the matching code
+              here.
+            </T>
+          </p>
+          {status.joining.map((machine) => (
+            <ItemRow
+              key={machine.environmentId}
+              title={machine.label}
+              detail={pairingProgressDetail(gt, machine.label, machine.progress)}
+            >
+              {machine.code ? <PairingCode code={machine.code} /> : null}
+              {machine.progress === "accepted" && machine.code ? (
+                <Button size="xs" disabled={busy} onClick={() => void confirmJoin(machine)}>
+                  <T>Codes match</T>
+                </Button>
+              ) : null}
+            </ItemRow>
+          ))}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void send({ action: "cloud-cancel" })}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={busy}
+              onClick={() => void replaceAccount()}
+            >
+              <T>Start a new account instead</T>
+            </Button>
+          </div>
+        </div>
       ) : (
-        <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
+        <div className="space-y-3 px-3 py-3 sm:px-4">
+          {status.signedIn ? (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Turn on KingsCode Connect to reach this computer from your phone and other
+                  computers. Traffic is end-to-end encrypted; the relay cannot read your sessions.
+                </T>
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input
+                  aria-label={gt("Name of this computer (optional)")}
+                  placeholder={gt("Name of this computer (optional)")}
+                  value={computerLabel}
+                  maxLength={100}
+                  disabled={busy}
+                  onChange={(event) => setComputerLabel(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  className="shrink-0"
+                  disabled={busy}
+                  onClick={() => void enableWithCloud(false)}
+                >
+                  {busy ? gt("Turning on…") : gt("Turn on KingsCode Connect")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Sign in with KingsCode Cloud to share this computer with your phone and other
+                  computers. Everything stays end-to-end encrypted.
+                </T>
+              </p>
+              {localId !== null ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" disabled={busy} onClick={() => setSignInMethod("github")}>
+                    <T>Sign in with GitHub</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setSignInMethod("email")}
+                  >
+                    <T>Sign in with email</T>
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )}
+          <details className="pt-1 text-xs">
+            <summary className="cursor-pointer font-medium text-muted-foreground">
+              <T>Use a self-hosted relay (advanced)</T>
+            </summary>
+            <div className="mt-3">
+              <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
+            </div>
+          </details>
+        </div>
       )}
+      {localId !== null ? (
+        <CloudSignInDialog
+          environmentId={localId}
+          method={signInMethod}
+          onClose={() => setSignInMethod(null)}
+          onSignedIn={() => {
+            setSignInMethod(null);
+            void enableWithCloud(false);
+          }}
+          onLateSignIn={() => void send({ action: "status" })}
+        />
+      ) : null}
       {secret !== null ? (
         <ItemRow
           title={gt("Save your account secret")}
@@ -419,63 +909,26 @@ function ConnectHostSection() {
           </Button>
         </ItemRow>
       ) : null}
+      {status?.enabled && status.requests.length > 0 ? (
+        <div className="border-t border-border/60">
+          {status.requests.map(renderRequestRow)}
+        </div>
+      ) : null}
       {status?.enabled && status.origin ? (
         <PluginAccess status={status} origin={status.origin} send={send} busy={busy} />
       ) : null}
       {status?.enabled ? (
         <>
-          <form
-            className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:px-4"
-            onSubmit={(event) => void createInvite(event)}
-          >
-            <Input
-              aria-label={gt("New device name")}
-              placeholder={gt("New device name, such as My phone")}
-              value={inviteLabel}
-              maxLength={100}
-              disabled={busy}
-              onChange={(event) => setInviteLabel(event.target.value)}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              disabled={busy || inviteLabel.trim() === ""}
-            >
-              <T>Create link</T>
-            </Button>
-          </form>
-          {invite && (
-            <QRCodeSvg
-              className="mx-auto my-3"
-              size={240}
-              marginSize={4}
-              value={JSON.stringify(invite.link)}
-              title={gt("Scan in KingsCode Connect")}
-            />
+          {status.cloud ? (
+            <details className="px-3 py-3 text-xs sm:px-4">
+              <summary className="cursor-pointer font-medium text-muted-foreground">
+                <T>Add a device with a link instead</T>
+              </summary>
+              <div className="mt-3 space-y-2">{manualInviteForm}</div>
+            </details>
+          ) : (
+            <div className="px-3 py-3 sm:px-4">{manualInviteForm}</div>
           )}
-          {invite !== null ? (
-            <ItemRow
-              title={gt("Link for {device}", { device: invite.label })}
-              detail={gt(
-                "Paste it into KingsCode on that device, or use it in this app. It's a credential and won't be shown again.",
-              )}
-            >
-              <CopySecretButton value={JSON.stringify(invite.link)} label={gt("Copy link")} />
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void linkThisApp(invite.link)}
-              >
-                <T>Use in this app</T>
-              </Button>
-              <Button size="xs" variant="ghost-muted" onClick={() => setInvite(null)}>
-                <T>Done</T>
-              </Button>
-            </ItemRow>
-          ) : null}
           {status.devices.map((device) => (
             <ItemRow
               key={device.deviceId}

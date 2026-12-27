@@ -555,7 +555,18 @@ it("limits a custom MCP plugin to selected local projects and defaults to read-o
   const origin = "https://connect.example.org";
   await using screen = await render(
     <PluginAccess
-      status={{ enabled: true, origin, label: "Studio", routes: [], devices: [], mcpClients: [] }}
+      status={{
+        enabled: true,
+        signedIn: false,
+        cloud: false,
+        joining: null,
+        requests: [],
+        origin,
+        label: "Studio",
+        routes: [],
+        devices: [],
+        mcpClients: [],
+      }}
       origin={origin}
       busy={false}
       send={send}

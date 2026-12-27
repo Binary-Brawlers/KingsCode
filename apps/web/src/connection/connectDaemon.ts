@@ -1,5 +1,6 @@
 /** The local daemon's owner API for sharing this computer through KingsCode Connect. */
 import type { ConnectLink } from "@kingscode/client/connect";
+import type { ConnectJoin } from "@kingscode/client/connectPairing";
 import { getKingsCodeDaemonBootstrap } from "@kingscode/client/daemonBootstrap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -8,7 +9,30 @@ import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
 export type ConnectDaemonRequest =
-  | { readonly action: "status" | "disable" }
+  | { readonly action: "status" | "disable" | "cloud-cancel" }
+  | {
+      readonly action: "cloud-enable";
+      readonly label?: string;
+      readonly replace?: boolean;
+    }
+  | {
+      readonly action: "cloud-confirm";
+      readonly deviceId: string;
+      readonly code: string;
+    }
+  | {
+      readonly action: "cloud-join";
+      readonly label?: string;
+    }
+  | {
+      readonly action: "accept";
+      readonly deviceId: string;
+      readonly code: string;
+    }
+  | {
+      readonly action: "reject";
+      readonly deviceId: string;
+    }
   | {
       readonly action: "enable";
       readonly origin: string;
@@ -33,6 +57,37 @@ const ConnectDevice = Schema.Struct({
 });
 export type ConnectDevice = typeof ConnectDevice.Type;
 
+const ConnectPairingRequest = Schema.Struct({
+  deviceId: Schema.String,
+  label: Schema.String,
+  kind: Schema.Literals(["device", "computer"]),
+  code: Schema.String,
+});
+export type ConnectPairingRequest = typeof ConnectPairingRequest.Type;
+
+const ConnectJoiningMachine = Schema.Struct({
+  environmentId: Schema.String,
+  label: Schema.String,
+  progress: Schema.Literals(["offline", "connecting", "waiting", "accepted", "declined", "failed"]),
+  code: Schema.NullOr(Schema.String),
+});
+export type ConnectJoiningMachine = typeof ConnectJoiningMachine.Type;
+
+const ConnectJoinMachine = Schema.Struct({
+  environmentId: Schema.String,
+  label: Schema.String,
+  publicKey: Schema.String,
+  online: Schema.Boolean,
+});
+
+const ConnectJoinSchema = Schema.Struct({
+  origin: Schema.String,
+  account: Schema.String,
+  token: Schema.String,
+  label: Schema.String,
+  machines: Schema.Array(ConnectJoinMachine),
+});
+
 const McpClient = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
@@ -43,6 +98,12 @@ const McpClient = Schema.Struct({
 
 const ConnectDaemonResponse = Schema.Struct({
   enabled: Schema.Boolean,
+  signedIn: Schema.optionalKey(Schema.Boolean),
+  cloud: Schema.optionalKey(Schema.Boolean),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  joining: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectJoiningMachine))),
+  requests: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectPairingRequest))),
+  join: Schema.optionalKey(Schema.NullOr(ConnectJoinSchema)),
   mcpCode: Schema.optionalKey(Schema.String),
   mcpClients: Schema.optionalKey(Schema.Array(McpClient)),
   origin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -65,6 +126,10 @@ const decodeResponse = Schema.decodeUnknownOption(ConnectDaemonResponse);
 
 export interface ConnectHostStatus {
   readonly enabled: boolean;
+  readonly signedIn: boolean;
+  readonly cloud: boolean;
+  readonly joining: ReadonlyArray<ConnectJoiningMachine> | null;
+  readonly requests: ReadonlyArray<ConnectPairingRequest>;
   readonly mcpClients: ReadonlyArray<typeof McpClient.Type>;
   readonly origin: string | null;
   readonly label: string | null;
@@ -74,6 +139,8 @@ export interface ConnectHostStatus {
 
 export interface ConnectDaemonResult {
   readonly status: ConnectHostStatus;
+  readonly error: string | null;
+  readonly join: ConnectJoin | null;
   readonly mcpCode: string | null;
   /** Only on `invite`. Not kept with the status. */
   readonly link: ConnectLink | null;
@@ -119,16 +186,36 @@ export async function requestConnectDaemon(
   if (Option.isNone(decoded)) {
     throw new Error(m(msg("KingsCode Connect sent an unexpected answer.")));
   }
-  const { enabled, origin, label, routes, devices, link, secret } = decoded.value;
+  const {
+    enabled,
+    signedIn,
+    cloud,
+    error,
+    joining,
+    requests,
+    join,
+    origin,
+    label,
+    routes,
+    devices,
+    link,
+    secret,
+  } = decoded.value;
   return {
     status: {
       enabled,
+      signedIn: signedIn ?? false,
+      cloud: cloud ?? false,
+      joining: joining ?? null,
+      requests: requests ?? [],
       mcpClients: decoded.value.mcpClients ?? [],
       origin: origin ?? null,
       label: label ?? null,
       routes: routes ?? [],
       devices: devices ?? [],
     },
+    error: error ?? null,
+    join: join ?? null,
     mcpCode: decoded.value.mcpCode ?? null,
     link: link ?? null,
     secret: secret ?? null,
