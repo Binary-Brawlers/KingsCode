@@ -563,10 +563,9 @@ pub(super) async fn exchange<S>(
                 }
             }
         }
-        // Sent only now, so that a slow reader slows the other computer down.
-        if socket.send(Message::Text("ack".into())).await.is_err() {
-            return;
-        }
+        // Sent only now, so that a slow reader slows the other computer down. It closes the stream
+        // right after its answer, so this may fail while the rest of the answer is still unread.
+        let _ = socket.send(Message::Text("ack".into())).await;
     }
 }
 
