@@ -67,7 +67,7 @@ export function useEnvironmentThread(
   return state;
 }
 
-const isRunning = (status: string) =>
+export const isRunning = (status: string) =>
   status === "preparing" || status === "queued" || status === "starting" || status === "running";
 
 type KeptThreads = ReadonlyMap<EnvironmentId, ReadonlySet<ThreadId>>;

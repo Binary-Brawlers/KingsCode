@@ -3,6 +3,7 @@ mod bot_pet;
 mod computer_use_cursor;
 mod computer_use_indicator;
 mod dev_data;
+mod discord_presence;
 mod editor;
 mod file_log;
 mod graphics;
@@ -1498,6 +1499,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         open_bot_companion,
         bot_pet::open_bot_pet,
         bot_pet::close_bot_pet,
+        discord_presence::set_discord_presence,
         pocket_voice::pocket_status,
         pocket_voice::pocket_install,
         pocket_voice::pocket_cancel_install,
@@ -1559,7 +1561,8 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
 pub fn run() {
     let filter = match tracing_subscriber::EnvFilter::try_from_default_env() {
         Ok(env_filter) => env_filter,
-        Err(_) => tracing_subscriber::EnvFilter::new("info"),
+        // The Discord crate warns on every attempt while Discord is not running.
+        Err(_) => tracing_subscriber::EnvFilter::new("info,discord_rich_presence=off"),
     };
     {
         use tracing_subscriber::layer::SubscriberExt;
@@ -1842,6 +1845,7 @@ pub fn run() {
             app.manage(preview_tunnel::PreviewTunnelProxies::default());
             app.manage(ssh::SshState::new(app.handle()));
             app.manage(WebLinkQueue::default());
+            app.manage(discord_presence::DiscordPresence::default());
             for arg in std::env::args_os().skip(1) {
                 if let Some(url) = arg.to_str() {
                     deliver_web_link(app.handle(), url);

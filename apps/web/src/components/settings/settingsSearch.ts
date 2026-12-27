@@ -941,6 +941,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "discord-presence",
+    title: msg("Show activity in Discord"),
+    to: "/settings/general",
+    searchTerms: [msg("discord rich presence rpc status profile playing agents models")],
+    desktopOnly: true,
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "/settings/general",
