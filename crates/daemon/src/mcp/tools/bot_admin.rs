@@ -30,7 +30,10 @@ use super::bots::{
 };
 use super::cloud::{ask_to_allow, on_one_line};
 use super::delegation::runtime_mode_rank;
-use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
+use super::{
+    ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text,
+    resolve_enabled_agent_id,
+};
 use crate::ws::ConnectionSubscriptions;
 use crate::{DaemonState, bot_home, bot_rpc};
 
@@ -452,11 +455,8 @@ async fn model_arg(
     args: &Value,
     current: Option<&TaskModelSelection>,
 ) -> Result<Option<TaskModelSelection>, String> {
-    // Naming the agent the bot already has changes nothing, so its model stays too.
     let agent_id = match optional_text(args, "agent_id", MAX_ID_CHARS) {
-        Ok(agent_id) => {
-            agent_id.filter(|id| current.is_none_or(|current| current.resolved_agent_id() != *id))
-        }
+        Ok(agent_id) => agent_id,
         Err(message) => return Err(message),
     };
     let model = match optional_text(args, "model", MAX_MODEL_CHARS) {
@@ -474,22 +474,26 @@ async fn model_arg(
         Ok(settings) => settings,
         Err(err) => return Err(format!("Could not read settings: {err}")),
     };
+    let agent_id = match agent_id.as_deref() {
+        Some(requested) => match resolve_enabled_agent_id(&settings, requested) {
+            Some(id) => Some(id),
+            None => return Err(format!("`{requested}` is not an enabled agent")),
+        },
+        None => None,
+    };
+    // Naming the agent the bot already has changes nothing, so its model stays too.
+    let agent_id =
+        agent_id.filter(|id| current.is_none_or(|current| current.resolved_agent_id() != *id));
+    if agent_id.is_none() && model.is_none() && options.is_empty() {
+        return Ok(None);
+    }
     // Options belong to a model, so naming only options keeps the bot's model.
     let kept_model = match (&agent_id, &model, current) {
         (None, None, Some(current)) => current.model.clone(),
         _ => None,
     };
     let agent_id = match (agent_id, current) {
-        (Some(agent_id), _) => {
-            let is_enabled = settings
-                .acp_agents
-                .iter()
-                .any(|agent| agent.enabled && agent.id == agent_id);
-            if !is_enabled {
-                return Err(format!("`{agent_id}` is not an enabled agent"));
-            }
-            agent_id
-        }
+        (Some(agent_id), _) => agent_id.to_string(),
         (None, Some(current)) => current.resolved_agent_id(),
         (None, None) => settings.default_agent_id.clone(),
     };

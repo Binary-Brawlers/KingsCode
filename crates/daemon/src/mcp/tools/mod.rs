@@ -28,6 +28,7 @@ mod user;
 
 use std::sync::Arc;
 
+use kingscode_protocol::AppSettings;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -194,6 +195,24 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         name if name.starts_with("bots_") => return bot_admin::call(ctx, name, &args).await,
         _ => return peers::outbound_call(ctx, name, &args).await,
     })
+}
+
+/// Resolves an enabled agent ID, preferring an exact match over a built-in alias.
+fn resolve_enabled_agent_id<'a>(settings: &'a AppSettings, requested: &str) -> Option<&'a str> {
+    let mut enabled_agents = settings.acp_agents.iter().filter(|agent| agent.enabled);
+    if let Some(exact) = enabled_agents.clone().find(|agent| agent.id == requested) {
+        return Some(exact.id.as_str());
+    }
+    let alias_id = match requested.to_ascii_lowercase().as_str() {
+        "claudeagent" | "claude" | "claude-code" => "claude-code",
+        "codex" | "codex-acp" => "codex-acp",
+        "antigravity" | "antigravity-acp" | "agy" => "antigravity-acp",
+        "opencode" => "opencode",
+        _ => return None,
+    };
+    enabled_agents
+        .find(|agent| agent.id == alias_id)
+        .map(|agent| agent.id.as_str())
 }
 
 /// A required string argument, trimmed, non-empty and at most `max_chars` characters.

@@ -2027,7 +2027,7 @@ async fn thread_launch_send_and_interrupt_drive_other_threads() {
         .call_tool(
             &token,
             "thread_launch",
-            json!({ "prompt": "trigger_slow", "title": "Child", "agentId": "opencode" }),
+            json!({ "prompt": "trigger_slow", "title": "Child", "agentId": "OpenCode" }),
         )
         .await;
     assert!(!is_error, "{launched}");
@@ -2038,6 +2038,7 @@ async fn thread_launch_send_and_interrupt_drive_other_threads() {
     .to_string();
     let child = ok_or_panic(h.state().store.get_thread(&child_id).await, "child thread");
     assert_eq!(child.project_id, project);
+    assert_eq!(child.provider_agent_id, "opencode");
     assert_eq!(child.title, "Child");
     assert_eq!(
         child.runtime_mode,
