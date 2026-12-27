@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::DaemonState;
 use crate::auth::{AuthContext, iso_utc_from_ms};
+use crate::connect::computers;
 use crate::mcp::tools::projects::{PEER_NOT_ALLOWED, PEER_REFUSALS};
 use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace};
 use crate::peer_identity::{generate_challenge, verify_proof};
@@ -48,8 +49,8 @@ const LINK_REQUEST_KIND: &str = "kingscode.peer-link";
 /// Serializes credential-generation changes and signals streams after a commit.
 pub(crate) struct PeerLinks {
     client: Option<Client>,
-    change_lock: Mutex<()>,
-    changed: watch::Sender<()>,
+    pub(crate) change_lock: Mutex<()>,
+    pub(crate) changed: watch::Sender<()>,
 }
 
 impl PeerLinks {
@@ -106,6 +107,10 @@ const UNREACHABLE: PeerLinkFailure =
 const INCOMPATIBLE: PeerLinkFailure = failure(
     "incompatible",
     "The environment does not support KingsCode peer links.",
+);
+const OUTDATED: PeerLinkFailure = failure(
+    "incompatible",
+    "KingsCode on that machine is too old to be reached through KingsCode Connect. Ask the user to update it.",
 );
 const DESCRIPTOR: PeerLinkFailure = failure(
     "not_a_kingscode_environment",
@@ -318,6 +323,28 @@ fn normalize_origin(raw: &str) -> Result<String, PeerLinkFailure> {
 
 async fn send(request: RequestBuilder) -> Result<Response, PeerLinkFailure> {
     request.send().await.map_err(|_| UNREACHABLE)
+}
+
+/// Sends a request to a linked machine, through KingsCode Connect when that is what links it.
+async fn send_linked(
+    state: &DaemonState,
+    request: RequestBuilder,
+) -> Result<Response, PeerLinkFailure> {
+    let Ok(request) = request.build() else {
+        return Err(UNREACHABLE);
+    };
+    if computers::is_address(request.url()) {
+        return computers::send(state, request)
+            .await
+            .map_err(|failure| match failure {
+                computers::Failure::Unreachable => UNREACHABLE,
+                computers::Failure::Outdated => OUTDATED,
+            });
+    }
+    match state.peer_links.client() {
+        Ok(client) => client.execute(request).await.map_err(|_| UNREACHABLE),
+        Err(err) => Err(err),
+    }
 }
 
 async fn read_json<T: DeserializeOwned>(mut response: Response) -> Result<T, PeerLinkFailure> {
@@ -728,6 +755,17 @@ async fn verified_link(
         Ok(urls) => urls,
         Err(err) => return Err(err),
     };
+    // Connect's channel only opens with a computer that holds the account secret.
+    if computers::is_link(record) {
+        return Ok(VerifiedOrigins {
+            descriptor: ProvenDescriptor {
+                environment_id: record.environment_id.clone(),
+                label: record.label.clone(),
+                peer_public_key: peer_public_key.to_string(),
+            },
+            origins: urls,
+        });
+    }
     verify_origins(
         state,
         urls.iter().map(String::as_str),
@@ -745,7 +783,8 @@ async fn logout(state: &DaemonState, record: &PeerLinkRecord) -> bool {
     let (Ok(client), Some(origin)) = (state.peer_links.client(), verified.origins.first()) else {
         return false;
     };
-    match send(
+    match send_linked(
+        state,
         client
             .post(format!("{origin}/api/auth/logout"))
             .bearer_auth(&record.bearer_token)
@@ -771,6 +810,9 @@ async fn unlink(state: &DaemonState, id: &str) -> Result<Value, RpcError> {
         Ok(None) => return Ok(json!({"removed": false, "endedThere": false})),
         Err(_) => return Err(STORAGE.link_rpc(None)),
     };
+    if !computers::keep_unlinked(state, id).await {
+        return Err(STORAGE.link_rpc(None));
+    }
     let ended_there = logout(state, &record).await;
     match state
         .store
@@ -822,7 +864,7 @@ async fn mcp_request(
                 .timeout(MUTATION_TIMEOUT),
             None => request.timeout(REQUEST_TIMEOUT),
         };
-        let result = match send(request).await {
+        let result = match send_linked(state, request).await {
             Ok(response) if response.status().is_success() => read_json::<Value>(response).await,
             Ok(response) => Err(http_failure(response.status())),
             Err(err) => Err(err),
@@ -1647,7 +1689,8 @@ async fn thread_request(
             path,
             &[("threadId", input.thread_id.as_str()), (key, extra)],
         );
-        let result = match send(
+        let result = match send_linked(
+            state,
             client
                 .get(url)
                 .header(header::ACCEPT_ENCODING, "gzip")
@@ -1841,13 +1884,15 @@ fn stream_error(data: &[u8]) -> PeerLinkFailure {
 }
 
 async fn open_stream_at(
+    state: &DaemonState,
     client: &Client,
     origin: &str,
     record: &PeerLinkRecord,
     thread_id: &str,
 ) -> Result<(Sse, ThreadSubscribeResult), PeerLinkFailure> {
     let url = with_query(origin, THREAD_STREAM, &[("threadId", thread_id)]);
-    let response = match send(
+    let response = match send_linked(
+        state,
         client
             .get(url)
             .header(header::ACCEPT, "text/event-stream")
@@ -1905,7 +1950,7 @@ async fn open_stream(
     for origin in verified.origins {
         match timeout(
             REQUEST_TIMEOUT,
-            open_stream_at(client, &origin, record, thread_id),
+            open_stream_at(state, client, &origin, record, thread_id),
         )
         .await
         {
