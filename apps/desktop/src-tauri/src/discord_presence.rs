@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 /// The public ID of the "KingsCode" application in the Discord Developer Portal, whose name and
 /// icon Discord shows. It is not a secret.
-const DISCORD_APPLICATION_ID: &str = "";
+const DISCORD_APPLICATION_ID: &str = "1586766885272158310";
 
 /// Discord rejects longer text.
 const MAX_TEXT_CHARS: usize = 128;
