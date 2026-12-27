@@ -13017,5 +13017,9 @@
   "efa4027c614aa409": "Select projects to share",
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
-  "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat."
+  "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Discord にアクティビティを表示",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "作業中のエージェントとモデルを Discord プロフィールに表示します。プロジェクト名、スレッドのタイトル、プロンプトは共有されません。このコンピューターに Discord デスクトップアプリが必要です。",
+  "5bfef996c69d4c25": "discord rich presence rpc ステータス プロフィール プレイ中 エージェント モデル"
 }

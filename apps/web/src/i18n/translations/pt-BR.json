@@ -13081,5 +13081,9 @@
   "efa4027c614aa409": "Select projects to share",
   "08af7e0d3d97ae79": "Add a local project first.",
   "284dcb1496dd449a": "Allow agent launches in separate worktrees and follow-ups on those threads. Agents run in approval-required mode.",
-  "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat."
+  "4058bf6f9723646a": "Paste this code only on your Connect server’s sign-in page. It expires in five minutes. Never paste it into chat.",
+  "a56454d007c1f351": "Mostrar atividade no Discord",
+  "67799c2f5695a1b1": "Discord",
+  "fe3bc1f871e76936": "Mostra no seu perfil do Discord quais agentes e modelos estão trabalhando. Nomes de projetos, títulos de threads e prompts nunca são compartilhados. Requer o app do Discord para desktop neste computador.",
+  "5bfef996c69d4c25": "discord rich presence rpc status perfil jogando agentes modelos"
 }

@@ -1,7 +1,7 @@
 // Joining an account by signing in to KingsCode Cloud.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import worker from "../src/index.ts";
+import worker, { ConnectAccount } from "../src/index.ts";
 import { deployment, environmentId, newPublicKey, newToken, sha256 } from "./fixtures.mjs";
 
 const CLOUD = "https://cloud.example.org";
@@ -15,9 +15,15 @@ function machineHeader(machine = {}) {
 function cloudRelay(t, vars = {}) {
   const relay = deployment(t, { ALLOWED_ACCOUNTS: "", CLOUD_ORIGIN: CLOUD, ...vars });
   const tickets = new Map();
+  /** What Cloud answers about a user: active unless set, or a Response for a failure. */
+  const status = new Map();
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push(String(url));
+    if (String(url) === CLOUD + "/v1/connect/status") {
+      const active = status.get(JSON.parse(init.body).subject) ?? true;
+      return active instanceof Response ? active : Response.json({ active });
+    }
     assert.equal(String(url), CLOUD + "/v1/connect/redeem");
     const { token } = JSON.parse(init.body);
     const subject = tickets.get(token);
@@ -52,7 +58,8 @@ function cloudRelay(t, vars = {}) {
     return { token, status: response.status, body: await response.json() };
   }
   const machines = (account, token) => relay.call("machines", { account, token });
-  return { relay, requests, ticket, post, join, machines };
+  const check = (subject) => relay.env.CLOUD_ACCOUNTS.getByName(subject).alarm();
+  return { relay, requests, status, check, ticket, post, join, machines };
 }
 
 describe("Cloud sign-in", () => {
@@ -193,6 +200,75 @@ describe("Cloud sign-in", () => {
     assert.equal(ws.closed.code, 4410);
   });
 
+  test("a suspended user is cut off until the suspension is lifted", async (t) => {
+    const { relay, status, check, join, machines } = cloudRelay(t);
+    const admin = newToken();
+    const account = sha256(admin);
+    const machine = machineHeader();
+    await join("ada", { admin, machine });
+    const phone = newToken();
+    const body = { deviceId: sha256(phone), label: "Phone" };
+    await relay.call("devices", { account, token: admin, method: "POST", body });
+    const open = (action, token, headers) =>
+      relay.call(action, { account, token, headers: { Upgrade: "websocket", ...headers } });
+    const connect = async () => {
+      assert.equal((await open("host", admin, { "X-KC-Machine": machine })).status, 101);
+      const host = relay.entry(account).sockets.at(-1).ws;
+      assert.equal((await open(`join/${environmentId}`, null)).status, 101);
+      const client = relay.entry(account).sockets.at(-1).ws;
+      await relay.entry(account).object.webSocketMessage(client, JSON.stringify({ token: phone }));
+      assert.deepEqual(client.sent, ["ready"]);
+      return [host, client];
+    };
+    const other = newToken();
+    await join("grace", { admin: other });
+
+    // Neither an active user nor an unclear answer changes anything.
+    const sockets = await connect();
+    for (const answer of [true, new Response("down", { status: 502 }), Response.json({})]) {
+      status.set("ada", answer);
+      await check("ada");
+      assert.deepEqual(
+        sockets.map(({ closed }) => closed),
+        [null, null],
+      );
+    }
+
+    status.set("ada", false);
+    await check("ada");
+    assert.deepEqual(
+      sockets.map(({ closed }) => closed.code),
+      [4403, 4403],
+    );
+    const refused = async () => {
+      assert.equal((await open("host", admin, { "X-KC-Machine": machine })).status, 403);
+      assert.equal((await open(`join/${environmentId}`, null)).status, 403);
+      const listed = await machines(account, phone);
+      assert.deepEqual([listed.status, await listed.json()], [403, { error: "account_suspended" }]);
+    };
+    await refused();
+    // The block survives the object being unloaded.
+    const entry = relay.entry(account);
+    entry.object = new ConnectAccount(entry.state);
+    await refused();
+    status.set("ada", new Response("down", { status: 502 }));
+    await check("ada");
+    await refused();
+    assert.equal((await machines(sha256(other), other)).status, 200);
+
+    // Computers and devices come back without joining again.
+    status.set("ada", true);
+    await check("ada");
+    await connect();
+
+    // A ticket proves the suspension is over before the next check notices.
+    status.set("ada", false);
+    await check("ada");
+    await refused();
+    assert.equal((await join("ada")).body.account, account);
+    await connect();
+  });
+
   test("two computers signing in together share one account", async (t) => {
     const { join } = cloudRelay(t);
     const results = await Promise.all([
@@ -201,6 +277,30 @@ describe("Cloud sign-in", () => {
     ]);
     assert.deepEqual(results.map(({ body }) => body.claimed).sort(), [false, true]);
     assert.equal(results[0].body.account, results[1].body.account);
+  });
+
+  test("a computer that never heard its account was created can finish", async (t) => {
+    const { relay, join, machines } = cloudRelay(t);
+    const claim = { admin: newToken(), machine: machineHeader() };
+    const account = sha256(claim.admin);
+    await join("ada", claim);
+    // As if that answer was lost. The same request again gets the same account.
+    const again = await join("ada", claim);
+    assert.deepEqual(again.body, { account, claimed: true, machines: [] });
+    const listed = await machines(account, claim.admin);
+    assert.equal((await listed.json()).machines.length, 1);
+    // Anyone without that secret still has to ask, as does another computer's key.
+    assert.equal((await join("ada", { admin: newToken() })).body.claimed, false);
+    assert.equal((await join("ada", { admin: claim.admin })).status, 409);
+
+    // The same holds when the lost answer was to replacing the account.
+    const next = { admin: newToken(), machine: claim.machine };
+    await join("ada", { ...next, replace: true });
+    for (const replace of [false, true]) {
+      const { body } = await join("ada", { ...next, replace });
+      assert.deepEqual(body, { account: sha256(next.admin), claimed: true, machines: [] });
+    }
+    assert.equal((await relay.call("devices", { account, token: claim.admin })).status, 410);
   });
 
   test("tickets work once and bad requests do not use them up", async (t) => {

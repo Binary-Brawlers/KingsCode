@@ -22,6 +22,8 @@ use tokio::{sync::Mutex, task::JoinHandle};
 pub(super) use tunnel::lan;
 
 const STORAGE: &str = "connect.v1";
+/// The secret of an account this computer asked for without yet hearing back.
+const CLAIM: &str = "connect.claim.v1";
 /// Marks an approved device's session among the other signed-in clients.
 const LABEL_PREFIX: &str = "Connect · ";
 /// The relay for people who sign in with KingsCode Cloud.
@@ -51,6 +53,14 @@ impl Runtime {
             job.abort()
         }
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Claim {
+    origin: String,
+    /// Fingerprint of the Cloud session that asked, so another user never gets this account.
+    session: String,
+    secret: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -295,6 +305,7 @@ async fn save(
     {
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
+    let _ = state.store.set_setting_value(CLAIM, None).await;
     if let Some(task) = job.take() {
         task.abort()
     }
@@ -324,7 +335,7 @@ async fn join_device_with_cloud(state: &DaemonState, label: &str) -> Result<Valu
         return Err("KingsCode could not create keys for KingsCode Connect.".into());
     };
     let ticket = match state.cloud.connect_ticket().await {
-        Ok(ticket) => ticket,
+        Ok((ticket, _)) => ticket,
         Err(message) => return Err(message),
     };
     let origin = state.connect.origin.clone();
@@ -374,6 +385,38 @@ async fn join_device_with_cloud(state: &DaemonState, label: &str) -> Result<Valu
     }
 }
 
+/// The secret to create an account with. It is kept until the outcome is known, because the relay
+/// may create the account and its answer still get lost. A retry then continues that account.
+async fn claim_secret(state: &DaemonState, session: String) -> Option<String> {
+    let origin = state.connect.origin.clone();
+    let Ok(stored) = state.store.get_setting_value(CLAIM).await else {
+        return None;
+    };
+    if let Some(claim) = stored.and_then(|v| serde_json::from_value::<Claim>(v).ok())
+        && claim.origin == origin
+        && claim.session == session
+        && valid_id(&claim.secret)
+    {
+        return Some(claim.secret);
+    }
+    let Ok(secret) = generate_random_hex_256() else {
+        return None;
+    };
+    let claim = Claim {
+        origin,
+        session,
+        secret,
+    };
+    match state
+        .store
+        .set_setting_value(CLAIM, Some(&json!(claim)))
+        .await
+    {
+        Ok(_) => Some(claim.secret),
+        Err(_) => None,
+    }
+}
+
 /// Joins the account of the KingsCode Cloud user signed in here. Errors are shown as they are.
 async fn join_with_cloud(
     state: &DaemonState,
@@ -381,12 +424,16 @@ async fn join_with_cloud(
     replace: bool,
 ) -> Result<Joined, String> {
     const UNREACHABLE: &str = "Could not reach KingsCode Connect. Try again.";
-    let (Ok(secret), Ok(token), Some(client)) = (
-        generate_random_hex_256(),
-        generate_random_hex_256(),
-        http_client(),
-    ) else {
-        return Err("KingsCode could not create keys for KingsCode Connect.".into());
+    const NO_KEYS: &str = "KingsCode could not create keys for KingsCode Connect.";
+    let (Ok(token), Some(client)) = (generate_random_hex_256(), http_client()) else {
+        return Err(NO_KEYS.into());
+    };
+    let (ticket, session) = match state.cloud.connect_ticket().await {
+        Ok(issued) => issued,
+        Err(message) => return Err(message),
+    };
+    let Some(secret) = claim_secret(state, session).await else {
+        return Err(NO_KEYS.into());
     };
     let cfg = Config {
         origin: state.connect.origin.clone(),
@@ -397,10 +444,6 @@ async fn join_with_cloud(
         mcp_clients: Vec::new(),
         cloud: true,
         denied: Vec::new(),
-    };
-    let ticket = match state.cloud.connect_ticket().await {
-        Ok(ticket) => ticket,
-        Err(message) => return Err(message),
     };
     let body = json!({
         "deviceId":sha256_hex(&token),
@@ -428,15 +471,19 @@ async fn join_with_cloud(
     };
     match serde_json::from_slice::<JoinAnswer>(&answer) {
         Ok(answer) if answer.claimed => Ok(Joined::Created(cfg)),
-        Ok(answer) if valid_id(&answer.account) => Ok(Joined::Asked(pairing::Joining::start(
-            pairing::Newcomer {
-                origin: cfg.origin,
-                account: answer.account,
-                token,
-                label: label.into(),
-            },
-            answer.machines,
-        ))),
+        Ok(answer) if valid_id(&answer.account) => {
+            // The user's account is another one, so this secret was never used.
+            let _ = state.store.set_setting_value(CLAIM, None).await;
+            Ok(Joined::Asked(pairing::Joining::start(
+                pairing::Newcomer {
+                    origin: cfg.origin,
+                    account: answer.account,
+                    token,
+                    label: label.into(),
+                },
+                answer.machines,
+            )))
+        }
         _ => Err(UNREACHABLE.into()),
     }
 }
@@ -643,7 +690,7 @@ pub(super) async fn manage(
         ("enable", None)
             if origin(&input.origin)
                 && !label.is_empty()
-                && label.len() <= 100
+                && label_fits(label)
                 && input.routes.len() <= 12
                 && input.routes.iter().all(|s| origin(s)) =>
         {
@@ -844,7 +891,7 @@ pub(super) async fn manage(
             out.insert("mcpCode".into(), json!(code));
         }
         "mcp-revoke" => {}
-        "invite" if !label.is_empty() && label.len() <= 100 => {
+        "invite" if !label.is_empty() && label_fits(label) => {
             let Ok(token) = generate_random_hex_256() else {
                 return Err(internal);
             };
@@ -933,6 +980,9 @@ mod tests {
             device_id: device_id.into(),
             ..Input::default()
         };
+        send_input(state, input).await
+    }
+    async fn send_input(state: &Arc<DaemonState>, input: Input) -> Result<Value, StatusCode> {
         manage(
             State(state.clone()),
             Extension(AuthContext::owner()),
@@ -1022,6 +1072,75 @@ mod tests {
             );
         }
         refusing.abort();
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn names_are_limited_by_characters_not_bytes() {
+        let dir = ok(tempfile::tempdir());
+        let handle = ok(DaemonHandle::start(
+            ok(tokio::net::TcpListener::bind("127.0.0.1:0").await),
+            DaemonConfig::new(dir.path().to_path_buf(), "test"),
+        )
+        .await);
+        let state = handle.state();
+        let project = ok(state
+            .store
+            .add_project(kingscode_protocol::ProjectAddParams {
+                id: None,
+                root_path: dir.path().display().to_string(),
+                name: Some("Shared".into()),
+                setup_script: None,
+            })
+            .await);
+        let listener = ok(tokio::net::TcpListener::bind("127.0.0.1:0").await);
+        let relay_origin = format!("http://{}", ok(listener.local_addr()));
+        let relay = tokio::spawn(async move {
+            let app = axum::Router::new().fallback(|| async { r#"{"devices":[]}"# });
+            let _ = axum::serve(listener, app).await;
+        });
+        let input = |action: &str, length: usize| Input {
+            action: action.into(),
+            label: "名".repeat(length),
+            // Nothing listens here, so an accepted name gets as far as an unreachable service.
+            origin: "https://127.0.0.1:1".into(),
+            access: "read-only".into(),
+            project_ids: vec![project.id.clone()],
+            ..Input::default()
+        };
+
+        for (length, expected) in [
+            (100, StatusCode::BAD_GATEWAY),
+            (101, StatusCode::BAD_REQUEST),
+        ] {
+            let result = send_input(state, input("enable", length)).await;
+            assert_eq!(result, Err(expected), "enable with {length}");
+        }
+
+        let cfg = Config {
+            origin: relay_origin,
+            secret: "c".repeat(64),
+            label: "Studio".into(),
+            routes: vec![],
+            grants: HashMap::new(),
+            mcp_clients: vec![],
+            cloud: false,
+            denied: vec![],
+        };
+        ok(state
+            .store
+            .set_setting_value(STORAGE, Some(&json!(cfg)))
+            .await);
+        for (action, created) in [("invite", "link"), ("mcp-invite", "mcpCode")] {
+            let accepted = ok(send_input(state, input(action, 100)).await);
+            assert!(accepted.get(created).is_some(), "{action}");
+            assert_eq!(
+                send_input(state, input(action, 101)).await,
+                Err(StatusCode::BAD_REQUEST),
+                "{action}"
+            );
+        }
+        relay.abort();
         handle.shutdown().await;
     }
 }
