@@ -75,13 +75,15 @@ mod integration_tests {
                 html.len(),
                 html
             );
-            for _ in 0..4 {
-                if let Ok((mut stream, _)) = listener.accept().await {
+            // Chromium can open spare connections that send nothing, so none may hold up the page.
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let response = response.clone();
+                tokio::spawn(async move {
                     let mut buf = [0u8; 1024];
                     let _ = stream.read(&mut buf).await;
                     let _ = stream.write_all(response.as_bytes()).await;
                     let _ = stream.shutdown().await;
-                }
+                });
             }
         });
 

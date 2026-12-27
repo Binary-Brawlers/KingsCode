@@ -434,7 +434,9 @@ mod tests {
     use std::fmt::Debug;
 
     use kingscode_protocol::{ThreadCreateParams, WorkspaceMode};
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
 
     use super::*;
     use crate::{CoreDb, NewAuthClient, NewAuthPairingToken, ThreadBroadcastItem};
@@ -454,7 +456,10 @@ mod tests {
                 .connect_with(
                     SqliteConnectOptions::new()
                         .filename(temp.path().join(crate::db::DB_FILENAME))
-                        .create_if_missing(true),
+                        .create_if_missing(true)
+                        // As the app opens it. SQLite's defaults flush every migration to disk.
+                        .journal_mode(SqliteJournalMode::Wal)
+                        .synchronous(SqliteSynchronous::Normal),
                 )
                 .await,
         );
