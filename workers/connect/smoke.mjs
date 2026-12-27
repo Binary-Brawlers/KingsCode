@@ -349,6 +349,7 @@ test(
     await once(cloudServer, "listening");
     const cloudOrigin = "https://127.0.0.1:" + cloudServer.address().port;
 
+    let loseNextJoinAnswer = false;
     const relay = deployment(t, { ALLOWED_ACCOUNTS: "", CLOUD_ORIGIN: cloudOrigin });
     const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) });
     const sockets = new WebSocketServer({ noServer: true });
@@ -385,6 +386,12 @@ test(
         }),
         relay.env,
       );
+      if (loseNextJoinAnswer && req.url === "/v1/cloud/join") {
+        assert.equal(response.status, 200);
+        loseNextJoinAnswer = false;
+        res.destroy();
+        return;
+      }
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     });
@@ -457,8 +464,14 @@ test(
       return { api, cli, child, environmentId: runtime.environmentId };
     }
 
-    // 1. First computer creates the Connect account automatically.
+    // 1. First computer creates the Connect account automatically, even if it has to retry
+    // because the connection dropped after the relay created it.
     const mac = await startDaemon("Mac");
+    loseNextJoinAnswer = true;
+    const lost = await mac.api({ action: "cloud-enable", label: "Mac" });
+    assert.equal(lost.enabled, false);
+    assert.ok(lost.error);
+    assert.equal(loseNextJoinAnswer, false);
     const macEnabled = await mac.api({ action: "cloud-enable", label: "Mac" });
     assert.equal(macEnabled.enabled, true);
     assert.equal(macEnabled.cloud, true);

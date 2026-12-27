@@ -279,6 +279,30 @@ describe("Cloud sign-in", () => {
     assert.equal(results[0].body.account, results[1].body.account);
   });
 
+  test("a computer that never heard its account was created can finish", async (t) => {
+    const { relay, join, machines } = cloudRelay(t);
+    const claim = { admin: newToken(), machine: machineHeader() };
+    const account = sha256(claim.admin);
+    await join("ada", claim);
+    // As if that answer was lost. The same request again gets the same account.
+    const again = await join("ada", claim);
+    assert.deepEqual(again.body, { account, claimed: true, machines: [] });
+    const listed = await machines(account, claim.admin);
+    assert.equal((await listed.json()).machines.length, 1);
+    // Anyone without that secret still has to ask, as does another computer's key.
+    assert.equal((await join("ada", { admin: newToken() })).body.claimed, false);
+    assert.equal((await join("ada", { admin: claim.admin })).status, 409);
+
+    // The same holds when the lost answer was to replacing the account.
+    const next = { admin: newToken(), machine: claim.machine };
+    await join("ada", { ...next, replace: true });
+    for (const replace of [false, true]) {
+      const { body } = await join("ada", { ...next, replace });
+      assert.deepEqual(body, { account: sha256(next.admin), claimed: true, machines: [] });
+    }
+    assert.equal((await relay.call("devices", { account, token: claim.admin })).status, 410);
+  });
+
   test("tickets work once and bad requests do not use them up", async (t) => {
     const { requests, ticket, post } = cloudRelay(t);
     const deviceId = sha256(newToken());
