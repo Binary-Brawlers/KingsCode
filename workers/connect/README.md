@@ -31,6 +31,7 @@ When `CLOUD_ORIGIN` is set:
 - The first computer creates the Connect account and pins its machine identity.
 - Later computers and devices are registered as temporary joiners (15 minutes, max 16 per account) so they can connect to online computers on the account and perform an X25519 pairing handshake. Both sides display an 8-digit code derived from the commitment, ephemeral keys, and machine identity; only after the owner approves the matching code on an existing computer and confirms it on the newcomer are the account secret (for computers) or device key (for devices) delivered end-to-end encrypted.
 - If all computers on an account are lost, a computer can pass `"replace": true` to start a fresh account and retire the old one. The old account's computers then get `410` from `GET devices` and end the sessions of the devices they approved.
+- Every 15 minutes the relay asks `{CLOUD_ORIGIN}/v1/connect/status` whether the user is suspended. A suspended user's computers and devices are disconnected and get `403 account_suspended` until the suspension is lifted; nothing is deleted. If Cloud gives no clear answer, nothing changes. Direct connections that do not pass through the relay are not affected.
 
 ## 2. Deploy
 
@@ -129,6 +130,7 @@ Send `{"token": "<device token>"}` as the first text frame, then wait for the li
 | `1008` | Invalid host frame, or a client frame sent before `ready`    |
 | `1009` | Frame too large                                              |
 | `4401` | Unknown or revoked device token                              |
+| `4403` | The KingsCode Cloud user is suspended                        |
 | `4404` | Machine offline, or its connection was lost                  |
 | `4408` | No token within 10 seconds                                   |
 | `4409` | Host replaced by a newer connection                          |

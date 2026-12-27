@@ -17,6 +17,9 @@ import {
 
 export const CLOUD_JOIN_PATH = "/v1/cloud/join";
 const CLOUD_TIMEOUT_MS = 10_000;
+/** How often to ask Cloud whether a user is suspended. */
+const STATUS_INTERVAL_MS = 15 * 60_000;
+const SUBJECT_HEADER = "X-KC-Subject";
 const TICKET = /^[A-Za-z0-9_-]{16,256}$/;
 const SUBJECT = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -46,6 +49,24 @@ async function redeem(ticket: string, origin: string): Promise<string | Response
   return failure(503, "cloud_unavailable");
 }
 
+/** Whether Cloud lets a user use Connect. `null` when it gave no clear answer. */
+async function isActive(subject: string, origin: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(origin + "/v1/connect/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const { active } = await response.json<{ active?: unknown }>();
+    return typeof active === "boolean" ? active : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function joinWithCloud(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD_ORIGIN || !env.CLOUD_ACCOUNTS) return failure(404, "not_found");
   if (request.method === "OPTIONS") {
@@ -65,7 +86,11 @@ export async function joinWithCloud(request: Request, env: Env): Promise<Respons
   if (typeof subject !== "string") return subject;
   try {
     return await env.CLOUD_ACCOUNTS.getByName(subject).fetch(
-      new Request("https://internal/join", { method: "POST", body }),
+      new Request("https://internal/join", {
+        method: "POST",
+        body,
+        headers: { [SUBJECT_HEADER]: subject },
+      }),
     );
   } catch {
     console.warn("connect_unavailable");
@@ -86,9 +111,39 @@ export class CloudAccount {
 
   /** One at a time, so two computers signing in together cannot both create the account. */
   fetch(request: Request): Promise<Response> {
-    const result = this.#last.then(() => this.#join(request));
+    return this.#queue(() => this.#join(request));
+  }
+
+  /** Follows the user's suspension, which their connected computers would never notice. */
+  alarm(): Promise<void> {
+    return this.#queue(async () => {
+      // Set first, so that a failure below cannot end the checks.
+      await this.#state.storage.setAlarm(Date.now() + STATUS_INTERVAL_MS);
+      const subject = await this.#state.storage.get<string>("subject");
+      if (!subject || !this.#env.CLOUD_ORIGIN) return;
+      // An outage must neither cut anyone off nor let a suspended user back in.
+      const active = await isActive(subject, this.#env.CLOUD_ORIGIN);
+      if (active !== null) await this.#setPaused(!active);
+    });
+  }
+
+  #queue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.#last.then(task);
     this.#last = result.catch(() => undefined);
     return result;
+  }
+
+  /** Returns false if the account could not be told, so that the next check tries again. */
+  async #setPaused(paused: boolean): Promise<boolean> {
+    const { storage } = this.#state;
+    if (((await storage.get<boolean>("paused")) ?? false) === paused) return true;
+    const account = await storage.get<string>("account");
+    if (account) {
+      const told = await this.#call(account, paused ? "/pause" : "/resume");
+      if (!told.ok && told.status !== 404) return false;
+    }
+    await storage.put("paused", paused);
+    return true;
   }
 
   #call(account: string, path: string, body?: unknown): Promise<Response> {
@@ -103,6 +158,13 @@ export class CloudAccount {
     const join = parseCloudJoin(await request.text());
     if (!join) return failure(400, "invalid_join");
     const { device, claim, replace } = join;
+    const subject = request.headers.get(SUBJECT_HEADER);
+    if (subject) await this.#state.storage.put("subject", subject);
+    if ((await this.#state.storage.getAlarm()) === null) {
+      await this.#state.storage.setAlarm(Date.now() + STATUS_INTERVAL_MS);
+    }
+    // Cloud gives suspended users no tickets, so a suspension it reported earlier is over.
+    if (!(await this.#setPaused(false))) return failure(503, "unavailable");
     const current = await this.#state.storage.get<string>("account");
     if (current && !replace) {
       const roster = await this.#call(current, "/roster");
