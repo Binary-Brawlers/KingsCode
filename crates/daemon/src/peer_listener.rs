@@ -21,6 +21,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+use crate::connect::computers;
 use crate::peer_access::plugin_environment_id;
 use crate::{DaemonState, auth_http, gzip, http, mcp, middleware, peer_thread_http};
 
@@ -127,20 +128,23 @@ pub async fn ensure(state: &Arc<DaemonState>) -> Result<SocketAddr, String> {
 }
 
 /// Whether an active grant here lets `environment_id` (any machine when `None`) use a link.
-/// Plugins hold a peer grant too, but reach this daemon through the relay, not this listener.
+/// Plugins and the other computers of a Connect account hold a peer grant too, but reach this
+/// daemon through the relay, not this listener.
 async fn has_grant(state: &DaemonState, environment_id: Option<&str>) -> bool {
-    match state.store.list_active_auth_clients(crate::now_ms()).await {
-        Ok(clients) => clients.iter().any(|client| {
-            client.client_surface == "peer"
-                && client.peer_environment_id.as_deref().is_some_and(|id| {
-                    environment_id.map_or_else(
-                        || id != plugin_environment_id(&client.id),
-                        |wanted| id == wanted,
-                    )
-                })
-        }),
-        Err(_) => false,
-    }
+    let Ok(clients) = state.store.list_active_auth_clients(crate::now_ms()).await else {
+        return false;
+    };
+    let account = computers::session_clients(state).await;
+    clients.iter().any(|client| {
+        client.client_surface == "peer"
+            && !account.contains(&client.id)
+            && client.peer_environment_id.as_deref().is_some_and(|id| {
+                environment_id.map_or_else(
+                    || id != plugin_environment_id(&client.id),
+                    |wanted| id == wanted,
+                )
+            })
+    })
 }
 
 /// Brings the listener back after a restart while any machine still holds a link here.
@@ -202,10 +206,16 @@ mod tests {
         )
         .await);
         let state = handle.state();
+        assert!(computers::tests::admit_computer(state, "laptop").await);
+        resume(state).await;
+        assert!(state.peer_listener.0.lock().await.is_none());
+        assert!(!has_grant(state, Some("laptop")).await);
+
         // A machine picks its own ID, so one that looks like a plugin's must still count.
         for (id, environment_id, listens) in [
             ("plugin", plugin_environment_id("plugin"), false),
             ("machine", "mcp-studio".to_string(), true),
+            ("linked by hand too", "laptop".to_string(), true),
         ] {
             ok(state
                 .store
@@ -225,6 +235,7 @@ mod tests {
             let running = state.peer_listener.0.lock().await.is_some();
             assert_eq!(running, listens, "{id}");
         }
+        assert!(has_grant(state, Some("laptop")).await);
         handle.shutdown().await;
     }
 }
