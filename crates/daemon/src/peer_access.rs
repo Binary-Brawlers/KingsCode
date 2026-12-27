@@ -67,6 +67,12 @@ impl PeerAccess {
     }
 }
 
+/// The environment ID stored for a plugin code. It names no machine, so it is made from the
+/// client's own ID; a linked machine sends its ID before it has a client here.
+pub(crate) fn plugin_environment_id(client_id: &str) -> String {
+    format!("mcp-{client_id}")
+}
+
 /// Where a peer may execute turns. Read operations are independent of this policy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

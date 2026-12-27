@@ -1,7 +1,7 @@
 //! Opt-in MCP grants. Only the connector secret is delivered through OAuth. The
 //! peer bearer stays on this machine and cannot be supplied by a relay frame.
 use super::*;
-use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace};
+use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace, plugin_environment_id};
 use axum::http::{HeaderMap, header};
 
 const LIFETIME_MS: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -55,7 +55,7 @@ pub(super) async fn invite(
         client_surface: "peer".into(),
         token_hash: sha256_hex(&peer_token(cfg, &secret)),
         scopes_json,
-        peer_environment_id: Some(format!("mcp-{id}")),
+        peer_environment_id: Some(plugin_environment_id(&id)),
         mcp_access_json: Some(grant_json),
         created_at_ms: now,
         expires_at_ms: Some(now + LIFETIME_MS),
