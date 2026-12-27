@@ -809,6 +809,8 @@ async fn append_durable_events_batches_atomically_and_updates_read_tool_output()
                     blob_id: "img-1".to_string(),
                     mime_type: "image/png".to_string(),
                     byte_size: 42,
+                    label: None,
+                    source_path: None,
                 }],
             },
         ),
