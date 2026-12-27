@@ -315,9 +315,9 @@ enum Progress {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Machine {
-    environment_id: String,
-    label: String,
-    public_key: String,
+    pub(super) environment_id: String,
+    pub(super) label: String,
+    pub(super) public_key: String,
     online: bool,
 }
 
@@ -518,7 +518,7 @@ async fn ask(
 }
 
 /// The next text frame, or `None` once the connection has ended. Cancellation safe.
-async fn next_text<S>(socket: &mut S) -> Option<String>
+pub(super) async fn next_text<S>(socket: &mut S) -> Option<String>
 where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {

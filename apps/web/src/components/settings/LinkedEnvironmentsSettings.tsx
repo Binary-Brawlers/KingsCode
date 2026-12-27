@@ -39,6 +39,7 @@ import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { isConnectUrl } from "../media/connectMedia";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -179,7 +180,9 @@ function LinkedEnvironmentRow({
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
-          <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
+          <p className="truncate text-xs text-muted-foreground/80">
+            {link.urls.map(linkAddressLabel).join(", ")}
+          </p>
         </div>
         {canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -684,6 +687,11 @@ export function LinkEnvironmentDialog({
       </DialogPopup>
     </Dialog>
   );
+}
+
+/** Connect's own addresses mean nothing to people, so they show as the service's name. */
+export function linkAddressLabel(url: string): string {
+  return isConnectUrl(url) ? "KingsCode Connect" : url;
 }
 
 /** What a link's health means for the user, in a sentence. */

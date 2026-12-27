@@ -16,7 +16,7 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
-const IO_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const HEARTBEAT: Duration = Duration::from_secs(25);
 /// Longest silence between two fragments of a request.
 const REQUEST_IDLE: Duration = Duration::from_secs(60);
@@ -27,9 +27,9 @@ const MAX_STREAMS: usize = 64;
 // fragments can be in flight in either direction on a windowed stream.
 pub(super) const WINDOW: usize = 4;
 /// Plaintext bytes per outgoing fragment. The relay caps an encoded frame at 1 MiB.
-const FRAGMENT_BYTES: usize = 128 * 1024;
+pub(super) const FRAGMENT_BYTES: usize = 128 * 1024;
 /// Fits the daemon's largest attachment (50 MiB) as base64 inside a JSON request.
-const MAX_MESSAGE_BYTES: usize = 72 * 1024 * 1024;
+pub(super) const MAX_MESSAGE_BYTES: usize = 72 * 1024 * 1024;
 /// A device without a grant only ever gets a `pending` reply, so its request stays small.
 const MAX_PENDING_BYTES: usize = 64 * 1024;
 /// Encoded input waiting for one stream. Holds a whole `MAX_MESSAGE_BYTES` message.
@@ -250,11 +250,15 @@ where
                 } else {
                     // A device without keys asks for them. Only accounts joined with Cloud do this.
                     let commitment=data.strip_prefix("pair:").filter(|_| cfg.cloud);
-                    let Some(nonce)=commitment.or_else(|| data.strip_prefix("window:")) else {continue};
+                    // Another computer on the account, naming itself after its nonce.
+                    let computer=data.strip_prefix("computer:").filter(|_| device_id==cfg.computers_device()).and_then(|v| v.split_once(':'));
+                    let nonce=commitment.or_else(|| data.strip_prefix("window:")).or(computer.map(|(nonce,_)| nonce));
+                    let Some(nonce)=nonce else {continue};
                     let window=commitment.is_none().then(|| Arc::new(Semaphore::new(WINDOW)));
                     if !valid_id(&device_id)||!valid_id(nonce){continue}
                     let pairing=commitment.is_some();
-                    let pending=pairing||!cfg.grants.contains_key(&device_id);
+                    let pending=pairing||(computer.is_none()&&!cfg.grants.contains_key(&device_id));
+                    let computer=computer.map(|(_,environment_id)| environment_id.to_owned());
                     if tasks.len()>=MAX_STREAMS || (pending && streams.values().filter(|q|q.pending).count()>=8) {
                         if tx.try_send(frame(&stream,None)).is_err(){return true}
                         continue;
@@ -269,6 +273,8 @@ where
                     tasks.spawn(async move {
                         if pairing {
                             pairing::host(&out, input, &state, &device_id, &data).await;
+                        } else if let Some(environment_id) = computer {
+                            serve_computer(&out, input, &state, &cfg, &environment_id, &data).await;
                         } else {
                             serve(&out, input, &state, &cfg, &device_id, &data).await;
                         }
@@ -471,6 +477,71 @@ impl Receiver {
     }
 }
 
+/// Answers the other side's nonce and opens the encrypted channel. `context` ends with that nonce.
+async fn handshake<'a>(
+    out: &'a Output,
+    input: mpsc::UnboundedReceiver<Fragment>,
+    key: &str,
+    context: &str,
+) -> Option<(Sender<'a>, Receiver)> {
+    let Ok(nonce) = generate_random_hex_256() else {
+        return None;
+    };
+    let (Some(read), Some(write)) = (
+        Cipher::new(key, &format!("{context}:{nonce}:in")),
+        Cipher::new(key, &format!("{context}:{nonce}:out")),
+    ) else {
+        return None;
+    };
+    let tx = Sender { out, cipher: write };
+    let rx = Receiver {
+        input,
+        cipher: read,
+        partial: Vec::new(),
+    };
+    out.send(Some(nonce)).await.then_some((tx, rx))
+}
+
+/// Serves one HTTP exchange for another computer on the account, as the peer session it has here.
+async fn serve_computer(
+    out: &Output,
+    input: mpsc::UnboundedReceiver<Fragment>,
+    state: &DaemonState,
+    cfg: &Config,
+    environment_id: &str,
+    client_nonce: &str,
+) {
+    let context = computers::context(
+        environment_id,
+        &state.environment_id,
+        &state.peer_identity.public_key(),
+        client_nonce,
+    );
+    let key = cfg.key(&cfg.computers_device());
+    let Some((mut tx, mut rx)) = handshake(out, input, &key, &context).await else {
+        return;
+    };
+    let Some(mut request) = rx.read(MAX_MESSAGE_BYTES, REQUEST_IDLE).await else {
+        return;
+    };
+    let Some(id) = computers::session(state, cfg, environment_id).await else {
+        if tx.send(json!({"status":403,"headers":{}})).await {
+            tx.send(json!({"end":true})).await;
+        }
+        return;
+    };
+    let is_http = request.get("kind").and_then(Value::as_str) == Some("http");
+    let Some(headers) = request.get_mut("headers").and_then(Value::as_object_mut) else {
+        return;
+    };
+    // Replaces whatever was sent, so this channel only ever acts as that session.
+    let bearer = format!("Bearer {}", cfg.bearer(&id));
+    headers.insert("authorization".into(), json!(bearer));
+    if is_http {
+        exchange(state.listen_addr, &request, &mut tx, &mut rx).await;
+    }
+}
+
 async fn serve(
     out: &Output,
     input: mpsc::UnboundedReceiver<Fragment>,
@@ -479,30 +550,14 @@ async fn serve(
     device: &str,
     client_nonce: &str,
 ) {
-    let Ok(nonce) = generate_random_hex_256() else {
-        return;
-    };
     let context = format!(
-        "kc-connect-v1:{}:{}:{client_nonce}:{nonce}",
+        "kc-connect-v1:{}:{}:{client_nonce}",
         state.environment_id,
         state.peer_identity.public_key()
     );
-    let key = cfg.key(device);
-    let (Some(read), Some(write)) = (
-        Cipher::new(&key, &format!("{context}:in")),
-        Cipher::new(&key, &format!("{context}:out")),
-    ) else {
+    let Some((mut tx, mut rx)) = handshake(out, input, &cfg.key(device), &context).await else {
         return;
     };
-    let mut tx = Sender { out, cipher: write };
-    let mut rx = Receiver {
-        input,
-        cipher: read,
-        partial: Vec::new(),
-    };
-    if !out.send(Some(nonce)).await {
-        return;
-    }
     let grant = cfg.grants.get(device);
     let limit = if grant.is_some() {
         MAX_MESSAGE_BYTES
@@ -618,6 +673,7 @@ async fn http(addr: SocketAddr, path: &str, request: &Value, tx: &mut Sender<'_>
                         | "range"
                         | "if-none-match"
                         | "if-modified-since"
+                        | "kingscode-mode-limit"
                 ))
                 && let Some(v) = v.as_str()
             {
@@ -1187,6 +1243,113 @@ mod tests {
             reply(&mut peer, stream).await,
             Some(json!({"status":403}).to_string())
         );
+        drop(peer);
+        ok(soon(done).await);
+        handle.shutdown().await;
+    }
+
+    /// Sends `request` from the computer `from`, with this test passing frames on as the Worker
+    /// does. `claimed` is the computer the relay says is calling.
+    async fn from_computer(
+        peer: &mut Peer,
+        state: &DaemonState,
+        cfg: &Config,
+        [from, claimed]: [&str; 2],
+        request: &Value,
+    ) -> Result<reqwest::Response, computers::Failure> {
+        let (near, far) = tokio::io::duplex(1024 * 1024);
+        let near = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut far = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        let (to, to_key) = (
+            state.environment_id.clone(),
+            state.peer_identity.public_key(),
+        );
+        let (cfg_copy, from, request) = (cfg.clone(), from.to_owned(), request.clone());
+        let (head, mut answer) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let route = [from.as_str(), to.as_str(), to_key.as_str()];
+            computers::exchange(near, &cfg_copy, route, &request, head).await;
+        });
+        let stream = ok(generate_random_hex_256());
+        let device = cfg.computers_device();
+        let relaying = async {
+            loop {
+                tokio::select! {
+                    sent = far.next() => {
+                        let Some(Ok(Message::Text(text))) = sent else { return };
+                        let text = match text.strip_prefix("computer:").and_then(|v| v.split_once(':')) {
+                            Some((nonce, _)) => format!("computer:{nonce}:{claimed}"),
+                            None => text.to_string(),
+                        };
+                        deliver(peer, &stream, &device, &text).await;
+                    }
+                    data = reply(peer, &stream) => match data {
+                        Some(data) => ok(far.send(Message::Text(data.into())).await),
+                        None => return,
+                    },
+                }
+            }
+        };
+        soon(relaying).await;
+        drop(far);
+        match soon(&mut answer).await {
+            Ok(result) => result,
+            Err(_) => Err(computers::Failure::Unreachable),
+        }
+    }
+
+    #[tokio::test]
+    async fn computers_on_the_account_reach_each_other_until_revoked() {
+        let dir = ok(tempfile::tempdir());
+        let listener = ok(TcpListener::bind("127.0.0.1:0").await);
+        let config = DaemonConfig::new(dir.path().to_path_buf(), "test");
+        let handle = ok(DaemonHandle::start(listener, config).await);
+        let state = handle.state();
+        let cfg = computers::tests::config();
+        let id = some(computers::tests::admit_listed(state, &cfg, "laptop").await);
+        let (mut peer, done) = relay_peer(state, &cfg).await;
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
+        let request = json!({
+            "kind":"http","method":"POST","path":"/mcp","body":B64.encode(list),
+            "headers":{"content-type":"application/json","authorization":"Bearer made-up"},
+        });
+
+        let laptop = ["laptop", "laptop"];
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &request).await);
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = ok(response.bytes().await);
+        let tools: Value = ok(serde_json::from_slice(&body));
+        let names: Vec<_> = some(tools.pointer("/result/tools").and_then(Value::as_array))
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(names.contains(&"thread_launch"), "{names:?}");
+
+        // The session is only good for what peers may do.
+        let owner = json!({"kind":"http","method":"POST","path":"/api/connect","headers":{}});
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &owner).await);
+        assert!(response.status().is_client_error());
+
+        // A relay that names another computer breaks the channel.
+        let forged = from_computer(&mut peer, state, &cfg, ["tablet", "laptop"], &request).await;
+        assert!(forged.is_err());
+
+        assert!(revoke_session(state, &id).await);
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &request).await);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        // Other devices cannot use the greeting.
+        let nonce = "d".repeat(64);
+        let greeting = format!("computer:{nonce}:laptop");
+        deliver(&mut peer, "stranger", &"a".repeat(64), &greeting).await;
+        ok(peer.send(Message::Ping(Bytes::from_static(b"hi"))).await);
+        loop {
+            match ok(some(soon(peer.next()).await)) {
+                Message::Pong(_) => break,
+                Message::Text(raw) => assert!(!raw.contains("stranger")),
+                _ => {}
+            }
+        }
         drop(peer);
         ok(soon(done).await);
         handle.shutdown().await;
