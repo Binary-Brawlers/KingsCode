@@ -12,6 +12,7 @@ use crate::{
 };
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use kingscode_core::NewAuthClient;
+use kingscode_protocol::CloudSignInResult;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
