@@ -454,13 +454,14 @@ pub(super) async fn manage(
     }
     let mut rows = vec![];
     for d in devices {
+        // A failed lookup must not hide Revoke for a device that may still have access.
         let approved = if let Some(id) = cfg.grants.get(&d.device_id) {
-            matches!(
+            !matches!(
                 state
                     .store
                     .find_active_auth_client_by_id(id, now_ms())
                     .await,
-                Ok(Some(_))
+                Ok(None)
             )
         } else {
             false
