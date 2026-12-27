@@ -502,6 +502,19 @@ async fn handshake<'a>(
     out.send(Some(nonce)).await.then_some((tx, rx))
 }
 
+/// Answers an HTTP exchange without asking the local daemon.
+async fn answer(tx: &mut Sender<'_>, status: StatusCode, body: &Value) {
+    for message in [
+        json!({"status":status.as_u16(),"headers":{"content-type":"application/json"}}),
+        json!({"body":B64.encode(body.to_string())}),
+        json!({"end":true}),
+    ] {
+        if !tx.send(message).await {
+            return;
+        }
+    }
+}
+
 /// Serves one HTTP exchange for another computer on the account, as the peer session it has here.
 async fn serve_computer(
     out: &Output,
@@ -525,11 +538,15 @@ async fn serve_computer(
         return;
     };
     let Some(id) = computers::session(state, cfg, environment_id).await else {
-        if tx.send(json!({"status":403,"headers":{}})).await {
-            tx.send(json!({"end":true})).await;
-        }
+        answer(&mut tx, StatusCode::UNAUTHORIZED, &Value::Null).await;
         return;
     };
+    // Handled here, because the daemon cannot tell this from the owner revoking the session.
+    if request.get("path").and_then(Value::as_str) == Some("/api/auth/logout") {
+        let ended = computers::leave(state, environment_id).await;
+        answer(&mut tx, StatusCode::OK, &json!({"ok":ended})).await;
+        return;
+    }
     let is_http = request.get("kind").and_then(Value::as_str) == Some("http");
     let Some(headers) = request.get_mut("headers").and_then(Value::as_object_mut) else {
         return;
@@ -1326,9 +1343,13 @@ mod tests {
         assert!(names.contains(&"thread_launch"), "{names:?}");
 
         // The session is only good for what peers may do.
-        let owner = json!({"kind":"http","method":"POST","path":"/api/connect","headers":{}});
+        let owner = json!({
+            "kind":"http","method":"POST","path":"/api/connect",
+            "headers":{"content-type":"application/json"},
+            "body":B64.encode(json!({"action":"status"}).to_string()),
+        });
         let response = ok(from_computer(&mut peer, state, &cfg, laptop, &owner).await);
-        assert!(response.status().is_client_error());
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
         // A relay that names another computer breaks the channel.
         let forged = from_computer(&mut peer, state, &cfg, ["tablet", "laptop"], &request).await;
@@ -1336,7 +1357,15 @@ mod tests {
 
         assert!(revoke_session(state, &id).await);
         let response = ok(from_computer(&mut peer, state, &cfg, laptop, &request).await);
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // A computer can end its own session, which then really is over.
+        let id = some(computers::tests::admit_listed(state, &cfg, "laptop").await);
+        let logout = json!({"kind":"http","method":"POST","path":"/api/auth/logout","headers":{}});
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &logout).await);
+        assert_eq!(ok(response.text().await), r#"{"ok":true}"#);
+        let active = state.store.find_active_peer_client_by_id(&id, now_ms());
+        assert!(ok(active.await).is_none());
 
         // Other devices cannot use the greeting.
         let nonce = "d".repeat(64);

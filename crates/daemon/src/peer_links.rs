@@ -783,7 +783,8 @@ async fn logout(state: &DaemonState, record: &PeerLinkRecord) -> bool {
     let (Ok(client), Some(origin)) = (state.peer_links.client(), verified.origins.first()) else {
         return false;
     };
-    match send(
+    match send_linked(
+        state,
         client
             .post(format!("{origin}/api/auth/logout"))
             .bearer_auth(&record.bearer_token)
@@ -812,8 +813,7 @@ async fn unlink(state: &DaemonState, id: &str) -> Result<Value, RpcError> {
     if !computers::keep_unlinked(state, id).await {
         return Err(STORAGE.link_rpc(None));
     }
-    // A link made by Connect holds no credential that could outlive it.
-    let ended_there = computers::is_link(&record) || logout(state, &record).await;
+    let ended_there = logout(state, &record).await;
     match state
         .store
         .remove_peer_link(id, &record.issuer_session_id)

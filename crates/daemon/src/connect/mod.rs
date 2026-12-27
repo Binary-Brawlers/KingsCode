@@ -724,15 +724,17 @@ pub(super) async fn manage(
                 return Err(internal);
             }
         }
-        if state.store.set_setting_value(STORAGE, None).await.is_err() {
-            return Err(internal);
-        }
         if let Some(task) = job.take() {
             task.abort();
             // Until it has stopped, it could still link the computers forgotten below.
             let _ = task.await;
         }
-        computers::clear(&state, &cfg).await;
+        if !computers::clear(&state, &cfg).await
+            || state.store.set_setting_value(STORAGE, None).await.is_err()
+        {
+            *job = Some(launch(&state, cfg));
+            return Err(internal);
+        }
         let _ = cfg
             .request(
                 "DELETE",

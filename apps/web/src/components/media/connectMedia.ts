@@ -25,6 +25,11 @@ export function isConnectUrl(
   }
 }
 
+/** Connect's own addresses mean nothing to people, so they show as the service's name. */
+export function connectAddressLabel(url: string): string {
+  return isConnectUrl(url) ? "KingsCode Connect" : url;
+}
+
 /** Only media types survive: a Blob URL has the app's origin, so it must never name a web page. */
 export function connectMediaType(contentType: string | null): string {
   const type = (contentType ?? "").split(";", 1)[0]!.trim().toLowerCase();

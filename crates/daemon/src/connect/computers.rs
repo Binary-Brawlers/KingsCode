@@ -47,6 +47,9 @@ const ADDRESS_SUFFIX: &str = ".kc.invalid";
 struct Session {
     client_id: String,
     expires_at_ms: i64,
+    /// Revoked by the owner of this computer. Outlives the session itself, so that neither its
+    /// expiry nor leaving and rejoining the account lets the other computer back in.
+    revoked: bool,
 }
 type Sessions = HashMap<String, Session>;
 
@@ -134,19 +137,20 @@ pub(super) async fn session(
     let Some(sessions) = stored::<Sessions>(state, SESSIONS).await else {
         return None;
     };
-    if let Some(session) = sessions
-        .get(environment_id)
-        .filter(|session| session.expires_at_ms > now_ms())
-    {
-        // Never replaced while it has not expired, or revoking it would achieve nothing.
-        return match state
-            .store
-            .find_active_peer_client_by_id(&session.client_id, now_ms())
-            .await
-        {
-            Ok(Some(_)) => Some(session.client_id.clone()),
-            _ => None,
-        };
+    match sessions.get(environment_id) {
+        Some(session) if session.revoked => return None,
+        Some(session) if session.expires_at_ms > now_ms() => {
+            // Not replaced when it is gone, because then the owner has just revoked it.
+            return match state
+                .store
+                .find_active_peer_client_by_id(&session.client_id, now_ms())
+                .await
+            {
+                Ok(Some(_)) => Some(session.client_id.clone()),
+                _ => None,
+            };
+        }
+        _ => {}
     }
     if environment_id == state.environment_id {
         return None;
@@ -195,6 +199,7 @@ async fn admit(
     let session = Session {
         client_id: id.clone(),
         expires_at_ms,
+        revoked: false,
     };
     sessions.insert(environment_id.to_owned(), session);
     if !store(state, SESSIONS, &sessions).await {
@@ -218,39 +223,85 @@ pub(super) async fn sync(state: &DaemonState, cfg: &Config) {
         None if cfg.replaced().await => Vec::new(),
         None => return,
     };
-    end_sessions(state, &machines).await;
+    review_sessions(state, &machines).await;
     reconcile_links(state, cfg, &machines).await;
 }
 
-/// Forgets every other computer when this one leaves the account.
-pub(super) async fn clear(state: &DaemonState, cfg: &Config) {
-    end_sessions(state, &[]).await;
+/// Forgets every other computer, and what the owner decided about them, when this one leaves the
+/// account. False if that could not be saved, so that leaving can be tried again.
+pub(super) async fn clear(state: &DaemonState, cfg: &Config) -> bool {
     reconcile_links(state, cfg, &[]).await;
-    let _ = state.store.set_setting_value(UNLINKED, None).await;
+    let _guard = state.connect.sessions.lock().await;
+    let Some(sessions) = stored::<Sessions>(state, SESSIONS).await else {
+        return false;
+    };
+    for key in [UNLINKED, SESSIONS] {
+        if state.store.set_setting_value(key, None).await.is_err() {
+            return false;
+        }
+    }
+    for session in sessions.values() {
+        let _ = revoke_session(state, &session.client_id).await;
+    }
+    true
 }
 
-/// Ends the sessions of computers that are not in `machines`.
-async fn end_sessions(state: &DaemonState, machines: &[pairing::Machine]) {
+/// Ends the session of a computer that asked for that itself, which does not keep it out.
+pub(super) async fn leave(state: &DaemonState, environment_id: &str) -> bool {
+    let _guard = state.connect.sessions.lock().await;
+    let Some(mut sessions) = stored::<Sessions>(state, SESSIONS).await else {
+        return false;
+    };
+    let Some(session) = sessions.remove(environment_id) else {
+        return true;
+    };
+    store(state, SESSIONS, &sessions).await && revoke_session(state, &session.client_id).await
+}
+
+/// Notes which sessions the owner revoked, and ends those of computers not in `machines`.
+async fn review_sessions(state: &DaemonState, machines: &[pairing::Machine]) {
     let _guard = state.connect.sessions.lock().await;
     let Some(mut sessions) = stored::<Sessions>(state, SESSIONS).await else {
         return;
     };
-    let gone: Vec<_> = sessions
-        .keys()
-        .filter(|id| !machines.iter().any(|m| &m.environment_id == *id))
-        .cloned()
-        .collect();
-    if gone.is_empty() {
-        return;
-    }
-    for environment_id in gone {
-        if let Some(session) = sessions.get(&environment_id)
-            && revoke_session(state, &session.client_id).await
-        {
-            sessions.remove(&environment_id);
+    let now = now_ms();
+    let mut changed = false;
+    let mut gone = Vec::new();
+    for (environment_id, session) in &mut sessions {
+        if session.revoked {
+            continue;
+        }
+        if session.expires_at_ms > now {
+            let active = state
+                .store
+                .find_active_peer_client_by_id(&session.client_id, now)
+                .await;
+            match active {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    session.revoked = true;
+                    changed = true;
+                    continue;
+                }
+                Err(_) => return,
+            }
+        }
+        if !machines.iter().any(|m| &m.environment_id == environment_id) {
+            gone.push((environment_id.clone(), session.client_id.clone()));
         }
     }
-    let _ = store(state, SESSIONS, &sessions).await;
+    for (environment_id, _) in &gone {
+        sessions.remove(environment_id);
+    }
+    if !changed && gone.is_empty() {
+        return;
+    }
+    // Saved first, or a session ended below could later pass for one the owner revoked.
+    if store(state, SESSIONS, &sessions).await {
+        for (_, client_id) in gone {
+            let _ = revoke_session(state, &client_id).await;
+        }
+    }
 }
 
 /// Makes the links Connect is responsible for match `machines`. A link the owner made stays as it
@@ -666,6 +717,13 @@ pub(super) mod tests {
         })))
     }
 
+    async fn saved_sessions(state: &DaemonState) -> Sessions {
+        match stored(state, SESSIONS).await {
+            Some(sessions) => sessions,
+            None => panic!("unreadable sessions"),
+        }
+    }
+
     async fn linked(state: &DaemonState) -> Vec<(String, String)> {
         let mut rows: Vec<_> = ok(state.store.list_peer_links().await)
             .into_iter()
@@ -728,12 +786,27 @@ pub(super) mod tests {
         reconcile_links(state, &cfg, &machines).await;
         assert_eq!(linked(state).await, [row("manual", "Chosen by hand")]);
 
-        // Leaving the account ends the sessions of the others here, and forgets what was unlinked.
         let Some(id) = admit_listed(state, &cfg, "vps").await else {
             panic!("not admitted");
         };
         assert_eq!(session(state, &cfg, "vps").await, Some(id.clone()));
-        clear(state, &cfg).await;
+        // One the owner revoked stays out, even after it left the account and came back.
+        assert!(revoke_session(state, &id).await);
+        review_sessions(state, &[]).await;
+        review_sessions(state, &machines).await;
+        assert_eq!(session(state, &cfg, "vps").await, None);
+        let kept = saved_sessions(state).await;
+        assert!(kept.get("vps").is_some_and(|session| session.revoked));
+
+        assert!(clear(state, &cfg).await);
+        assert!(saved_sessions(state).await.is_empty());
+
+        // One that merely left does not.
+        let Some(id) = admit_listed(state, &cfg, "vps").await else {
+            panic!("not admitted");
+        };
+        review_sessions(state, &[]).await;
+        assert!(saved_sessions(state).await.is_empty());
         let active = state.store.find_active_peer_client_by_id(&id, now_ms());
         assert!(ok(active.await).is_none());
         reconcile_links(state, &cfg, &machines).await;
