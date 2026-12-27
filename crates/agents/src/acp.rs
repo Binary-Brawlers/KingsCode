@@ -957,9 +957,9 @@ pub enum TurnOutcome {
     Failed,
 }
 
-/// Called with `(thread_id, outcome)` after a turn's final event is stored and the thread is
-/// no longer marked running.
-pub type TurnEndedHook = Arc<dyn Fn(String, TurnOutcome) + Send + Sync>;
+/// Called with `(thread_id, turn_id, outcome)` after a turn's final event is stored and the
+/// thread is no longer marked running.
+pub type TurnEndedHook = Arc<dyn Fn(String, String, TurnOutcome) + Send + Sync>;
 
 /// Spawns a non-blocking ACP Session Actor for a thread.
 pub fn spawn_acp_session_actor(
@@ -1074,9 +1074,9 @@ impl AcpActor {
         self.notify_active_turns(next);
     }
 
-    fn notify_turn_ended(&self, outcome: TurnOutcome) {
+    fn notify_turn_ended(&self, turn_id: &str, outcome: TurnOutcome) {
         if let Some(ref hook) = self.turn_ended_hook {
-            hook(self.config.thread_id.clone(), outcome);
+            hook(self.config.thread_id.clone(), turn_id.to_string(), outcome);
         }
     }
 
@@ -1508,7 +1508,7 @@ impl AcpActor {
                 },
             )
             .await;
-            self.notify_turn_ended(TurnOutcome::Failed);
+            self.notify_turn_ended(&turn.turn_id, TurnOutcome::Failed);
         }
         self.interrupt_deadline = None;
     }
@@ -1548,7 +1548,7 @@ impl AcpActor {
                 },
             )
             .await;
-            self.notify_turn_ended(TurnOutcome::Interrupted);
+            self.notify_turn_ended(&turn.turn_id, TurnOutcome::Interrupted);
         }
         self.interrupt_deadline = None;
     }
@@ -3086,7 +3086,7 @@ impl AcpActor {
                             },
                         )
                         .await;
-                        self.notify_turn_ended(TurnOutcome::Interrupted);
+                        self.notify_turn_ended(&turn.turn_id, TurnOutcome::Interrupted);
                     } else if stop_reason == "error" {
                         let explicit_err = result
                             .get("error")
@@ -3227,7 +3227,7 @@ impl AcpActor {
                             },
                         )
                         .await;
-                        self.notify_turn_ended(TurnOutcome::Completed);
+                        self.notify_turn_ended(&turn.turn_id, TurnOutcome::Completed);
                     }
                 }
             }

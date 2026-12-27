@@ -864,7 +864,11 @@ impl TurnRecorder {
         self.append(event).await;
         self.finished.store(true, Ordering::SeqCst);
         if let Some(ref hook) = self.shared.turn_ended_hook {
-            hook(self.shared.thread_id().to_string(), outcome);
+            hook(
+                self.shared.thread_id().to_string(),
+                self.turn_id.clone(),
+                outcome,
+            );
         }
     }
 }

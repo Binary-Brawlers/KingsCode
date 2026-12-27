@@ -571,7 +571,9 @@ impl CoreStore {
 mod tests {
     use std::fmt::Debug;
 
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
 
     use super::NewQueuedMessage;
     use crate::{CoreDb, CoreStore};
@@ -591,7 +593,10 @@ mod tests {
                 .connect_with(
                     SqliteConnectOptions::new()
                         .filename(temp.path().join(crate::db::DB_FILENAME))
-                        .create_if_missing(true),
+                        .create_if_missing(true)
+                        // As the app opens it. SQLite's defaults flush every migration to disk.
+                        .journal_mode(SqliteJournalMode::Wal)
+                        .synchronous(SqliteSynchronous::Normal),
                 )
                 .await,
         );

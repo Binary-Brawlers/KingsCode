@@ -1085,9 +1085,9 @@ impl ClaudeActor {
         self.notify_active_turns(prev.saturating_sub(1));
     }
 
-    fn notify_turn_ended(&self, outcome: TurnOutcome) {
+    fn notify_turn_ended(&self, turn_id: &str, outcome: TurnOutcome) {
         if let Some(ref hook) = self.turn_ended_hook {
-            hook(self.config.thread_id.clone(), outcome);
+            hook(self.config.thread_id.clone(), turn_id.to_string(), outcome);
         }
     }
 
@@ -1723,7 +1723,7 @@ impl ClaudeActor {
         // must not open a turn that no `result` will ever close.
         self.wake_pending =
             completed && self.process.is_some() && !self.background_tasks.is_empty();
-        self.notify_turn_ended(outcome);
+        self.notify_turn_ended(&turn.turn_id, outcome);
     }
 
     /// Answers every pending `can_use_tool` with a deny (`interrupt: true` when the turn is
