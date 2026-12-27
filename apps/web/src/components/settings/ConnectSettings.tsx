@@ -352,8 +352,27 @@ export function ConnectHostSection() {
     if (confirmed === true) await send({ action: "remove", deviceId: device.deviceId });
   };
 
+  const outage =
+    status?.enabled && !status.reachable
+      ? {
+          title: gt("KingsCode Connect can't be reached"),
+          detail: gt(
+            "Only devices approved on this computer are listed. You can still revoke them.",
+          ),
+        }
+      : null;
+
   return (
-    <SettingsSection id="connect-host" title={gt("Share this computer with KingsCode Connect")}>
+    <SettingsSection
+      id="connect-host"
+      title={gt("Share this computer with KingsCode Connect")}
+      headerAction={
+        // Always mounted, so screen readers announce an outage when it starts.
+        <span role="status" className="sr-only">
+          {outage ? `${outage.title}. ${outage.detail}` : null}
+        </span>
+      }
+    >
       {error ? (
         <p role="alert" className="px-3 py-3 text-xs text-destructive sm:px-4">
           {error}
@@ -406,12 +425,10 @@ export function ConnectHostSection() {
       ) : (
         <ConnectHostForm busy={busy} onEnable={(request) => void enable(request)} />
       )}
-      {status?.enabled && !status.reachable ? (
+      {outage ? (
         <SettingsRow
-          title={gt("KingsCode Connect can't be reached")}
-          description={gt(
-            "Only devices approved on this computer are listed. You can still revoke them.",
-          )}
+          title={outage.title}
+          description={outage.detail}
           control={
             <Button
               size="xs"

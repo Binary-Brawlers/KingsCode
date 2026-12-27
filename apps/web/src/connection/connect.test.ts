@@ -281,6 +281,14 @@ describe("Connect daemon API", () => {
     expect(result.status).not.toHaveProperty("secret");
     expect(result.mcpCode).toBe("private");
     expect(result.status).not.toHaveProperty("mcpCode");
+    // Older servers do not say, and their status fails while the service is down.
+    expect(result.status.reachable).toBe(true);
+
+    for (const reachable of [true, false]) {
+      fetchMock.mockResolvedValueOnce(Response.json({ enabled: true, reachable }));
+      const { status } = await requestConnectDaemon({ action: "status" });
+      expect(status.reachable).toBe(reachable);
+    }
   });
 
   it("validates the sharing form and keeps the order of direct addresses", () => {

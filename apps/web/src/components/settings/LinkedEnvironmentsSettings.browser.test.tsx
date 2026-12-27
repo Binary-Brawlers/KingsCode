@@ -610,7 +610,9 @@ it("keeps approved devices revocable while KingsCode Connect is down", async () 
   requestConnect.mockResolvedValueOnce(answer(false, ["Phone", "Laptop"]));
   await using screen = await render(<ConnectHostSection />);
 
-  await expect.element(screen.getByText("KingsCode Connect can't be reached")).toBeVisible();
+  const notice = screen.getByText("KingsCode Connect can't be reached", { exact: true });
+  await expect.element(notice).toBeVisible();
+  await expect.element(screen.getByRole("status")).toMatchTextContent("You can still revoke them");
   await expect.element(screen.getByLabelText("New device name")).toBeDisabled();
   // Removing a device from the whole account needs the service.
   await expect.element(screen.getByRole("button", { name: "Remove" }).first()).toBeDisabled();
@@ -624,5 +626,6 @@ it("keeps approved devices revocable while KingsCode Connect is down", async () 
   requestConnect.mockResolvedValueOnce(answer(true, ["Laptop"]));
   await screen.getByRole("button", { name: "Try again" }).click();
   await expect.element(screen.getByLabelText("New device name")).toBeEnabled();
-  expect(screen.getByText("KingsCode Connect can't be reached").query()).toBeNull();
+  expect(notice.query()).toBeNull();
+  await expect.element(screen.getByRole("status")).toBeEmptyDOMElement();
 });
