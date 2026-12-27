@@ -418,6 +418,8 @@ test(
 
     async function startDaemon(label) {
       const dir = join(root, label);
+      // A restart must not read the address of the daemon it replaces.
+      rmSync(join(dir, "runtime.json"), { force: true });
       const child = spawn(
         binary,
         ["serve", "--port", "0", "--data-dir", dir, "--label", label, "--no-web"],
@@ -448,7 +450,7 @@ test(
       const started = await api({ action: "cloud-sign-in" });
       const polled = await api({ action: "cloud-poll", attemptId: started.started.attemptId });
       assert.equal(polled.result.status, "signed_in");
-      return { api, cli, environmentId: runtime.environmentId };
+      return { api, cli, child, environmentId: runtime.environmentId };
     }
 
     // 1. First computer creates the Connect account automatically.
@@ -548,5 +550,18 @@ test(
         result.find((m) => m.label === "Mac")?.route === "relay"
       );
     });
+
+    // 5. A computer that was off while its account was replaced ends the phone's access on return.
+    const phoneOnMac = async (computer) =>
+      (await computer.api({ action: "status" })).devices.some((d) => d.approved);
+    assert.equal(await phoneOnMac(mac), true);
+    const exited = once(mac.child, "exit");
+    mac.child.kill("SIGKILL");
+    await exited;
+    const next = await startDaemon("Next");
+    const replaced = await next.api({ action: "cloud-enable", label: "Next", replace: true });
+    assert.equal(replaced.enabled, true);
+    const returned = await startDaemon("Mac");
+    await until(async () => !(await phoneOnMac(returned)));
   },
 );

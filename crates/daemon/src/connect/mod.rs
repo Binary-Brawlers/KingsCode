@@ -125,7 +125,12 @@ impl Config {
     fn bearer(&self, id: &str) -> String {
         mac(&self.secret, &format!("kc-bearer-v1:{id}"))
     }
-    async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Option<Vec<u8>> {
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Option<reqwest::Response> {
         let Some(client) = http_client() else {
             return None;
         };
@@ -140,7 +145,10 @@ impl Config {
                 .header("content-type", "application/json")
                 .body(value.to_string())
         }
-        let Ok(mut response) = req.send().await else {
+        req.send().await.ok()
+    }
+    async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Option<Vec<u8>> {
+        let Some(mut response) = self.send(method, path, body).await else {
             return None;
         };
         if !response.status().is_success() {
@@ -182,6 +190,12 @@ impl Config {
                     })
             })
             .collect())
+    }
+    /// Whether the owner started another account in place of this one. The relay says so
+    /// explicitly, so an outage or a misconfigured relay never ends anyone's access.
+    async fn replaced(&self) -> bool {
+        let response = self.send("GET", "devices", None).await;
+        self.cloud && response.is_some_and(|r| r.status() == StatusCode::GONE)
     }
     async fn revoke(&mut self, state: &DaemonState, device: &str) -> bool {
         if let Some(id) = self.grants.get(device) {
@@ -489,11 +503,16 @@ fn launch(state: &Arc<DaemonState>, cfg: Config) -> JoinHandle<()> {
         };
         let reconcile = async {
             loop {
-                if !cfg.grants.is_empty()
-                    && let Some(devices) = cfg.devices().await
-                {
+                if !cfg.grants.is_empty() {
+                    let devices = match cfg.devices().await {
+                        None if cfg.replaced().await => Some(vec![]),
+                        devices => devices,
+                    };
                     for (device, id) in &cfg.grants {
-                        if !devices.iter().any(|d| &d.device_id == device) {
+                        if devices
+                            .as_ref()
+                            .is_some_and(|list| !list.iter().any(|d| &d.device_id == device))
+                        {
                             let _ = revoke_session(&state, id).await;
                         }
                     }

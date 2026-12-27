@@ -144,7 +144,13 @@ export class ConnectAccount {
     const path = new URL(request.url).pathname;
     if (path === "/admit") return this.#admit(await request.json());
     if (!this.#admitted && request.headers.get(ADMISSION_HEADER) === "cloud") {
-      return failure(404, "not_found");
+      // Tells a computer that was off at the time to end its devices' direct sessions.
+      const route = parseRoute(path);
+      return route?.action === "devices" &&
+        request.headers.get(PRINCIPAL_HEADER) === route.account &&
+        this.#hasTable("replaced")
+        ? failure(410, "account_replaced")
+        : failure(404, "not_found");
     }
     if (path === "/roster") return json({ machines: this.#machines() });
     if (path === "/joiner") return this.#addJoiner(await request.json());
@@ -186,6 +192,7 @@ export class ConnectAccount {
     this.#sql.exec(
       "CREATE TABLE IF NOT EXISTS joiners (device_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
     );
+    this.#sql.exec("DROP TABLE IF EXISTS replaced");
     this.#admitted = true;
     return empty(204);
   }
@@ -220,6 +227,7 @@ export class ConnectAccount {
     }
     if (this.#hasTable("mcp_codes")) this.#sql.exec("DELETE FROM mcp_codes");
     this.#sql.exec("DROP TABLE IF EXISTS joiners");
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS replaced (at INTEGER)");
     this.#admitted = false;
     for (const host of this.#live("host")) this.#endHost(host, CLOSE.removed, "account replaced");
     for (const { ws } of this.#live("pending")) end(ws, CLOSE.unauthorized, "account replaced");

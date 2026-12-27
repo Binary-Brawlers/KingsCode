@@ -141,6 +141,10 @@ describe("Cloud sign-in", () => {
     // Everything that used the old account is locked out, including its administrator.
     assert.equal((await machines(sha256(lost), lost)).status, 404);
     assert.equal((await machines(sha256(lost), phone.token)).status, 404);
+    // Only its own computers learn why, so that they can end their devices' direct sessions.
+    const directory = (token) => relay.call("devices", { account: sha256(lost), token });
+    assert.equal((await directory(lost)).status, 410);
+    assert.equal((await directory(phone.token)).status, 401);
 
     const path = `machines/${environmentId}`;
     await relay.call(path, { account: sha256(next), token: next, method: "DELETE" });

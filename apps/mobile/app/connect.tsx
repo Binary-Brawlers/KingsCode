@@ -105,8 +105,8 @@ export default function ConnectScreen() {
     setStep({ kind: "choose" });
   }
 
-  async function finishCloudSignIn(session: string) {
-    const attempt = joinAttempt.current;
+  async function finishCloudSignIn(session: string, attempt: number) {
+    // Even a cancelled attempt gets here, because joining is what ends the Cloud session.
     const joined = await cloud.join(session, getRandomBytes);
     if (attempt !== joinAttempt.current) return;
     pairingRef.current?.cancel();
@@ -115,9 +115,9 @@ export default function ConnectScreen() {
     setStep({ kind: "pairing" });
   }
 
-  async function handleSignInAnswer(answer: CloudSignIn) {
+  async function handleSignInAnswer(answer: CloudSignIn, attempt: number) {
     if (answer.status === "signedIn") {
-      await finishCloudSignIn(answer.session);
+      await finishCloudSignIn(answer.session, attempt);
     } else if (answer.status === "twoFactor") {
       setCode("");
       setStep({ kind: "twoFactor", challengeId: answer.challengeId });
@@ -141,7 +141,7 @@ export default function ConnectScreen() {
             }
             setIsBusy(true);
             try {
-              await handleSignInAnswer(answer);
+              await handleSignInAnswer(answer, joinAttempt.current);
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             } catch (failure) {
               if (!cancelled) {
@@ -207,12 +207,14 @@ export default function ConnectScreen() {
     if (step.kind === "emailCode") {
       const { requestId } = step;
       void run(async () => {
-        await handleSignInAnswer(await cloud.verifyEmail(requestId, code));
+        const attempt = joinAttempt.current;
+        await handleSignInAnswer(await cloud.verifyEmail(requestId, code), attempt);
       });
     } else if (step.kind === "twoFactor") {
       const { challengeId } = step;
       void run(async () => {
-        await handleSignInAnswer(await cloud.verifyTwoFactor(challengeId, code));
+        const attempt = joinAttempt.current;
+        await handleSignInAnswer(await cloud.verifyTwoFactor(challengeId, code), attempt);
       });
     }
   }
