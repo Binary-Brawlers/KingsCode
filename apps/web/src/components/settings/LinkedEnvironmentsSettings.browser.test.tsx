@@ -23,7 +23,7 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../test/render";
 import { LinkRequestCard } from "../chat/LinkRequestCard";
 import { LinkEnvironmentDialog, LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { PluginAccess } from "./ConnectSettings";
+import { ConnectHostSection, PluginAccess } from "./ConnectSettings";
 import { PairPeerAction } from "./ConnectionsSettings";
 
 const hostId = EnvironmentId.make("mac");
@@ -90,6 +90,11 @@ vi.mock(import("~/state/entities"), async (original) => ({
 vi.mock(import("@kingscode/client/daemonBootstrap"), async (original) => ({
   ...(await original()),
   getKingsCodeLocalEnvironmentId: () => hostId,
+}));
+const requestConnect = vi.hoisted(() => vi.fn());
+vi.mock(import("~/connection/connectDaemon"), async (original) => ({
+  ...(await original()),
+  requestConnectDaemon: requestConnect,
 }));
 const openRoute = vi.hoisted(() => vi.fn());
 vi.mock(import("~/state/peerRoutes"), async (original) => ({
@@ -561,6 +566,7 @@ it("limits a custom MCP plugin to selected local projects and defaults to read-o
         cloud: false,
         joining: null,
         requests: [],
+        reachable: true,
         origin,
         label: "Studio",
         routes: [],
@@ -586,4 +592,48 @@ it("limits a custom MCP plugin to selected local projects and defaults to read-o
     projectIds: ["build"],
     access: "read-only",
   });
+});
+
+it("keeps approved devices revocable while KingsCode Connect is down", async () => {
+  const device = (label: string) => ({ deviceId: label, label, approved: true });
+  const answer = (reachable: boolean, labels: string[]) => ({
+    status: {
+      enabled: true,
+      reachable,
+      signedIn: false,
+      cloud: false,
+      joining: null,
+      requests: [],
+      origin: "https://connect.example.org",
+      label: "Studio",
+      routes: [],
+      devices: labels.map(device),
+      mcpClients: [],
+    },
+    mcpCode: null,
+    link: null,
+    secret: null,
+  });
+  requestConnect.mockReset();
+  requestConnect.mockResolvedValueOnce(answer(false, ["Phone", "Laptop"]));
+  await using screen = await render(<ConnectHostSection />);
+
+  const notice = screen.getByText("KingsCode Connect can't be reached", { exact: true });
+  await expect.element(notice).toBeVisible();
+  await expect.element(screen.getByRole("status")).toMatchTextContent("You can still revoke them");
+  await expect.element(screen.getByLabelText("New device name")).toBeDisabled();
+  // Removing a device from the whole account needs the service.
+  await expect.element(screen.getByRole("button", { name: "Remove" }).first()).toBeDisabled();
+
+  requestConnect.mockResolvedValueOnce(answer(false, ["Laptop"]));
+  await screen.getByRole("button", { name: "Revoke" }).first().click();
+  expect(requestConnect).toHaveBeenLastCalledWith({ action: "revoke", deviceId: "Phone" });
+  await expect.element(screen.getByText("Phone", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Laptop", { exact: true })).toBeVisible();
+
+  requestConnect.mockResolvedValueOnce(answer(true, ["Laptop"]));
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByLabelText("New device name")).toBeEnabled();
+  expect(notice.query()).toBeNull();
+  await expect.element(screen.getByRole("status")).toBeEmptyDOMElement();
 });

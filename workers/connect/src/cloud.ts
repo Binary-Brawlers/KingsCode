@@ -120,8 +120,12 @@ export class CloudAccount {
     if (!account) return failure(400, "invalid_join");
     const admitted = await this.#call(account, "/admit", claim.machine);
     if (!admitted.ok) return admitted;
+    if (current && current !== account) {
+      // Before the switch, so a failure leaves the old account in place and can be retried.
+      const retired = await this.#call(current, "/retire");
+      if (!retired.ok && retired.status !== 404) return failure(503, "unavailable");
+    }
     await this.#state.storage.put("account", account);
-    if (current && current !== account) await this.#call(current, "/retire");
     return json({ account, claimed: true, machines: [] });
   }
 }

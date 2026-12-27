@@ -1224,7 +1224,7 @@ impl Cloud {
 
 const SIGNED_OUT: &str =
     "KingsCode isn't signed in to KingsCode Cloud. Sign in under Settings → Deployments.";
-const EXPIRED: &str = "This sign-in expired. Start again.";
+pub(crate) const EXPIRED: &str = "This sign-in expired. Start again.";
 
 struct Answer {
     status: StatusCode,

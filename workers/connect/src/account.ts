@@ -208,6 +208,12 @@ export class ConnectAccount {
 
   /** Forget an account its owner replaced, and disconnect everything still using it. */
   #retire(): Response {
+    // Computers must also end direct sessions, which do not pass through here.
+    for (const { deviceId } of this.#devices()) {
+      for (const { ws } of this.#live("host")) {
+        send(ws, JSON.stringify({ stream: "revoke", deviceId, data: null }));
+      }
+    }
     if (this.#registered) {
       this.#sql.exec("DELETE FROM devices");
       this.#sql.exec("DELETE FROM machines");

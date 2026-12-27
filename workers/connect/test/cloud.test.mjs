@@ -147,6 +147,48 @@ describe("Cloud sign-in", () => {
     assert.equal((await join("ada", { admin: last })).body.account, sha256(last));
   });
 
+  test("a failed replacement keeps the old account until it can be retired", async (t) => {
+    t.mock.method(console, "warn", () => {});
+    const { relay, join, machines } = cloudRelay(t);
+    const [old, next] = [newToken(), newToken()];
+    await join("ada", { admin: old });
+    const { object } = relay.entry(sha256(old));
+    const serve = object.fetch.bind(object);
+    const outage = t.mock.method(object, "fetch", (request) =>
+      new URL(request.url).pathname === "/retire"
+        ? new Response(null, { status: 500 })
+        : serve(request),
+    );
+    assert.equal((await join("ada", { admin: newToken(), replace: true })).status, 503);
+    assert.equal((await join("ada")).body.account, sha256(old));
+
+    outage.mock.restore();
+    assert.equal((await join("ada", { admin: next, replace: true })).body.claimed, true);
+    assert.equal((await machines(sha256(old), old)).status, 404);
+    assert.equal((await join("ada")).body.account, sha256(next));
+  });
+
+  test("replacing an account ends its devices' sessions on connected computers", async (t) => {
+    const { relay, join } = cloudRelay(t);
+    const admin = newToken();
+    const account = sha256(admin);
+    const machine = machineHeader();
+    await join("ada", { admin, machine });
+    await relay.call("host", {
+      account,
+      token: admin,
+      headers: { Upgrade: "websocket", "X-KC-Machine": machine },
+    });
+    const { ws } = relay.entry(account).sockets.at(-1);
+    const deviceId = sha256(newToken());
+    const body = { deviceId, label: "Phone" };
+    await relay.call("devices", { account, token: admin, method: "POST", body });
+
+    await join("ada", { admin: newToken(), replace: true });
+    assert.deepEqual(ws.sent.map(JSON.parse), [{ stream: "revoke", deviceId, data: null }]);
+    assert.equal(ws.closed.code, 4410);
+  });
+
   test("two computers signing in together share one account", async (t) => {
     const { join } = cloudRelay(t);
     const results = await Promise.all([
@@ -177,10 +219,7 @@ describe("Cloud sign-in", () => {
     }
     assert.equal((await post(null, valid)).status, 401);
     assert.equal((await post("a b", valid)).status, 401);
-    assert.equal(
-      (await post(null, undefined, { method: "OPTIONS", body: undefined })).status,
-      204,
-    );
+    assert.equal((await post(null, undefined, { method: "OPTIONS", body: undefined })).status, 204);
     assert.equal((await post(token, undefined, { method: "GET", body: undefined })).status, 405);
     assert.equal(requests.length, 0);
     assert.equal((await post(token, valid)).status, 200);

@@ -864,9 +864,9 @@ impl CodexActor {
         self.notify_active_turns(prev.saturating_sub(1));
     }
 
-    fn notify_turn_ended(&self, outcome: TurnOutcome) {
+    fn notify_turn_ended(&self, turn_id: &str, outcome: TurnOutcome) {
         if let Some(ref hook) = self.turn_ended_hook {
-            hook(self.config.thread_id.clone(), outcome);
+            hook(self.config.thread_id.clone(), turn_id.to_string(), outcome);
         }
     }
 
@@ -1224,7 +1224,7 @@ impl CodexActor {
             ),
         };
         self.append_event(Some(&turn.turn_id), event).await;
-        self.notify_turn_ended(outcome);
+        self.notify_turn_ended(&turn.turn_id, outcome);
     }
 
     async fn fail_turn(&mut self, message: String) {

@@ -163,6 +163,8 @@ function ConnectMachinesSection() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [pairingRequests, setPairingRequests] = useState<readonly ConnectRequest[] | null>(null);
   const pairingRef = useRef<ReturnType<typeof requestConnectKey> | null>(null);
+  // Changes when a join is cancelled or the page closes, so a late answer is ignored.
+  const joinAttempt = useRef(0);
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads whether the local daemon is signed in to Cloud when the page opens
   useEffect(() => {
@@ -170,7 +172,7 @@ function ConnectMachinesSection() {
     let active = true;
     requestConnectDaemon({ action: "status" }).then(
       (result) => {
-        if (active) setSignedIn(result.status.signedIn || result.status.cloud);
+        if (active) setSignedIn(result.status.signedIn);
       },
       () => undefined,
     );
@@ -181,12 +183,14 @@ function ConnectMachinesSection() {
 
   useEffect(() => {
     return () => {
+      joinAttempt.current += 1;
       pairingRef.current?.cancel();
       pairingRef.current = null;
     };
   }, []);
 
   const cancelPairing = () => {
+    joinAttempt.current += 1;
     pairingRef.current?.cancel();
     pairingRef.current = null;
     setPairingRequests(null);
@@ -206,7 +210,9 @@ function ConnectMachinesSection() {
   const startCloudJoin = () =>
     run(async () => {
       cancelPairing();
+      const attempt = joinAttempt.current;
       const result = await requestConnectDaemon({ action: "cloud-join" });
+      if (attempt !== joinAttempt.current) return;
       if (result.error) {
         setError(result.error);
         return;
@@ -227,10 +233,10 @@ function ConnectMachinesSection() {
     run(async () => {
       const session = pairingRef.current;
       if (session === null) return;
-      const link = session.confirm(environmentId);
+      // Kept until connected, so a failed connection can be retried without a new approval.
+      await connectWithLink(session.confirm(environmentId));
       pairingRef.current = null;
       setPairingRequests(null);
-      await connectWithLink(link);
     });
 
   const connect = (event: FormEvent) => {
@@ -382,11 +388,7 @@ function ConnectMachinesSection() {
                   </Button>
                 ) : (
                   <>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setSignInMethod("github")}
-                    >
+                    <Button size="sm" disabled={busy} onClick={() => setSignInMethod("github")}>
                       <T>Sign in with GitHub</T>
                     </Button>
                     <Button
@@ -461,7 +463,7 @@ function ConnectMachinesSection() {
 }
 
 /** Shares the computer this app runs on, and manages the devices that may reach it. */
-function ConnectHostSection() {
+export function ConnectHostSection() {
   const gt = useGT();
   const clientState = useAtomValue(connectStateAtom);
   const localId = localEnvId();
@@ -501,14 +503,22 @@ function ConnectHostSection() {
   useEffect(() => {
     if (!isJoining && !isWatchingRequests) return;
     let active = true;
+    // The daemon answers one request at a time, so a slow relay must not build up a queue.
+    let pending = false;
     const intervalMs = isJoining ? JOINING_POLL_MS : REQUESTS_POLL_MS;
     const timer = window.setInterval(() => {
-      requestConnectDaemon({ action: "status" }).then(
-        (result) => {
-          if (active) setStatus(result.status);
-        },
-        () => undefined,
-      );
+      if (pending) return;
+      pending = true;
+      requestConnectDaemon({ action: "status" })
+        .then(
+          (result) => {
+            if (active) setStatus(result.status);
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          pending = false;
+        });
     }, intervalMs);
     return () => {
       active = false;
@@ -682,7 +692,7 @@ function ConnectHostSection() {
           placeholder={gt("New device name, such as My phone")}
           value={inviteLabel}
           maxLength={100}
-          disabled={busy}
+          disabled={busy || !status?.reachable}
           onChange={(event) => setInviteLabel(event.target.value)}
         />
         <Button
@@ -690,7 +700,7 @@ function ConnectHostSection() {
           size="sm"
           variant="outline"
           className="shrink-0"
-          disabled={busy || inviteLabel.trim() === ""}
+          disabled={busy || !status?.reachable || inviteLabel.trim() === ""}
         >
           <T>Create link</T>
         </Button>
@@ -728,8 +738,27 @@ function ConnectHostSection() {
     </>
   );
 
+  const outage =
+    status?.enabled && !status.reachable
+      ? {
+          title: gt("KingsCode Connect can't be reached"),
+          detail: gt(
+            "Only devices approved on this computer are listed. You can still revoke them.",
+          ),
+        }
+      : null;
+
   return (
-    <SettingsSection id="connect-host" title={gt("Share this computer with KingsCode Connect")}>
+    <SettingsSection
+      id="connect-host"
+      title={gt("Share this computer with KingsCode Connect")}
+      headerAction={
+        // Always mounted, so screen readers announce an outage when it starts.
+        <span role="status" className="sr-only">
+          {outage ? `${outage.title}. ${outage.detail}` : null}
+        </span>
+      }
+    >
       {error ? (
         <p role="alert" className="px-3 py-3 text-xs text-destructive sm:px-4">
           {error}
@@ -737,7 +766,7 @@ function ConnectHostSection() {
       ) : null}
       {status === null ? (
         error ? (
-          // The daemon can't list devices while the service is down, but it can still stop sharing.
+          // Without a status there is nothing to list, but the daemon may still stop sharing.
           <SettingsRow
             title={gt("Sharing status unavailable")}
             control={
@@ -896,6 +925,22 @@ function ConnectHostSection() {
           onLateSignIn={() => void send({ action: "status" })}
         />
       ) : null}
+      {outage ? (
+        <SettingsRow
+          title={outage.title}
+          description={outage.detail}
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void send({ action: "status" })}
+            >
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      ) : null}
       {secret !== null ? (
         <ItemRow
           title={gt("Save your account secret")}
@@ -910,9 +955,7 @@ function ConnectHostSection() {
         </ItemRow>
       ) : null}
       {status?.enabled && status.requests.length > 0 ? (
-        <div className="border-t border-border/60">
-          {status.requests.map(renderRequestRow)}
-        </div>
+        <div className="border-t border-border/60">{status.requests.map(renderRequestRow)}</div>
       ) : null}
       {status?.enabled && status.origin ? (
         <PluginAccess status={status} origin={status.origin} send={send} busy={busy} />
@@ -955,7 +998,7 @@ function ConnectHostSection() {
               <Button
                 size="xs"
                 variant="destructive-outline"
-                disabled={busy}
+                disabled={busy || !status.reachable}
                 onClick={() => void removeDevice(device)}
               >
                 <T>Remove</T>
@@ -1195,7 +1238,13 @@ export function PluginAccess({
           <Button
             size="xs"
             variant="outline"
-            disabled={busy || !label || projectIds.length === 0 || projectIds.length > 64}
+            disabled={
+              busy ||
+              !status.reachable ||
+              !label ||
+              projectIds.length === 0 ||
+              projectIds.length > 64
+            }
             onClick={() => void create()}
           >
             {operate ? gt("Create agent access code") : gt("Create read-only code")}

@@ -51,6 +51,9 @@ async fn finish_two_factor(client: &DaemonHttpClient, attempt_id: &str) -> Resul
                     .and_then(|r| r.get("message"))
                     .and_then(Value::as_str)
                     .map_or("Code rejected. Try again.", |s| s);
+                if reply.get("expired").and_then(Value::as_bool) == Some(true) {
+                    return Err(message.to_string());
+                }
                 eprintln!("{message}");
             }
             _ => return Err("Unexpected response from KingsCode Cloud.".to_string()),
@@ -118,6 +121,9 @@ async fn sign_in_cloud(client: &DaemonHttpClient, email: Option<&str>) -> Result
                         .and_then(|r| r.get("message"))
                         .and_then(Value::as_str)
                         .map_or("Code rejected. Try again.", |s| s);
+                    if reply.get("expired").and_then(Value::as_bool) == Some(true) {
+                        return Err(message.to_string());
+                    }
                     eprintln!("{message}");
                 }
                 _ => return Err("Unexpected response from KingsCode Cloud.".to_string()),

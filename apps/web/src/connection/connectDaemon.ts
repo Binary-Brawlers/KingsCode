@@ -104,6 +104,7 @@ const ConnectDaemonResponse = Schema.Struct({
   joining: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectJoiningMachine))),
   requests: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectPairingRequest))),
   join: Schema.optionalKey(Schema.NullOr(ConnectJoinSchema)),
+  reachable: Schema.optionalKey(Schema.Boolean),
   mcpCode: Schema.optionalKey(Schema.String),
   mcpClients: Schema.optionalKey(Schema.Array(McpClient)),
   origin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -130,6 +131,8 @@ export interface ConnectHostStatus {
   readonly cloud: boolean;
   readonly joining: ReadonlyArray<ConnectJoiningMachine> | null;
   readonly requests: ReadonlyArray<ConnectPairingRequest>;
+  /** False while the service is down. `devices` then has only those approved on this computer. */
+  readonly reachable: boolean;
   readonly mcpClients: ReadonlyArray<typeof McpClient.Type>;
   readonly origin: string | null;
   readonly label: string | null;
@@ -208,6 +211,7 @@ export async function requestConnectDaemon(
       cloud: cloud ?? false,
       joining: joining ?? null,
       requests: requests ?? [],
+      reachable: decoded.value.reachable ?? true,
       mcpClients: decoded.value.mcpClients ?? [],
       origin: origin ?? null,
       label: label ?? null,

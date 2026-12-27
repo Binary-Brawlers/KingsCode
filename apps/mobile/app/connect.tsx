@@ -81,18 +81,22 @@ export default function ConnectScreen() {
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
   const pairingRef = useRef<ReturnType<typeof requestConnectKey> | null>(null);
+  // Changes when the flow is cancelled or the screen closes, so a late answer is ignored.
+  const joinAttempt = useRef(0);
   const cloud = useMemo(() => createConnectCloud({ deviceLabel: defaultDeviceLabel() }), []);
   const isBlocked = isLoading || storageError !== null;
   const shownError = error || storageError || state.error;
 
   useEffect(() => {
     return () => {
+      joinAttempt.current += 1;
       pairingRef.current?.cancel();
       pairingRef.current = null;
     };
   }, []);
 
   function resetCloudFlow() {
+    joinAttempt.current += 1;
     pairingRef.current?.cancel();
     pairingRef.current = null;
     setPairingRequests([]);
@@ -102,7 +106,9 @@ export default function ConnectScreen() {
   }
 
   async function finishCloudSignIn(session: string) {
+    const attempt = joinAttempt.current;
     const joined = await cloud.join(session, getRandomBytes);
+    if (attempt !== joinAttempt.current) return;
     pairingRef.current?.cancel();
     pairingRef.current = requestConnectKey(joined, getRandomBytes, setPairingRequests);
     setCode("");
@@ -215,11 +221,11 @@ export default function ConnectScreen() {
     void run(async () => {
       const session = pairingRef.current;
       if (!session) return;
-      const pairedLink = session.confirm(environmentId);
+      // Kept until connected, so a failed connection can be retried without a new approval.
+      await connect.connect(session.confirm(environmentId));
       pairingRef.current = null;
       setPairingRequests([]);
       setStep({ kind: "choose" });
-      await connect.connect(pairedLink);
     });
   }
 
@@ -297,9 +303,7 @@ export default function ConnectScreen() {
                 {step.start.userCode}
               </Text>
             </View>
-            <Text style={[styles.note, { color: colors.muted }]}>
-              Waiting for GitHub approval…
-            </Text>
+            <Text style={[styles.note, { color: colors.muted }]}>Waiting for GitHub approval…</Text>
             <CapsuleButton
               title="Open GitHub"
               disabled={isBusy}
@@ -358,9 +362,7 @@ export default function ConnectScreen() {
                 : "Enter the 6-digit code from your authenticator app."}
             </Text>
             <TextInput
-              accessibilityLabel={
-                step.kind === "emailCode" ? "Sign-in code" : "Authenticator code"
-              }
+              accessibilityLabel={step.kind === "emailCode" ? "Sign-in code" : "Authenticator code"}
               placeholder="123456"
               placeholderTextColor={withAlpha(colors.muted, 0.6)}
               value={code}
