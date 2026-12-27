@@ -1155,11 +1155,10 @@ mod tests {
                 .and_then(Value::as_array),
         );
         assert_eq!(tools.len(), 3);
-        assert!(
-            tools
-                .iter()
-                .all(|t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true)))
-        );
+        assert!(tools.iter().all(
+            |t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true))
+                && t.get("title").and_then(Value::as_str).is_some()
+        ));
         for name in [
             "project_list",
             "thread_launch",

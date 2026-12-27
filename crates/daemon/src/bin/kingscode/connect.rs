@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -349,6 +349,134 @@ async fn run_sign_in(args: ConnectSignInArgs) -> i32 {
     }
 }
 
+/// Turns "1, 3" into the chosen project IDs. `None` when the answer names no listed project.
+fn chosen_projects(answer: &str, projects: &[(String, String)]) -> Option<Vec<String>> {
+    if answer.trim().eq_ignore_ascii_case("all") {
+        return Some(projects.iter().map(|(id, _)| id.clone()).collect());
+    }
+    let mut ids = Vec::new();
+    for part in answer
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+    {
+        let index = match part.parse::<usize>() {
+            Ok(number) if number > 0 => number - 1,
+            _ => return None,
+        };
+        match projects.get(index) {
+            Some((id, _)) if !ids.contains(id) => ids.push(id.clone()),
+            Some(_) => {}
+            None => return None,
+        }
+    }
+    if ids.is_empty() { None } else { Some(ids) }
+}
+
+async fn assistant_code(client: &DaemonHttpClient) -> Result<String, String> {
+    let reply = match client
+        .post_json("/api/connect", Some(&json!({ "action": "mcp-projects" })))
+        .await
+    {
+        Ok(value) => value,
+        Err(err) => return Err(err.message().to_string()),
+    };
+    let mut projects = Vec::new();
+    if let Some(rows) = reply.get("projects").and_then(Value::as_array) {
+        for row in rows {
+            if let (Some(id), Some(name)) = (
+                row.get("id").and_then(Value::as_str),
+                row.get("name").and_then(Value::as_str),
+            ) {
+                projects.push((id.to_string(), name.to_string()));
+            }
+        }
+    }
+    if projects.is_empty() {
+        return Err("Add a project to KingsCode on this computer first.".to_string());
+    }
+    eprintln!("Projects on this computer:");
+    for (index, (_, name)) in projects.iter().enumerate() {
+        eprintln!("  {}. {name}", index + 1);
+    }
+    let ids = loop {
+        match prompt_line("Share which ones? (for example 1 or 1,3 or all): ") {
+            Ok(answer) => match chosen_projects(&answer, &projects) {
+                Some(ids) => break ids,
+                None => eprintln!("Enter numbers from the list."),
+            },
+            Err(err) => return Err(err),
+        }
+    };
+    let name = match prompt_line("Which assistant is this for? [Claude]: ") {
+        Ok(name) if name.is_empty() => "Claude".to_string(),
+        Ok(name) => name,
+        Err(err) => return Err(err),
+    };
+    let agents = match prompt_line("Let it start coding agents, with your approval? [y/N]: ") {
+        Ok(answer) => matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"),
+        Err(err) => return Err(err),
+    };
+    let request = json!({
+        "action": "mcp-invite",
+        "label": name,
+        "projectIds": ids,
+        "access": if agents { "approval-required" } else { "read-only" },
+    });
+    match client.post_json("/api/connect", Some(&request)).await {
+        Ok(value) => match value.get("mcpCode").and_then(Value::as_str) {
+            Some(code) => Ok(code.to_string()),
+            None => Err("KingsCode did not return a code. Try again.".to_string()),
+        },
+        Err(err) => Err(err.message().to_string()),
+    }
+}
+
+async fn run_assistant(data_dir: PathBuf) -> i32 {
+    let client = match DaemonHttpClient::connect(&data_dir) {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("{}", err.message());
+            return 1;
+        }
+    };
+    let status = match client
+        .post_json("/api/connect", Some(&json!({ "action": "status" })))
+        .await
+    {
+        Ok(value) => value,
+        Err(err) => {
+            eprintln!("{}", err.message());
+            return 1;
+        }
+    };
+    if status.get("enabled").and_then(Value::as_bool) != Some(true) {
+        eprintln!("First, sign in to turn on KingsCode Connect on this computer.");
+        let code = run_sign_in(ConnectSignInArgs {
+            data_dir,
+            label: None,
+            email: None,
+            replace: false,
+        })
+        .await;
+        if code != 0 {
+            return code;
+        }
+    }
+    match assistant_code(&client).await {
+        Ok(code) => {
+            eprintln!(
+                "\nPaste this code on the KingsCode sign-in page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.\n"
+            );
+            println!("{code}");
+            0
+        }
+        Err(message) => {
+            eprintln!("Error: {message}");
+            1
+        }
+    }
+}
+
 async fn run_raw(
     data_dir: &Path,
     action: &str,
@@ -396,11 +524,32 @@ async fn run_raw(
 pub async fn run(command: ConnectCommand) -> i32 {
     match command {
         ConnectCommand::SignIn(args) => run_sign_in(args).await,
+        ConnectCommand::Assistant { data_dir } => run_assistant(data_dir).await,
         ConnectCommand::Action {
             data_dir,
             action,
             value,
             code,
         } => run_raw(&data_dir, &action, value, code).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chosen_projects;
+
+    #[test]
+    fn picks_listed_projects_only() {
+        let projects = [
+            ("a".to_string(), "A".to_string()),
+            ("b".to_string(), "B".to_string()),
+        ];
+        let both = Some(vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(chosen_projects("2", &projects), Some(vec!["b".to_string()]));
+        assert_eq!(chosen_projects("1, 2 1", &projects), both);
+        assert_eq!(chosen_projects("ALL", &projects), both);
+        for bad in ["", " , ", "0", "3", "1,3", "x"] {
+            assert_eq!(chosen_projects(bad, &projects), None, "{bad}");
+        }
     }
 }

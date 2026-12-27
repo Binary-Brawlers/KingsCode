@@ -603,6 +603,18 @@ pub(super) async fn manage(
     ) {
         return Ok(Json(sign_in(&state, &input).await));
     }
+    if input.action == "mcp-projects" {
+        return match state.store.list_projects().await {
+            Ok(rows) => {
+                let projects: Vec<Value> = rows
+                    .iter()
+                    .map(|p| json!({"id":p.id,"name":p.name}))
+                    .collect();
+                Ok(Json(json!({ "projects": projects })))
+            }
+            Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        };
+    }
     if input.action == "cloud-join" {
         let label = input.label.trim();
         let label = if label.is_empty() {

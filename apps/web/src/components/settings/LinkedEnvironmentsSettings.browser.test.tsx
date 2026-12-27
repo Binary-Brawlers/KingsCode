@@ -578,10 +578,10 @@ it("limits a custom MCP plugin to selected local projects and defaults to read-o
       send={send}
     />,
   );
-  await screen.getByText("Agent plugins · Connect a remote MCP client").click();
-  await screen.getByText("Other MCP client").click();
-  await screen.getByLabelText("App name").fill("Team assistant");
-  const create = screen.getByRole("button", { name: "Create read-only code" });
+  await screen.getByText("Connect an assistant (Claude, Grok, ChatGPT)").click();
+  await screen.getByText("Other", { exact: true }).click();
+  await screen.getByLabelText("Assistant name").fill("Team assistant");
+  const create = screen.getByRole("button", { name: "Create code" });
   await expect.element(create).toBeDisabled();
   expect(screen.getByText("Build tools", { exact: true }).query()).toBeNull();
   await screen.getByText("Build logs", { exact: true }).click();

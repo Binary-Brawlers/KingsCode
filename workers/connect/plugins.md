@@ -2,7 +2,17 @@
 
 Use one Connect server to share selected projects with Claude Duet, Grok Bot, ChatGPT or another client that supports remote MCP over Streamable HTTP and OAuth with PKCE. Each sign-in reaches one machine. That machine must be online. The settings label helps you identify a grant and does not verify the client. Always check the destination shown during sign-in.
 
-## Enable the gateway
+## Use the hosted server
+
+`https://connect.kingscode.dev/mcp` is open to anyone with a KingsCode Cloud sign-in, so there is no server to set up.
+
+1. In your assistant, connect KingsCode from its store, or add that address as a custom connector with OAuth. A KingsCode page opens.
+2. In KingsCode, open **Settings → Environments → Connect an assistant**, choose your projects and copy the code. Turn on KingsCode Connect first if it is off. On a server, run `kingscode connect assistant`.
+3. Paste the code on the KingsCode page.
+
+The rest of this page is for running your own server and for details. The store submission is prepared in [directory-listing.md](directory-listing.md).
+
+## Enable the gateway on your own server
 
 1. Set up [KingsCode Connect](README.md) with an explicit account allowlist and a dedicated public HTTPS hostname on port 443. The gateway is off until both bindings below are configured.
 2. From `workers/connect`, run `npx wrangler kv namespace create OAUTH_KV`. Give this deployment its own namespace. Set `MCP_ORIGIN` in the existing `[vars]` section of `wrangler.toml` to the exact Connect origin without a trailing slash. Add the KV binding at the end of the file.
@@ -17,8 +27,8 @@ Use one Connect server to share selected projects with Claude Duet, Grok Bot, Ch
    id = "replace-with-the-namespace-id"
    ```
 
-3. Review the operator’s privacy and retention practices, restrict access to Worker logs and storage, disable request body logging and rate-limit registration, authorization, token and MCP requests. Deploy with `npx wrangler deploy`. Check that `GET /.well-known/oauth-protected-resource/mcp` advertises the right URL and an unauthenticated `POST /mcp` returns 401.
-4. In KingsCode **Settings → Environments**, share the machine using that exact Connect origin, then expand **Agent plugins**. Upgrade both the daemon and Worker before creating codes. Creating or revoking a grant reconnects the host socket, briefly interrupting existing relay streams.
+3. Review the operator’s privacy and retention practices, restrict access to Worker logs and storage, and disable request body logging. `wrangler.toml` limits client registration per address and tool calls per account. Adjust those limits for your use. Deploy with `npx wrangler deploy`. Check that `GET /.well-known/oauth-protected-resource/mcp` advertises the right URL and an unauthenticated `POST /mcp` returns 401.
+4. In KingsCode **Settings → Environments**, share the machine using that exact Connect origin, then expand **Connect an assistant**. Upgrade both the daemon and Worker before creating codes. Creating or revoking a grant reconnects the host socket, briefly interrupting existing relay streams.
 
 ![Agent plugin settings with an example project and a custom client](agent-plugins.png)
 
@@ -31,7 +41,7 @@ Copy the MCP URL from KingsCode. Use a separate code for each installation.
 | [Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) | In Claude, add a [custom web connector](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) with OAuth. Use automatic registration or Claude’s published identity. Enable the connector in your account and check Duet. |
 | [Grok Bot](https://docs.grok.com/grok-bot/mcp) | In Connect apps, add a custom connector using Remote HTTPS. Enter the URL, add the plugin and sign in. |
 | [ChatGPT and Codex](https://developers.openai.com/api/docs/guides/custom-mcp-server) | Add a custom MCP server in ChatGPT Plugins, choose OAuth, create a plugin and install it. [Dots](https://learn.chatgpt.com/docs/dots/computers-and-apps) can use supported account plugins. Check whether the installed plugin appears for your dot. |
-| Other MCP clients | Choose **Other MCP client** and name it. Copy the URL, or use **Copy MCP JSON** for clients that accept the `mcpServers` configuration format. |
+| Other MCP clients | Choose **Other** and name it. Under **KingsCode isn't in your assistant's store?**, copy the address, or the JSON for clients that accept the `mcpServers` configuration format. |
 
 Check the callback and server address before entering a code. Select one to 64 local projects. Start with read-only access. Generate the code and paste it only into the Connect authorization page. It can be redeemed once within five minutes. Never enter a device link, an account secret or an agent token. A code grants whoever redeems it the access you selected.
 
@@ -41,7 +51,7 @@ Use **Revoke** to stop a connection, including one whose sign-in you abandoned. 
 
 ### Headless setup
 
-On an enrolled host, replace the example project ID with an existing project ID. Keep the returned code private.
+Run `kingscode connect assistant` and answer its questions. It signs in first if needed. For scripts, replace the example project ID with an existing project ID. Keep the returned code private.
 
 ```sh
 echo '{"label":"Team assistant","projectIds":["project-id"],"access":"read-only"}' | kingscode connect mcp-invite | jq -r .mcpCode

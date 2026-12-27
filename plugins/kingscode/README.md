@@ -4,7 +4,11 @@ Connect Claude to coding agents running on a KingsCode machine. The plugin can s
 
 ## Setup
 
-Use a trusted, OAuth-enabled KingsCode Connect server. The machine running KingsCode must remain online. Start sign-in from Claude, check the server address and callback destination, then open Settings → Environments → Agent plugins in KingsCode. Select projects, generate a five-minute code and enter it only on your server's sign-in page. Read-only is the default. Revoke each grant in KingsCode when done.
+1. In Claude, choose **Connect** on KingsCode. A KingsCode page opens.
+2. In KingsCode, open **Settings → Environments → Connect an assistant**, choose your projects and copy the code. Turn on KingsCode Connect first if it is off. On a server, run `kingscode connect assistant`.
+3. Paste the code on the KingsCode page.
+
+The computer running KingsCode must stay on. Access is read-only unless you allow agents, and you can revoke it in KingsCode at any time.
 
 ## Examples
 
