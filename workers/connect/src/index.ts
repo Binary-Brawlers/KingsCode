@@ -13,12 +13,14 @@ import {
 export interface Env {
   /** Comma-separated account IDs. Deny access if missing or empty. */
   ALLOWED_ACCOUNTS?: string;
+  MCP_ORIGIN?: string;
+  OAUTH_KV?: KVNamespace;
   CONNECT_ACCOUNTS: DurableObjectNamespace;
 }
 
 export { ConnectAccount } from "./account.ts";
 
-function isAllowed(account: string, setting = ""): boolean {
+export function isAllowed(account: string, setting = ""): boolean {
   const allowed = setting.split(",").flatMap((entry) => entry.trim() || []);
   return setting.trim() === "*" || allowed.includes(account);
 }
@@ -34,6 +36,8 @@ export default {
     if (!secure || !route || /[?#]/.test(request.url)) return failure(404, "not_found");
     if (!isAllowed(route.account, env.ALLOWED_ACCOUNTS)) return failure(404, "not_found");
 
+    if (route.action === "mcp" && (!env.OAUTH_KV || env.MCP_ORIGIN !== url.origin))
+      return failure(404, "not_found");
     const methods = ROUTE_METHODS[route.action];
     if (request.method === "OPTIONS") {
       return empty(204, {

@@ -1,0 +1,8 @@
+{
+  "name": "kingscode",
+  "version": "0.1.0",
+  "description": "Review progress in shared KingsCode projects and delegate work to coding agents on your own machine.",
+  "author": { "name": "Binary Brawlers" },
+  "homepage": "https://github.com/Binary-Brawlers/KingsCode",
+  "license": "MIT"
+}

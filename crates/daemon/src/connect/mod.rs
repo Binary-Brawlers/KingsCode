@@ -1,5 +1,6 @@
 //! Owner-managed Connect enrollment. Only a derived account credential goes to the
 //! directory. Each device gets a distinct transport key and each approval a fresh session.
+mod mcp;
 pub mod preview;
 mod tunnel;
 use crate::{
@@ -36,6 +37,8 @@ struct Config {
     routes: Vec<String>,
     // device id -> client id. A deleted auth_clients row never re-approves a device.
     grants: HashMap<String, String>,
+    #[serde(default)]
+    mcp_clients: Vec<String>,
 }
 
 fn mac(key: &str, message: &str) -> String {
@@ -228,6 +231,8 @@ pub(super) struct Input {
     secret: Option<String>,
     routes: Vec<String>,
     device_id: String,
+    access: String,
+    project_ids: Vec<String>,
 }
 
 pub(super) async fn manage(
@@ -257,7 +262,7 @@ pub(super) async fn manage(
                 && input.routes.len() <= 12
                 && input.routes.iter().all(|s| origin(s)) =>
         {
-            let secret = match input.secret {
+            let secret = match input.secret.clone() {
                 Some(s) if valid_id(&s) => s,
                 None => match generate_random_hex_256() {
                     Ok(s) => s,
@@ -267,11 +272,12 @@ pub(super) async fn manage(
             };
             out.insert("secret".into(), json!(secret));
             Config {
-                origin: input.origin,
+                origin: input.origin.clone(),
                 secret,
                 label: label.into(),
-                routes: input.routes,
+                routes: input.routes.clone(),
                 grants: HashMap::new(),
+                mcp_clients: Vec::new(),
             }
         }
         ("enable", _) => return Err(bad),
@@ -279,8 +285,13 @@ pub(super) async fn manage(
         (_, Some(cfg)) => cfg,
         _ => return Err(bad),
     };
-    let device = input.device_id;
+    let device = input.device_id.clone();
     if action == "disable" {
+        for id in &cfg.mcp_clients {
+            if !revoke_session(&state, id).await {
+                return Err(internal);
+            }
+        }
         for id in cfg.grants.keys().cloned().collect::<Vec<_>>() {
             if !cfg.revoke(&state, &id).await {
                 return Err(internal);
@@ -316,12 +327,29 @@ pub(super) async fn manage(
     if matches!(action, "revoke" | "remove") && !cfg.revoke(&state, &device).await {
         return Err(internal);
     }
+    if action == "mcp-revoke" {
+        if !cfg.mcp_clients.contains(&device) {
+            return Err(bad);
+        }
+        if !revoke_session(&state, &device).await {
+            return Err(internal);
+        }
+        cfg.mcp_clients.retain(|id| id != &device);
+    }
     let devices = match cfg.devices().await {
         Some(list) => list,
-        None if matches!(action, "revoke" | "remove") => vec![],
+        None if matches!(action, "revoke" | "remove" | "mcp-revoke") => vec![],
         None => return Err(unavailable),
     };
     match action {
+        "mcp-invite" => {
+            let code = match mcp::invite(&state, &mut cfg, &input).await {
+                Ok(code) => code,
+                Err(err) => return Err(err),
+            };
+            out.insert("mcpCode".into(), json!(code));
+        }
+        "mcp-revoke" => {}
         "invite" if !label.is_empty() && label.len() <= 100 => {
             let Ok(token) = generate_random_hex_256() else {
                 return Err(internal);
@@ -376,6 +404,11 @@ pub(super) async fn manage(
         "revoke" | "remove" | "status" | "enable" => {}
         _ => return Err(bad),
     }
+    let clients = match mcp::list(&state, &mut cfg).await {
+        Ok(rows) => rows,
+        Err(err) => return Err(err),
+    };
+    out.insert("mcpClients".into(), json!(clients));
     if !matches!(action, "status" | "invite") {
         if state
             .store

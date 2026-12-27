@@ -260,7 +260,13 @@ describe("Connect daemon API", () => {
       token: "owner",
     } as Parameters<typeof setKingsCodeDaemonBootstrap>[0]);
     const fetchMock = vi.fn(async (_input: string, _init: RequestInit) =>
-      Response.json({ enabled: true, label: "Studio", devices: [], secret: "a".repeat(64) }),
+      Response.json({
+        enabled: true,
+        label: "Studio",
+        devices: [],
+        mcpCode: "private",
+        secret: "a".repeat(64),
+      }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const result = await requestConnectDaemon({ action: "status" });
@@ -273,6 +279,8 @@ describe("Connect daemon API", () => {
     });
     expect(result.secret).toBe("a".repeat(64));
     expect(result.status).not.toHaveProperty("secret");
+    expect(result.mcpCode).toBe("private");
+    expect(result.status).not.toHaveProperty("mcpCode");
   });
 
   it("validates the sharing form and keeps the order of direct addresses", () => {

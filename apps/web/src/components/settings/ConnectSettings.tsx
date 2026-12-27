@@ -1,3 +1,5 @@
+import { getKingsCodeLocalEnvironmentId } from "@kingscode/client/daemonBootstrap";
+import { useProjects } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { ConnectLink, ConnectMachine } from "@kingscode/client/connect";
 import { T, useGT } from "gt-react";
@@ -417,6 +419,9 @@ function ConnectHostSection() {
           </Button>
         </ItemRow>
       ) : null}
+      {status?.enabled && status.origin ? (
+        <PluginAccess status={status} origin={status.origin} send={send} busy={busy} />
+      ) : null}
       {status?.enabled ? (
         <>
           <form
@@ -594,5 +599,200 @@ function ConnectHostForm({
         {busy ? gt("Saving…") : gt("Share this computer")}
       </Button>
     </form>
+  );
+}
+
+export function PluginAccess({
+  status,
+  origin,
+  send,
+  busy,
+}: {
+  readonly status: ConnectHostStatus;
+  readonly origin: string;
+  readonly send: (request: ConnectDaemonRequest) => Promise<ConnectDaemonResult | null>;
+  readonly busy: boolean;
+}) {
+  const gt = useGT();
+  const local = getKingsCodeLocalEnvironmentId();
+  const projects = useProjects().filter((project) => project.environmentId === local);
+  const [selected, setSelected] = useState<string[]>([]);
+  const instructions = {
+    "Claude Duet": gt(
+      "In Claude, add a custom web connector. Choose OAuth and automatic registration.",
+    ),
+    "Grok Bot": gt("In Grok Bot, open Connect apps and add a Remote HTTPS plugin."),
+    "ChatGPT / Dots": gt(
+      "In ChatGPT Plugins, add a custom MCP server with OAuth and install it. Check availability in Dots.",
+    ),
+    other: gt(
+      "Choose a remote MCP server with Streamable HTTP and OAuth. Use the URL below or import the JSON if your client accepts mcpServers.",
+    ),
+  };
+  const [app, setApp] = useState("Claude Duet");
+  const [customName, setCustomName] = useState("");
+  const label = app === "other" ? customName.trim() : app;
+  const [operate, setOperate] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const projectIds = projects
+    .filter((project) => selected.includes(project.id))
+    .map((project) => project.id);
+  const url = origin + "/mcp";
+  const config = JSON.stringify({ mcpServers: { kingscode: { type: "http", url } } }, null, 2);
+  useEffect(() => {
+    if (code === null) return;
+    const timer = setTimeout(() => setCode(null), 300_000);
+    return () => clearTimeout(timer);
+  }, [code]);
+  const create = async () => {
+    const result = await send({
+      action: "mcp-invite",
+      label,
+      access: operate ? "approval-required" : "read-only",
+      projectIds,
+    });
+    setCode(result?.mcpCode ?? null);
+  };
+  return (
+    <details
+      className="px-3 py-3 text-xs sm:px-4"
+      onToggle={(event) => {
+        if (!event.currentTarget.open) setCode(null);
+      }}
+    >
+      <summary className="cursor-pointer text-sm font-medium">
+        <T>Agent plugins · Connect a remote MCP client</T>
+      </summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-muted-foreground">
+          <T>
+            Requires an OAuth-enabled Connect server. The server and app can read messages in the
+            selected projects for up to 90 days. Only use a server you trust.
+          </T>
+        </p>
+        <fieldset disabled={busy || code !== null} className="space-y-2">
+          <div className="flex flex-wrap gap-3">
+            {Object.keys(instructions).map((name) => (
+              <label key={name}>
+                <input
+                  type="radio"
+                  name="plugin"
+                  checked={app === name}
+                  onChange={() => setApp(name)}
+                />{" "}
+                {name === "other" ? gt("Other MCP client") : name}
+              </label>
+            ))}
+          </div>
+          <p>{instructions[app as keyof typeof instructions]}</p>
+          {app === "other" ? (
+            <Input
+              aria-label={gt("App name")}
+              placeholder={gt("App name")}
+              value={customName}
+              maxLength={100}
+              onChange={(event) => setCustomName(event.target.value)}
+            />
+          ) : null}
+          <p className="font-medium">
+            <T>Select projects to share</T>
+          </p>
+          <div className="max-h-40 space-y-1 overflow-y-auto">
+            {projects.length === 0 ? (
+              <p>
+                <T>Add a local project first.</T>
+              </p>
+            ) : (
+              projects.map((project) => (
+                <label className="block" key={project.id}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(project.id)}
+                    onChange={(event) =>
+                      setSelected(
+                        event.target.checked
+                          ? [...selected, project.id]
+                          : selected.filter((id) => id !== project.id),
+                      )
+                    }
+                  />{" "}
+                  {project.title}
+                </label>
+              ))
+            )}
+          </div>
+          <label className="block">
+            <input
+              type="checkbox"
+              checked={operate}
+              onChange={(event) => setOperate(event.target.checked)}
+            />{" "}
+            <T>
+              Allow agent launches in separate worktrees and follow-ups on those threads. Agents run
+              in approval-required mode.
+            </T>
+          </label>
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="break-all">{url}</code>
+          <CopySecretButton label={gt("Copy MCP URL")} value={url} />
+          {app === "other" ? <CopySecretButton label={gt("Copy MCP JSON")} value={config} /> : null}
+        </div>
+        {code === null ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy || !label || projectIds.length === 0 || projectIds.length > 64}
+            onClick={() => void create()}
+          >
+            {operate ? gt("Create agent access code") : gt("Create read-only code")}
+          </Button>
+        ) : (
+          <div className="space-y-2">
+            <p>
+              <T>
+                Paste this code only on your Connect server’s sign-in page. It expires in five
+                minutes. Never paste it into chat.
+              </T>
+            </p>
+            <CopySecretButton value={code} label={gt("Copy plugin code")} />{" "}
+            <Button size="xs" variant="ghost-muted" onClick={() => setCode(null)}>
+              <T>Done</T>
+            </Button>
+          </div>
+        )}
+        {status.mcpClients.map((client) => (
+          <ItemRow
+            key={client.id}
+            title={client.label}
+            detail={[
+              client.access,
+              client.projectIds
+                .map((id) => projects.find((project) => project.id === id)?.title ?? id)
+                .join(", "),
+              gt("Expires {date}", { date: new Date(client.expiresAt).toLocaleDateString() }),
+            ].join(" · ")}
+          >
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await requestConfirmDialog(
+                    gt("Revoke access for {app}?", { app: client.label }),
+                    { variant: "destructive" },
+                  )
+                ) {
+                  if (await send({ action: "mcp-revoke", deviceId: client.id })) setCode(null);
+                }
+              }}
+            >
+              <T>Revoke</T>
+            </Button>
+          </ItemRow>
+        ))}
+      </div>
+    </details>
   );
 }

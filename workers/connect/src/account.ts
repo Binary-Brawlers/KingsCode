@@ -2,6 +2,8 @@
 
 import {
   type Device,
+  ENVIRONMENT_ID,
+  readBody,
   empty,
   failure,
   frameFits,
@@ -101,6 +103,7 @@ export class ConnectAccount {
   #state: DurableObjectState;
   #sql: SqlStorage;
   #registered: boolean;
+  #calls = new Map<string, { hostId: string; finish: (response: Response) => void }>();
 
   constructor(state: DurableObjectState) {
     this.#state = state;
@@ -123,7 +126,12 @@ export class ConnectAccount {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const route = parseRoute(new URL(request.url).pathname);
+    // Only the OAuth handler has access to these internal paths. The public
+    // relay entry point admits /v1 routes exclusively.
+    const path = new URL(request.url).pathname;
+    if (path === "/redeem") return this.#redeem(await request.text());
+    if (path === "/invoke") return this.#invoke(await request.json());
+    const route = parseRoute(path);
     if (!route) return failure(404, "not_found");
     if (route.action === "join") return this.#join(route.environmentId);
 
@@ -133,6 +141,8 @@ export class ConnectAccount {
       return failure(401, "unauthorized");
     }
     switch (route.action) {
+      case "mcp":
+        return this.#invite(request);
       case "devices":
         return request.method === "POST"
           ? this.#addDevice(request, route.account)
@@ -146,6 +156,80 @@ export class ConnectAccount {
       case "host":
         return this.#host(request);
     }
+  }
+
+  async #invite(request: Request): Promise<Response> {
+    const body = await readBody(request);
+    if (!body) return failure(400, "invalid_invite");
+    let invite: { digest?: unknown; environmentId?: unknown } | null;
+    try {
+      invite = JSON.parse(body);
+    } catch {
+      return failure(400, "invalid_invite");
+    }
+    const { digest, environmentId } = invite ?? {};
+    if (
+      typeof digest !== "string" ||
+      !/^[a-f0-9]{64}$/.test(digest) ||
+      typeof environmentId !== "string" ||
+      !ENVIRONMENT_ID.test(environmentId)
+    )
+      return failure(400, "invalid_invite");
+    this.#register();
+    this.#sql.exec(
+      "CREATE TABLE IF NOT EXISTS mcp_codes (digest TEXT PRIMARY KEY, machine TEXT NOT NULL, expires INTEGER NOT NULL)",
+    );
+    this.#sql.exec("DELETE FROM mcp_codes WHERE expires <= ?", Date.now());
+    this.#sql.exec(
+      "INSERT INTO mcp_codes VALUES (?,?,?)",
+      digest,
+      environmentId,
+      Date.now() + 300_000,
+    );
+    return empty(204);
+  }
+
+  #redeem(digest: string): Response {
+    if (
+      !this.#registered ||
+      !this.#sql.exec("SELECT name FROM sqlite_master WHERE name = 'mcp_codes'").toArray().length
+    )
+      return failure(403, "invalid_code");
+    const [row] = this.#sql
+      .exec<{ machine: string }>(
+        "DELETE FROM mcp_codes WHERE digest = ? AND expires > ? RETURNING machine",
+        digest,
+        Date.now(),
+      )
+      .toArray();
+    return row ? json(row) : failure(403, "invalid_code");
+  }
+
+  #invoke({
+    machine,
+    secret,
+    data,
+  }: {
+    machine: string;
+    secret: string;
+    data: string;
+  }): Promise<Response> | Response {
+    const host = this.#hostOf(machine);
+    if (!host) return failure(503, "machine_offline");
+    if (this.#calls.size >= 32) return failure(429, "busy");
+    const stream = "mcp:" + randomStreamId();
+    const frame = JSON.stringify({ stream, deviceId: secret, data });
+    if (!frameFits(frame)) return failure(413, "too_large");
+    return new Promise((resolve) => {
+      const finish = (response: Response) => {
+        clearTimeout(timer);
+        this.#calls.delete(stream);
+        resolve(response);
+      };
+      const timer = setTimeout(() => finish(failure(504, "machine_timeout")), 30_000);
+      this.#calls.set(stream, { hostId: host.info.hostId, finish });
+      if (!send(host.ws, frame)) finish(failure(503, "machine_offline"));
+    });
   }
 
   #hasDevice(deviceId: string): boolean {
@@ -290,6 +374,8 @@ export class ConnectAccount {
 
   /** Close a host and every stream it was serving. */
   #endHost({ ws, info }: Live<"host">, code: number, reason: string): void {
+    for (const call of this.#calls.values())
+      if (call.hostId === info.hostId) call.finish(failure(503, "machine_offline"));
     end(ws, code, reason);
     for (const client of this.#live("client")) {
       if (client.info.hostId === info.hostId) end(client.ws, CLOSE.offline, "machine offline");
@@ -387,6 +473,19 @@ export class ConnectAccount {
     if (!frame) {
       this.#endHost(host, CLOSE.protocol, "invalid frame");
       return;
+    }
+    if (frame.stream.startsWith("mcp:")) {
+      const call = this.#calls.get(frame.stream);
+      if (call?.hostId !== host.info.hostId) return;
+      try {
+        const { status, body } = JSON.parse(frame.data ?? "");
+        if (status === 200 && body?.jsonrpc === "2.0") return call.finish(json(body));
+        if (status === 202) return call.finish(empty(202));
+        if ([400, 403, 413].includes(status)) return call.finish(failure(status, "request_denied"));
+      } catch {
+        /* Reject malformed replies without reflecting their contents. */
+      }
+      return call.finish(failure(502, "invalid_reply"));
     }
     const client = this.#live("client", `stream:${frame.stream}`)[0];
     // The stream may have just closed, or it belongs to another host. Neither gets a reply.

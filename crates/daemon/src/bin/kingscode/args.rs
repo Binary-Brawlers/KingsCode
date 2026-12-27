@@ -49,7 +49,7 @@ Commands:
   pair        Create a one-time pairing code and URL/QR for a remote client
   clients     List or revoke paired remote clients
   service     Manage the background user service
-  connect     Manage Connect: enable (JSON stdin), status, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
+  connect     Manage Connect: enable or mcp-invite (JSON stdin), mcp-revoke ID, status, invite LABEL, approve ID, revoke ID, remove ID, disable [--data-dir PATH]
   info        Show environment identity, endpoints, and daemon status
   doctor      Check data dir, port, git, agent CLIs, Tailscale, linger, and service
 
@@ -666,8 +666,8 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, C
             };
             let value = match action.as_str() {
                 "--help" | "-h" => return Ok(CliAction::Help(HelpTopic::Root)),
-                "enable" | "status" | "disable" => None,
-                "invite" | "approve" | "remove" | "revoke" => match stream.next() {
+                "enable" | "mcp-invite" | "status" | "disable" => None,
+                "invite" | "mcp-revoke" | "approve" | "remove" | "revoke" => match stream.next() {
                     Some(value) if !value.starts_with('-') && !value.trim().is_empty() => {
                         Some(value)
                     }
