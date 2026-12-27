@@ -1,8 +1,17 @@
-import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, ImageIcon, TextIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ImageIcon,
+  PlayIcon,
+  TextIcon,
+  XIcon,
+} from "lucide-react";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import { cn } from "~/lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
@@ -78,6 +87,138 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
     />
   );
 }
+
+function ExpandedAssetImage({
+  item,
+  index,
+  failedImageSrc,
+  onError,
+  zoomableImageRef,
+  openOriginalLink,
+}: {
+  readonly item: ExpandedImageItem;
+  readonly index: number;
+  readonly failedImageSrc: string | null;
+  readonly onError: (src: string) => void;
+  readonly zoomableImageRef: React.RefObject<ZoomableImageHandle | null>;
+  readonly openOriginalLink: ReactNode;
+}) {
+  const gt = useGT();
+  const asset = item.actionsSource?.asset;
+  const assetUrl = useAssetUrlState(
+    item.src === null ? (asset?.environmentId ?? null) : null,
+    item.src === null ? (asset?.resource ?? null) : null,
+  );
+  const src =
+    item.src !== null
+      ? item.src
+      : assetUrl._tag === "Success"
+        ? assetUrl.url + (item.srcFragment ?? "")
+        : null;
+  const loading = item.src === null && asset !== undefined && assetUrl._tag === "Loading";
+  if (loading) {
+    return (
+      <div
+        role="status"
+        aria-label={gt("Loading image")}
+        className={EXPANDED_MEDIA_STATE_CLASS_NAME}
+      >
+        <Spinner className="size-5 text-white/80" />
+      </div>
+    );
+  }
+  if (src === null || failedImageSrc === src) {
+    return (
+      <ExpandedMediaFailure>
+        <p>
+          {openOriginalLink
+            ? gt("This image could not be loaded.")
+            : gt("Image unavailable. The file may have been moved or deleted.")}
+        </p>
+        {openOriginalLink}
+      </ExpandedMediaFailure>
+    );
+  }
+  return (
+    <ZoomableImage
+      ref={zoomableImageRef}
+      key={`${index}:${src}`}
+      src={src}
+      name={item.name}
+      mimeType={itemMimeType(item)}
+      onError={() => onError(src)}
+    />
+  );
+}
+
+const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
+  item,
+  position,
+  total,
+  active,
+  onSelect,
+}: {
+  readonly item: ExpandedImageItem;
+  readonly position: number;
+  readonly total: number;
+  readonly active: boolean;
+  readonly onSelect: () => void;
+}) {
+  const gt = useGT();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const asset = item.actionsSource?.asset;
+  const assetUrl = useAssetUrlState(
+    item.src === null && item.type !== "video" ? (asset?.environmentId ?? null) : null,
+    item.src === null && item.type !== "video" ? (asset?.resource ?? null) : null,
+  );
+  const src =
+    item.src !== null
+      ? item.src
+      : item.type !== "video" && assetUrl._tag === "Success"
+        ? assetUrl.url + (item.srcFragment ?? "")
+        : null;
+
+  useEffect(() => {
+    if (active) {
+      buttonRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [active]);
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={gt("{name} ({index} of {total})", {
+        name: item.name,
+        index: position + 1,
+        total,
+      })}
+      aria-current={active ? "true" : undefined}
+      onClick={onSelect}
+      className={cn(
+        "relative h-10 w-12 shrink-0 cursor-pointer overflow-hidden rounded border bg-white/10 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+        active ? "opacity-100 ring-2 ring-white border-white/80" : "border-white/20 opacity-60 hover:opacity-90",
+      )}
+    >
+      {item.type === "video" ? (
+        <span className="flex size-full items-center justify-center text-white/80">
+          <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+        </span>
+      ) : src ? (
+        <img
+          src={src}
+          alt=""
+          className="size-full object-cover"
+          decoding="async"
+          loading="lazy"
+          draggable={false}
+        />
+      ) : (
+        <span aria-hidden="true" className="block size-full animate-pulse bg-white/10" />
+      )}
+    </button>
+  );
+});
 
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
@@ -225,30 +366,30 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   className="h-[min(var(--media-height),40rem)] w-[min(var(--media-width),42rem)] transition-opacity duration-140 ease-out starting:opacity-0 rounded-lg border border-border/70 bg-background p-4 text-xs leading-5 shadow-2xl motion-reduce:transition-none"
                 />
               ) : null
-            ) : item.src === null || failedImageSrc === item.src ? (
-              <ExpandedMediaFailure>
-                <p>
-                  {openOriginalLink
-                    ? gt("This image could not be loaded.")
-                    : gt("Image unavailable. The file may have been moved or deleted.")}
-                </p>
-                {openOriginalLink}
-              </ExpandedMediaFailure>
             ) : (
-              <ZoomableImage
-                ref={zoomableImageRef}
-                key={`${index}:${item.src}`}
-                src={item.src}
-                name={item.name}
-                mimeType={itemMimeType(item)}
-                onError={() => setFailedImageSrc(item.src)}
+              <ExpandedAssetImage
+                item={item}
+                index={index}
+                failedImageSrc={failedImageSrc}
+                onError={setFailedImageSrc}
+                zoomableImageRef={zoomableImageRef}
+                openOriginalLink={openOriginalLink}
               />
             )}
-            <div className="mt-2 flex max-w-[var(--media-width)] items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10">
-              <span className="truncate" aria-live="polite" aria-atomic="true">
+            <div className="mt-2 flex max-w-[var(--media-width)] flex-wrap items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10">
+              <span className="truncate font-medium text-white/95" aria-live="polite" aria-atomic="true">
                 {item.name}
-                {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
               </span>
+              {item.caption ? (
+                <span className="truncate text-white/70">· {item.caption}</span>
+              ) : item.stepLabel ? (
+                <span className="truncate text-white/60">· {item.stepLabel}</span>
+              ) : null}
+              {preview.images.length > 1 ? (
+                <span className="shrink-0 tabular-nums text-white/70">
+                  {gt("{index} of {total}", { index: index + 1, total: preview.images.length })}
+                </span>
+              ) : null}
               {accessibilityDetails && item.source ? (
                 <SharedTooltipTrigger
                   render={
@@ -279,6 +420,25 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 </div>
               )}
             </div>
+            {preview.images.length > 1 ? (
+              <div
+                className="mt-1.5 flex max-w-[var(--media-width)] items-center gap-1.5 overflow-x-auto px-1 py-1"
+                role="navigation"
+                aria-label={gt("Media thumbnails")}
+                data-expanded-image-filmstrip
+              >
+                {preview.images.map((entry, position) => (
+                  <ExpandedFilmstripTile
+                    key={`${position}:${entry.name}:${entry.src ?? JSON.stringify(entry.actionsSource?.asset?.resource ?? "")}`}
+                    item={entry}
+                    position={position}
+                    total={preview.images.length}
+                    active={position === index}
+                    onSelect={() => setImageOffset(position - preview.index)}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
         </MediaActions>
         {preview.images.length > 1 && (

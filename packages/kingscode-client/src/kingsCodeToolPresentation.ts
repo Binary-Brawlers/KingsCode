@@ -8,6 +8,7 @@
  * PascalCase keys are read as their camelCase forms.
  */
 import type { OrchestrationV2TurnItem } from "@kingscode/contracts";
+import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
 import { formatSearchToolLabel } from "@kingscode/shared/toolActivity";
 
 type CommandExecutionItem = Extract<
@@ -261,6 +262,38 @@ function textField(input: Record<string, unknown> | undefined, keys: readonly st
   return undefined;
 }
 
+function normalizePathForPrefixMatch(path: string): string {
+  const slashes = path.replaceAll("\\", "/").replace(/\/+$/u, "");
+  return /^[A-Za-z]:\//u.test(slashes)
+    ? slashes.charAt(0).toLowerCase() + slashes.slice(1)
+    : slashes;
+}
+
+const VIEWED_IMAGE_PATH_KEYS = ["file_path", "filePath", "path", "Path", "absolutePath"] as const;
+
+/**
+ * The image file a read call opened, when the UI can show it from the workspace: an absolute
+ * path inside `workspaceRoot` with an image extension.
+ */
+export function viewedImagePathFromRead(
+  toolKind: string,
+  rawInput: unknown,
+  workspaceRoot: string | undefined,
+): string | undefined {
+  if (toolKind !== "read" || workspaceRoot === undefined || !isRecord(rawInput)) return undefined;
+  const path = VIEWED_IMAGE_PATH_KEYS.map((key) => rawInput[key]).find(
+    (candidate): candidate is string => typeof candidate === "string",
+  );
+  if (path === undefined || /[\r\n]/u.test(path) || !isWorkspaceImagePreviewPath(path)) {
+    return undefined;
+  }
+  const normalizedRoot = normalizePathForPrefixMatch(workspaceRoot);
+  const normalizedPath = normalizePathForPrefixMatch(path);
+  return normalizedRoot.length > 0 && normalizedPath.startsWith(`${normalizedRoot}/`)
+    ? path
+    : undefined;
+}
+
 /**
  * Presents a tool call's `command_execution` item: a command stays a command
  * row showing its command; a file edit becomes a `file_change` row; a read, search, fetch or
@@ -317,6 +350,10 @@ export function presentAcpToolItem(
   }
 
   const toolName = acpToolNameFromTitle(call.title) ?? KIND_TOOL_NAMES[call.toolKind] ?? null;
+  const viewedImagePath =
+    call.toolKind === "read"
+      ? viewedImagePathFromRead(call.toolKind, input, workspaceRoot)
+      : undefined;
   const title = (() => {
     if (call.toolKind === "read") {
       return shownPath === undefined ? "Read file" : `Read ${shownPath}`;
@@ -342,6 +379,7 @@ export function presentAcpToolItem(
     title,
     type: "dynamic_tool",
     toolName,
+    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
     input: hasInput ? call.rawInput : summary,
     ...(output === undefined ? {} : { output }),
     ...(outputOmitted === true ? { outputOmitted } : {}),

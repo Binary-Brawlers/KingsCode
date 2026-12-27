@@ -69,6 +69,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { buildThreadMediaGallery } from "./threadMediaGallery";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
   readTimelinePosition,
@@ -1143,6 +1144,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const onOpenThreadMedia = citationThreadRef
+    ? (key: string) => {
+        const gallery = buildThreadMediaGallery(rows, {
+          threadRef: citationThreadRef,
+          workspaceRoot,
+          fallbackName: gt("image", { $context: "fallback name of an image without alt text" }),
+        });
+        const index = gallery.findIndex((entry) => entry.key === key);
+        if (index < 0) return;
+        onImageExpand({ images: gallery.map((entry) => entry.item), index });
+      }
+    : undefined;
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
@@ -1164,6 +1177,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onRunShellCommand,
     findActive,
     onImageExpand,
+    ...(onOpenThreadMedia ? { onOpenThreadMedia } : {}),
     onFileOpen,
     onUseArtifactTemplate,
     onSendAppMessage,

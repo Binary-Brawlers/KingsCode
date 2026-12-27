@@ -102,10 +102,24 @@ export function WorkLogButton({
   icon,
   label,
   trailing,
+  outsideTrailing,
   wrapLabel = false,
   ...buttonProps
-}: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
+}: RowContent & { outsideTrailing?: ReactNode } & Omit<
+    ComponentProps<"button">,
+    "className" | "style" | "children"
+  >) {
   const className = useRowClassName(true);
+  if (outsideTrailing) {
+    return (
+      <div className="group/timeline-row flex min-w-0 items-center gap-1.5">
+        <button {...buttonProps} type="button" className={cn(className, "min-w-0 flex-1")}>
+          <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
+        </button>
+        {outsideTrailing}
+      </div>
+    );
+  }
   return (
     <button {...buttonProps} type="button" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />

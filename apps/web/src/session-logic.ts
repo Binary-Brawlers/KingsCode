@@ -26,7 +26,9 @@ import type { McpAppReference } from "@kingscode/shared/mcpApp";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
+  sentMediaFromToolItem,
   sentMessageFromToolItem,
+  type SentMediaReference,
 } from "@kingscode/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -132,6 +134,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
+      readonly media?: ReadonlyArray<SentMediaReference>;
     }
   | {
       readonly id: string;
@@ -709,20 +712,21 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
-    if (sentMessage !== undefined) {
-      entries.push({
-        id: item.id,
-        kind: "sent-message",
-        createdAt,
-        runId: item.runId,
-        text: sentMessage,
-        ...attemptMetadata,
-      });
-      continue;
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const sentMessage = sentMessageFromToolItem(item);
+      if (sentMessage !== undefined) {
+        const sentMedia = sentMediaFromToolItem(item);
+        entries.push({
+          id: item.id,
+          kind: "sent-message",
+          createdAt,
+          runId: item.runId,
+          text: sentMessage,
+          ...(sentMedia && sentMedia.length > 0 ? { media: sentMedia } : {}),
+          ...attemptMetadata,
+        });
+        continue;
+      }
     }
 
     if (STANDALONE_V2_ITEM_TYPES.has(item.type)) {
