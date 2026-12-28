@@ -10,24 +10,51 @@ import { CloudPricing } from "@/components/cloud/CloudPricing";
 import { CloudQuestions } from "@/components/cloud/CloudQuestions";
 import { CloudSteps } from "@/components/cloud/CloudSteps";
 import { CloudWallet } from "@/components/cloud/CloudWallet";
+import { CLOUD_QUESTIONS } from "@/lib/cloud";
+import {
+  CLOUD_DESCRIPTION,
+  CLOUD_TITLE,
+  INDEX_ROBOTS,
+  OG_IMAGE_ALT,
+  OG_IMAGE_PATH,
+  SITE_NAME,
+  buildCloudJsonLd,
+  serializeJsonLd,
+} from "@/lib/seo";
 import { fetchLiveGitHubStars } from "@/lib/stars";
 import "./cloud.css";
 
-const title = "KingsCode Cloud: put your project online";
-const description =
-  "Ask any agent in KingsCode to deploy your project, approve the price and share the link. Websites are free to host.";
-
 export const metadata: Metadata = {
-  title,
-  description,
+  title: CLOUD_TITLE,
+  description: CLOUD_DESCRIPTION,
   alternates: { canonical: "/cloud" },
-  openGraph: { title, description, type: "website", url: "/cloud", siteName: "KingsCode" },
+  robots: INDEX_ROBOTS,
+  openGraph: {
+    title: CLOUD_TITLE,
+    description: CLOUD_DESCRIPTION,
+    type: "website",
+    locale: "en_US",
+    url: "/cloud",
+    siteName: SITE_NAME,
+    images: [{ url: OG_IMAGE_PATH, width: 1200, height: 630, alt: OG_IMAGE_ALT }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: CLOUD_TITLE,
+    description: CLOUD_DESCRIPTION,
+    images: [{ url: OG_IMAGE_PATH, alt: OG_IMAGE_ALT }],
+  },
 };
 
 export default async function CloudPage() {
   const stars = await fetchLiveGitHubStars();
+  const jsonLd = buildCloudJsonLd(CLOUD_QUESTIONS);
   return (
     <StarsProvider initialStars={stars?.stars ?? null}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
+      />
       <div className="cloud">
         <Navbar page="cloud" />
         <main id="main-content" tabIndex={-1}>
