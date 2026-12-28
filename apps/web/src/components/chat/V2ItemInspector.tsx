@@ -10,7 +10,7 @@ import {
   toolCallLines,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
-  turnItemOutputImages,
+  turnItemOutputImageEntries,
   turnItemOutputText,
 } from "@kingscode/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@kingscode/client-runtime/diff-count";
@@ -128,7 +128,7 @@ function useFetchedTurnItem(
     item,
     output: {
       output: turnItemOutputText(item),
-      images: turnItemOutputImages(item),
+      images: turnItemOutputImageEntries(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
       error:
@@ -144,7 +144,7 @@ function useFetchedTurnItem(
 
 interface ToolOutputState {
   readonly output: string | null;
-  readonly images: ReturnType<typeof turnItemOutputImages>;
+  readonly images: ReturnType<typeof turnItemOutputImageEntries>;
   readonly environmentId: EnvironmentId;
   readonly pending: boolean;
   readonly error: string | null;
@@ -154,12 +154,12 @@ interface ToolOutputState {
 
 function ToolOutputImages(props: ToolOutputState) {
   const gt = useGT();
-  return props.images.map((resource) => (
+  return props.images.map((entry) => (
     <ChatMarkdownAssetImage
-      key={resource.index}
+      key={entry.resource.index}
       environmentId={props.environmentId}
-      resource={resource}
-      alt={gt("Tool output image")}
+      resource={entry.resource}
+      alt={entry.label ?? gt("Tool output image")}
       maxHeightRem={16}
       onImageExpand={props.onImageExpand}
     />

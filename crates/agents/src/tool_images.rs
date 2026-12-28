@@ -5,6 +5,8 @@
 //! written to the thread's blob store before the event commits; the event keeps only a
 //! `ToolOutputImageRef`, and the base64 is stripped from any raw output kept beside it.
 
+use std::path::{Path, PathBuf};
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use kingscode_core::CoreStore;
@@ -17,8 +19,26 @@ use tracing::warn;
 pub(crate) const MAX_TOOL_OUTPUT_IMAGES: usize = 8;
 /// Largest decoded image kept. Bigger ones are skipped rather than stored.
 pub(crate) const MAX_TOOL_OUTPUT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Maximum display label length for a stored tool image.
+const MAX_IMAGE_LABEL_CHARS: usize = 200;
 /// Raster types only: SVG can carry script, so it is never stored or served inline.
 const ALLOWED_IMAGE_MIME_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Raster file extensions accepted when snapshotting read image files.
+const RASTER_IMAGE_EXTENSIONS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+/// Input keys agents use when reading a file path.
+const IMAGE_PATH_INPUT_KEYS: [&str; 11] = [
+    "file_path",
+    "filePath",
+    "path",
+    "Path",
+    "absolutePath",
+    "AbsolutePath",
+    "targetFile",
+    "TargetFile",
+    "target_file",
+    "fileName",
+    "filename",
+];
 /// Blob kind recorded for stored images.
 const TOOL_OUTPUT_IMAGE_BLOB_KIND: &str = "tool_output_image";
 /// How deep nested `content` arrays (MCP results inside tool results) are searched.
@@ -31,6 +51,8 @@ const MAX_STRIP_DEPTH: usize = 32;
 pub(crate) struct DecodedImage {
     pub(crate) mime_type: String,
     pub(crate) bytes: Vec<u8>,
+    pub(crate) label: Option<String>,
+    pub(crate) source_path: Option<String>,
 }
 
 /// What `collect_tool_images` found: the image blocks of a tool result, still base64. Each one
@@ -220,7 +242,223 @@ fn decode_image_block(block: &Value, max_bytes: usize) -> Result<DecodedImage, S
     if bytes.is_empty() {
         return Err("it is empty".to_string());
     }
-    Ok(DecodedImage { mime_type, bytes })
+    let source_path = block
+        .get("sourcePath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))
+        .map(str::to_string)
+        .or_else(|| {
+            block
+                .get("uri")
+                .and_then(Value::as_str)
+                .and_then(file_uri_to_path)
+        });
+    let label = ["name", "alt", "label"]
+        .into_iter()
+        .find_map(|key| {
+            block
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))
+                .map(|s| truncate_chars(s, MAX_IMAGE_LABEL_CHARS))
+        })
+        .or_else(|| source_path.as_deref().and_then(path_basename))
+        .or_else(|| {
+            block
+                .get("uri")
+                .and_then(Value::as_str)
+                .and_then(path_basename)
+        });
+    Ok(DecodedImage {
+        mime_type,
+        bytes,
+        label,
+        source_path,
+    })
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+fn file_uri_to_path(raw: &str) -> Option<String> {
+    let Some(rest) = raw.strip_prefix("file://") else {
+        return None;
+    };
+    let trimmed = rest.trim();
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n']) {
+        return None;
+    }
+    // Strip the leading slash before a Windows drive letter (`file:///C:/foo` -> `C:/foo`).
+    let normalized = if let Some(after_slash) = trimmed.strip_prefix('/')
+        && let (Some(first), Some(second)) = (
+            after_slash.as_bytes().first(),
+            after_slash.as_bytes().get(1),
+        )
+        && first.is_ascii_alphabetic()
+        && *second == b':'
+    {
+        after_slash
+    } else {
+        trimmed
+    };
+    Some(normalized.to_string())
+}
+
+/// Filename portion of a POSIX or Windows path, trimmed and capped for display.
+pub(crate) fn path_basename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n']) {
+        return None;
+    }
+    let without_query = match trimmed.split(['?', '#']).next() {
+        Some(part) => part,
+        None => trimmed,
+    };
+    let Some(name) = without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+    else {
+        return None;
+    };
+    Some(truncate_chars(name, MAX_IMAGE_LABEL_CHARS))
+}
+
+/// Extracts a raster image file path from a tool call's raw input, when present.
+pub(crate) fn extract_image_path_from_input(raw_input: &Value) -> Option<String> {
+    let Some(obj) = raw_input.as_object() else {
+        return None;
+    };
+    for key in IMAGE_PATH_INPUT_KEYS {
+        let Some(raw) = obj.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains(['\r', '\n']) {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if RASTER_IMAGE_EXTENSIONS
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+/// Sniffs magic bytes for supported raster images so disguised SVG/HTML is never stored.
+pub(crate) fn sniff_raster_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.get(0..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn resolve_tool_image_path(raw_path: &str, cwd: &Path) -> PathBuf {
+    let trimmed = raw_path.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    }
+}
+
+/// Fills missing `label` and `source_path` on a single-image result from the path it read.
+pub(crate) fn attach_image_context(refs: &mut [ToolOutputImageRef], source_path: Option<&str>) {
+    if refs.len() != 1 {
+        return;
+    }
+    let (Some(image), Some(path)) = (refs.first_mut(), source_path) else {
+        return;
+    };
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n']) {
+        return;
+    }
+    if image.label.is_none() {
+        image.label = path_basename(trimmed);
+    }
+    if image.source_path.is_none() {
+        image.source_path = Some(trimmed.to_string());
+    }
+}
+
+/// Snapshots a readable raster image file from disk into the thread's blob store.
+/// Accepts absolute paths outside the workspace (e.g. reference folders or temp frames),
+/// verifying file size and magic bytes before storing.
+pub(crate) async fn store_tool_image_file(
+    store: &CoreStore,
+    thread_id: &str,
+    raw_path: &str,
+    cwd: &Path,
+) -> Option<ToolOutputImageRef> {
+    let resolved = resolve_tool_image_path(raw_path, cwd);
+    let meta = match tokio::fs::metadata(&resolved).await {
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    let max_bytes = match u64::try_from(MAX_TOOL_OUTPUT_IMAGE_BYTES) {
+        Ok(limit) => limit,
+        Err(_) => u64::MAX,
+    };
+    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return None;
+    }
+    let bytes = match tokio::fs::read(&resolved).await {
+        Ok(bytes) => bytes,
+        Err(_) => return None,
+    };
+    if bytes.is_empty() || bytes.len() > MAX_TOOL_OUTPUT_IMAGE_BYTES {
+        return None;
+    }
+    let Some(mime_type) = sniff_raster_image_mime(&bytes) else {
+        return None;
+    };
+    let Ok(byte_size) = u64::try_from(bytes.len()) else {
+        return None;
+    };
+    match store
+        .store_blob(
+            Some(thread_id),
+            TOOL_OUTPUT_IMAGE_BLOB_KIND,
+            mime_type,
+            &bytes,
+        )
+        .await
+    {
+        Ok(record) => Some(ToolOutputImageRef {
+            blob_id: record.id,
+            mime_type: mime_type.to_string(),
+            byte_size,
+            label: path_basename(raw_path),
+            source_path: Some(resolved.to_string_lossy().into_owned()),
+        }),
+        Err(err) => {
+            warn!(thread_id = %thread_id, path = %resolved.display(), error = %err, "failed to store read image file");
+            None
+        }
+    }
 }
 
 fn normalized_mime(raw: &str) -> String {
@@ -293,6 +531,8 @@ pub(crate) async fn store_tool_images(
                 blob_id: record.id,
                 mime_type: image.mime_type,
                 byte_size,
+                label: image.label,
+                source_path: image.source_path,
             }),
             Err(err) => {
                 warn!(thread_id = %thread_id, error = %err, "failed to store tool output image");
@@ -360,6 +600,8 @@ mod tests {
             vec![DecodedImage {
                 mime_type: "image/png".to_string(),
                 bytes: b"\x89PNG\r\n\x1a\nfake-png-body".to_vec(),
+                label: None,
+                source_path: None,
             }]
         );
     }
@@ -499,5 +741,197 @@ mod tests {
             output_with_notes(None, &notes),
             Some("[image skipped: it is empty]".to_string())
         );
+    }
+
+    #[test]
+    fn sniffs_raster_image_magic_bytes_and_rejects_svg_or_html() {
+        assert_eq!(
+            super::sniff_raster_image_mime(b"\x89PNG\r\n\x1a\nbody"),
+            Some("image/png")
+        );
+        assert_eq!(
+            super::sniff_raster_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00]),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            super::sniff_raster_image_mime(b"GIF89a\x01\x00"),
+            Some("image/gif")
+        );
+        assert_eq!(
+            super::sniff_raster_image_mime(b"RIFF\x12\x00\x00\x00WEBPvp8 "),
+            Some("image/webp")
+        );
+        assert_eq!(
+            super::sniff_raster_image_mime(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            None
+        );
+        assert_eq!(super::sniff_raster_image_mime(b"<html></html>"), None);
+    }
+
+    #[test]
+    fn extracts_image_paths_across_unix_and_windows_keys() {
+        assert_eq!(
+            super::extract_image_path_from_input(&json!({"file_path": "/repo/muse_01.jpg"})),
+            Some("/repo/muse_01.jpg".to_string())
+        );
+        assert_eq!(
+            super::extract_image_path_from_input(
+                &json!({"Path": r"C:\Users\alice\Desktop\refs\frame.PNG"})
+            ),
+            Some(r"C:\Users\alice\Desktop\refs\frame.PNG".to_string())
+        );
+        assert_eq!(
+            super::extract_image_path_from_input(&json!({"file_path": "/repo/icon.svg"})),
+            None
+        );
+        assert_eq!(
+            super::extract_image_path_from_input(&json!({"file_path": "/repo/a.png\nrm -rf"})),
+            None
+        );
+        assert_eq!(
+            super::path_basename(r"C:\Users\alice\Desktop\refs\muse_01.jpg"),
+            Some("muse_01.jpg".to_string())
+        );
+        assert_eq!(
+            super::path_basename("/tmp/renders/shot_2.webp"),
+            Some("shot_2.webp".to_string())
+        );
+    }
+
+    fn ok_or_panic<T, E: std::fmt::Debug>(res: Result<T, E>, ctx: &str) -> T {
+        match res {
+            Ok(val) => val,
+            Err(err) => panic!("{ctx}: {err:?}"),
+        }
+    }
+
+    #[test]
+    fn attach_image_context_fills_label_and_source_path_for_single_image() {
+        let mut single = vec![kingscode_protocol::ToolOutputImageRef {
+            blob_id: "b1".to_string(),
+            mime_type: "image/png".to_string(),
+            byte_size: 10,
+            label: None,
+            source_path: None,
+        }];
+        super::attach_image_context(&mut single, Some(r"C:\refs\muse_01.png"));
+        let Some(first_single) = single.first() else {
+            panic!("expected single image");
+        };
+        assert_eq!(first_single.label.as_deref(), Some("muse_01.png"));
+        assert_eq!(
+            first_single.source_path.as_deref(),
+            Some(r"C:\refs\muse_01.png")
+        );
+
+        let mut multiple = vec![first_single.clone(), first_single.clone()];
+        if let Some(first_multi) = multiple.first_mut() {
+            first_multi.label = None;
+            first_multi.source_path = None;
+        }
+        super::attach_image_context(&mut multiple, Some("/repo/other.png"));
+        let Some(first_multi) = multiple.first() else {
+            panic!("expected first image");
+        };
+        assert_eq!(first_multi.label, None);
+        assert_eq!(first_multi.source_path, None);
+    }
+
+    #[tokio::test]
+    async fn store_tool_image_file_snapshots_valid_raster_and_skips_svg_or_missing() {
+        let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+        let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+        let ext_dir = ok_or_panic(tempfile::tempdir(), "ext tempdir");
+        let db = ok_or_panic(
+            kingscode_core::CoreDb::open(data_dir.path()).await,
+            "CoreDb::open",
+        );
+        let store = kingscode_core::CoreStore::new(db.clone());
+        let project = ok_or_panic(
+            store
+                .add_project(kingscode_protocol::ProjectAddParams {
+                    id: None,
+                    root_path: proj_dir.path().to_string_lossy().into_owned(),
+                    name: None,
+                    setup_script: None,
+                })
+                .await,
+            "add_project",
+        );
+        let thread = ok_or_panic(
+            store
+                .create_thread(
+                    kingscode_protocol::ThreadCreateParams {
+                        id: Some("img-file-thread".to_string()),
+                        project_id: project.id,
+                        title: None,
+                        provider: None,
+                        provider_agent_id: None,
+                        model: None,
+                        workspace_mode: None,
+                        runtime_mode: None,
+                        interaction_mode: None,
+                        branch: None,
+                        base_ref: None,
+                        worktree_path: None,
+                        start_from_origin: None,
+                        initial_message: None,
+                        worktree_submodules: None,
+                        group: None,
+                    },
+                    "claude",
+                )
+                .await,
+            "create_thread",
+        );
+
+        let valid_png = ext_dir.path().join("outside_frame.png");
+        let png_bytes = b"\x89PNG\r\n\x1a\nvalid-png-data";
+        ok_or_panic(std::fs::write(&valid_png, png_bytes), "write valid png");
+        let Some(stored) = super::store_tool_image_file(
+            &store,
+            &thread.id,
+            &valid_png.to_string_lossy(),
+            proj_dir.path(),
+        )
+        .await
+        else {
+            panic!("valid outside PNG should be snapshotted");
+        };
+        assert_eq!(stored.mime_type, "image/png");
+        assert_eq!(stored.byte_size, png_bytes.len() as u64);
+        assert_eq!(stored.label.as_deref(), Some("outside_frame.png"));
+        assert_eq!(
+            stored.source_path.as_deref(),
+            Some(valid_png.to_string_lossy().as_ref())
+        );
+
+        let disguised = ext_dir.path().join("fake.png");
+        ok_or_panic(
+            std::fs::write(&disguised, b"<svg onload=alert(1)/>"),
+            "write disguised svg",
+        );
+        assert!(
+            super::store_tool_image_file(
+                &store,
+                &thread.id,
+                &disguised.to_string_lossy(),
+                proj_dir.path()
+            )
+            .await
+            .is_none()
+        );
+        assert!(
+            super::store_tool_image_file(
+                &store,
+                &thread.id,
+                &ext_dir.path().join("missing.png").to_string_lossy(),
+                proj_dir.path()
+            )
+            .await
+            .is_none()
+        );
+
+        db.close().await;
     }
 }

@@ -528,6 +528,12 @@ pub struct ToolOutputImageRef {
     pub mime_type: String,
     #[ts(type = "number")]
     pub byte_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_path: Option<String>,
 }
 
 /// How a thread's used context splits up, as the context window popup shows it.

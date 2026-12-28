@@ -44,7 +44,10 @@ use crate::network_retry::{
     parse_claude_api_retry,
 };
 use crate::probe::{SPEED_CONFIG_ID, speed_option, wait_for_cancel};
-use crate::tool_images::{ToolImages, collect_tool_images, output_with_notes, store_tool_images};
+use crate::tool_images::{
+    ToolImages, attach_image_context, collect_tool_images, extract_image_path_from_input,
+    output_with_notes, store_tool_image_file, store_tool_images,
+};
 use crate::usage_limit::{claude_rate_limit_event_reset_ms, claude_result_usage_limit};
 use crate::{TurnCheckpointHook, record_post_checkpoint, record_pre_checkpoint};
 
@@ -521,6 +524,8 @@ struct ClaudeTurn {
     rate_limit_reset_at_ms: Option<i64>,
     /// Tool calls started this turn that have no result yet, in start order.
     open_tool_calls: Vec<String>,
+    /// Tool kind and raw input per open call, so image reads can be snapshotted on completion.
+    call_meta: HashMap<String, (String, Value)>,
 }
 
 impl ClaudeTurn {
@@ -553,6 +558,7 @@ impl ClaudeTurn {
             last_cost_usd: None,
             rate_limit_reset_at_ms: None,
             open_tool_calls: Vec::new(),
+            call_meta: HashMap::new(),
         }
     }
 
@@ -3129,6 +3135,9 @@ impl ClaudeActor {
                     if !turn.open_tool_calls.contains(&call_id) {
                         turn.open_tool_calls.push(call_id.clone());
                     }
+                    let tool_kind = claude_tool_kind(name).to_string();
+                    turn.call_meta
+                        .insert(call_id.clone(), (tool_kind.clone(), raw_input.clone()));
                     // Large inputs are spilled to blobs by `append_durable_event`.
                     self.append_event(
                         Some(&turn.turn_id),
@@ -3137,7 +3146,7 @@ impl ClaudeActor {
                             turn_id: turn.turn_id.clone(),
                             call_id,
                             title: tool_title(name, &raw_input),
-                            tool_kind: claude_tool_kind(name).to_string(),
+                            tool_kind,
                             raw_input,
                             parent_call_id: parent_call_id.clone(),
                         },
@@ -3191,9 +3200,12 @@ impl ClaudeActor {
                 Some(id) => id.to_string(),
                 None => continue,
             };
-            if let Some(turn) = self.active_turn.as_mut() {
+            let meta = if let Some(turn) = self.active_turn.as_mut() {
                 turn.open_tool_calls.retain(|open| open != &call_id);
-            }
+                turn.call_meta.remove(&call_id)
+            } else {
+                None
+            };
             // Foreground subagents emit `task_started` without a `task_notification`; drop their
             // call mapping once the tool result lands unless the task is still live in the background.
             self.background_task_calls
@@ -3210,7 +3222,26 @@ impl ClaudeActor {
                 Some(content) => collect_tool_images(content),
                 None => ToolImages::default(),
             };
-            let stored = store_tool_images(&self.store, &self.config.thread_id, found).await;
+            let mut stored = store_tool_images(&self.store, &self.config.thread_id, found).await;
+            let read_path = if !is_error {
+                meta.filter(|(kind, _)| kind == "read")
+                    .and_then(|(_, input)| extract_image_path_from_input(&input))
+            } else {
+                None
+            };
+            if !stored.refs.is_empty() {
+                attach_image_context(&mut stored.refs, read_path.as_deref());
+            } else if let Some(path) = read_path
+                && let Some(img_ref) = store_tool_image_file(
+                    &self.store,
+                    &self.config.thread_id,
+                    &path,
+                    &self.config.cwd,
+                )
+                .await
+            {
+                stored.refs.push(img_ref);
+            }
             let output = output_with_notes(tool_result_text(content), &stored.notes);
             self.append_event(
                 Some(&turn_id),

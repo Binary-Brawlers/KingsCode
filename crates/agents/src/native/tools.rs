@@ -9,6 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
@@ -39,7 +41,7 @@ pub(crate) fn definitions(plan_mode: bool) -> Value {
     let mut tools = vec![
         function(
             READ_FILE,
-            "Read a text file. Returns lines prefixed with their 1-based line numbers. Use offset and limit for large files.",
+            "Read a text file or raster image (PNG, JPEG, GIF, WebP). For text files, returns lines prefixed with their 1-based line numbers; use offset and limit for large files.",
             json!({
                 "type": "object",
                 "properties": {
@@ -337,6 +339,7 @@ fn canonical_prefix(path: &Path) -> PathBuf {
 pub(crate) struct ToolOutcome {
     pub(crate) output: String,
     pub(crate) failed: bool,
+    pub(crate) images: Vec<Value>,
 }
 
 impl ToolOutcome {
@@ -344,6 +347,15 @@ impl ToolOutcome {
         Self {
             output: truncate_middle(output, MAX_OUTPUT_BYTES),
             failed: false,
+            images: Vec::new(),
+        }
+    }
+
+    pub(crate) fn ok_with_images(output: String, images: Vec<Value>) -> Self {
+        Self {
+            output: truncate_middle(output, MAX_OUTPUT_BYTES),
+            failed: false,
+            images,
         }
     }
 
@@ -351,6 +363,7 @@ impl ToolOutcome {
         Self {
             output: truncate_middle(output.into(), MAX_OUTPUT_BYTES),
             failed: true,
+            images: Vec::new(),
         }
     }
 }
@@ -416,6 +429,31 @@ async fn read_file(args: &Value, ctx: &ToolContext) -> ToolOutcome {
         Ok(bytes) => bytes,
         Err(err) => return ToolOutcome::err(format!("Can't read {}: {err}", path.display())),
     };
+    if let Some(mime) = crate::tool_images::sniff_raster_image_mime(&bytes)
+        && bytes.len() <= crate::tool_images::MAX_TOOL_OUTPUT_IMAGE_BYTES
+    {
+        let display_path = path.to_string_lossy().into_owned();
+        let label = crate::tool_images::path_basename(&display_path);
+        let mut block = json!({
+            "type": "image",
+            "mimeType": mime,
+            "data": STANDARD.encode(&bytes),
+            "sourcePath": display_path,
+        });
+        if let Some(name) = label
+            && let Some(obj) = block.as_object_mut()
+        {
+            obj.insert("label".to_string(), json!(name));
+        }
+        return ToolOutcome::ok_with_images(
+            format!(
+                "Image file: {} ({mime}, {} bytes)",
+                path.display(),
+                bytes.len()
+            ),
+            vec![block],
+        );
+    }
     let Ok(text) = String::from_utf8(bytes) else {
         return ToolOutcome::err(format!("{} is not a UTF-8 text file.", path.display()));
     };

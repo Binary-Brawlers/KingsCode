@@ -160,6 +160,15 @@ fn is_image_url_part(part: &Value) -> bool {
     part.get("type").and_then(Value::as_str) == Some("image_url")
 }
 
+/// Total `"image_url.url"` length of `parts`, as counted by [`strip_older_inline_images`].
+pub(super) fn inline_image_bytes(parts: &[Value]) -> usize {
+    parts
+        .iter()
+        .filter(|part| is_image_url_part(part))
+        .filter_map(|part| part.pointer("/image_url/url").and_then(Value::as_str))
+        .fold(0, |total, url| total.saturating_add(url.len()))
+}
+
 fn has_inline_images(messages: &[Value]) -> bool {
     messages.iter().any(|message| {
         message
@@ -184,25 +193,10 @@ pub(super) fn strip_older_inline_images(
         let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
             continue;
         };
-        let mut image_count: usize = 0;
-        let mut message_image_bytes: usize = 0;
-        for part in parts.iter() {
-            if is_image_url_part(part) {
-                image_count += 1;
-                let url_len = match part
-                    .get("image_url")
-                    .and_then(|value| value.get("url"))
-                    .and_then(Value::as_str)
-                {
-                    Some(url) => url.len(),
-                    None => 0,
-                };
-                message_image_bytes = message_image_bytes.saturating_add(url_len);
-            }
-        }
-        if image_count == 0 {
+        if !parts.iter().any(is_image_url_part) {
             continue;
         }
+        let message_image_bytes = inline_image_bytes(parts);
         let keep = is_user
             && kept_turns < keep_recent_user_turns
             && kept_bytes.saturating_add(message_image_bytes) <= max_kept_bytes;

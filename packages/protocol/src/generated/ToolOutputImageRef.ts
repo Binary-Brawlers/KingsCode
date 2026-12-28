@@ -8,4 +8,4 @@ export type ToolOutputImageRef = { blobId: string,
 /**
  * One of `image/png`, `image/jpeg`, `image/gif`, `image/webp`.
  */
-mimeType: string, byteSize: number, };
+mimeType: string, byteSize: number, label?: string, sourcePath?: string, };
