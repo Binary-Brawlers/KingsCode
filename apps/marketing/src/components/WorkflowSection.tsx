@@ -666,7 +666,7 @@ function DesktopBot() {
     <div className="desk">
       <div className="desk-picture">
         <div className="desk-card" role="group" aria-label="A request from KingsBot">
-          <b role="status">{answer === "approved" ? "Approved" : answer ? "Declined" : "Approval needed"}</b>
+          <b role="status" key={answer}>{answer === "approved" ? "Approved" : answer ? "Declined" : "Approval needed"}</b>
           <code>pnpm test invoices</code>
           <div>
             {answer ? (
@@ -890,7 +890,7 @@ export function WorkflowSection() {
         <ul>
           {MORE.map(([name, title, text]) => (
             <li key={name}>
-              <i style={art(name)} aria-hidden="true" />
+              <i style={art(name)} data-icon={name} aria-hidden="true" />
               <h4>{title}</h4>
               <p>{text}</p>
             </li>

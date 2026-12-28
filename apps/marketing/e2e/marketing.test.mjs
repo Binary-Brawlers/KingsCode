@@ -399,6 +399,14 @@ for (const width of [320, 390, 1440]) {
       assert.equal(await shortcut.count(), 0);
     }
 
+    // The plain parts between the scenes arrive once, and nothing stays hidden.
+    const extras = page.locator(".build-more li, .desk, .ridge-why p");
+    assert.equal(await page.locator('.build-more li[data-revealed="false"]').count(), 6);
+    for (const extra of await extras.all()) await extra.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" })).then(() => page.waitForTimeout(60));
+    await page.waitForFunction(() => [...document.querySelectorAll(".build-more li, .desk, .ridge-why p")].every((el) => getComputedStyle(el).opacity === "1"));
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(400);
+
     // A mouse wheel coasts, but still travels exactly as far as it was turned.
     await page.mouse.move(720, 450);
     const before = await page.evaluate(() => window.scrollY);
