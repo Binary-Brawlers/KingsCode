@@ -18,11 +18,29 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kingscode_protocol::BotHomeFile;
+use base64::Engine;
+use kingscode_protocol::{
+    BotHomeFile, BotKnowledgeEntry, BotKnowledgeKind, BotKnowledgeReadPreviewResult,
+};
 use tokio::io::AsyncWriteExt;
 
 /// The largest SOUL.md or MEMORY.md the daemon writes; the UI asks the user to trim past this.
 pub(crate) const MAX_HOME_FILE_BYTES: usize = 64 * 1024;
+
+/// Maximum size for one uploaded knowledge file or image (10 MB).
+pub(crate) const MAX_KNOWLEDGE_FILE_BYTES: usize = 10 * 1024 * 1024;
+
+/// Maximum number of entries tracked in a specialist's `knowledge.json`.
+pub(crate) const MAX_KNOWLEDGE_ENTRIES: usize = 64;
+
+/// Maximum image size returned inline by `bots.knowledge.readPreview` (4 MB).
+pub(crate) const MAX_PREVIEW_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Maximum characters returned inline for text/snapshot/folder previews.
+pub(crate) const MAX_PREVIEW_TEXT_CHARS: usize = 4_000;
+
+/// Manifest file name storing files, images, links, and mounted folders.
+const KNOWLEDGE_MANIFEST_FILE: &str = "knowledge.json";
 
 /// One memory note is a single short line, not a paragraph.
 const MAX_MEMORY_NOTE_CHARS: usize = 1000;
@@ -440,6 +458,586 @@ fn now_epoch_ms() -> u128 {
     }
 }
 
+/// Current ISO 8601 UTC timestamp for knowledge manifest entries.
+fn now_iso_string() -> String {
+    jiff::Timestamp::now().to_string()
+}
+
+/// Keeps only safe filename characters from the last path segment so uploads never escape `files/`.
+pub(crate) fn sanitize_knowledge_file_name(raw: &str, fallback_stem: &str) -> String {
+    let last = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty());
+    let source = match last {
+        Some(segment) => segment,
+        None => fallback_stem,
+    };
+    let mut cleaned = String::with_capacity(source.len());
+    for character in source.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
+            cleaned.push(character);
+        } else if character.is_whitespace() && !cleaned.ends_with('-') {
+            cleaned.push('-');
+        }
+    }
+    let cleaned = cleaned.replace("..", ".");
+    let trimmed = cleaned.trim_matches(['.', '-']);
+    let result = if trimmed.is_empty() {
+        fallback_stem.to_string()
+    } else {
+        trimmed.chars().take(100).collect()
+    };
+    if result.is_empty() {
+        "file".to_string()
+    } else {
+        result
+    }
+}
+
+/// Chooses `preferred` if unused in `folder`, otherwise appends `-2`, `-3`, ... before its extension.
+async fn unique_file_name(folder: &Path, preferred: &str) -> String {
+    if !matches!(tokio::fs::try_exists(folder.join(preferred)).await, Ok(true)) {
+        return preferred.to_string();
+    }
+    let (stem, ext) = match preferred.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => (stem, format!(".{ext}")),
+        _ => (preferred, String::new()),
+    };
+    for index in 2..=9999 {
+        let candidate = format!("{stem}-{index}{ext}");
+        if !matches!(tokio::fs::try_exists(folder.join(&candidate)).await, Ok(true)) {
+            return candidate;
+        }
+    }
+    format!("{stem}-{}{ext}", now_epoch_ms())
+}
+
+/// Reads `knowledge.json` for a bot. Missing manifest reads as an empty list.
+pub(crate) async fn list_knowledge(home: &Path) -> Result<Vec<BotKnowledgeEntry>, String> {
+    let path = home.join(KNOWLEDGE_MANIFEST_FILE);
+    let raw = match tokio::fs::read_to_string(&path).await {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(format!("failed to read {}: {err}", path.display())),
+    };
+    match serde_json::from_str::<Vec<BotKnowledgeEntry>>(&raw) {
+        Ok(entries) => Ok(entries),
+        Err(err) => Err(format!("failed to parse {}: {err}", path.display())),
+    }
+}
+
+/// Replaces `knowledge.json` atomically via temp file + rename.
+async fn write_knowledge_manifest(
+    home: &Path,
+    entries: &[BotKnowledgeEntry],
+) -> Result<(), String> {
+    if let Err(err) = tokio::fs::create_dir_all(home).await {
+        return Err(format!("failed to create bot home {}: {err}", home.display()));
+    }
+    let encoded = match serde_json::to_string_pretty(entries) {
+        Ok(encoded) => encoded,
+        Err(err) => return Err(format!("failed to serialize knowledge manifest: {err}")),
+    };
+    let path = home.join(KNOWLEDGE_MANIFEST_FILE);
+    let temporary = home.join(format!("{KNOWLEDGE_MANIFEST_FILE}.tmp"));
+    if let Err(err) = tokio::fs::write(&temporary, encoded).await {
+        return Err(format!("failed to write {}: {err}", temporary.display()));
+    }
+    if let Err(err) = tokio::fs::rename(&temporary, &path).await {
+        let _ = tokio::fs::remove_file(&temporary).await;
+        return Err(format!("failed to replace {}: {err}", path.display()));
+    }
+    Ok(())
+}
+
+/// Checks that `rel` is a safe relative path starting with `required_prefix` with no `..`.
+fn is_safe_home_relative_path(rel: &str, required_prefix: &str) -> bool {
+    if !rel.starts_with(required_prefix) || rel.contains('\\') || rel.starts_with('/') {
+        return false;
+    }
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return false;
+    }
+    path.components().all(|component| {
+        matches!(component, std::path::Component::Normal(_))
+    })
+}
+
+/// Normalizes an optional metadata field, turning empty/whitespace strings into `None`.
+fn clean_optional(value: Option<String>, max_chars: usize) -> Option<String> {
+    match value {
+        Some(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(max_chars).collect())
+            }
+        }
+        None => None,
+    }
+}
+
+/// Stores an uploaded file or reference image under `files/` (or `files/images/`) and records it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn add_knowledge_file(
+    home: &Path,
+    kind: BotKnowledgeKind,
+    file_name: &str,
+    bytes: &[u8],
+    mime_type: Option<String>,
+    title: Option<String>,
+    note: Option<String>,
+    tag: Option<String>,
+) -> Result<BotKnowledgeEntry, String> {
+    if !matches!(kind, BotKnowledgeKind::File | BotKnowledgeKind::Image) {
+        return Err("knowledge upload kind must be 'file' or 'image'".to_string());
+    }
+    if bytes.is_empty() {
+        return Err("cannot attach an empty file".to_string());
+    }
+    if bytes.len() > MAX_KNOWLEDGE_FILE_BYTES {
+        return Err(format!(
+            "file is too large ({} bytes; the limit is {MAX_KNOWLEDGE_FILE_BYTES})",
+            bytes.len()
+        ));
+    }
+    let mut entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    if entries.len() >= MAX_KNOWLEDGE_ENTRIES {
+        return Err(format!(
+            "knowledge pack is full ({MAX_KNOWLEDGE_ENTRIES} items max); remove an item first"
+        ));
+    }
+    let fallback_stem = match kind {
+        BotKnowledgeKind::Image => "image.png",
+        _ => "reference.txt",
+    };
+    let safe_name = sanitize_knowledge_file_name(file_name, fallback_stem);
+    let subfolder = match kind {
+        BotKnowledgeKind::Image => home.join("files").join("images"),
+        _ => home.join("files"),
+    };
+    if let Err(err) = tokio::fs::create_dir_all(&subfolder).await {
+        return Err(format!(
+            "failed to create knowledge folder {}: {err}",
+            subfolder.display()
+        ));
+    }
+    let unique = unique_file_name(&subfolder, &safe_name).await;
+    let abs_path = subfolder.join(&unique);
+    if let Err(err) = tokio::fs::write(&abs_path, bytes).await {
+        return Err(format!("failed to save {}: {err}", abs_path.display()));
+    }
+    let rel_path = match kind {
+        BotKnowledgeKind::Image => format!("files/images/{unique}"),
+        _ => format!("files/{unique}"),
+    };
+    let resolved_title = match clean_optional(title, 160) {
+        Some(title) => title,
+        None => safe_name.clone(),
+    };
+    let size_bytes = i64::try_from(bytes.len()).ok();
+    let entry = BotKnowledgeEntry {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind,
+        title: resolved_title,
+        note: clean_optional(note, 1000),
+        tag: clean_optional(tag, 64),
+        mime_type: clean_optional(mime_type, 128),
+        size_bytes,
+        path: Some(rel_path),
+        url: None,
+        snapshot_path: None,
+        created_at: now_iso_string(),
+    };
+    entries.push(entry.clone());
+    if let Err(err) = write_knowledge_manifest(home, &entries).await {
+        let _ = tokio::fs::remove_file(&abs_path).await;
+        return Err(err);
+    }
+    Ok(entry)
+}
+
+/// Records an external URL in `knowledge.json`, optionally caching a markdown snapshot locally.
+pub(crate) async fn add_knowledge_link(
+    home: &Path,
+    url: &str,
+    title: Option<String>,
+    note: Option<String>,
+    tag: Option<String>,
+    snapshot_markdown: Option<&str>,
+) -> Result<BotKnowledgeEntry, String> {
+    let mut entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    if entries.len() >= MAX_KNOWLEDGE_ENTRIES {
+        return Err(format!(
+            "knowledge pack is full ({MAX_KNOWLEDGE_ENTRIES} items max); remove an item first"
+        ));
+    }
+    let entry_id = uuid::Uuid::new_v4().to_string();
+    let snapshot_path = match snapshot_markdown {
+        Some(text) if !text.trim().is_empty() => {
+            let folder = home.join("files").join("snapshots");
+            if let Err(err) = tokio::fs::create_dir_all(&folder).await {
+                return Err(format!(
+                    "failed to create snapshots folder {}: {err}",
+                    folder.display()
+                ));
+            }
+            let file_name = format!("{entry_id}.md");
+            let abs = folder.join(&file_name);
+            let capped: String = text.chars().take(MAX_HOME_FILE_BYTES).collect();
+            if let Err(err) = tokio::fs::write(&abs, capped).await {
+                return Err(format!("failed to save snapshot {}: {err}", abs.display()));
+            }
+            Some(format!("files/snapshots/{file_name}"))
+        }
+        _ => None,
+    };
+    let resolved_title = match clean_optional(title, 160) {
+        Some(title) => title,
+        None => url.chars().take(120).collect(),
+    };
+    let entry = BotKnowledgeEntry {
+        id: entry_id,
+        kind: BotKnowledgeKind::Link,
+        title: resolved_title,
+        note: clean_optional(note, 1000),
+        tag: clean_optional(tag, 64),
+        mime_type: None,
+        size_bytes: None,
+        path: None,
+        url: Some(url.to_string()),
+        snapshot_path,
+        created_at: now_iso_string(),
+    };
+    entries.push(entry.clone());
+    if let Err(err) = write_knowledge_manifest(home, &entries).await {
+        return Err(err);
+    }
+    Ok(entry)
+}
+
+/// Mounts an existing local directory as a read-only live workspace folder reference.
+pub(crate) async fn add_knowledge_folder(
+    home: &Path,
+    folder_path: &str,
+    title: Option<String>,
+    note: Option<String>,
+) -> Result<BotKnowledgeEntry, String> {
+    let trimmed = folder_path.trim();
+    if trimmed.is_empty() {
+        return Err("folder path cannot be empty".to_string());
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_dir() {
+        return Err(format!("folder does not exist or is not a directory: {trimmed}"));
+    }
+    let canonical = match std::fs::canonicalize(candidate) {
+        Ok(path) => dunce::simplified(&path).to_string_lossy().into_owned(),
+        Err(_) => trimmed.to_string(),
+    };
+    let mut entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    if entries.len() >= MAX_KNOWLEDGE_ENTRIES {
+        return Err(format!(
+            "knowledge pack is full ({MAX_KNOWLEDGE_ENTRIES} items max); remove an item first"
+        ));
+    }
+    let fallback_title = Path::new(&canonical)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty());
+    let resolved_title = match clean_optional(title, 160) {
+        Some(title) => title,
+        None => match fallback_title {
+            Some(name) => name,
+            None => canonical.clone(),
+        },
+    };
+    let entry = BotKnowledgeEntry {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind: BotKnowledgeKind::Folder,
+        title: resolved_title,
+        note: clean_optional(note, 1000),
+        tag: None,
+        mime_type: None,
+        size_bytes: None,
+        path: Some(canonical),
+        url: None,
+        snapshot_path: None,
+        created_at: now_iso_string(),
+    };
+    entries.push(entry.clone());
+    if let Err(err) = write_knowledge_manifest(home, &entries).await {
+        return Err(err);
+    }
+    Ok(entry)
+}
+
+/// Updates an existing knowledge entry's mutable metadata (`title`, `note`, `tag`).
+pub(crate) async fn update_knowledge_entry(
+    home: &Path,
+    entry_id: &str,
+    title: Option<String>,
+    note: Option<String>,
+    tag: Option<String>,
+) -> Result<BotKnowledgeEntry, String> {
+    let mut entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == entry_id) else {
+        return Err(format!("knowledge entry '{entry_id}' not found"));
+    };
+    if let Some(new_title) = clean_optional(title, 160) {
+        entry.title = new_title;
+    }
+    if let Some(raw_note) = note {
+        entry.note = clean_optional(Some(raw_note), 1000);
+    }
+    if let Some(raw_tag) = tag {
+        entry.tag = clean_optional(Some(raw_tag), 64);
+    }
+    let updated = entry.clone();
+    if let Err(err) = write_knowledge_manifest(home, &entries).await {
+        return Err(err);
+    }
+    Ok(updated)
+}
+
+/// Removes an entry from `knowledge.json`. Deletes managed copies under `files/`, never mounted folders.
+pub(crate) async fn delete_knowledge_entry(home: &Path, entry_id: &str) -> Result<bool, String> {
+    let mut entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    let Some(pos) = entries.iter().position(|entry| entry.id == entry_id) else {
+        return Ok(false);
+    };
+    let removed = entries.remove(pos);
+    if let Err(err) = write_knowledge_manifest(home, &entries).await {
+        return Err(err);
+    }
+    if matches!(removed.kind, BotKnowledgeKind::File | BotKnowledgeKind::Image)
+        && let Some(rel) = removed.path.as_deref()
+        && is_safe_home_relative_path(rel, "files/")
+    {
+        let _ = tokio::fs::remove_file(home.join(rel)).await;
+    }
+    if let Some(snapshot_rel) = removed.snapshot_path.as_deref()
+        && is_safe_home_relative_path(snapshot_rel, "files/snapshots/")
+    {
+        let _ = tokio::fs::remove_file(home.join(snapshot_rel)).await;
+    }
+    Ok(true)
+}
+
+fn is_text_like_file(rel_path: &str, mime_type: Option<&str>) -> bool {
+    if let Some(mime) = mime_type {
+        let lower = mime.to_ascii_lowercase();
+        if lower.starts_with("text/")
+            || lower == "application/json"
+            || lower == "application/xml"
+            || lower == "application/javascript"
+            || lower == "application/toml"
+        {
+            return true;
+        }
+    }
+    let lower = rel_path.to_ascii_lowercase();
+    [
+        ".md", ".txt", ".json", ".csv", ".tsv", ".yaml", ".yml", ".toml", ".ts", ".tsx", ".js",
+        ".jsx", ".py", ".rs", ".html", ".css", ".svg", ".xml", ".sql", ".sh",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+/// Returns an inline image data payload or short text/directory preview for one knowledge entry.
+pub(crate) async fn read_knowledge_preview(
+    home: &Path,
+    entry_id: &str,
+) -> Result<BotKnowledgeReadPreviewResult, String> {
+    let entries = match list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    let Some(entry) = entries.into_iter().find(|entry| entry.id == entry_id) else {
+        return Err(format!("knowledge entry '{entry_id}' not found"));
+    };
+    match entry.kind {
+        BotKnowledgeKind::Image => {
+            let Some(rel) = entry.path.as_deref() else {
+                return Err("image entry has no file path".to_string());
+            };
+            if !is_safe_home_relative_path(rel, "files/") {
+                return Err("image path is invalid".to_string());
+            }
+            let bytes = match tokio::fs::read(home.join(rel)).await {
+                Ok(bytes) => bytes,
+                Err(err) => return Err(format!("failed to read image preview: {err}")),
+            };
+            if bytes.len() > MAX_PREVIEW_IMAGE_BYTES {
+                return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: entry.mime_type,
+                    data_base64: None,
+                    text_preview: Some("Image is too large for inline preview (>4 MB).".to_string()),
+                });
+            }
+            let mime = match entry.mime_type {
+                Some(mime) => Some(mime),
+                None => Some(guess_image_mime(rel).to_string()),
+            };
+            Ok(BotKnowledgeReadPreviewResult {
+                entry_id: entry.id,
+                mime_type: mime,
+                data_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                text_preview: None,
+            })
+        }
+        BotKnowledgeKind::File => {
+            let Some(rel) = entry.path.as_deref() else {
+                return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: entry.mime_type,
+                    data_base64: None,
+                    text_preview: None,
+                });
+            };
+            if !is_safe_home_relative_path(rel, "files/") {
+                return Err("file path is invalid".to_string());
+            }
+            if !is_text_like_file(rel, entry.mime_type.as_deref()) {
+                return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: entry.mime_type,
+                    data_base64: None,
+                    text_preview: None,
+                });
+            }
+            let content = match tokio::fs::read_to_string(home.join(rel)).await {
+                Ok(content) => content,
+                Err(_) => return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: entry.mime_type,
+                    data_base64: None,
+                    text_preview: None,
+                }),
+            };
+            let snippet: String = content.chars().take(MAX_PREVIEW_TEXT_CHARS).collect();
+            Ok(BotKnowledgeReadPreviewResult {
+                entry_id: entry.id,
+                mime_type: entry.mime_type,
+                data_base64: None,
+                text_preview: Some(snippet),
+            })
+        }
+        BotKnowledgeKind::Link => {
+            let Some(snapshot_rel) = entry.snapshot_path.as_deref() else {
+                return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: None,
+                    data_base64: None,
+                    text_preview: None,
+                });
+            };
+            if !is_safe_home_relative_path(snapshot_rel, "files/snapshots/") {
+                return Err("snapshot path is invalid".to_string());
+            }
+            let content = match tokio::fs::read_to_string(home.join(snapshot_rel)).await {
+                Ok(content) => content,
+                Err(_) => String::new(),
+            };
+            let snippet = if content.is_empty() {
+                None
+            } else {
+                Some(content.chars().take(MAX_PREVIEW_TEXT_CHARS).collect())
+            };
+            Ok(BotKnowledgeReadPreviewResult {
+                entry_id: entry.id,
+                mime_type: Some("text/markdown".to_string()),
+                data_base64: None,
+                text_preview: snippet,
+            })
+        }
+        BotKnowledgeKind::Folder => {
+            let Some(folder_path) = entry.path.as_deref() else {
+                return Ok(BotKnowledgeReadPreviewResult {
+                    entry_id: entry.id,
+                    mime_type: None,
+                    data_base64: None,
+                    text_preview: None,
+                });
+            };
+            let mut entries_dir = match tokio::fs::read_dir(folder_path).await {
+                Ok(dir) => dir,
+                Err(err) => {
+                    return Ok(BotKnowledgeReadPreviewResult {
+                        entry_id: entry.id,
+                        mime_type: None,
+                        data_base64: None,
+                        text_preview: Some(format!("Folder unavailable: {err}")),
+                    });
+                }
+            };
+            let mut names = Vec::new();
+            while names.len() < 25 {
+                match entries_dir.next_entry().await {
+                    Ok(Some(item)) => {
+                        let mut label = item.file_name().to_string_lossy().into_owned();
+                        if matches!(item.file_type().await, Ok(ft) if ft.is_dir()) {
+                            label.push('/');
+                        }
+                        names.push(label);
+                    }
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            names.sort();
+            let preview = if names.is_empty() {
+                "(empty folder)".to_string()
+            } else {
+                names.join("\n")
+            };
+            Ok(BotKnowledgeReadPreviewResult {
+                entry_id: entry.id,
+                mime_type: None,
+                data_base64: None,
+                text_preview: Some(preview),
+            })
+        }
+    }
+}
+
+pub(crate) fn guess_image_mime(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +1284,160 @@ mod tests {
             Ok(()) => panic!("invalid skill file name should be rejected"),
             Err(err) => assert!(err.contains("invalid skill file name")),
         }
+    }
+
+    #[test]
+    fn sanitize_knowledge_file_name_blocks_traversal() {
+        assert_eq!(
+            sanitize_knowledge_file_name("../../secret/brand guide.png", "image.png"),
+            "brand-guide.png"
+        );
+        assert_eq!(sanitize_knowledge_file_name("../../../", "ref.txt"), "ref.txt");
+        assert_eq!(
+            sanitize_knowledge_file_name("C:\\Users\\test\\UI Spec (v2).pdf", "ref.txt"),
+            "UI-Spec-v2.pdf"
+        );
+    }
+
+    #[tokio::test]
+    async fn knowledge_pack_crud_and_safe_folder_unlink() {
+        let dir = temp_data_dir();
+        let home = match ensure_bot_home(dir.path(), "specialist", "Specialist", "").await {
+            Ok(home) => home,
+            Err(err) => panic!("ensure_bot_home failed: {err}"),
+        };
+        let mounted = temp_data_dir();
+        let marker = mounted.path().join("keep-me.txt");
+        if let Err(err) = tokio::fs::write(&marker, "untouched").await {
+            panic!("write marker failed: {err}");
+        }
+
+        let file_entry = match add_knowledge_file(
+            &home,
+            BotKnowledgeKind::File,
+            "notes.md",
+            b"# Research notes",
+            Some("text/markdown".to_string()),
+            Some("Notes".to_string()),
+            Some("Interview synthesis".to_string()),
+            None,
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(err) => panic!("add file failed: {err}"),
+        };
+        let image_entry = match add_knowledge_file(
+            &home,
+            BotKnowledgeKind::Image,
+            "palette.png",
+            b"fake-png-bytes",
+            Some("image/png".to_string()),
+            None,
+            None,
+            Some("brand_guide".to_string()),
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(err) => panic!("add image failed: {err}"),
+        };
+        let link_entry = match add_knowledge_link(
+            &home,
+            "https://example.com/spec",
+            Some("Example Spec".to_string()),
+            Some("Core docs".to_string()),
+            None,
+            Some("# Cached spec body"),
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(err) => panic!("add link failed: {err}"),
+        };
+        let folder_entry = match add_knowledge_folder(
+            &home,
+            &mounted.path().to_string_lossy(),
+            Some("Design docs".to_string()),
+            None,
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(err) => panic!("add folder failed: {err}"),
+        };
+
+        let listed = match list_knowledge(&home).await {
+            Ok(entries) => entries,
+            Err(err) => panic!("list_knowledge failed: {err}"),
+        };
+        assert_eq!(listed.len(), 4);
+
+        let updated = match update_knowledge_entry(
+            &home,
+            &image_entry.id,
+            Some("Brand Palette".to_string()),
+            Some("Primary colors".to_string()),
+            Some("inspiration".to_string()),
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(err) => panic!("update failed: {err}"),
+        };
+        assert_eq!(updated.title, "Brand Palette");
+        assert_eq!(updated.tag.as_deref(), Some("inspiration"));
+
+        let file_preview = match read_knowledge_preview(&home, &file_entry.id).await {
+            Ok(preview) => preview,
+            Err(err) => panic!("file preview failed: {err}"),
+        };
+        assert_eq!(
+            file_preview.text_preview.as_deref(),
+            Some("# Research notes")
+        );
+
+        let img_preview = match read_knowledge_preview(&home, &image_entry.id).await {
+            Ok(preview) => preview,
+            Err(err) => panic!("image preview failed: {err}"),
+        };
+        assert!(img_preview.data_base64.is_some());
+
+        let link_preview = match read_knowledge_preview(&home, &link_entry.id).await {
+            Ok(preview) => preview,
+            Err(err) => panic!("link preview failed: {err}"),
+        };
+        assert_eq!(
+            link_preview.text_preview.as_deref(),
+            Some("# Cached spec body")
+        );
+
+        let folder_preview = match read_knowledge_preview(&home, &folder_entry.id).await {
+            Ok(preview) => preview,
+            Err(err) => panic!("folder preview failed: {err}"),
+        };
+        assert!(
+            folder_preview
+                .text_preview
+                .as_deref()
+                .is_some_and(|text| text.contains("keep-me.txt"))
+        );
+
+        if let Err(err) = delete_knowledge_entry(&home, &file_entry.id).await {
+            panic!("delete file failed: {err}");
+        }
+        if let Some(rel) = file_entry.path.as_deref() {
+            assert!(!home.join(rel).exists());
+        }
+        if let Err(err) = delete_knowledge_entry(&home, &link_entry.id).await {
+            panic!("delete link failed: {err}");
+        }
+        if let Some(rel) = link_entry.snapshot_path.as_deref() {
+            assert!(!home.join(rel).exists());
+        }
+        if let Err(err) = delete_knowledge_entry(&home, &folder_entry.id).await {
+            panic!("delete folder failed: {err}");
+        }
+        assert!(marker.exists(), "unlinking a live folder must never delete user files");
     }
 }

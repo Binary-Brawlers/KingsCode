@@ -15,4 +15,8 @@ summary: string, avatar: BotAvatar,
 /**
  * When the bot wakes up, in plain words.
  */
-wakesOn: string, schedules: Array<BotTemplateSchedule>, eventTriggers: Array<BotTemplateEventTrigger>, };
+wakesOn: string, 
+/**
+ * File names of the built-in playbooks seeded into `skills/`.
+ */
+skillNames: Array<string>, schedules: Array<BotTemplateSchedule>, eventTriggers: Array<BotTemplateEventTrigger>, };

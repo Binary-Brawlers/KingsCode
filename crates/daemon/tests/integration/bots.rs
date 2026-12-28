@@ -2038,3 +2038,261 @@ async fn bot_collaboration_tools_and_guardrails() {
         );
     }
 }
+
+#[tokio::test]
+async fn bot_knowledge_pack_round_trip_and_preamble() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+
+    let mounted = ok_or_panic(tempfile::tempdir(), "create mounted dir");
+    let keep_file = mounted.path().join("system-tokens.md");
+    ok_or_panic(std::fs::write(&keep_file, "spacing: 8px"), "write keep file");
+
+    let file_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        b"# Product Requirements\nKeep onboarding fast.",
+    );
+    let added_file = call_ok(
+        &mut ws,
+        "bots.knowledge.addFile",
+        json!({
+            "id": bot_id,
+            "fileName": "prd.md",
+            "contentBase64": file_b64,
+            "kind": "file",
+            "mimeType": "text/markdown",
+            "title": "Onboarding PRD",
+            "note": "Primary product spec",
+        }),
+    )
+    .await;
+    let file_entry = some_or_panic(added_file.get("entry"), "file entry");
+    let file_id = str_field(file_entry, "id", "file entry").to_string();
+
+    let img_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        b"\x89PNG\r\n\x1a\nfake-image",
+    );
+    let added_img = call_ok(
+        &mut ws,
+        "bots.knowledge.addFile",
+        json!({
+            "id": bot_id,
+            "fileName": "brand.png",
+            "contentBase64": img_b64,
+            "kind": "image",
+            "mimeType": "image/png",
+            "title": "Brand Board",
+            "tag": "brand_guide",
+        }),
+    )
+    .await;
+    let img_id = str_field(
+        some_or_panic(added_img.get("entry"), "img entry"),
+        "id",
+        "img entry",
+    )
+    .to_string();
+
+    let added_link = call_ok(
+        &mut ws,
+        "bots.knowledge.addLink",
+        json!({
+            "id": bot_id,
+            "url": "https://example.com/guidelines",
+            "title": "Design Guidelines",
+            "note": "External reference",
+            "snapshot": false,
+        }),
+    )
+    .await;
+    let link_id = str_field(
+        some_or_panic(added_link.get("entry"), "link entry"),
+        "id",
+        "link entry",
+    )
+    .to_string();
+
+    let added_folder = call_ok(
+        &mut ws,
+        "bots.knowledge.addFolder",
+        json!({
+            "id": bot_id,
+            "path": mounted.path().to_string_lossy(),
+            "title": "Token Folder",
+        }),
+    )
+    .await;
+    let folder_id = str_field(
+        some_or_panic(added_folder.get("entry"), "folder entry"),
+        "id",
+        "folder entry",
+    )
+    .to_string();
+
+    // Update metadata and verify listing.
+    let updated = call_ok(
+        &mut ws,
+        "bots.knowledge.update",
+        json!({
+            "id": bot_id,
+            "entryId": img_id,
+            "title": "Updated Brand Board",
+            "tag": "inspiration",
+        }),
+    )
+    .await;
+    assert_eq!(
+        str_field(
+            some_or_panic(updated.get("entry"), "updated entry"),
+            "title",
+            "updated entry"
+        ),
+        "Updated Brand Board"
+    );
+
+    let listed = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(listed.get("entries").and_then(Value::as_array), "entries");
+    assert_eq!(entries.len(), 4);
+
+    // Previews work for file, image, and mounted folder.
+    let file_preview = call_ok(
+        &mut ws,
+        "bots.knowledge.readPreview",
+        json!({ "id": bot_id, "entryId": file_id }),
+    )
+    .await;
+    assert!(
+        file_preview
+            .get("textPreview")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.contains("Product Requirements"))
+    );
+    let img_preview = call_ok(
+        &mut ws,
+        "bots.knowledge.readPreview",
+        json!({ "id": bot_id, "entryId": img_id }),
+    )
+    .await;
+    assert!(img_preview.get("dataBase64").and_then(Value::as_str).is_some());
+
+    // New chat preamble includes all 4 references.
+    let chats = call_ok(&mut ws, "bots.chats.new", json!({ "id": bot_id })).await;
+    let thread_id = str_field(
+        some_or_panic(chats.get("thread"), "new thread"),
+        "id",
+        "new thread",
+    )
+    .to_string();
+    let preamble = match ok_or_panic(
+        handle
+            .state()
+            .store
+            .take_thread_pending_preamble(&thread_id)
+            .await,
+        "take preamble",
+    ) {
+        Some(text) => text,
+        None => panic!("expected new bot chat to carry a pending preamble"),
+    };
+    assert!(preamble.contains("## Knowledge & References"), "{preamble}");
+    assert!(preamble.contains("Onboarding PRD"), "{preamble}");
+    assert!(preamble.contains("Updated Brand Board"), "{preamble}");
+    assert!(preamble.contains("https://example.com/guidelines"), "{preamble}");
+    assert!(preamble.contains("Token Folder"), "{preamble}");
+
+    // Deleting entries removes managed copies but never touches live mounted folder contents.
+    for entry_id in [&file_id, &img_id, &link_id, &folder_id] {
+        call_ok(
+            &mut ws,
+            "bots.knowledge.delete",
+            json!({ "id": bot_id, "entryId": entry_id }),
+        )
+        .await;
+    }
+    let after = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let after_entries = some_or_panic(after.get("entries").and_then(Value::as_array), "after");
+    assert!(after_entries.is_empty());
+    assert!(keep_file.exists(), "mounted folder contents must remain intact");
+}
+
+#[tokio::test]
+async fn bot_skill_preview_and_import_with_companions() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let skill_root = ok_or_panic(tempfile::tempdir(), "create skill dir");
+    let skill_dir = skill_root.path().join("ux-audit");
+    let refs_dir = skill_dir.join("references");
+    ok_or_panic(std::fs::create_dir_all(&refs_dir), "mkdir refs");
+    let skill_md = "---\nname: ux-audit\ndescription: Audits onboarding UX flows for friction.\n---\n\n# UX Audit\n\nFollow these steps to inspect a flow.\n";
+    ok_or_panic(std::fs::write(skill_dir.join("SKILL.md"), skill_md), "write SKILL.md");
+    ok_or_panic(
+        std::fs::write(refs_dir.join("rubric.md"), "# Scoring Rubric\n1-5 scale."),
+        "write companion rubric",
+    );
+
+    let preview = call_ok(
+        &mut ws,
+        "bots.skills.previewImport",
+        json!({ "sourcePath": skill_dir.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(str_field(&preview, "suggestedName", "preview"), "Ux Audit");
+    assert_eq!(str_field(&preview, "skillFileName", "preview"), "ux-audit.md");
+    assert_eq!(
+        some_or_panic(preview.get("companionFiles").and_then(Value::as_array), "companions").len(),
+        1
+    );
+
+    let bot_id = create_claude_bot(&mut ws).await;
+    let imported = call_ok(
+        &mut ws,
+        "bots.skills.importToBot",
+        json!({
+            "id": bot_id,
+            "sourcePath": skill_dir.to_string_lossy(),
+            "appendToSoul": true,
+        }),
+    )
+    .await;
+    let skill = some_or_panic(imported.get("skill"), "imported skill");
+    assert_eq!(str_field(skill, "name", "skill"), "ux-audit.md");
+    let imported_companions = some_or_panic(
+        imported.get("importedCompanions").and_then(Value::as_array),
+        "imported companions",
+    );
+    assert_eq!(imported_companions.len(), 1);
+
+    let skills = call_ok(&mut ws, "bots.skills.list", json!({ "id": bot_id })).await;
+    let skill_list = some_or_panic(skills.get("skills").and_then(Value::as_array), "skills");
+    assert!(
+        skill_list.iter().any(|item| str_field(item, "name", "s") == "ux-audit.md"),
+        "expected imported skill in list: {skill_list:?}"
+    );
+
+    let knowledge = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(knowledge.get("entries").and_then(Value::as_array), "entries");
+    assert!(
+        entries.iter().any(|entry| str_field(entry, "title", "k").contains("rubric.md")),
+        "expected companion rubric in knowledge list: {entries:?}"
+    );
+
+    let templates = call_ok(&mut ws, "bots.templates", Value::Null).await;
+    let tpl_items = some_or_panic(
+        templates.get("templates").and_then(Value::as_array),
+        "templates",
+    );
+    let researcher = some_or_panic(
+        tpl_items
+            .iter()
+            .find(|item| str_field(item, "id", "tpl") == "ui-ux-researcher"),
+        "researcher template",
+    );
+    let skill_names = some_or_panic(
+        researcher.get("skillNames").and_then(Value::as_array),
+        "skillNames",
+    );
+    assert_eq!(skill_names.len(), 3, "design default should ship 3 playbooks");
+}

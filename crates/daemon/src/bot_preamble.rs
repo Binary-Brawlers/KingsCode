@@ -6,7 +6,7 @@
 //!
 //! [`build_preamble`] is pure: the daemon reads SOUL.md and MEMORY.md, then builds the Markdown.
 
-use kingscode_protocol::Bot;
+use kingscode_protocol::{Bot, BotKnowledgeEntry, BotKnowledgeKind};
 
 /// A run whose final message contains this marker posts nothing to the owner. Bots run on their
 /// own, so most runs have nothing worth interrupting the owner for.
@@ -17,6 +17,9 @@ pub(crate) const MAX_MEMORY_CHARS: usize = 8000;
 
 /// Total character budget for inline guide bodies from `skills/`; overflow guides are listed by path.
 pub(crate) const MAX_GUIDES_CHARS: usize = 12_000;
+
+/// Total character budget for the Knowledge & References manifest in the preamble.
+pub(crate) const MAX_KNOWLEDGE_MANIFEST_CHARS: usize = 6_000;
 
 /// How much outside text a run's prompt carries; the rest is cut, since it is only context.
 pub(crate) const MAX_UNTRUSTED_CHARS: usize = 4096;
@@ -32,12 +35,13 @@ pub(crate) struct BotEvent {
 }
 
 /// The preamble for one bot chat: who the bot is, its tools and rules, then its SOUL.md,
-/// MEMORY.md (cut when long), and guides from `skills/`.
+/// MEMORY.md (cut when long), guides from `skills/`, and its Knowledge & References manifest.
 pub(crate) fn build_preamble(
     bot: &Bot,
     soul: &str,
     memory: &str,
     skills: &[(String, String)],
+    knowledge: &[BotKnowledgeEntry],
 ) -> String {
     let name = &bot.name;
     let home_path = &bot.home_path;
@@ -52,6 +56,7 @@ pub(crate) fn build_preamble(
         cap_memory(memory)
     };
     let guides = format_guides(home_path, skills);
+    let knowledge_section = format_knowledge(home_path, knowledge);
     let first_run = if bot.first_run {
         // A bot made from a template starts with its triggers saved but off, so the first run
         // has to ask which of them the owner wants.
@@ -116,6 +121,7 @@ pub(crate) fn build_preamble(
          ## MEMORY.md\n\
          {memory}\n\
          {guides}\
+         {knowledge_section}\
          {first_run}\
          </kingscode-bot>"
     )
@@ -236,6 +242,109 @@ fn format_guides(home_path: &str, skills: &[(String, String)]) -> String {
     out
 }
 
+/// Formats attached files, visual references, links, and live folders within
+/// [`MAX_KNOWLEDGE_MANIFEST_CHARS`].
+fn format_knowledge(home_path: &str, knowledge: &[BotKnowledgeEntry]) -> String {
+    if knowledge.is_empty() {
+        return String::new();
+    }
+    let mut files = Vec::new();
+    let mut images = Vec::new();
+    let mut links = Vec::new();
+    let mut folders = Vec::new();
+    for entry in knowledge {
+        let note_suffix = match entry.note.as_deref() {
+            Some(note) if !note.trim().is_empty() => format!(" — {}", one_line(note.trim())),
+            _ => String::new(),
+        };
+        let tag_badge = match entry.tag.as_deref() {
+            Some(tag) if !tag.trim().is_empty() => format!(" [{}]", one_line(tag.trim())),
+            _ => String::new(),
+        };
+        let title = one_line(entry.title.trim());
+        match entry.kind {
+            BotKnowledgeKind::File => {
+                if let Some(rel) = entry.path.as_deref() {
+                    files.push(format!("- **{title}**{tag_badge} (`{home_path}/{rel}`){note_suffix}\n"));
+                }
+            }
+            BotKnowledgeKind::Image => {
+                if let Some(rel) = entry.path.as_deref() {
+                    images.push(format!("- **{title}**{tag_badge} (`{home_path}/{rel}`){note_suffix}\n"));
+                }
+            }
+            BotKnowledgeKind::Link => {
+                if let Some(url) = entry.url.as_deref() {
+                    let snapshot_suffix = match entry.snapshot_path.as_deref() {
+                        Some(rel) => format!(" (snapshot: `{home_path}/{rel}`)"),
+                        None => String::new(),
+                    };
+                    links.push(format!(
+                        "- **{title}**{tag_badge} — {}{snapshot_suffix}{note_suffix}\n",
+                        one_line(url.trim())
+                    ));
+                }
+            }
+            BotKnowledgeKind::Folder => {
+                if let Some(folder_path) = entry.path.as_deref() {
+                    folders.push(format!(
+                        "- **{title}** (`{folder_path}`, read-only live folder){note_suffix}\n"
+                    ));
+                }
+            }
+        }
+    }
+    let mut out = String::from("\n## Knowledge & References\n");
+    let mut remaining = MAX_KNOWLEDGE_MANIFEST_CHARS;
+    let mut truncated = false;
+    let groups: [(&str, Option<&str>, &[String]); 4] = [
+        ("### Attached Files\n", None, &files),
+        (
+            "### Visual References\n",
+            Some("Inspect visual references directly when designing, reviewing, or matching brand style.\n"),
+            &images,
+        ),
+        ("### Reference Links\n", None, &links),
+        ("### Live Workspace Folders\n", None, &folders),
+    ];
+    for (heading, hint, lines) in groups {
+        if lines.is_empty() {
+            continue;
+        }
+        let header_len = heading.chars().count()
+            + match hint {
+                Some(h) => h.chars().count(),
+                None => 0,
+            };
+        if header_len + 1 > remaining {
+            truncated = true;
+            break;
+        }
+        out.push('\n');
+        out.push_str(heading);
+        if let Some(hint) = hint {
+            out.push_str(hint);
+        }
+        remaining = remaining.saturating_sub(header_len + 1);
+        for line in lines {
+            let needed = line.chars().count();
+            if needed > remaining {
+                truncated = true;
+                break;
+            }
+            out.push_str(line);
+            remaining = remaining.saturating_sub(needed);
+        }
+        if truncated {
+            break;
+        }
+    }
+    if truncated {
+        out.push_str("(more knowledge entries in knowledge.json)\n");
+    }
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -279,7 +388,7 @@ pub(crate) mod tests {
     #[test]
     fn preamble_includes_name_soul_memory_and_the_quiet_marker() {
         let bot = sample_bot();
-        let preamble = build_preamble(&bot, "# I review code\n", "- likes small PRs\n", &[]);
+        let preamble = build_preamble(&bot, "# I review code\n", "- likes small PRs\n", &[], &[]);
         assert!(preamble.starts_with("<kingscode-bot>\n"));
         assert!(preamble.trim_end().ends_with("</kingscode-bot>"));
         assert!(preamble.contains("You are **PR Reviewer**"));
@@ -296,6 +405,7 @@ pub(crate) mod tests {
         assert!(preamble.contains("- likes small PRs"));
         assert!(preamble.contains(QUIET_MARKER));
         assert!(!preamble.contains("## Guides (skills/)"));
+        assert!(!preamble.contains("## Knowledge & References"));
         assert!(!preamble.contains("## First run"));
     }
 
@@ -304,7 +414,7 @@ pub(crate) mod tests {
         let bot = sample_bot();
         let small = ("checklist.md".to_string(), "1. Check contrast\n2. Check spacing".to_string());
         let huge = ("encyclopedia.md".to_string(), "x".repeat(MAX_GUIDES_CHARS + 50));
-        let preamble = build_preamble(&bot, "", "", &[small, huge]);
+        let preamble = build_preamble(&bot, "", "", &[small, huge], &[]);
         assert!(preamble.contains("## Guides (skills/)"));
         assert!(preamble.contains("### checklist.md"));
         assert!(preamble.contains("1. Check contrast"));
@@ -314,10 +424,99 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn preamble_lists_knowledge_entries_and_caps_budget() {
+        let bot = sample_bot();
+        let entries = vec![
+            BotKnowledgeEntry {
+                id: "1".to_string(),
+                kind: BotKnowledgeKind::File,
+                title: "PRD".to_string(),
+                note: Some("Q4 scope".to_string()),
+                tag: None,
+                mime_type: Some("text/markdown".to_string()),
+                size_bytes: Some(120),
+                path: Some("files/prd.md".to_string()),
+                url: None,
+                snapshot_path: None,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            BotKnowledgeEntry {
+                id: "2".to_string(),
+                kind: BotKnowledgeKind::Image,
+                title: "Hero Style".to_string(),
+                note: Some("Match spacing".to_string()),
+                tag: Some("brand_guide".to_string()),
+                mime_type: Some("image/png".to_string()),
+                size_bytes: Some(2048),
+                path: Some("files/images/hero.png".to_string()),
+                url: None,
+                snapshot_path: None,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            BotKnowledgeEntry {
+                id: "3".to_string(),
+                kind: BotKnowledgeKind::Link,
+                title: "Design System Docs".to_string(),
+                note: None,
+                tag: None,
+                mime_type: None,
+                size_bytes: None,
+                path: None,
+                url: Some("https://example.com/design".to_string()),
+                snapshot_path: Some("files/snapshots/3.md".to_string()),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            BotKnowledgeEntry {
+                id: "4".to_string(),
+                kind: BotKnowledgeKind::Folder,
+                title: "Interviews".to_string(),
+                note: Some("Live notes".to_string()),
+                tag: None,
+                mime_type: None,
+                size_bytes: None,
+                path: Some("/work/interviews".to_string()),
+                url: None,
+                snapshot_path: None,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+        ];
+        let preamble = build_preamble(&bot, "", "", &[], &entries);
+        assert!(preamble.contains("## Knowledge & References"));
+        assert!(preamble.contains("### Attached Files"));
+        assert!(preamble.contains("/data/bots/pr-reviewer/files/prd.md"));
+        assert!(preamble.contains("### Visual References"));
+        assert!(preamble.contains("[brand_guide]"));
+        assert!(preamble.contains("/data/bots/pr-reviewer/files/images/hero.png"));
+        assert!(preamble.contains("### Reference Links"));
+        assert!(preamble.contains("https://example.com/design"));
+        assert!(preamble.contains("/data/bots/pr-reviewer/files/snapshots/3.md"));
+        assert!(preamble.contains("### Live Workspace Folders"));
+        assert!(preamble.contains("/work/interviews"));
+
+        let huge_entries: Vec<BotKnowledgeEntry> = (0..40)
+            .map(|idx| BotKnowledgeEntry {
+                id: idx.to_string(),
+                kind: BotKnowledgeKind::File,
+                title: format!("Doc {idx} {}", "a".repeat(200)),
+                note: None,
+                tag: None,
+                mime_type: None,
+                size_bytes: None,
+                path: Some(format!("files/doc-{idx}.md")),
+                url: None,
+                snapshot_path: None,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            })
+            .collect();
+        let capped = build_preamble(&bot, "", "", &[], &huge_entries);
+        assert!(capped.contains("(more knowledge entries in knowledge.json)"));
+    }
+
+    #[test]
     fn preamble_has_a_first_run_section_only_on_the_first_run() {
         let mut bot = sample_bot();
         bot.first_run = true;
-        let preamble = build_preamble(&bot, "", "", &[]);
+        let preamble = build_preamble(&bot, "", "", &[], &[]);
         assert!(preamble.contains("## First run"));
         assert!(preamble.contains("Interview the owner briefly"));
         assert!(preamble.contains("## SOUL.md\n(empty)"));
@@ -329,17 +528,17 @@ pub(crate) mod tests {
         let mut bot = sample_bot();
         bot.first_run = true;
         bot.template_id = Some("daily-standup".to_string());
-        let preamble = build_preamble(&bot, "", "", &[]);
+        let preamble = build_preamble(&bot, "", "", &[], &[]);
         assert!(preamble.contains("You were made from the Daily standup notes template."));
         assert!(preamble.contains("Triggers tab"));
 
         bot.first_run = false;
-        let later = build_preamble(&bot, "", "", &[]);
+        let later = build_preamble(&bot, "", "", &[], &[]);
         assert!(!later.contains("You were made from"));
 
         bot.first_run = true;
         bot.template_id = Some("nope".to_string());
-        let unknown = build_preamble(&bot, "", "", &[]);
+        let unknown = build_preamble(&bot, "", "", &[], &[]);
         assert!(unknown.contains("## First run"));
         assert!(!unknown.contains("You were made from"));
     }
@@ -419,14 +618,14 @@ pub(crate) mod tests {
         let bot = sample_bot();
         let mut memory = "é".repeat(MAX_MEMORY_CHARS);
         memory.push_str("TAIL");
-        let preamble = build_preamble(&bot, "", &memory, &[]);
+        let preamble = build_preamble(&bot, "", &memory, &[], &[]);
         assert!(preamble.contains("(memory cut; read MEMORY.md for the rest)"));
         assert!(!preamble.contains("TAIL"));
         let kept = "é".repeat(MAX_MEMORY_CHARS);
         assert!(preamble.contains(&kept));
 
         let long_but_short_enough = "é".repeat(MAX_MEMORY_CHARS);
-        let preamble = build_preamble(&bot, "", &long_but_short_enough, &[]);
+        let preamble = build_preamble(&bot, "", &long_but_short_enough, &[], &[]);
         assert!(!preamble.contains("(memory cut; read MEMORY.md for the rest)"));
     }
 }
