@@ -434,7 +434,7 @@ function MultiAgentStage({
               setDockOpen(true);
             }}
             style={{ transform: `translate3d(${cx}px, ${cy}px, 0) translate(-50%, -50%)` }}
-            className="pointer-events-auto absolute top-0 left-0 flex max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full bg-[#16171a]/92 px-2.5 py-1 text-[11px] text-white shadow-[0_6px_18px_rgb(0_0_0/0.45)] ring-1 ring-white/15 backdrop-blur-md hover:bg-[#1e2025]"
+            className="pointer-events-auto absolute top-0 left-0 z-20 flex max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full bg-[#16171a]/92 px-2.5 py-1 text-[11px] text-white shadow-[0_6px_18px_rgb(0_0_0/0.45)] ring-1 ring-white/15 backdrop-blur-md hover:bg-[#1e2025]"
           >
             <SparklesIcon aria-hidden className="size-3 shrink-0 text-violet-300" />
             <span className="truncate">
