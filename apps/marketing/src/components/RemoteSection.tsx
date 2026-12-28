@@ -104,8 +104,13 @@ function painter(stage: HTMLElement) {
       page.style.opacity = (1 - covered * 0.6).toFixed(3);
       page.style.visibility = risen > 0 && covered < 1 ? "visible" : "hidden";
     });
-    // Claude’s own app is light, so the clock above it turns dark.
-    if (changed(status, String(screen > MOMENTS - 0.5))) phone.toggleAttribute("data-light", screen > MOMENTS - 0.5);
+    // Claude’s own app is light, so what lies over it turns dark: the bar at the foot as the
+    // page slides in under it, and the clock once the page reaches the top.
+    const under = `${screen > MOMENTS - 0.96} ${screen > MOMENTS - 0.05}`;
+    if (changed(status, under)) {
+      phone.toggleAttribute("data-light-home", screen > MOMENTS - 0.96);
+      phone.toggleAttribute("data-light", screen > MOMENTS - 0.05);
+    }
     const scan = scanAt(progress).toFixed(3);
     if (changed(pages[0].firstElementChild as HTMLElement, scan)) pages[0].style.setProperty("--scan", scan);
     const approved = approvedAt(progress);

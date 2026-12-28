@@ -66,6 +66,8 @@ function painter(stage: HTMLElement) {
     // Small screens keep a corner for the bot instead.
     size = window.innerWidth < 1024 ? 0 : bot.offsetWidth;
     bot.style.transform = "";
+    // The closed dialog sits a little low; the pointer aims for where it opens.
+    dialog.style.transform = "";
     const from = float.getBoundingClientRect();
     spots = targets.map((target, i) => {
       const box = target.getBoundingClientRect();
@@ -88,7 +90,7 @@ function painter(stage: HTMLElement) {
     slide(float, driftAt(held).ship, swellAt(held));
 
     if (size) {
-      const at = deckhandAt(progress, view, size);
+      const at = deckhandAt(held, view, size);
       bot.style.transform = `translate3d(${(at.x - size / 2).toFixed(1)}px, ${(at.y - size / 2).toFixed(1)}px, 0)`;
     }
 
@@ -182,6 +184,9 @@ export function HarbourSection() {
   // Stopping holds the ships and the agent where they are.
   useEffect(() => {
     held.current = stopped ? now.current : null;
+    // The live bot beside the ship reads this, so it waits with it.
+    if (stopped) stage.current!.dataset.held = String(now.current);
+    else delete stage.current!.dataset.held;
     repaint.current?.();
   }, [stopped]);
 

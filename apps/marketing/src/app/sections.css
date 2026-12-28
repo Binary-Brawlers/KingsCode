@@ -864,7 +864,7 @@
 .ride .phone-page.claude .phone-reply { margin-top: auto; padding: 0.8em 1.2em; border-radius: 1.6em; font-size: 1em; color: #77756e; background: #fff; box-shadow: 0 0.1em 0.6em #0002; }
 .phone-status { transition: color 0.25s; }
 .ride-phone[data-light] .phone-status { color: #1a1a19; }
-.ride-phone[data-light] .phone-home { background: #1a1a19; }
+.ride-phone[data-light-home] .phone-home { background: #1a1a19; }
 .phone-page.camera { --scan: 0; align-items: center; background: radial-gradient(120% 70% at 50% 42%, #4f6a90, #18233a 70%, #0b101c); }
 .phone-code {
   position: absolute;

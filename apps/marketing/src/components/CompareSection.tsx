@@ -99,7 +99,8 @@ export function CompareSection() {
   const [done, setDone] = useState(true);
   const [kept, setKept] = useState<number | null>(null);
   const [beat, setBeat] = useState(0);
-  const first = useRef<HTMLButtonElement>(null);
+  const keeps = useRef<(HTMLButtonElement | null)[]>([]);
+  const last = useRef(0);
   const again = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false);
   const place = useRef<() => void>(null);
@@ -153,10 +154,12 @@ export function CompareSection() {
     place.current?.();
     if (!pressed.current) return;
     pressed.current = false;
-    (kept === null ? first : again).current?.focus({ preventScroll: true });
+    // On a phone only one card is in view, so stay on the one that was pressed.
+    (kept === null ? keeps.current[last.current] : again.current)?.focus({ preventScroll: true });
   }, [kept]);
   function keep(index: number | null) {
     pressed.current = true;
+    if (index !== null) last.current = index;
     setKept(index);
   }
   // Scrolling back to where they are still at work takes the choice back too.
@@ -221,7 +224,7 @@ export function CompareSection() {
                       {kept === i ? (
                         <button type="button" ref={again} className="quiet" onClick={() => keep(null)}><RotateCcw size={13} /> Choose again</button>
                       ) : (
-                        <button type="button" ref={i === 0 ? first : undefined} disabled={!done || kept !== null} onClick={() => keep(i)} aria-label={`Keep ${model.name}`}>
+                        <button type="button" ref={(button) => { keeps.current[i] = button; }} disabled={!done || kept !== null} onClick={() => keep(i)} aria-label={`Keep ${model.name}`}>
                           <Check size={14} /> Keep this one
                         </button>
                       )}

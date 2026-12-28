@@ -159,4 +159,5 @@
 @media (prefers-reduced-motion: reduce) {
   .isles-track { height: auto; }
   .isles-stage { position: relative; }
+  .isle { transition: none; }
 }

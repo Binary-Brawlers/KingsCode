@@ -304,7 +304,9 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       const ride = rideAt(keep.soft);
       const rider = riderAt(ride, keepView!);
       // Beside the sail in the harbour, and alongside the train, carrying messages home.
-      const deckhand = deckhandAt(harbour.soft, harbourView!, harbour.bot);
+      const { held } = harbour.stage.dataset;
+      const moored = held === undefined ? harbour.soft : Number(held);
+      const deckhand = deckhandAt(moored, harbourView!, harbour.bot);
       const flyer = flyerAt(train.soft, trainView!);
       // Last, onto the landing platform, which rides up with the footer.
       const into = scroll - eveningTop;
@@ -426,7 +428,7 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       const level = Math.abs(ride - Math.round(ride)) < 0.14 && ride > -0.2;
       // It starts to work once it has arrived where the story wants it.
       const near = (spot: { x: number }) => Math.abs(spot.x - x) < 24;
-      const resting = [stand.resting && near(spots[0]), settled, near(builder), level, steadyAt(harbour.soft), restingAt(train.soft), near(platform.bot)];
+      const resting = [stand.resting && near(spots[0]), settled, near(builder), level, steadyAt(moored), restingAt(train.soft), near(platform.bot)];
       const stop = on.findIndex((share) => share > 0.5);
       const siteState = stop < 0 ? "no" : on[stop] > 0.9 && resting[stop] ? "working" : "walking";
       if (siteState !== lastSite) setOnSite(lastSite = siteState);
