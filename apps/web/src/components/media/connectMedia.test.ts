@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { connectHtmlSrcDoc } from "../files/connectHtml";
 import {
+  connectAddressLabel,
   connectMediaType,
   isConnectUrl,
   readConnectBlob,
@@ -41,6 +42,11 @@ describe("connect media", () => {
     expect(isConnectUrl("https://example.com/?u=abc.kc.invalid")).toBe(false);
     expect(isConnectUrl("blob:https://abc.kc.invalid/1")).toBe(false);
     expect(isConnectUrl(null)).toBe(false);
+  });
+
+  it("names the service instead of a synthetic address", () => {
+    expect(connectAddressLabel("https://abc.kc.invalid")).toBe("KingsCode Connect");
+    expect(connectAddressLabel("https://vps.example.com")).toBe("https://vps.example.com");
   });
 
   it("never keeps a type that could run as a page", () => {

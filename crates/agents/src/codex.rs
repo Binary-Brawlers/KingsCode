@@ -687,6 +687,8 @@ struct TurnState {
     thinking: Option<OpenBuffer>,
     content_index: u32,
     tool_calls: HashMap<String, String>,
+    /// Tool kind and raw input per open call, so read images can be snapshotted on completion.
+    tool_inputs: HashMap<String, (String, Value)>,
     /// Command output streamed so far, capped while it streams (see `StreamedOutput`).
     tool_output: HashMap<String, StreamedOutput>,
     proposed_plan: bool,
@@ -716,6 +718,7 @@ impl TurnState {
             thinking: None,
             content_index: 0,
             tool_calls: HashMap::new(),
+            tool_inputs: HashMap::new(),
             tool_output: HashMap::new(),
             proposed_plan: false,
             last_message: None,
@@ -864,9 +867,9 @@ impl CodexActor {
         self.notify_active_turns(prev.saturating_sub(1));
     }
 
-    fn notify_turn_ended(&self, outcome: TurnOutcome) {
+    fn notify_turn_ended(&self, turn_id: &str, outcome: TurnOutcome) {
         if let Some(ref hook) = self.turn_ended_hook {
-            hook(self.config.thread_id.clone(), outcome);
+            hook(self.config.thread_id.clone(), turn_id.to_string(), outcome);
         }
     }
 
@@ -1224,7 +1227,7 @@ impl CodexActor {
             ),
         };
         self.append_event(Some(&turn.turn_id), event).await;
-        self.notify_turn_ended(outcome);
+        self.notify_turn_ended(&turn.turn_id, outcome);
     }
 
     async fn fail_turn(&mut self, message: String) {
@@ -2351,6 +2354,8 @@ impl CodexActor {
         };
         self.flush_buffers(turn).await;
         turn.tool_calls.insert(item_id.clone(), title.clone());
+        turn.tool_inputs
+            .insert(item_id.clone(), (tool_kind.to_string(), raw_input.clone()));
         self.append_event(
             Some(&turn.turn_id),
             DurableEvent::ToolCallStarted {
@@ -2427,6 +2432,7 @@ impl CodexActor {
                 if turn.tool_calls.remove(&item_id).is_none() {
                     return;
                 }
+                let meta = turn.tool_inputs.remove(&item_id);
                 self.file_changes.remove(&item_id);
                 let streamed = turn.tool_output.remove(&item_id);
                 let (status, output) = tool_result_for(item, streamed);
@@ -2434,12 +2440,38 @@ impl CodexActor {
                     Some(content) => crate::tool_images::collect_tool_images(content),
                     None => crate::tool_images::ToolImages::default(),
                 };
-                let stored = crate::tool_images::store_tool_images(
+                let mut stored = crate::tool_images::store_tool_images(
                     &self.store,
                     &self.config.thread_id,
                     found,
                 )
                 .await;
+                if status == "completed" {
+                    let read_path = if str_field(item, "type") == Some("imageView") {
+                        string_field(item, "path")
+                    } else {
+                        meta.filter(|(kind, _)| kind == "read")
+                            .and_then(|(_, input)| {
+                                crate::tool_images::extract_image_path_from_input(&input)
+                            })
+                    };
+                    if !stored.refs.is_empty() {
+                        crate::tool_images::attach_image_context(
+                            &mut stored.refs,
+                            read_path.as_deref(),
+                        );
+                    } else if let Some(path) = read_path
+                        && let Some(img_ref) = crate::tool_images::store_tool_image_file(
+                            &self.store,
+                            &self.config.thread_id,
+                            &path,
+                            &self.config.cwd,
+                        )
+                        .await
+                    {
+                        stored.refs.push(img_ref);
+                    }
+                }
                 let output = crate::tool_images::output_with_notes(output, &stored.notes);
                 self.append_event(
                     Some(&turn.turn_id),

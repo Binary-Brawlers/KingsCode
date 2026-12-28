@@ -8,6 +8,9 @@ const MAX_MACHINE_HEADER_CHARS = 4096;
 /** Set by the Worker on every forwarded request: SHA-256 of the bearer token, or empty. */
 export const PRINCIPAL_HEADER = "X-KC-Principal";
 
+/** Set by the Worker to "cloud" when only the account object knows whether the account may be used. */
+export const ADMISSION_HEADER = "X-KC-Admission";
+
 const HEX_64 = /^[0-9a-f]{64}$/;
 const STREAM_ID = /^(?:mcp:)?[0-9a-f]{32}$/;
 export const ENVIRONMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -143,12 +146,36 @@ export async function readBody(request: Request, limit = MAX_BODY_BYTES): Promis
   }
 }
 
-export async function parseDevice(request: Request): Promise<Device | null> {
-  const body = parseObject((await readBody(request)) ?? "");
-  if (!body) return null;
-  const { deviceId, label } = body;
+function readDevice({ deviceId, label }: Record<string, unknown>): Device | null {
   if (typeof deviceId !== "string" || !HEX_64.test(deviceId) || !isText(label, 128)) return null;
   return { deviceId, label };
+}
+
+export async function parseDevice(request: Request): Promise<Device | null> {
+  const body = parseObject((await readBody(request)) ?? "");
+  return body && readDevice(body);
+}
+
+export type CloudJoin = {
+  device: Device;
+  /** Sent by computers: the account to create if this Cloud user has none. */
+  claim: { admin: string; machine: Machine } | null;
+  /** Leave the current account behind, for a user who lost every computer on it. */
+  replace: boolean;
+};
+
+export function parseCloudJoin(text: string): CloudJoin | null {
+  const body = parseObject(text);
+  const device = body && readDevice(body);
+  if (!device) return null;
+  const { admin, machine: header, replace = false } = body;
+  if (typeof replace !== "boolean") return null;
+  if (admin === undefined && header === undefined) {
+    return replace ? null : { device, claim: null, replace };
+  }
+  const machine = typeof header === "string" ? parseMachine(header) : null;
+  if (typeof admin !== "string" || !HEX_64.test(admin) || !machine) return null;
+  return { device, claim: { admin, machine }, replace };
 }
 
 export function parseMachine(header: string | null): Machine | null {

@@ -39,7 +39,7 @@ pub(super) fn options_schema() -> Value {
         "type": "object",
         "maxProperties": MAX_OPTIONS,
         "additionalProperties": { "type": "string", "maxLength": MAX_OPTION_CHARS },
-        "description": "Session options to start with, as option id to value from `orchestrator_capabilities` (for example {\"reasoning_effort\": \"high\"}). `effort` names the reasoning option of any agent.",
+        "description": "Session options keyed by option ID (for example {\"reasoning_effort\": \"high\"}). `effort` names the reasoning option of any agent.",
     })
 }
 

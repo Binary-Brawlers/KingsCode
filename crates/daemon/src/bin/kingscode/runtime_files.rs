@@ -321,6 +321,10 @@ impl DaemonHttpClient {
             };
             request = request.header(CONTENT_TYPE, "application/json").body(bytes);
         }
+        if path == "/api/connect" {
+            // The daemon may be waiting on KingsCode Cloud and then on the relay.
+            request = request.timeout(Duration::from_secs(75));
+        }
 
         let response = match request.send().await {
             Ok(resp) => resp,

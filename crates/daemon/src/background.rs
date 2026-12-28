@@ -142,6 +142,25 @@ impl UiSettingsView {
         self.bool("threadGroupsEnabled", true)
     }
 
+    /// The permission mode a new thread in `project_id` gets when nobody picks one: the
+    /// project's override, else the user's default, else full access (the UI's
+    /// `DEFAULT_RUNTIME_MODE`).
+    pub fn default_runtime_mode(&self, project_id: &str) -> kingscode_protocol::RuntimeMode {
+        let project = self
+            .0
+            .pointer("/projectSettingsOverrides")
+            .and_then(|overrides| overrides.get(project_id))
+            .and_then(|project| project.get("defaultRuntimeMode"));
+        let mode = match project {
+            Some(mode) if !mode.is_null() => Some(mode),
+            _ => self.0.get("defaultRuntimeMode"),
+        };
+        match mode.and_then(|mode| serde_json::from_value(mode.clone()).ok()) {
+            Some(mode) => mode,
+            None => kingscode_protocol::RuntimeMode::FullAccess,
+        }
+    }
+
     /// The background activity profile with custom overrides applied.
     pub fn background_policy(&self) -> BackgroundPolicy {
         let activity = self.0.get("backgroundActivity");

@@ -32,6 +32,12 @@ KingsCode enforces closed-schema Rust types and strict sanitizers so the followi
 - Custom local agent binary names or arguments (collapsed to `"custom"`)
 - Terminal output, secrets, API keys, or raw OS error strings
 
+## Discord Activity
+
+Separate from telemetry, the desktop app can show your running agents on your Discord profile. It is off until you turn on **Settings → General → Show activity in Discord**.
+
+While it is on, KingsCode passes the Discord app on the same computer the number of running agents, their provider and model names, whether they are waiting for you, and when work started. Discord shows this to anyone who can see your activity. Project names, thread titles, prompts, account names and custom model names are left out.
+
 ## Environment Overrides
 
 The following environment variables always override UI consent and force telemetry **off**:

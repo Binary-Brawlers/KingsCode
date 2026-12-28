@@ -434,7 +434,9 @@ mod tests {
     use std::fmt::Debug;
 
     use kingscode_protocol::{ThreadCreateParams, WorkspaceMode};
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
 
     use super::*;
     use crate::{CoreDb, NewAuthClient, NewAuthPairingToken, ThreadBroadcastItem};
@@ -454,7 +456,10 @@ mod tests {
                 .connect_with(
                     SqliteConnectOptions::new()
                         .filename(temp.path().join(crate::db::DB_FILENAME))
-                        .create_if_missing(true),
+                        .create_if_missing(true)
+                        // As the app opens it. SQLite's defaults flush every migration to disk.
+                        .journal_mode(SqliteJournalMode::Wal)
+                        .synchronous(SqliteSynchronous::Normal),
                 )
                 .await,
         );
@@ -558,15 +563,19 @@ mod tests {
             checked(store.get_peer_thread_origin(&thread.id).await),
             Some(origin.clone())
         );
-        assert!(
+        // The user may raise their own copy above the peer's ceiling; the origin still records it.
+        checked(
             store
-                .set_thread_runtime_mode(&thread.id, RuntimeMode::Auto)
-                .await
-                .is_err()
+                .set_thread_runtime_mode(&thread.id, RuntimeMode::FullAccess)
+                .await,
         );
         assert_eq!(
             checked(store.get_thread(&thread.id).await).runtime_mode,
-            origin.runtime_ceiling
+            RuntimeMode::FullAccess
+        );
+        assert_eq!(
+            checked(store.get_peer_thread_origin(&thread.id).await),
+            Some(origin.clone())
         );
         checked(
             store

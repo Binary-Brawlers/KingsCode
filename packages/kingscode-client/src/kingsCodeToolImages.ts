@@ -10,7 +10,11 @@
  */
 import type { ToolOutputImageRef } from "@kingscode/protocol";
 import type { OrchestrationV2TurnItem } from "@kingscode/contracts";
-import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
+
+import { kingsCodeToolNameFromTitle } from "./kingsCodeAgentTools.ts";
+import { acpToolNameFromTitle, viewedImagePathFromRead } from "./kingsCodeToolPresentation.ts";
+
+export { viewedImagePathFromRead };
 
 type CommandExecutionItem = Extract<
   OrchestrationV2TurnItem,
@@ -23,6 +27,8 @@ const TOOL_ITEM_ID_PREFIX = "item-tool-";
 interface ToolImageBlock {
   readonly type: "image";
   readonly mimeType: string;
+  readonly label?: string;
+  readonly sourcePath?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,6 +67,8 @@ export function toolOutputWithImages(
   const blocks: ToolImageBlock[] = images.map((image) => ({
     type: "image",
     mimeType: image.mimeType,
+    ...(image.label ? { label: image.label } : {}),
+    ...(image.sourcePath ? { sourcePath: image.sourcePath } : {}),
   }));
   return text !== undefined && text.length > 0 ? [{ type: "text", text }, ...blocks] : blocks;
 }
@@ -77,26 +85,6 @@ export function replaceToolOutputText(output: unknown, text: string): unknown {
 function toolNameFromTitle(title: string): string | null {
   const name = title.split(":")[0]?.trim();
   return name ? name : null;
-}
-
-/**
- * The image file a read call opened, when the UI can show it from the workspace: an absolute
- * path inside `workspaceRoot` with an image extension.
- */
-export function viewedImagePathFromRead(
-  toolKind: string,
-  rawInput: unknown,
-  workspaceRoot: string | undefined,
-): string | undefined {
-  if (toolKind !== "read" || workspaceRoot === undefined || !isRecord(rawInput)) return undefined;
-  const path = [rawInput.file_path, rawInput.path].find(
-    (candidate): candidate is string => typeof candidate === "string",
-  );
-  if (path === undefined || /[\r\n]/.test(path) || !isWorkspaceImagePreviewPath(path)) {
-    return undefined;
-  }
-  const root = workspaceRoot.replace(/\/+$/, "");
-  return path.startsWith(`${root}/`) ? path : undefined;
 }
 
 /** Raw input shown as the call's arguments; a spilled or empty one falls back to its summary. */
@@ -135,10 +123,15 @@ export function toDynamicToolItemWithImages(
   } = item;
   const viewedImagePath = viewedImagePathFromRead(call.toolKind, call.rawInput, call.workspaceRoot);
   const readsWithoutPreview = call.toolKind === "read" && viewedImagePath === undefined;
+  const title = item.title ?? "";
   return {
     ...common,
     type: "dynamic_tool",
-    toolName: readsWithoutPreview ? null : toolNameFromTitle(item.title ?? ""),
+    toolName: readsWithoutPreview
+      ? null
+      : (kingsCodeToolNameFromTitle(title) ??
+        acpToolNameFromTitle(title) ??
+        toolNameFromTitle(title)),
     ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
     input: dynamicToolInput(call.rawInput, input),
     output: toolOutputWithImages(output, call.images),

@@ -15,6 +15,8 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { BoardRenderCard } from "./BoardRenderCard";
 import { McpAppFrame } from "./McpAppFrame";
+import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
+import { sentMediaGalleryKey } from "./threadMediaGallery";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -99,6 +101,7 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
 
   return (
     <div className="min-w-0 px-1 py-0.5">
@@ -123,6 +126,54 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      {row.media && row.media.length > 0 && ctx.threadRef ? (
+        <div className="mt-2 flex flex-wrap items-start gap-2" data-sent-media-gallery>
+          {row.media.map((item) => {
+            const galleryKey = sentMediaGalleryKey(row.id, item.attachmentId);
+            const resource = {
+              _tag: "attachment" as const,
+              attachmentId: item.attachmentId,
+              fileName: item.name,
+              mimeType: item.mimeType,
+              disposition: "inline" as const,
+            };
+            const openInGallery = () => {
+              if (ctx.onOpenThreadMedia) {
+                ctx.onOpenThreadMedia(galleryKey);
+              }
+            };
+            return (
+              <figure key={item.attachmentId} className="max-w-full space-y-1">
+                <ChatMarkdownAssetImage
+                  kind={item.kind}
+                  environmentId={ctx.threadRef!.environmentId}
+                  resource={resource}
+                  alt={item.caption ?? item.name}
+                  maxHeightRem={14}
+                  workspaceRoot={ctx.workspaceRoot}
+                  onImageExpand={ctx.onOpenThreadMedia ? openInGallery : ctx.onImageExpand}
+                />
+                {item.kind === "video" && ctx.onOpenThreadMedia ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {item.caption ? <span className="truncate">{item.caption}</span> : null}
+                    <button
+                      type="button"
+                      className="shrink-0 cursor-pointer text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={openInGallery}
+                    >
+                      {gt("Expand video")}
+                    </button>
+                  </div>
+                ) : item.caption ? (
+                  <figcaption className="max-w-[30rem] text-xs text-muted-foreground">
+                    {item.caption}
+                  </figcaption>
+                ) : null}
+              </figure>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

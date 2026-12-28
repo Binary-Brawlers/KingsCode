@@ -7,15 +7,37 @@ compatibility_date = "2026-10-01"
 # Comma-separated account IDs (SHA-256 of each admin token, lowercase hex) this relay serves.
 # Empty denies all registrations and connections.
 ALLOWED_ACCOUNTS = ""
+# KingsCode Cloud's address, such as "https://cloud.kingscode.dev", lets its users join by signing
+# in. Leave it empty on a private relay, or anyone with a Cloud account can use yours.
+CLOUD_ORIGIN = ""
 # Optional MCP gateway requires MCP_ORIGIN and an OAUTH_KV binding. See plugins.md.
 
 [[durable_objects.bindings]]
 name = "CONNECT_ACCOUNTS"
 class_name = "ConnectAccount"
 
+[[durable_objects.bindings]]
+name = "CLOUD_ACCOUNTS"
+class_name = "CloudAccount"
+
+# Abuse limits for the optional MCP gateway. Each namespace_id must be unique in your account.
+[[ratelimits]]
+name = "REGISTER_LIMIT"
+namespace_id = "7301"
+simple = { limit = 300, period = 60 }
+
+[[ratelimits]]
+name = "CALL_LIMIT"
+namespace_id = "7302"
+simple = { limit = 120, period = 60 }
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ConnectAccount"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["CloudAccount"]
 
 # Keep console diagnostics, but omit request URLs because they contain account IDs.
 [observability.logs]

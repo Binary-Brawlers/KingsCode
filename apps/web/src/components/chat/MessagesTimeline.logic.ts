@@ -29,9 +29,10 @@ import {
   toolGroupAction,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
-  workEntriesViewedImages,
+  workEntriesGroupMedia,
   type ToolGroupSummaryKind,
   type ViewedImage,
+  type WorkGroupMediaItem,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
 } from "@kingscode/client-runtime/work-log/presentation";
@@ -70,7 +71,7 @@ import {
 import type { ThreadRunSummary } from "@kingscode/client-runtime/state/shell";
 import type { ToolCallVisibility } from "@kingscode/contracts/settings";
 import { resolveKingsCodeMcpToolDefinition } from "@kingscode/shared/kingsCodeMcpToolPresentation";
-import { compactDynamicToolOutput } from "@kingscode/shared/toolOutput";
+import { compactDynamicToolOutput, type SentMediaReference } from "@kingscode/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@kingscode/shared/htmlRender";
 import { boardToolReferencesEqual, type BoardToolReference } from "@kingscode/shared/boardRef";
 import { mcpAppReferencesEqual, type McpAppReference } from "@kingscode/shared/mcpApp";
@@ -220,7 +221,8 @@ export function workEntryDisplayLabel(
 export function threadReadTargetId(entry: Pick<WorkLogEntry, "structuredPayload">) {
   const item = entry.structuredPayload;
   if (item?.type !== "dynamic_tool") return null;
-  if (resolveKingsCodeMcpToolDefinition(item.toolName)?.summaryAction !== "thread-read") return null;
+  if (resolveKingsCodeMcpToolDefinition(item.toolName)?.summaryAction !== "thread-read")
+    return null;
   const input = item.input;
   const threadId =
     input !== null && typeof input === "object" && "threadId" in input ? input.threadId : null;
@@ -551,6 +553,7 @@ type MessagesTimelineRowContent =
       groupedEntries: WorkLogEntry[];
       isExpandedToolGroup: boolean;
       displayLabel?: string;
+      media?: ReadonlyArray<WorkGroupMediaItem>;
     }
   | {
       kind: "work-live";
@@ -562,6 +565,7 @@ type MessagesTimelineRowContent =
       expanded: boolean;
       active: boolean;
       thought?: WorkLogEntry;
+      media?: ReadonlyArray<WorkGroupMediaItem>;
     }
   | {
       kind: "working";
@@ -578,6 +582,7 @@ type MessagesTimelineRowContent =
       label?: string;
       groupId?: string;
       expanded?: boolean;
+      media?: ReadonlyArray<WorkGroupMediaItem>;
     }
   | {
       kind: "work-toggle";
@@ -592,6 +597,7 @@ type MessagesTimelineRowContent =
       toolSurface?: WorkLogEntry["toolSurface"];
       toolIcon?: WorkLogEntry["toolIcon"];
       hasFailure: boolean;
+      media?: ReadonlyArray<WorkGroupMediaItem>;
     }
   | {
       /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
@@ -692,6 +698,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       text: string;
+      media?: ReadonlyArray<SentMediaReference>;
     }
   | {
       kind: "mcp-app";
@@ -726,15 +733,9 @@ function expandedWorkGroupRow(
   };
 }
 
-function viewedImagesRows(
-  groupId: string,
-  createdAt: string,
-  groupedEntries: ReadonlyArray<WorkLogEntry>,
-): Array<Extract<MessagesTimelineRow, { kind: "viewed-images" }>> {
-  const images = workEntriesViewedImages(groupedEntries);
-  return images.length === 0
-    ? []
-    : [{ kind: "viewed-images", id: `${groupId}:viewed-images`, createdAt, images }];
+function optionalWorkGroupMedia(groupedEntries: ReadonlyArray<WorkLogEntry>) {
+  const media = workEntriesGroupMedia(groupedEntries);
+  return media.length > 0 ? { media } : {};
 }
 
 export function resolveAssistantMessageCopyState({
@@ -1650,6 +1651,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    /** Derive the rows inside collapsed turns and attempts too, such as for the media gallery. */
+    ignoreFolds?: boolean;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1724,7 +1727,7 @@ export function deriveMessagesTimelineRows(
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
-    if (!input.expandedRunIds?.has(fold.runId)) {
+    if (!input.ignoreFolds && !input.expandedRunIds?.has(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedEntryIds.add(entryId);
       }
@@ -1735,7 +1738,7 @@ export function deriveMessagesTimelineRows(
   }
   const collapsedSupersededEntryIds = new Set<string>();
   for (const fold of supersededFoldsByAnchorEntryId.values()) {
-    if (!input.expandedAttemptIds?.has(fold.attemptId)) {
+    if (!input.ignoreFolds && !input.expandedAttemptIds?.has(fold.attemptId)) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedSupersededEntryIds.add(entryId);
       }
@@ -1819,6 +1822,7 @@ export function deriveMessagesTimelineRows(
     activeWorkAnchor && latestVisibleToolEntry && !latestToolFailed
       ? (() => {
           const groupId = workGroupId(activeWorkAnchor.id);
+          const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
           return {
             kind: "work-live" as const,
             id: latestToolKeepsActivityLive
@@ -1826,11 +1830,12 @@ export function deriveMessagesTimelineRows(
               : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
             entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
-            groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
+            groupedEntries,
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
             active: latestToolKeepsActivityLive,
             ...(latestThoughtEntry ? { thought: latestThoughtEntry.entry } : {}),
+            ...optionalWorkGroupMedia(groupedEntries),
           };
         })()
       : null;
@@ -1944,13 +1949,6 @@ export function deriveMessagesTimelineRows(
         ),
       );
     }
-    nextRows.push(
-      ...viewedImagesRows(
-        activeWorkRow.groupId,
-        activeWorkRow.createdAt,
-        activeWorkRow.groupedEntries,
-      ),
-    );
   };
 
   for (let index = 0; index < timelineEntries.length; index += 1) {
@@ -2096,6 +2094,7 @@ export function deriveMessagesTimelineRows(
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
+          ...optionalWorkGroupMedia([timelineEntry.entry]),
         });
         continue;
       }
@@ -2147,6 +2146,7 @@ export function deriveMessagesTimelineRows(
             groupId,
             expanded,
             active: true,
+            ...optionalWorkGroupMedia(visibleGroupedEntries),
           });
           hasActivityRow = true;
           if (expanded) {
@@ -2169,6 +2169,7 @@ export function deriveMessagesTimelineRows(
               toolGroupAction(singleEntry) === "edit"
                 ? summarizeToolGroup(visibleGroupedEntries, resolve).summary
                 : singleToolCallLabel(singleEntry, resolve),
+            ...optionalWorkGroupMedia(visibleGroupedEntries),
           });
         } else {
           const groupId = workGroupId(timelineEntry.id);
@@ -2211,6 +2212,7 @@ export function deriveMessagesTimelineRows(
             hasFailure:
               latestToolEntry !== undefined &&
               workEntryDisplayIndicatesToolFailure(latestToolEntry),
+            ...optionalWorkGroupMedia(visibleGroupedEntries),
           });
           if (expanded) {
             nextRows.push(
@@ -2218,13 +2220,6 @@ export function deriveMessagesTimelineRows(
             );
           }
         }
-        nextRows.push(
-          ...viewedImagesRows(
-            workGroupId(timelineEntry.id),
-            timelineEntry.createdAt,
-            visibleGroupedEntries,
-          ),
-        );
       }
       index = cursor - 1;
       continue;
@@ -2266,6 +2261,9 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         text: timelineEntry.text,
+        ...(timelineEntry.media && timelineEntry.media.length > 0
+          ? { media: timelineEntry.media }
+          : {}),
       });
       continue;
     }
@@ -2437,11 +2435,11 @@ export function deriveMessagesTimelineRows(
         createdAt: input.activeTurnStartedAt ?? null,
         groupId,
         expanded,
+        ...optionalWorkGroupMedia(groupedEntries),
       });
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));
       }
-      nextRows.push(...viewedImagesRows(groupId, failedGroupAnchor.createdAt, groupedEntries));
     } else {
       const waitingOn =
         unsettledRunId === null
@@ -2802,6 +2800,49 @@ export function computeStableMessagesTimelineRows(
   return anyChanged ? { byId: next, result } : previous;
 }
 
+function sameWorkGroupMedia(
+  a: ReadonlyArray<WorkGroupMediaItem> | undefined,
+  b: ReadonlyArray<WorkGroupMediaItem> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((item, index) => {
+    const other = b[index];
+    if (!other || item.kind !== other.kind || item.key !== other.key) return false;
+    if (item.kind === "viewed-image" && other.kind === "viewed-image") {
+      return item.path === other.path && item.pending === other.pending;
+    }
+    if (item.kind === "tool-output-image" && other.kind === "tool-output-image") {
+      return (
+        item.name === other.name &&
+        item.mimeType === other.mimeType &&
+        item.sourcePath === other.sourcePath &&
+        item.resource.index === other.resource.index
+      );
+    }
+    return false;
+  });
+}
+
+function sameSentMedia(
+  a: ReadonlyArray<SentMediaReference> | undefined,
+  b: ReadonlyArray<SentMediaReference> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((item, index) => {
+    const other = b[index];
+    return (
+      other !== undefined &&
+      item.attachmentId === other.attachmentId &&
+      item.kind === other.kind &&
+      item.mimeType === other.mimeType &&
+      item.name === other.name &&
+      item.caption === other.caption
+    );
+  });
+}
+
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
   if (a.kind !== b.kind || a.id !== b.id) return false;
 
@@ -2816,7 +2857,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bt.createdAt &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
-        a.label === bt.label
+        a.label === bt.label &&
+        sameWorkGroupMedia(a.media, bt.media)
       );
     }
     case "worktree-setup":
@@ -2887,7 +2929,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return a.createdAt === bs.createdAt && a.text === bs.text && sameSentMedia(a.media, bs.media);
     }
 
     case "mcp-app": {
@@ -2911,6 +2953,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
         a.displayLabel === bw.displayLabel &&
+        sameWorkGroupMedia(a.media, bw.media) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );
     }
@@ -2922,6 +2965,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupId === bw.groupId &&
         a.expanded === bw.expanded &&
         a.active === bw.active &&
+        sameWorkGroupMedia(a.media, bw.media) &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );
@@ -2939,7 +2983,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.summaryKind === bw.summaryKind &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
-        a.hasFailure === bw.hasFailure
+        a.hasFailure === bw.hasFailure &&
+        sameWorkGroupMedia(a.media, bw.media)
       );
     }
 

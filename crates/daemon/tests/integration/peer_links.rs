@@ -540,7 +540,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         Vec::new(),
     );
     b.handle.state().agent_manager.set_agent_override(
-        "opencode",
+        "codex-acp",
         fake_bin.to_string_lossy().into_owned(),
         Vec::new(),
     );
@@ -718,10 +718,12 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         [
             "project_list",
             "thread_group",
+            "thread_interrupt",
             "thread_launch",
             "thread_list",
             "thread_read",
-            "thread_send"
+            "thread_send",
+            "thread_set_permission"
         ]
     );
     assert!(matches!(
@@ -837,14 +839,14 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         "peer_thread_launch",
         json!({
             "environmentId": b_id, "projectId": allowed_project, "prompt": "Do not launch",
-            "agentId": "opencode", "model": "unavailable-peer-model",
+            "agentId": "codex", "model": "unavailable-peer-model",
         }),
     )
     .await
     .failure();
     let launched = a.tool(&client, &source_token, "peer_thread_launch", json!({
         "environmentId": b_id, "projectId": allowed_project, "prompt": "report_prompt_text peer first turn",
-        "title": "Remote test thread", "agentId": "opencode", "model": "Opus",
+        "title": "Remote test thread", "agentId": "codex", "model": "Opus",
     })).await.success();
     let thread_id = string(&launched, "/threadId");
     assert_eq!(
@@ -859,6 +861,7 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         "persisted B thread",
     );
     assert_eq!(thread.project_id, allowed_project);
+    assert_eq!(thread.provider_agent_id, "codex-acp");
     assert_eq!(thread.model.as_deref(), Some("opus"));
     assert_eq!(thread.workspace_mode, WorkspaceMode::Worktree);
     assert_eq!(thread.runtime_mode, RuntimeMode::ApprovalRequired);
@@ -878,17 +881,9 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
     assert!(
         b.handle
             .state()
-            .store
-            .set_thread_runtime_mode(thread_id, RuntimeMode::FullAccess)
-            .await
-            .is_err()
-    );
-    assert!(
-        b.handle
-            .state()
             .mcp
             .provider()
-            .grant(thread_id.to_string(), "opencode".to_string())
+            .grant(thread_id.to_string(), "codex-acp".to_string())
             .await
             .is_none()
     );
@@ -953,6 +948,34 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         "open A linked stream",
     );
     assert_eq!(string(&proxy_snapshot, "/snapshot/thread/id"), thread_id);
+    // B's user may raise the thread above the peer's ceiling, which locks the peer out of it.
+    let set_b_mode = |mode| {
+        b.handle
+            .state()
+            .store
+            .set_thread_runtime_mode(thread_id, mode)
+    };
+    ok(set_b_mode(RuntimeMode::FullAccess).await, "raise B thread");
+    let refused = a
+        .tool(
+            &client,
+            &source_token,
+            "peer_thread_send",
+            json!({
+                "environmentId": b_id, "threadId": thread_id, "message": "must not run",
+            }),
+        )
+        .await
+        .failure();
+    // A relays B's reason; the send below, once lowered, shows the link itself works.
+    assert!(
+        refused.contains("exceeds the caller's mode limit"),
+        "{refused}"
+    );
+    ok(
+        set_b_mode(RuntimeMode::ApprovalRequired).await,
+        "lower B thread",
+    );
     let sent = a.tool(&client, &source_token, "peer_thread_send", json!({
         "environmentId": b_id, "threadId": thread_id, "message": "trigger_slow peer second turn",
     })).await.success();

@@ -24,6 +24,8 @@ import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 export interface ExpandedImageItem {
   src: string | null;
   name: string;
+  caption?: string;
+  stepLabel?: string;
   mimeType?: string;
   type?: "video";
   /** Revoke this owned object URL; other blob URLs belong to the timeline. */

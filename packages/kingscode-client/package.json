@@ -102,6 +102,14 @@
     "./connect": {
       "types": "./src/connect.ts",
       "import": "./src/connect.ts"
+    },
+    "./connectCloud": {
+      "types": "./src/connectCloud.ts",
+      "import": "./src/connectCloud.ts"
+    },
+    "./connectPairing": {
+      "types": "./src/connectPairing.ts",
+      "import": "./src/connectPairing.ts"
     }
   },
   "scripts": {

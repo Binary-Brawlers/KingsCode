@@ -1,6 +1,6 @@
 //! Non-blocking ACP Session Actor implementing JSON-RPC 2.0 over NDJSON stdio.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -43,7 +43,8 @@ use crate::process::assign_kill_on_close_job;
 use crate::process::spawn_group_watchdog;
 use crate::process::{capture_leader_start_time_async, escalate_and_reap, truncate_to_tail};
 use crate::tool_images::{
-    collect_acp_update_images, output_with_notes, store_tool_images, strip_image_data,
+    attach_image_context, collect_acp_update_images, extract_image_path_from_input,
+    output_with_notes, store_tool_image_file, store_tool_images, strip_image_data,
 };
 use crate::usage_limit::{acp_error_usage_limit, codex_reset_fallback_ms};
 use crate::{TurnCheckpointHook, record_post_checkpoint};
@@ -492,6 +493,8 @@ struct ActiveTurnState {
     thinking_offset: u64,
     content_index: u32,
     tool_calls: HashMap<String, String>,
+    tool_meta: HashMap<String, (String, Value)>,
+    calls_with_images: HashSet<String>,
     held_tool_updates: HeldToolUpdates<PendingToolUpdate>,
     last_context_used: Option<i64>,
     last_context_size: Option<i64>,
@@ -529,6 +532,8 @@ impl ActiveTurnState {
             thinking_offset: 0,
             content_index: 0,
             tool_calls: HashMap::new(),
+            tool_meta: HashMap::new(),
+            calls_with_images: HashSet::new(),
             held_tool_updates: HeldToolUpdates::default(),
             last_context_used: None,
             last_context_size: None,
@@ -957,9 +962,9 @@ pub enum TurnOutcome {
     Failed,
 }
 
-/// Called with `(thread_id, outcome)` after a turn's final event is stored and the thread is
-/// no longer marked running.
-pub type TurnEndedHook = Arc<dyn Fn(String, TurnOutcome) + Send + Sync>;
+/// Called with `(thread_id, turn_id, outcome)` after a turn's final event is stored and the
+/// thread is no longer marked running.
+pub type TurnEndedHook = Arc<dyn Fn(String, String, TurnOutcome) + Send + Sync>;
 
 /// Spawns a non-blocking ACP Session Actor for a thread.
 pub fn spawn_acp_session_actor(
@@ -1074,9 +1079,9 @@ impl AcpActor {
         self.notify_active_turns(next);
     }
 
-    fn notify_turn_ended(&self, outcome: TurnOutcome) {
+    fn notify_turn_ended(&self, turn_id: &str, outcome: TurnOutcome) {
         if let Some(ref hook) = self.turn_ended_hook {
-            hook(self.config.thread_id.clone(), outcome);
+            hook(self.config.thread_id.clone(), turn_id.to_string(), outcome);
         }
     }
 
@@ -1089,7 +1094,15 @@ impl AcpActor {
     /// Persists held in-progress tool updates that are due by `now`, or all when `now` is `None`.
     async fn persist_held_tool_updates(&self, turn: &mut ActiveTurnState, now: Option<Instant>) {
         for pending in turn.held_tool_updates.take_due(now) {
-            let event = self.tool_update_event(&turn.turn_id, pending).await;
+            let call_id = pending.call_id.clone();
+            let call_meta = turn.tool_meta.get(&call_id);
+            let already_has_images = turn.calls_with_images.contains(&call_id);
+            let (event, stored_any) = self
+                .tool_update_event(&turn.turn_id, pending, call_meta, already_has_images)
+                .await;
+            if stored_any {
+                turn.calls_with_images.insert(call_id);
+            }
             self.append_event(Some(&turn.turn_id), event).await;
         }
     }
@@ -1508,7 +1521,7 @@ impl AcpActor {
                 },
             )
             .await;
-            self.notify_turn_ended(TurnOutcome::Failed);
+            self.notify_turn_ended(&turn.turn_id, TurnOutcome::Failed);
         }
         self.interrupt_deadline = None;
     }
@@ -1548,7 +1561,7 @@ impl AcpActor {
                 },
             )
             .await;
-            self.notify_turn_ended(TurnOutcome::Interrupted);
+            self.notify_turn_ended(&turn.turn_id, TurnOutcome::Interrupted);
         }
         self.interrupt_deadline = None;
     }
@@ -2541,7 +2554,14 @@ impl AcpActor {
                     .filter(|id| !id.is_empty())
                     .map(str::to_string);
                 turn.tool_calls.insert(call_id.clone(), title.clone());
+                turn.tool_meta
+                    .insert(call_id.clone(), (tool_kind.clone(), raw_input.clone()));
                 let started_call_id = call_id.clone();
+                let start_read_path = if tool_kind == "read" {
+                    extract_image_path_from_input(&raw_input)
+                } else {
+                    None
+                };
                 self.append_event(
                     Some(&turn.turn_id),
                     DurableEvent::ToolCallStarted {
@@ -2556,12 +2576,16 @@ impl AcpActor {
                 )
                 .await;
                 // The start event has no image field, so images sent with it follow as an update.
-                let stored = store_tool_images(
+                let mut stored = store_tool_images(
                     &self.store,
                     &self.config.thread_id,
                     collect_acp_update_images(update),
                 )
                 .await;
+                if !stored.refs.is_empty() {
+                    attach_image_context(&mut stored.refs, start_read_path.as_deref());
+                    turn.calls_with_images.insert(started_call_id.clone());
+                }
                 if !stored.refs.is_empty() || !stored.notes.is_empty() {
                     self.append_event(
                         Some(&turn.turn_id),
@@ -2692,13 +2716,28 @@ impl AcpActor {
             update,
         };
         if finished {
+            let call_meta = turn.tool_meta.remove(&call_id);
             // The held update goes first: a final event without output keeps the output the
             // client last saw.
             if let Some(held) = turn.held_tool_updates.take_for_finish(&call_id) {
-                let event = self.tool_update_event(&turn.turn_id, held).await;
+                let already_has_images = turn.calls_with_images.contains(&call_id);
+                let (event, stored_any) = self
+                    .tool_update_event(&turn.turn_id, held, call_meta.as_ref(), already_has_images)
+                    .await;
+                if stored_any {
+                    turn.calls_with_images.insert(call_id.clone());
+                }
                 self.append_event(Some(&turn.turn_id), event).await;
             }
-            let event = self.tool_update_event(&turn.turn_id, pending).await;
+            let already_has_images = turn.calls_with_images.remove(&call_id);
+            let (event, _) = self
+                .tool_update_event(
+                    &turn.turn_id,
+                    pending,
+                    call_meta.as_ref(),
+                    already_has_images,
+                )
+                .await;
             self.append_event(Some(&turn.turn_id), event).await;
             return;
         }
@@ -2706,15 +2745,33 @@ impl AcpActor {
             turn.held_tool_updates
                 .offer(&call_id, pending, Instant::now(), persist_now)
         {
-            let event = self.tool_update_event(&turn.turn_id, pending).await;
+            let call_meta = turn.tool_meta.get(&call_id);
+            let already_has_images = turn.calls_with_images.contains(&call_id);
+            let (event, stored_any) = self
+                .tool_update_event(
+                    &turn.turn_id,
+                    pending,
+                    call_meta,
+                    already_has_images,
+                )
+                .await;
+            if stored_any {
+                turn.calls_with_images.insert(call_id);
+            }
             self.append_event(Some(&turn.turn_id), event).await;
         }
     }
 
     /// The durable event for a tool update about to be persisted: its images go to blobs and
     /// out of the raw output; a result that is only an image has no text worth pretty-printing
-    /// from its raw output.
-    async fn tool_update_event(&self, turn_id: &str, pending: PendingToolUpdate) -> DurableEvent {
+    /// from its raw output. Returns `(event, stored_any_image)`.
+    async fn tool_update_event(
+        &self,
+        turn_id: &str,
+        pending: PendingToolUpdate,
+        call_meta: Option<&(String, Value)>,
+        already_has_images: bool,
+    ) -> (DurableEvent, bool) {
         let PendingToolUpdate {
             call_id,
             status,
@@ -2723,7 +2780,34 @@ impl AcpActor {
         } = pending;
         let found = collect_acp_update_images(&update);
         let has_images = !found.is_empty();
-        let stored = store_tool_images(&self.store, &self.config.thread_id, found).await;
+        let mut stored = store_tool_images(&self.store, &self.config.thread_id, found).await;
+        let is_read = call_meta.is_some_and(|(kind, _)| kind == "read")
+            || update.get("kind").and_then(Value::as_str) == Some("read");
+        let read_path = if is_read {
+            update
+                .get("rawInput")
+                .and_then(extract_image_path_from_input)
+                .or_else(|| call_meta.and_then(|(_, input)| extract_image_path_from_input(input)))
+        } else {
+            None
+        };
+        if !stored.refs.is_empty() {
+            attach_image_context(&mut stored.refs, read_path.as_deref());
+        } else if is_finished_tool_status(&status)
+            && !matches!(status.as_str(), "failed" | "cancelled" | "error")
+            && !already_has_images
+            && let Some(path) = read_path
+            && let Some(img_ref) = store_tool_image_file(
+                &self.store,
+                &self.config.thread_id,
+                &path,
+                &self.config.cwd,
+            )
+            .await
+        {
+            stored.refs.push(img_ref);
+        }
+        let stored_any = !stored.refs.is_empty();
         // Taken rather than cloned: `update` is owned and only its `content` is read below.
         let mut raw_output = update.get_mut("rawOutput").map(Value::take);
         if let Some(raw_output) = raw_output.as_mut() {
@@ -2741,7 +2825,7 @@ impl AcpActor {
             &stored.notes,
         );
         let images = stored.refs;
-        if is_finished_tool_status(&status) {
+        let event = if is_finished_tool_status(&status) {
             DurableEvent::ToolCallFinished {
                 thread_id: self.config.thread_id.clone(),
                 turn_id: turn_id.to_string(),
@@ -2762,7 +2846,8 @@ impl AcpActor {
                 raw_output,
                 images,
             }
-        }
+        };
+        (event, stored_any)
     }
 
     /// The `mcpServers` list for `session/new|load|resume`: KingsCode's own server, over HTTP
@@ -3086,7 +3171,7 @@ impl AcpActor {
                             },
                         )
                         .await;
-                        self.notify_turn_ended(TurnOutcome::Interrupted);
+                        self.notify_turn_ended(&turn.turn_id, TurnOutcome::Interrupted);
                     } else if stop_reason == "error" {
                         let explicit_err = result
                             .get("error")
@@ -3227,7 +3312,7 @@ impl AcpActor {
                             },
                         )
                         .await;
-                        self.notify_turn_ended(TurnOutcome::Completed);
+                        self.notify_turn_ended(&turn.turn_id, TurnOutcome::Completed);
                     }
                 }
             }

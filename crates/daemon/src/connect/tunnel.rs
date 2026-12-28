@@ -16,7 +16,7 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
-const IO_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const HEARTBEAT: Duration = Duration::from_secs(25);
 /// Longest silence between two fragments of a request.
 const REQUEST_IDLE: Duration = Duration::from_secs(60);
@@ -27,9 +27,9 @@ const MAX_STREAMS: usize = 64;
 // fragments can be in flight in either direction on a windowed stream.
 pub(super) const WINDOW: usize = 4;
 /// Plaintext bytes per outgoing fragment. The relay caps an encoded frame at 1 MiB.
-const FRAGMENT_BYTES: usize = 128 * 1024;
+pub(super) const FRAGMENT_BYTES: usize = 128 * 1024;
 /// Fits the daemon's largest attachment (50 MiB) as base64 inside a JSON request.
-const MAX_MESSAGE_BYTES: usize = 72 * 1024 * 1024;
+pub(super) const MAX_MESSAGE_BYTES: usize = 72 * 1024 * 1024;
 /// A device without a grant only ever gets a `pending` reply, so its request stays small.
 const MAX_PENDING_BYTES: usize = 64 * 1024;
 /// Encoded input waiting for one stream. Holds a whole `MAX_MESSAGE_BYTES` message.
@@ -128,9 +128,14 @@ pub(crate) async fn lan(
         }))
 }
 
+/// How this computer introduces itself to the relay.
+pub(super) fn machine_header(state: &DaemonState, label: &str) -> String {
+    let meta = json!({"environmentId":state.environment_id,"kind":state.machine_kind,"label":label,"publicKey":state.peer_identity.public_key()});
+    B64.encode(meta.to_string())
+}
+
 /// Serves one relay connection until it ends. Returns whether to reconnect.
 pub(super) async fn run(state: &Arc<DaemonState>, cfg: &Config) -> bool {
-    let meta = json!({"environmentId":state.environment_id,"kind":state.machine_kind,"label":cfg.label,"publicKey":state.peer_identity.public_key()});
     let Ok(mut req) =
         format!("{}/host", cfg.base().replacen("https:", "wss:", 1)).into_client_request()
     else {
@@ -138,7 +143,7 @@ pub(super) async fn run(state: &Arc<DaemonState>, cfg: &Config) -> bool {
     };
     let (Ok(admin), Ok(machine)) = (
         format!("Bearer {}", cfg.admin()).parse(),
-        B64.encode(meta.to_string()).parse(),
+        machine_header(state, &cfg.label).parse(),
     ) else {
         return true;
     };
@@ -243,10 +248,17 @@ where
                         frame(&stream,None)
                     }
                 } else {
-                    let Some(nonce)=data.strip_prefix("window:") else {continue};
-                    let window=Some(Arc::new(Semaphore::new(WINDOW)));
+                    // A device without keys asks for them. Only accounts joined with Cloud do this.
+                    let commitment=data.strip_prefix("pair:").filter(|_| cfg.cloud);
+                    // Another computer on the account, naming itself after its nonce.
+                    let computer=data.strip_prefix("computer:").filter(|_| device_id==cfg.computers_device()).and_then(|v| v.split_once(':'));
+                    let nonce=commitment.or_else(|| data.strip_prefix("window:")).or(computer.map(|(nonce,_)| nonce));
+                    let Some(nonce)=nonce else {continue};
+                    let window=commitment.is_none().then(|| Arc::new(Semaphore::new(WINDOW)));
                     if !valid_id(&device_id)||!valid_id(nonce){continue}
-                    let pending=!cfg.grants.contains_key(&device_id);
+                    let pairing=commitment.is_some();
+                    let pending=pairing||(computer.is_none()&&!cfg.grants.contains_key(&device_id));
+                    let computer=computer.map(|(_,environment_id)| environment_id.to_owned());
                     if tasks.len()>=MAX_STREAMS || (pending && streams.values().filter(|q|q.pending).count()>=8) {
                         if tx.try_send(frame(&stream,None)).is_err(){return true}
                         continue;
@@ -259,7 +271,13 @@ where
                     let out = Output { frames: tx.clone(), id: stream, window };
                     let (cfg, state) = (cfg.clone(), state.clone());
                     tasks.spawn(async move {
-                        serve(&out, input, &state, &cfg, &device_id, &data).await;
+                        if pairing {
+                            pairing::host(&out, input, &state, &device_id, &data).await;
+                        } else if let Some(environment_id) = computer {
+                            serve_computer(&out, input, &state, &cfg, &environment_id, &data).await;
+                        } else {
+                            serve(&out, input, &state, &cfg, &device_id, &data).await;
+                        }
                         // Follows the stream's own fragments through the same queue.
                         out.send(None).await;
                         out.id
@@ -279,8 +297,8 @@ fn frame(id: &str, data: Option<String>) -> Message {
 }
 
 /// An encoded fragment that holds its share of the queue budgets until it is consumed.
-struct Fragment {
-    data: String,
+pub(super) struct Fragment {
+    pub(super) data: String,
     _budget: [OwnedSemaphorePermit; 2],
 }
 
@@ -381,13 +399,13 @@ impl Cipher {
 }
 
 /// Where a stream's frames go. Waiting here is the backpressure on local responses.
-struct Output {
+pub(super) struct Output {
     window: Option<Arc<Semaphore>>,
     frames: mpsc::Sender<Message>,
     id: String,
 }
 impl Output {
-    async fn send(&self, data: Option<String>) -> bool {
+    pub(super) async fn send(&self, data: Option<String>) -> bool {
         let message = if self.id.is_empty() {
             match data {
                 Some(raw) => Message::Text(raw.into()),
@@ -459,38 +477,104 @@ impl Receiver {
     }
 }
 
-async fn serve(
-    out: &Output,
+/// Answers the other side's nonce and opens the encrypted channel. `context` ends with that nonce.
+async fn handshake<'a>(
+    out: &'a Output,
     input: mpsc::UnboundedReceiver<Fragment>,
-    state: &DaemonState,
-    cfg: &Config,
-    device: &str,
-    client_nonce: &str,
-) {
+    key: &str,
+    context: &str,
+) -> Option<(Sender<'a>, Receiver)> {
     let Ok(nonce) = generate_random_hex_256() else {
-        return;
+        return None;
     };
-    let context = format!(
-        "kc-connect-v1:{}:{}:{client_nonce}:{nonce}",
-        state.environment_id,
-        state.peer_identity.public_key()
-    );
-    let key = cfg.key(device);
     let (Some(read), Some(write)) = (
-        Cipher::new(&key, &format!("{context}:in")),
-        Cipher::new(&key, &format!("{context}:out")),
+        Cipher::new(key, &format!("{context}:{nonce}:in")),
+        Cipher::new(key, &format!("{context}:{nonce}:out")),
     ) else {
-        return;
+        return None;
     };
-    let mut tx = Sender { out, cipher: write };
-    let mut rx = Receiver {
+    let tx = Sender { out, cipher: write };
+    let rx = Receiver {
         input,
         cipher: read,
         partial: Vec::new(),
     };
-    if !out.send(Some(nonce)).await {
+    out.send(Some(nonce)).await.then_some((tx, rx))
+}
+
+/// Answers an HTTP exchange without asking the local daemon.
+async fn answer(tx: &mut Sender<'_>, status: StatusCode, body: &Value) {
+    for message in [
+        json!({"status":status.as_u16(),"headers":{"content-type":"application/json"}}),
+        json!({"body":B64.encode(body.to_string())}),
+        json!({"end":true}),
+    ] {
+        if !tx.send(message).await {
+            return;
+        }
+    }
+}
+
+/// Serves one HTTP exchange for another computer on the account, as the peer session it has here.
+async fn serve_computer(
+    out: &Output,
+    input: mpsc::UnboundedReceiver<Fragment>,
+    state: &DaemonState,
+    cfg: &Config,
+    environment_id: &str,
+    client_nonce: &str,
+) {
+    let context = computers::context(
+        environment_id,
+        &state.environment_id,
+        &state.peer_identity.public_key(),
+        client_nonce,
+    );
+    let key = cfg.key(&cfg.computers_device());
+    let Some((mut tx, mut rx)) = handshake(out, input, &key, &context).await else {
+        return;
+    };
+    let Some(mut request) = rx.read(MAX_MESSAGE_BYTES, REQUEST_IDLE).await else {
+        return;
+    };
+    let Some(id) = computers::session(state, cfg, environment_id).await else {
+        answer(&mut tx, StatusCode::UNAUTHORIZED, &Value::Null).await;
+        return;
+    };
+    // Handled here, because the daemon cannot tell this from the owner revoking the session.
+    if request.get("path").and_then(Value::as_str) == Some("/api/auth/logout") {
+        let ended = computers::leave(state, environment_id).await;
+        answer(&mut tx, StatusCode::OK, &json!({"ok":ended})).await;
         return;
     }
+    let is_http = request.get("kind").and_then(Value::as_str) == Some("http");
+    let Some(headers) = request.get_mut("headers").and_then(Value::as_object_mut) else {
+        return;
+    };
+    // Replaces whatever was sent, so this channel only ever acts as that session.
+    let bearer = format!("Bearer {}", cfg.bearer(&id));
+    headers.insert("authorization".into(), json!(bearer));
+    if is_http {
+        exchange(state.listen_addr, &request, &mut tx, &mut rx).await;
+    }
+}
+
+async fn serve(
+    out: &Output,
+    input: mpsc::UnboundedReceiver<Fragment>,
+    state: &Arc<DaemonState>,
+    cfg: &Config,
+    device: &str,
+    client_nonce: &str,
+) {
+    let context = format!(
+        "kc-connect-v1:{}:{}:{client_nonce}",
+        state.environment_id,
+        state.peer_identity.public_key()
+    );
+    let Some((mut tx, mut rx)) = handshake(out, input, &cfg.key(device), &context).await else {
+        return;
+    };
     let grant = cfg.grants.get(device);
     let limit = if grant.is_some() {
         MAX_MESSAGE_BYTES
@@ -522,6 +606,10 @@ async fn serve(
     };
     let Some(id) = active else {
         tx.send(json!({"pending":true})).await;
+        // Only a computer on the account hands out device keys, and the request was sealed with one.
+        if grant.is_none() && cfg.cloud && !cfg.denied.iter().any(|denied| denied == device) {
+            super::accept_known_device(state, device);
+        }
         return;
     };
     if request.get("kind").and_then(Value::as_str) == Some("info") {
@@ -602,6 +690,7 @@ async fn http(addr: SocketAddr, path: &str, request: &Value, tx: &mut Sender<'_>
                         | "range"
                         | "if-none-match"
                         | "if-modified-since"
+                        | "kingscode-mode-limit"
                 ))
                 && let Some(v) = v.as_str()
             {
@@ -1087,6 +1176,9 @@ mod tests {
             label: "Test".into(),
             routes: vec![],
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
+            cloud: false,
+            denied: vec![],
             grants: HashMap::new(),
         };
         for name in ["shared", "private"] {
@@ -1136,12 +1228,12 @@ mod tests {
                 .pointer("/body/result/tools")
                 .and_then(Value::as_array),
         );
-        assert_eq!(tools.len(), 3);
-        assert!(
-            tools
-                .iter()
-                .all(|t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true)))
-        );
+        // machine_list, project_list, thread_list and thread_read.
+        assert_eq!(tools.len(), 4);
+        assert!(tools.iter().all(
+            |t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true))
+                && t.get("title").and_then(Value::as_str).is_some()
+        ));
         for name in [
             "project_list",
             "thread_launch",
@@ -1174,6 +1266,125 @@ mod tests {
         handle.shutdown().await;
     }
 
+    /// Sends `request` from the computer `from`, with this test passing frames on as the Worker
+    /// does. `claimed` is the computer the relay says is calling.
+    async fn from_computer(
+        peer: &mut Peer,
+        state: &DaemonState,
+        cfg: &Config,
+        [from, claimed]: [&str; 2],
+        request: &Value,
+    ) -> Result<reqwest::Response, computers::Failure> {
+        let (near, far) = tokio::io::duplex(1024 * 1024);
+        let near = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut far = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        let (to, to_key) = (
+            state.environment_id.clone(),
+            state.peer_identity.public_key(),
+        );
+        let (cfg_copy, from, request) = (cfg.clone(), from.to_owned(), request.clone());
+        let (head, mut answer) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let route = [from.as_str(), to.as_str(), to_key.as_str()];
+            computers::exchange(near, &cfg_copy, route, &request, head).await;
+        });
+        let stream = ok(generate_random_hex_256());
+        let device = cfg.computers_device();
+        let relaying = async {
+            loop {
+                tokio::select! {
+                    sent = far.next() => {
+                        let Some(Ok(Message::Text(text))) = sent else { return };
+                        let text = match text.strip_prefix("computer:").and_then(|v| v.split_once(':')) {
+                            Some((nonce, _)) => format!("computer:{nonce}:{claimed}"),
+                            None => text.to_string(),
+                        };
+                        deliver(peer, &stream, &device, &text).await;
+                    }
+                    data = reply(peer, &stream) => match data {
+                        Some(data) => ok(far.send(Message::Text(data.into())).await),
+                        None => return,
+                    },
+                }
+            }
+        };
+        soon(relaying).await;
+        drop(far);
+        match soon(&mut answer).await {
+            Ok(result) => result,
+            Err(_) => Err(computers::Failure::Unreachable),
+        }
+    }
+
+    #[tokio::test]
+    async fn computers_on_the_account_reach_each_other_until_revoked() {
+        let dir = ok(tempfile::tempdir());
+        let listener = ok(TcpListener::bind("127.0.0.1:0").await);
+        let config = DaemonConfig::new(dir.path().to_path_buf(), "test");
+        let handle = ok(DaemonHandle::start(listener, config).await);
+        let state = handle.state();
+        let cfg = computers::tests::config();
+        let id = some(computers::tests::admit_listed(state, &cfg, "laptop").await);
+        let (mut peer, done) = relay_peer(state, &cfg).await;
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
+        let request = json!({
+            "kind":"http","method":"POST","path":"/mcp","body":B64.encode(list),
+            "headers":{"content-type":"application/json","authorization":"Bearer made-up"},
+        });
+
+        let laptop = ["laptop", "laptop"];
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &request).await);
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = ok(response.bytes().await);
+        let tools: Value = ok(serde_json::from_slice(&body));
+        let names: Vec<_> = some(tools.pointer("/result/tools").and_then(Value::as_array))
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(names.contains(&"thread_launch"), "{names:?}");
+
+        // The session is only good for what peers may do.
+        let owner = json!({
+            "kind":"http","method":"POST","path":"/api/connect",
+            "headers":{"content-type":"application/json"},
+            "body":B64.encode(json!({"action":"status"}).to_string()),
+        });
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &owner).await);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // A relay that names another computer breaks the channel.
+        let forged = from_computer(&mut peer, state, &cfg, ["tablet", "laptop"], &request).await;
+        assert!(forged.is_err());
+
+        assert!(revoke_session(state, &id).await);
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &request).await);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // A computer can end its own session, which then really is over.
+        let id = some(computers::tests::admit_listed(state, &cfg, "laptop").await);
+        let logout = json!({"kind":"http","method":"POST","path":"/api/auth/logout","headers":{}});
+        let response = ok(from_computer(&mut peer, state, &cfg, laptop, &logout).await);
+        assert_eq!(ok(response.text().await), r#"{"ok":true}"#);
+        let active = state.store.find_active_peer_client_by_id(&id, now_ms());
+        assert!(ok(active.await).is_none());
+
+        // Other devices cannot use the greeting.
+        let nonce = "d".repeat(64);
+        let greeting = format!("computer:{nonce}:laptop");
+        deliver(&mut peer, "stranger", &"a".repeat(64), &greeting).await;
+        ok(peer.send(Message::Ping(Bytes::from_static(b"hi"))).await);
+        loop {
+            match ok(some(soon(peer.next()).await)) {
+                Message::Pong(_) => break,
+                Message::Text(raw) => assert!(!raw.contains("stranger")),
+                _ => {}
+            }
+        }
+        drop(peer);
+        ok(soon(done).await);
+        handle.shutdown().await;
+    }
+
     #[tokio::test]
     async fn relay_authorizes_devices_limits_streams_and_obeys_close_codes() {
         let dir = ok(tempfile::tempdir());
@@ -1188,6 +1399,9 @@ mod tests {
             label: "Test".into(),
             routes: vec!["https://direct.example".into()],
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
+            cloud: false,
+            denied: vec![],
             grants: HashMap::from([(approved.clone(), "client-1".into())]),
         };
         ok(state

@@ -163,8 +163,8 @@ export function createConnectController(dependencies: ConnectDependencies) {
     },
     /** Joins the running operation instead of queueing another sync behind it. */
     sync: () => (queued > 0 ? queue : enqueue(syncOnce)),
-    /** Checks a pasted link against the service before storing it. */
-    connect: (text: string) =>
+    /** Checks a pasted link or Cloud-paired link against the service before storing it. */
+    connect: (input: string | ConnectLink) =>
       enqueue(async () => {
         if (link === undefined) {
           try {
@@ -175,12 +175,16 @@ export function createConnectController(dependencies: ConnectDependencies) {
         }
         if (link) throw new Error("Disconnect the current Connect link first.");
         let next: ConnectLink;
-        try {
-          next = dependencies.parse(text.trim());
-        } catch {
-          throw new Error(
-            "That isn’t a KingsCode Connect link. Copy the whole link and try again.",
-          );
+        if (typeof input === "string") {
+          try {
+            next = dependencies.parse(input.trim());
+          } catch {
+            throw new Error(
+              "That isn’t a KingsCode Connect link. Copy the whole link and try again.",
+            );
+          }
+        } else {
+          next = input;
         }
         let machines: readonly ConnectMachine[];
         try {

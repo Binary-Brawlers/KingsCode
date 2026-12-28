@@ -479,18 +479,22 @@ impl CoreStore {
                 output,
                 raw_output,
                 images,
-            } => DurableEvent::ToolCallUpdated {
-                thread_id,
-                turn_id,
-                call_id,
-                status,
-                title,
-                output: self.copy_text_blob(output, target_thread_id).await,
-                raw_output: self
-                    .copy_optional_json_blob(raw_output, target_thread_id)
-                    .await,
-                images: self.copy_image_blobs(images, target_thread_id).await,
-            },
+            } => {
+                let output = self.copy_text_blob(output, target_thread_id).await;
+                let output = self.copy_sent_media_blobs(output, target_thread_id).await;
+                DurableEvent::ToolCallUpdated {
+                    thread_id,
+                    turn_id,
+                    call_id,
+                    status,
+                    title,
+                    output,
+                    raw_output: self
+                        .copy_optional_json_blob(raw_output, target_thread_id)
+                        .await,
+                    images: self.copy_image_blobs(images, target_thread_id).await,
+                }
+            }
             DurableEvent::ToolCallFinished {
                 thread_id,
                 turn_id,
@@ -499,17 +503,21 @@ impl CoreStore {
                 output,
                 raw_output,
                 images,
-            } => DurableEvent::ToolCallFinished {
-                thread_id,
-                turn_id,
-                call_id,
-                status,
-                output: self.copy_text_blob(output, target_thread_id).await,
-                raw_output: self
-                    .copy_optional_json_blob(raw_output, target_thread_id)
-                    .await,
-                images: self.copy_image_blobs(images, target_thread_id).await,
-            },
+            } => {
+                let output = self.copy_text_blob(output, target_thread_id).await;
+                let output = self.copy_sent_media_blobs(output, target_thread_id).await;
+                DurableEvent::ToolCallFinished {
+                    thread_id,
+                    turn_id,
+                    call_id,
+                    status,
+                    output,
+                    raw_output: self
+                        .copy_optional_json_blob(raw_output, target_thread_id)
+                        .await,
+                    images: self.copy_image_blobs(images, target_thread_id).await,
+                }
+            }
             other => other,
         }
     }
@@ -545,6 +553,48 @@ impl CoreStore {
             }
         }
         images
+    }
+
+    /// Copies blobs referenced in a `send_to_user` tool output's `sentMedia` array.
+    async fn copy_sent_media_blobs(
+        &self,
+        text: Option<String>,
+        target_thread_id: &str,
+    ) -> Option<String> {
+        let text = match text {
+            Some(text) => text,
+            None => return None,
+        };
+        if !text.contains("\"sentMedia\"") {
+            return Some(text);
+        }
+        let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Some(text);
+        };
+        let Some(items) = parsed.get_mut("sentMedia").and_then(|v| v.as_array_mut()) else {
+            return Some(text);
+        };
+        let mut changed = false;
+        for item in items {
+            let Some(obj) = item.as_object_mut() else {
+                continue;
+            };
+            let Some(old_id) = obj.get("attachmentId").and_then(|v| v.as_str()).map(str::to_string)
+            else {
+                continue;
+            };
+            if let Some(new_id) = self.copy_blob(&old_id, target_thread_id).await {
+                obj.insert("attachmentId".to_string(), serde_json::Value::String(new_id));
+                changed = true;
+            }
+        }
+        if !changed {
+            return Some(text);
+        }
+        match serde_json::to_string(&parsed) {
+            Ok(updated) => Some(updated),
+            Err(_) => Some(text),
+        }
     }
 
     async fn copy_text_blob(&self, text: Option<String>, target_thread_id: &str) -> Option<String> {

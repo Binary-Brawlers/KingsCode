@@ -227,16 +227,22 @@ async fn mcp_post(State(state): State<Arc<DaemonState>>, request: Request) -> Re
     while_peer_active(connection, handle_mcp_request(&caller, request)).await
 }
 
-/// Connect always enforces the approval-required ceiling and exposes only peer tools.
+/// Connect exposes only the connector tools, capped at the permission the grant names, and
+/// reaches other machines only for the `machines` shared with this connection.
 pub(crate) async fn connector_call(
     state: &Arc<DaemonState>,
     principal: &crate::peer_access::PeerPrincipal,
+    machines: &[crate::peer_access::MachineShare],
     message: Value,
 ) -> Value {
     let Ok(mut connection) = register_peer_connection(state, principal).await else {
         return json!({"status":403});
     };
-    let caller = protocol::Caller::Connector { state, principal };
+    let caller = protocol::Caller::Connector {
+        state,
+        principal,
+        machines,
+    };
     tokio::select! {
         biased;
         ()=connection.cancelled()=>json!({"status":403}),

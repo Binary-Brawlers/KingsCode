@@ -673,6 +673,34 @@ impl CoreStore {
         Ok(deleted)
     }
 
+    /// Deletes one blob owned by `thread_id`, for a caller undoing a store that nothing refers
+    /// to yet.
+    pub async fn delete_thread_blob(
+        &self,
+        thread_id: &str,
+        blob_id: &str,
+    ) -> Result<bool, CoreError> {
+        let record = match self.get_blob(blob_id).await {
+            Ok(record) if record.thread_id.as_deref() == Some(thread_id) => record,
+            Ok(_) | Err(CoreError::NotFound(_)) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        let abs_path = self.blob_abs_path(&record).ok();
+        let deleted = match sqlx::query("DELETE FROM blobs WHERE id = ? AND thread_id = ?")
+            .bind(blob_id)
+            .bind(thread_id)
+            .execute(self.db().writer())
+            .await
+        {
+            Ok(res) => res.rows_affected() > 0,
+            Err(err) => return Err(CoreError::Database(format!("delete blob row: {err}"))),
+        };
+        if deleted && let Some(path) = abs_path {
+            let _ = fs::remove_file(path);
+        }
+        Ok(deleted)
+    }
+
     /// Deletes all `blobs` rows bound to `thread_id` (inside SQLite transactionally if
     /// part of caller's tx or standalone) and unlinks all files under `<blobs_dir>/<thread_id>`.
     pub(crate) async fn collect_and_delete_thread_blob_rows(

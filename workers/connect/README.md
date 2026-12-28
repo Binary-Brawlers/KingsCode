@@ -20,7 +20,18 @@ const admin = crypto.createHmac("sha256", secret).update("kc-admin-v1").digest("
 console.log(crypto.createHash("sha256").update(admin).digest("hex"))' "$secret_file"
 ```
 
-Set `ALLOWED_ACCOUNTS` in `wrangler.toml` to the printed ID, separating multiple IDs with commas. No Clerk keys, shared Worker secrets, per-machine Cloudflare Tunnels or public daemon ports are needed. An empty or missing allowlist denies access to every account. Use a dedicated HTTPS hostname with no redirects, restrict Cloudflare account access and configure rate limits before exposing the service.
+Set `ALLOWED_ACCOUNTS` in `wrangler.toml` to the printed ID, separating multiple IDs with commas. No Clerk keys, shared Worker secrets, per-machine Cloudflare Tunnels or public daemon ports are needed. An empty or missing allowlist denies access to every account unless `CLOUD_ORIGIN` is configured. Use a dedicated HTTPS hostname with no redirects, restrict Cloudflare account access and configure rate limits before exposing the service.
+
+### Hosted sign-in with KingsCode Cloud
+
+To let KingsCode Cloud users join automatically without managing account secrets, set `CLOUD_ORIGIN` in `wrangler.toml` (for example `https://cloud.kingscode.dev`). Leave `CLOUD_ORIGIN` empty on a private self-hosted relay, or any Cloud user can create an account on it.
+
+When `CLOUD_ORIGIN` is set:
+- Clients exchange a single-use Cloud ticket at `POST /v1/cloud/join` (`Authorization: Bearer <ticket>`). The relay redeems the ticket at `{CLOUD_ORIGIN}/v1/connect/redeem` to obtain Cloud's opaque `subject` ID.
+- The first computer creates the Connect account and pins its machine identity. If the answer is lost, repeating the request with the same account secret and machine finishes it.
+- Later computers and devices are registered as temporary joiners (15 minutes, max 16 per account) so they can connect to online computers on the account and perform an X25519 pairing handshake. Both sides display an 8-digit code derived from the commitment, ephemeral keys, and machine identity; only after the owner approves the matching code on an existing computer and confirms it on the newcomer are the account secret (for computers) or device key (for devices) delivered end-to-end encrypted.
+- If all computers on an account are lost, a computer can pass `"replace": true` to start a fresh account and retire the old one. The old account's computers then get `410` from `GET devices` and end the sessions of the devices they approved.
+- Every 15 minutes the relay asks `{CLOUD_ORIGIN}/v1/connect/status` whether the user is suspended. A suspended user's computers and devices are disconnected and get `403 account_suspended` until the suspension is lifted; nothing is deleted. If Cloud gives no clear answer, nothing changes. Direct connections that do not pass through the relay are not affected.
 
 ## 2. Deploy
 
@@ -44,7 +55,7 @@ kingscode connect status
 
 - Create a **separate link for each client** in desktop settings, or run `kingscode connect invite Phone | jq -c .link`. The QR code and JSON contain a reusable device credential. Do not send them to third parties. On mobile open Connect and scan or paste the link, then tap Connect. On desktop paste it or choose **Use in this app**.
 - Approve the device on each host in settings or with `kingscode connect approve DEVICE_ID`. Get the ID from `kingscode connect status`. Each new machine appears on the next foreground sync, normally within 30 seconds. It requires its own approval. The launch token stays on its host. Connect uses the normal pairing scopes, which exclude computer control.
-- Use `kingscode connect revoke DEVICE_ID` to drop one approval or `kingscode connect remove DEVICE_ID` to remove account access. Removing closes broker sockets and sends a revocation to all online hosts. Hosts reconcile the device list every 30 seconds in case a notice was missed. A disconnected host cannot learn about an account removal until it reconnects. For immediate offline revocation, revoke locally.
+- Use `kingscode connect revoke DEVICE_ID` to drop one approval or `kingscode connect remove DEVICE_ID` to remove account access. Removing closes broker sockets and sends a revocation to all online hosts. Hosts reconcile the device list every 30 seconds in case a notice was missed. A disconnected host cannot learn about an account removal until it reconnects. For immediate offline revocation, revoke locally. While the service is down, `kingscode connect status` reports `"reachable":false` and lists only the devices approved on that host, which you can still revoke there or in settings.
 - `kingscode connect disable` stops this host, revokes its grants, clears its enrollment and attempts to remove its directory entry. If the relay is down, its offline entry may remain. Wipe the account secret file securely after enrollment. Use `--data-dir PATH` for an alternate daemon. Rebuild the mobile app to include the preview listener module.
 
 ![Desktop settings showing direct, relayed and pending machines using sample data](settings.png)
@@ -56,6 +67,8 @@ Other direct routes are canonical HTTPS origins from the daemon exposure policy 
 ### Client behavior and limits
 
 - Discovery runs on startup and every 30 seconds in the foreground. Existing manual pairings take priority. To let Connect manage an already paired host, first approve this client there, then forget the manual pairing.
+- Agents on one computer can use every other computer on the account, with no link to approve. The daemon reads the machine list every 30 seconds and links the computers on it, so agents find them with `peer_list`. This gives access to all projects, but a thread started this way never gets more access than the agent that started it. All computers must run a version with this feature.
+- To keep a computer out, choose **Forget** for its link where the agent runs, or revoke its session under **Authorized clients** on the computer it reaches. Either lasts until Connect is turned off on the computer where you did it. A link the owner made by hand keeps its own access level until it expires.
 - Machine links are reusable credentials. Desktop and web use the existing environment credential store, which may use local storage. Mobile uses secure storage. Remove the device on a host if a link leaks.
 - Relay URLs ending in `.kc.invalid` are private to the app. The desktop app and the mobile app bridge dev server previews through local listeners. Arbitrary browser windows cannot use these URLs. Standalone HTML file renders are sandboxed without scripts on the web client. The web media viewer downloads whole files up to 256 MiB. Uploads and some native responses are buffered.
 - Each daemon allows 64 concurrent relay streams. Unapproved devices share eight of those while requesting access. Each device approval change currently reconnects the host tunnel. Other devices on that host may briefly reconnect.
@@ -65,6 +78,8 @@ Other direct routes are canonical HTTPS origins from the daemon exposure policy 
 The broker authenticates only the outer connection. The daemon derives a per-device key as hex HMAC-SHA256 of `kc-device-v1:{deviceId}` with the account secret. Keys in these HMAC operations are UTF-8 hex text. The client learns only its own key via the link. Each joined socket carries one HTTP exchange or WebSocket. Once ready, client and host exchange independent random 32-byte nonces in lowercase hex, client first. The client prefixes its nonce with `window:` on the wire only. Neither side reuses a session. Each peer allows four outstanding encrypted fragments and replies with the literal `ack` per fragment. Acknowledgements cannot change a cipher counter or act as application data.
 
 Each AES-256-GCM key is the raw HMAC-SHA256 of `kc-connect-v1:{environmentId}:{publicKey}:{clientNonce}:{hostNonce}:{direction}` under the device key. Direction is `in` to the host or `out` to the device. The 12-byte nonce is four zero bytes then a big-endian u64 fragment counter starting at zero per direction. Each fragment encrypts a final flag byte and up to 128 KiB of UTF-8 JSON bytes, with empty AAD and an appended 16-byte tag. Encode as unpadded base64url. Authentication failure terminates the stream. Static device keys do not provide forward secrecy.
+
+Computers reach each other the same way, as one device whose token is the hex HMAC-SHA256 of `kc-computers-v1` with the account secret. They send `computer:{clientNonce}:{environmentId}` instead of `window:{clientNonce}`, and derive keys from `kc-computer-v1:{callerEnvironmentId}:{environmentId}:{publicKey}:{clientNonce}:{hostNonce}:{direction}`. Such a stream carries one `http` exchange. The host replaces its `authorization` with the peer session it keeps for the caller, so that token is never sent. A caller ends its own session with `POST /api/auth/logout`.
 
 - `info` returns pending approval or the host session bearer and direct routes.
 - `http` carries method, path, headers and optional base64url body. The response starts with status and headers, then body chunks and an authenticated end marker. The daemon disables redirects and proxies for the local hop.
@@ -78,6 +93,7 @@ Every path is `/v1/{account}/{action}`. Send tokens as `Authorization: Bearer <t
 
 | Request                                | Token           | Result                                                                 |
 | -------------------------------------- | --------------- | ---------------------------------------------------------------------- |
+| `POST /v1/cloud/join`                  | Cloud ticket    | Creates or asks to join the Cloud user's Connect account               |
 | `GET devices`                          | Admin           | `{"devices":[{"deviceId","label"}]}`                                   |
 | `POST devices`                         | Admin           | Adds or relabels `{"deviceId","label"}` and returns it                 |
 | `DELETE devices/{deviceId}`            | Admin           | `204`. Revokes the device and closes its sockets                       |
@@ -118,6 +134,7 @@ Send `{"token": "<device token>"}` as the first text frame, then wait for the li
 | `1008` | Invalid host frame, or a client frame sent before `ready`    |
 | `1009` | Frame too large                                              |
 | `4401` | Unknown or revoked device token                              |
+| `4403` | The KingsCode Cloud user is suspended                        |
 | `4404` | Machine offline, or its connection was lost                  |
 | `4408` | No token within 10 seconds                                   |
 | `4409` | Host replaced by a newer connection                          |
@@ -142,6 +159,7 @@ The frame limit covers the JSON envelope on the host side too. Keep `data` about
 - **The relay operator** sees account and device IDs, labels, public keys, connection times, frame sizes and device tokens. The relay can drop, reorder or forge frames, so peers must authenticate each other end to end. Do not rely on `deviceId` or `publicKey` from the relay alone.
 - **An admin token holder** controls the account. Pinning catches a changed key, but the relay does not ask a host to prove it holds the private key.
 - **Someone who knows the account ID** can open unauthenticated sockets. The limits above bound their cost but not the request rate, so add a Cloudflare rate limiting rule for `/v1/*` if the deployment is public.
+- **Every computer on the account** can start agents on all the others, with up to full access. One compromised computer therefore puts all of them at risk. Only add computers you would trust with that.
 - **A registered device** is trusted not to flood a machine. The relay has no per-device bandwidth limit, and Workers does not report how much a slow socket has buffered. Peers should limit how much unacknowledged data they send.
 
 ## Local checks

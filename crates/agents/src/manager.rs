@@ -187,7 +187,7 @@ pub struct AgentManager {
     /// Read-held by each probe or sign-out so shutdown can wait for their processes.
     short_sessions: RwLock<()>,
     /// Actors report finished turns here; one task started in `new` drains the queue for them.
-    turn_ended_tx: mpsc::UnboundedSender<(String, TurnOutcome)>,
+    turn_ended_tx: mpsc::UnboundedSender<(String, String, TurnOutcome)>,
     /// Per thread, the queued message a steer interrupted the active turn to start.
     pending_steers: tokio::sync::Mutex<HashMap<String, PendingSteer>>,
     /// Snapshots the workspace before and after each turn; set once by the daemon.
@@ -319,11 +319,11 @@ impl AgentManager {
         // actor waiting on itself; holds only a weak reference so the manager can drop.
         let weak_manager = Arc::downgrade(&manager);
         tokio::spawn(async move {
-            while let Some((thread_id, outcome)) = turn_ended_rx.recv().await {
+            while let Some((thread_id, turn_id, outcome)) = turn_ended_rx.recv().await {
                 let Some(manager) = weak_manager.upgrade() else {
                     break;
                 };
-                manager.on_turn_ended(thread_id, outcome).await;
+                manager.on_turn_ended(thread_id, &turn_id, outcome).await;
             }
         });
         // Stops idle sessions; also weak, so it ends once the manager is dropped.
@@ -1674,9 +1674,9 @@ impl AgentManager {
         self.close_open_tool_calls(thread_id).await;
 
         let turn_ended_tx = self.turn_ended_tx.clone();
-        let turn_ended_hook: TurnEndedHook = Arc::new(move |ended_thread_id, outcome| {
+        let turn_ended_hook: TurnEndedHook = Arc::new(move |ended_thread_id, turn_id, outcome| {
             // Fails only once the manager is gone, when there is no queue to drain.
-            let _ = turn_ended_tx.send((ended_thread_id, outcome));
+            let _ = turn_ended_tx.send((ended_thread_id, turn_id, outcome));
         });
         let checkpoint_hook = self.checkpoint_hook.get().cloned();
         let env = self.agent_env_with_project(&agent, &project.env_vars);
@@ -2425,12 +2425,21 @@ impl AgentManager {
     /// Queue policy after a turn ends: a completed turn starts the next queued message; an
     /// interrupted one starts only the message a steer interrupted it for; a failed turn pauses
     /// the queue so stale follow-ups don't pile onto a broken session.
-    async fn on_turn_ended(&self, thread_id: String, outcome: TurnOutcome) {
+    async fn on_turn_ended(&self, thread_id: String, turn_id: &str, outcome: TurnOutcome) {
         // Idle eviction counts from the end of the last turn.
         if let Some(handle) = self.sessions.lock().get_mut(&thread_id) {
             handle.last_activity = Instant::now();
         }
-        let steer = self.pending_steers.lock().await.remove(&thread_id);
+        let steer = {
+            let mut pending = self.pending_steers.lock().await;
+            // This can run late, after another turn started or even ended. The queue and any
+            // steer are then up to that turn; starting a message here would interrupt it, or
+            // resume a queue that it paused.
+            match self.store.get_thread(&thread_id).await {
+                Ok(thread) if thread.latest_turn_id.as_deref() != Some(turn_id) => return,
+                _ => pending.remove(&thread_id),
+            }
+        };
         if self.shutting_down.load(Ordering::SeqCst) {
             return;
         }
@@ -2699,7 +2708,7 @@ impl AgentManager {
         // Queued follow-ups pause after an interruption, as they do for a normal Stop.
         let _ = self
             .turn_ended_tx
-            .send((thread_id.to_string(), TurnOutcome::Interrupted));
+            .send((thread_id.to_string(), turn_id, TurnOutcome::Interrupted));
     }
 
     /// Stops the thread's live session (if any) and waits, bounded, for its process to exit,
@@ -3215,14 +3224,14 @@ mod tests {
     use kingscode_core::queue::NewQueuedMessage;
     use kingscode_core::{CoreDb, CoreStore};
     use kingscode_env::EnvResolver;
-    use kingscode_protocol::{AcpAgentEnvVar, ProjectAddParams, ThreadCreateParams};
+    use kingscode_protocol::{AcpAgentEnvVar, ProjectAddParams, ThreadCreateParams, ThreadStatus};
     use tokio::sync::mpsc;
 
     use std::time::Instant;
 
     use super::{
-        AgentManager, SessionActivity, SessionCommand, SessionIdleState, SteerAttempt,
-        merge_agent_env, select_idle_evictions,
+        AgentManager, PendingSteer, SessionActivity, SessionCommand, SessionIdleState,
+        SteerAttempt, TurnOutcome, merge_agent_env, select_idle_evictions,
     };
 
     const TTL: Duration = Duration::from_secs(15 * 60);
@@ -3453,8 +3462,7 @@ mod tests {
         assert_eq!(merged, env_map(&[("DIR", "~/data")]));
     }
 
-    #[tokio::test]
-    async fn a_queued_message_whose_delivery_already_started_is_not_started_twice() {
+    async fn store_with_thread() -> (tempfile::TempDir, CoreStore, String) {
         let dir = match tempfile::tempdir() {
             Ok(dir) => dir,
             Err(err) => panic!("tempdir failed: {err}"),
@@ -3503,13 +3511,72 @@ mod tests {
             Ok(thread) => thread,
             Err(err) => panic!("create_thread failed: {err}"),
         };
-        let turn = match store.create_turn(&thread.id, Some("delivery-1")).await {
+        (dir, store, thread.id)
+    }
+
+    #[tokio::test]
+    async fn a_late_turn_end_leaves_the_next_turn_and_its_steer_alone() {
+        let (dir, store, thread_id) = store_with_thread().await;
+        let env_resolver = EnvResolver::new(dir.path().to_path_buf(), Vec::new());
+        let manager = AgentManager::new(store.clone(), env_resolver, None);
+        let ended = match store.create_turn(&thread_id, None).await {
+            Ok(turn) => turn,
+            Err(err) => panic!("create_turn failed: {err}"),
+        };
+        // The next turn is already running, with a steer waiting for it to stop.
+        if let Err(err) = store.create_turn(&thread_id, None).await {
+            panic!("create_turn failed: {err}");
+        }
+        if let Err(err) = store
+            .update_thread_status(&thread_id, ThreadStatus::Running, None)
+            .await
+        {
+            panic!("update_thread_status failed: {err}");
+        }
+        let message = match store
+            .enqueue_message(
+                &thread_id,
+                NewQueuedMessage {
+                    text: "steer".to_string(),
+                    ..NewQueuedMessage::default()
+                },
+                true,
+            )
+            .await
+        {
+            Ok(message) => message,
+            Err(err) => panic!("enqueue failed: {err}"),
+        };
+        manager.pending_steers.lock().await.insert(
+            thread_id.clone(),
+            PendingSteer {
+                message,
+                on_created: Some(Box::new(|_| {})),
+            },
+        );
+
+        manager
+            .on_turn_ended(thread_id.clone(), &ended.id, TurnOutcome::Completed)
+            .await;
+
+        let pending = manager.pending_steers.lock().await;
+        assert!(
+            pending
+                .get(&thread_id)
+                .is_some_and(|steer| steer.on_created.is_some())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_queued_message_whose_delivery_already_started_is_not_started_twice() {
+        let (dir, store, thread_id) = store_with_thread().await;
+        let turn = match store.create_turn(&thread_id, Some("delivery-1")).await {
             Ok(turn) => turn,
             Err(err) => panic!("create_turn failed: {err}"),
         };
         let queued = match store
             .enqueue_message(
-                &thread.id,
+                &thread_id,
                 NewQueuedMessage {
                     text: "already started".to_string(),
                     scheduled_delivery_id: Some("delivery-1".to_string()),
@@ -3524,7 +3591,7 @@ mod tests {
         };
         let env_resolver = EnvResolver::new(dir.path().to_path_buf(), Vec::new());
         let manager = AgentManager::new(store.clone(), env_resolver, None);
-        let result = match manager.start_queued(&thread.id, Some(&queued.id)).await {
+        let result = match manager.start_queued(&thread_id, Some(&queued.id)).await {
             Ok(result) => result,
             Err(err) => panic!("start_queued failed: {err}"),
         };
@@ -3532,12 +3599,12 @@ mod tests {
             result.turn.as_ref().map(|started| started.id.as_str()),
             Some(turn.id.as_str())
         );
-        let turns = match store.list_turns(&thread.id).await {
+        let turns = match store.list_turns(&thread_id).await {
             Ok(turns) => turns,
             Err(err) => panic!("list_turns failed: {err}"),
         };
         assert_eq!(turns.len(), 1);
-        let queue = match store.list_queued_messages(&thread.id).await {
+        let queue = match store.list_queued_messages(&thread_id).await {
             Ok(queue) => queue,
             Err(err) => panic!("list_queued_messages failed: {err}"),
         };

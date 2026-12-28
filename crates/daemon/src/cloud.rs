@@ -444,6 +444,38 @@ impl Cloud {
         }
     }
 
+    /// A single-use ticket that proves to KingsCode Connect who is signed in here. The session
+    /// itself is never sent to Connect. Comes with a fingerprint of that session, so that keys
+    /// kept for a retry are never used for another user.
+    ///
+    /// # Errors
+    /// When signed out, or Cloud refuses or cannot be reached.
+    pub(crate) async fn connect_ticket(&self) -> Result<(String, String), String> {
+        let session = match self.token() {
+            Ok(token) => token,
+            Err(message) => return Err(message),
+        };
+        match self
+            .request(Method::POST, "/v1/connect/token", None, Some(&session))
+            .await
+        {
+            Ok(answer) if answer.status == StatusCode::UNAUTHORIZED => {
+                match self.forget_rejected_token(&session) {
+                    Ok(()) => Err(SIGNED_OUT.to_string()),
+                    Err(message) => Err(message),
+                }
+            }
+            Ok(answer) if answer.status.is_success() => match text(&answer.body, "token") {
+                Some(ticket) if Self::valid_secret(&ticket) => {
+                    Ok((ticket, crate::auth::sha256_hex(&session)))
+                }
+                _ => Err("KingsCode Cloud sent a ticket KingsCode cannot read.".to_string()),
+            },
+            Ok(answer) => Err(answer.error_message()),
+            Err(message) => Err(message),
+        }
+    }
+
     /// The regions apps can run in, for the default-region choice in Settings.
     ///
     /// # Errors
@@ -1195,7 +1227,7 @@ impl Cloud {
 
 const SIGNED_OUT: &str =
     "KingsCode isn't signed in to KingsCode Cloud. Sign in under Settings → Deployments.";
-const EXPIRED: &str = "This sign-in expired. Start again.";
+pub(crate) const EXPIRED: &str = "This sign-in expired. Start again.";
 
 struct Answer {
     status: StatusCode,

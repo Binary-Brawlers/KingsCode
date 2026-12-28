@@ -25,6 +25,25 @@ import { resolveKingsCodeMcpToolId } from "./kingsCodeMcpToolPresentation.ts";
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
+const SENT_MEDIA_MAX_CAPTION_LENGTH = 300;
+const SENT_MEDIA_MAX_NAME_LENGTH = 200;
+const SENT_MEDIA_MAX_PATH_LENGTH = 2_048;
+const TOOL_OUTPUT_IMAGE_MAX_LABEL_LENGTH = 200;
+const TOOL_OUTPUT_IMAGE_MAX_PATH_LENGTH = 2_048;
+const SENT_VIDEO_MIME_TYPES: ReadonlySet<string> = new Set([
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+]);
+
+export interface SentMediaReference {
+  readonly attachmentId: string;
+  readonly kind: "image" | "video";
+  readonly mimeType: string;
+  readonly name: string;
+  readonly caption?: string;
+  readonly sourcePath?: string;
+}
 
 const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
@@ -68,6 +87,7 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  sentMedia?: ReadonlyArray<SentMediaReference>;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -138,6 +158,47 @@ function boundedId(value: unknown): string | undefined {
   return Array.from(value).join("");
 }
 
+function boundedString(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed === "") return undefined;
+  // The daemon limits these by Unicode scalar values, which UTF-16 units can outnumber.
+  if (trimmed.length > maxLength && Array.from(trimmed).length > maxLength) return undefined;
+  return trimmed;
+}
+
+function readSentMedia(value: unknown): SentMediaReference[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_TOOL_OUTPUT_IMAGES) {
+    return undefined;
+  }
+  const items: SentMediaReference[] = [];
+  for (const entry of value) {
+    if (!Predicate.isObject(entry)) continue;
+    const attachmentId = boundedId(entry.attachmentId);
+    const kind = entry.kind === "image" || entry.kind === "video" ? entry.kind : undefined;
+    const rawMime = typeof entry.mimeType === "string" ? entry.mimeType.trim().toLowerCase() : "";
+    const mimeAllowed =
+      kind === "image"
+        ? isProviderSendTurnSupportedImageMimeType(rawMime)
+        : kind === "video"
+          ? SENT_VIDEO_MIME_TYPES.has(rawMime)
+          : false;
+    const name = boundedString(entry.name, SENT_MEDIA_MAX_NAME_LENGTH);
+    if (!attachmentId || !kind || !mimeAllowed || !name) continue;
+    const caption = boundedString(entry.caption, SENT_MEDIA_MAX_CAPTION_LENGTH);
+    const sourcePath = boundedString(entry.sourcePath, SENT_MEDIA_MAX_PATH_LENGTH);
+    items.push({
+      attachmentId,
+      kind,
+      mimeType: rawMime,
+      name,
+      ...(caption === undefined ? {} : { caption }),
+      ...(sourcePath === undefined ? {} : { sourcePath }),
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
+
 // All or nothing: a partial list would make the summary report wrong counts.
 function readEntries<T>(
   value: unknown,
@@ -193,6 +254,8 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     ) {
       output.sentMessage = data.sentMessage;
     }
+    const sentMedia = readSentMedia(data.sentMedia);
+    if (sentMedia !== undefined) output.sentMedia = sentMedia;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const board = readBoardToolReference(data.board);
@@ -241,6 +304,10 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     delete output.guides;
     delete output.checks;
   }
+  if (output.sentMedia !== undefined && oversized()) {
+    output.sentMedia = output.sentMedia.map(({ sourcePath: _sourcePath, ...rest }) => rest);
+  }
+  if (oversized()) delete output.sentMedia;
   const app = output[MCP_APP_OUTPUT_KEY];
   if (app?.csp !== undefined && oversized()) {
     const { csp: _csp, ...rest } = app;
@@ -295,6 +362,21 @@ export function sentMessageFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.sentMessage;
+}
+
+/** The media files `send_to_user` snapshotted for the user alongside its message. */
+export function sentMediaFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): ReadonlyArray<SentMediaReference> | undefined {
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    resolveKingsCodeMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
+  ) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.sentMedia;
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
@@ -379,6 +461,8 @@ export function commandIndicatesFailure(command: {
 export interface ToolOutputImage {
   readonly mimeType: string;
   readonly data?: string;
+  readonly label?: string;
+  readonly sourcePath?: string;
 }
 
 /** Raster types only, so agent SVG/HTML cannot be served inline. */
@@ -391,7 +475,13 @@ export function readToolOutputImage(block: unknown): ToolOutputImage | null {
   if (typeof mimeType !== "string" || !isProviderSendTurnSupportedImageMimeType(mimeType)) {
     return null;
   }
-  const image = { mimeType: mimeType.toLowerCase() };
+  const label = boundedString(block.label, TOOL_OUTPUT_IMAGE_MAX_LABEL_LENGTH);
+  const sourcePath = boundedString(block.sourcePath, TOOL_OUTPUT_IMAGE_MAX_PATH_LENGTH);
+  const image: ToolOutputImage = {
+    mimeType: mimeType.toLowerCase(),
+    ...(label === undefined ? {} : { label }),
+    ...(sourcePath === undefined ? {} : { sourcePath }),
+  };
   return typeof data === "string" ? { ...image, data } : image;
 }
 
@@ -439,7 +529,14 @@ export function mcpToolResultOutput(result: {
 export function omitToolOutputImageData(value: unknown): unknown {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);
-    return image?.data === undefined ? block : { type: "image", mimeType: image.mimeType };
+    return image?.data === undefined
+      ? block
+      : {
+          type: "image",
+          mimeType: image.mimeType,
+          ...(image.label === undefined ? {} : { label: image.label }),
+          ...(image.sourcePath === undefined ? {} : { sourcePath: image.sourcePath }),
+        };
   };
   if (Array.isArray(value)) return value.map(omit);
   if (Predicate.isObject(value) && Array.isArray(value.content)) {

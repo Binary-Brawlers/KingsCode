@@ -2,7 +2,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import worker, { ConnectAccount } from "../src/index.ts";
+import worker, { CloudAccount, ConnectAccount } from "../src/index.ts";
 
 export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 export const newToken = () => randomBytes(32).toString("hex");
@@ -84,6 +84,22 @@ export function deployment(t, vars = {}) {
     ALLOWED_ACCOUNTS: account,
     CONNECT_ACCOUNTS: { getByName: (name) => ({ fetch: (r) => entry(name).object.fetch(r) }) },
     ...vars,
+  };
+  const users = new Map();
+  env.CLOUD_ACCOUNTS ??= {
+    getByName(name) {
+      if (!users.has(name)) {
+        const saved = new Map();
+        const storage = {
+          get: async (key) => saved.get(key),
+          put: async (key, value) => void saved.set(key, value),
+          getAlarm: async () => saved.get("alarm") ?? null,
+          setAlarm: async (time) => void saved.set("alarm", time),
+        };
+        users.set(name, new CloudAccount({ storage }, env));
+      }
+      return users.get(name);
+    },
   };
 
   function call(action, { method = "GET", token = adminToken, body, headers, ...rest } = {}) {
