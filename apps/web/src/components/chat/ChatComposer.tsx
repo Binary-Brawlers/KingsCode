@@ -163,6 +163,12 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+import { PenToolIcon } from "lucide-react";
+import {
+  openExcalidrawSketchDialog,
+  readRememberedSketch,
+  type SketchAttachHandler,
+} from "../excalidraw/excalidrawSketchBus";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -394,6 +400,8 @@ export interface ChatComposerProps {
   /** The active thread's context window for the composer ring; null hides it. */
   contextWindow: ContextWindowSnapshot | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
+  /** Puts a sketch in this composer, which may be a side chat's. */
+  onAttachSketch: SketchAttachHandler;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
   attachmentUploadsCapabilityKnown: boolean;
@@ -630,6 +638,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     focusComposer,
     scheduleComposerFocus,
     setThreadError,
+    onAttachSketch,
     onExpandImage,
     onFileOpen,
     editingQueuedAttachments,
@@ -797,11 +806,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const editSketch = (imageId: string): boolean => {
+    const sketch = readRememberedSketch(imageId);
+    if (sketch === null) return false;
+    openExcalidrawSketchDialog({
+      mode: "sketch",
+      title: sketch.title,
+      initialScene: sketch.scene,
+      editingAttachmentId: imageId,
+      onAttach: onAttachSketch,
+    });
+    return true;
+  };
   const composerContextActions = {
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: (imageId: string) => {
+      if (editSketch(imageId)) return;
       const preview =
         buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable) ??
         buildExpandedImagePreview(
@@ -2696,6 +2718,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         images={standaloneComposerImages}
         allImages={composerImages}
         resolvedTheme={resolvedTheme}
+        onEditSketch={editSketch}
         onExpandImage={onExpandImage}
         onCopySnapshot={copyComposerSnapshotStable}
         onShowMore={expandMobileComposer}
@@ -3683,6 +3706,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         attachmentDraftTarget={attachmentDraftTarget}
         canOperateThread={canOperateThread}
         onCopySnapshot={copyComposerSnapshotStable}
+        onEditSketch={editSketch}
         onExpandImage={onExpandImage}
         onFileOpen={onFileOpen}
         onRemoveImage={removeComposerImage}
@@ -4232,6 +4256,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                      title={gt("Sketch diagram in Excalidraw")}
+                      aria-label={gt("Sketch diagram in Excalidraw")}
+                      onClick={() =>
+                        openExcalidrawSketchDialog({ mode: "sketch", onAttach: onAttachSketch })
+                      }
+                    >
+                      <PenToolIcon className="size-3.5" />
+                    </Button>
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill

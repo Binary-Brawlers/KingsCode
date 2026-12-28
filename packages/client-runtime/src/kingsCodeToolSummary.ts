@@ -1869,6 +1869,75 @@ export function summarizeKingsCodeToolCalls(
           );
       break;
     }
+    case "board-list": {
+      label = done ? resolve(msg("Listed boards")) : resolve(msg("Tried to list boards"));
+      break;
+    }
+    case "board-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Read {count} board} other {Read {count} boards}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to read {count} board} other {Tried to read {count} boards}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "board-create": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Created {count} board} other {Created {count} boards}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to create {count} board} other {Tried to create {count} boards}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "board-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Updated {count} board} other {Updated {count} boards}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to update {count} board} other {Tried to update {count} boards}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "board-export": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Exported {count} board file} other {Exported {count} board files}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to export {count} board file} other {Tried to export {count} board files}}",
+              { count },
+            ),
+          );
+      break;
+    }
   }
   return { label, failedCount };
 }

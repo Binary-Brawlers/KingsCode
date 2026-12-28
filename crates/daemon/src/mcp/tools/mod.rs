@@ -10,6 +10,8 @@
 //! user allowed to.
 
 mod background_tasks;
+pub(crate) mod board;
+mod board_semantic;
 mod bot_admin;
 mod bots;
 mod cloud;
@@ -27,6 +29,7 @@ mod secrets;
 mod threads;
 mod user;
 
+use std::pin::Pin;
 use std::sync::Arc;
 
 use kingscode_protocol::AppSettings;
@@ -88,6 +91,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
         secrets::specs(),
         user::specs(),
         html_render::specs(),
+        board::specs(),
         preview::specs(),
         threads::specs(),
         delegation::specs(),
@@ -138,28 +142,10 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
 
 /// Runs the named tool; `None` when there is no such tool.
 pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResult> {
-    Some(match name {
-        "request_secret" => secrets::request_secret(ctx, &args).await,
-        "send_to_user" => user::send_to_user(ctx, &args).await,
-        "html_render" => html_render::html_render(ctx, &args).await,
-        "preview_status" => preview::preview_status(ctx, &args).await,
-        "preview_open" => preview::preview_open(ctx, &args).await,
-        "preview_navigate" => preview::preview_navigate(ctx, &args).await,
-        "preview_snapshot" => preview::preview_snapshot(ctx, &args).await,
-        "preview_act" => preview::preview_act(ctx, &args).await,
-        "preview_evaluate" => preview::preview_evaluate(ctx, &args).await,
-        "preview_wait_for" => preview::preview_wait_for(ctx, &args).await,
-        "preview_resize" => preview::preview_resize(ctx, &args).await,
-        "preview_set_appearance" => preview::preview_set_appearance(ctx, &args).await,
-        "preview_dialog" => preview::preview_dialog(ctx, &args).await,
-        "kingscode_preview_close" | "t3_preview_close" => preview::preview_close(ctx, &args).await,
-        "project_list" => threads::project_list(ctx).await,
-        "project_add" => projects::project_add(ctx, &args).await,
-        "thread_list" => threads::thread_list(ctx, &args).await,
-        "thread_read" => threads::thread_read(ctx, &args).await,
-        "thread_launch" => threads::thread_launch(ctx, &args).await,
-        "thread_send" => threads::thread_send(ctx, &args).await,
-        "thread_interrupt" => threads::thread_interrupt(ctx, &args).await,
+    if let Some(tool) = start(ctx, name, &args) {
+        return Some(tool.await);
+    }
+    match name {
         "thread_group" => {
             if !crate::background::UiSettingsView::load(&ctx.state.store)
                 .await
@@ -167,34 +153,71 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
             {
                 return None;
             }
-            threads::thread_group(ctx, &args).await
+            Some(threads::thread_group(ctx, &args).await)
         }
-        "orchestrator_capabilities" => delegation::orchestrator_capabilities(ctx).await,
-        "delegate_task" => delegation::delegate_task(ctx, &args).await,
-        "task_status" => delegation::task_status(ctx, &args).await,
-        "task_cancel" => delegation::task_cancel(ctx, &args).await,
-        "report_background_task" => background_tasks::report_background_task(ctx, &args).await,
-        "deploy_project" => cloud::deploy_project(ctx, &args).await,
-        "cloud_tools" => cloud::cloud_tools(ctx, &args).await,
-        "cloud_call" => cloud::cloud_call(ctx, &args).await,
-        "computer_status" => computer::computer_status(ctx).await,
-        "computer_apps" => computer::computer_apps(ctx, &args).await,
-        "computer_snapshot" => computer::computer_snapshot(ctx, &args).await,
-        "computer_act" => computer::computer_act(ctx, &args).await,
-        "bot_notify" => bots::bot_notify(ctx, &args).await,
-        "bot_remember" => bots::bot_remember(ctx, &args).await,
-        "bot_forget" => bots::bot_forget(ctx, &args).await,
-        "bot_item_add" => bots::bot_item_add(ctx, &args).await,
-        "bot_item_update" => bots::bot_item_update(ctx, &args).await,
-        "bot_item_list" => bots::bot_item_list(ctx, &args).await,
-        "bot_schedule_create" => bots::bot_schedule_create(ctx, &args).await,
-        "bot_remind" => bots::bot_remind(ctx, &args).await,
-        "bot_schedule_list" => bots::bot_schedule_list(ctx, &args).await,
-        "bot_schedule_delete" => bots::bot_schedule_delete(ctx, &args).await,
-        "bot_list" => bots::bot_list(ctx, &args).await,
-        "bot_chats" => bots::bot_chats(ctx, &args).await,
-        name if name.starts_with("bots_") => return bot_admin::call(ctx, name, &args).await,
-        _ => return peers::outbound_call(ctx, name, &args).await,
+        name if name.starts_with("bots_") => bot_admin::call(ctx, name, &args).await,
+        _ => peers::outbound_call(ctx, name, &args).await,
+    }
+}
+
+type ToolFuture<'a> = Pin<Box<dyn Future<Output = ToolResult> + Send + 'a>>;
+
+/// The tool's work, not yet begun. The tools' futures are large, and awaiting them by name would
+/// hold room for every one on the stack of each call. Making them here, outside an async function,
+/// avoids that; Windows overflows its stack otherwise.
+fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFuture<'a>> {
+    Some(match name {
+        "request_secret" => Box::pin(secrets::request_secret(ctx, args)),
+        "send_to_user" => Box::pin(user::send_to_user(ctx, args)),
+        "html_render" => Box::pin(html_render::html_render(ctx, args)),
+        "board_list" => Box::pin(board::board_list(ctx, args)),
+        "board_read" => Box::pin(board::board_read(ctx, args)),
+        "board_create" => Box::pin(board::board_create(ctx, args)),
+        "board_update" => Box::pin(board::board_update(ctx, args)),
+        "board_export_file" => Box::pin(board::board_export_file(ctx, args)),
+        "preview_status" => Box::pin(preview::preview_status(ctx, args)),
+        "preview_open" => Box::pin(preview::preview_open(ctx, args)),
+        "preview_navigate" => Box::pin(preview::preview_navigate(ctx, args)),
+        "preview_snapshot" => Box::pin(preview::preview_snapshot(ctx, args)),
+        "preview_act" => Box::pin(preview::preview_act(ctx, args)),
+        "preview_evaluate" => Box::pin(preview::preview_evaluate(ctx, args)),
+        "preview_wait_for" => Box::pin(preview::preview_wait_for(ctx, args)),
+        "preview_resize" => Box::pin(preview::preview_resize(ctx, args)),
+        "preview_set_appearance" => Box::pin(preview::preview_set_appearance(ctx, args)),
+        "preview_dialog" => Box::pin(preview::preview_dialog(ctx, args)),
+        "kingscode_preview_close" | "t3_preview_close" => Box::pin(preview::preview_close(ctx, args)),
+        "project_list" => Box::pin(threads::project_list(ctx)),
+        "project_add" => Box::pin(projects::project_add(ctx, args)),
+        "thread_list" => Box::pin(threads::thread_list(ctx, args)),
+        "thread_read" => Box::pin(threads::thread_read(ctx, args)),
+        "thread_launch" => Box::pin(threads::thread_launch(ctx, args)),
+        "thread_send" => Box::pin(threads::thread_send(ctx, args)),
+        "thread_interrupt" => Box::pin(threads::thread_interrupt(ctx, args)),
+        "orchestrator_capabilities" => Box::pin(delegation::orchestrator_capabilities(ctx)),
+        "delegate_task" => Box::pin(delegation::delegate_task(ctx, args)),
+        "task_status" => Box::pin(delegation::task_status(ctx, args)),
+        "task_cancel" => Box::pin(delegation::task_cancel(ctx, args)),
+        "report_background_task" => Box::pin(background_tasks::report_background_task(ctx, args)),
+        "deploy_project" => Box::pin(cloud::deploy_project(ctx, args)),
+        "cloud_tools" => Box::pin(cloud::cloud_tools(ctx, args)),
+        "cloud_call" => Box::pin(cloud::cloud_call(ctx, args)),
+        "computer_status" => Box::pin(computer::computer_status(ctx)),
+        "computer_apps" => Box::pin(computer::computer_apps(ctx, args)),
+        "computer_snapshot" => Box::pin(computer::computer_snapshot(ctx, args)),
+        "computer_act" => Box::pin(computer::computer_act(ctx, args)),
+        "bot_notify" => Box::pin(bots::bot_notify(ctx, args)),
+        "bot_remember" => Box::pin(bots::bot_remember(ctx, args)),
+        "bot_forget" => Box::pin(bots::bot_forget(ctx, args)),
+        "bot_item_add" => Box::pin(bots::bot_item_add(ctx, args)),
+        "bot_item_update" => Box::pin(bots::bot_item_update(ctx, args)),
+        "bot_item_list" => Box::pin(bots::bot_item_list(ctx, args)),
+        "bot_schedule_create" => Box::pin(bots::bot_schedule_create(ctx, args)),
+        "bot_remind" => Box::pin(bots::bot_remind(ctx, args)),
+        "bot_schedule_list" => Box::pin(bots::bot_schedule_list(ctx, args)),
+        "bot_schedule_delete" => Box::pin(bots::bot_schedule_delete(ctx, args)),
+        "bot_list" => Box::pin(bots::bot_list(ctx, args)),
+        "bot_chats" => Box::pin(bots::bot_chats(ctx, args)),
+        _ => return None,
     })
 }
 

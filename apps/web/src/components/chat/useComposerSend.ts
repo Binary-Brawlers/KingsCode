@@ -115,7 +115,13 @@ import {
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import {
+  readRememberedSketch,
+  type SketchBoardRevision,
+} from "../excalidraw/excalidrawSketchBus";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
@@ -259,6 +265,11 @@ interface ComposerSendInput {
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
 }
 
+/** Read as the send starts: the sketches it is looked up in are a small cache. */
+function boardsShownIn(images: ReadonlyArray<{ readonly id: string }>): SketchBoardRevision[] {
+  return images.flatMap((image) => readRememberedSketch(image.id)?.board ?? []);
+}
+
 /**
  * Everything the composer's send button can start: a turn on this thread or a new one,
  * a multiple-model start, a queued or steering message, a plan follow-up or implementation
@@ -347,6 +358,12 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+  const ackBoardShared = useAtomCommand(serverEnvironment.ackBoardShared, {
+    reportFailure: false,
+  });
+  const ackSharedBoards = (boards: ReadonlyArray<SketchBoardRevision>) => {
+    for (const board of boards) void ackBoardShared({ environmentId, input: board });
+  };
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -588,6 +605,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      const sharedBoards = boardsShownIn(snapshot.images);
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) {
         startDraftAttachmentUploads({
@@ -641,6 +659,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       }
       if (sendsDraft) {
+        if (startedOk) ackSharedBoards(sharedBoards);
         if (startedOk && capabilities.supportsAttachmentUploads) {
           releaseDraftAttachments(snapshot.attachments);
         }
@@ -1268,6 +1287,7 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     }
 
+    const sharedBoards = boardsShownIn(composerImages);
     const turnAttachmentsPromise = prepareTurnAttachments({
       environmentId,
       attachments: composerAttachmentsSnapshot,
@@ -1275,7 +1295,7 @@ export function useComposerSend(input: ComposerSendInput) {
       draftTarget: composerDraftTarget,
     });
     if (multipleModelSelections !== null) {
-      await sendToMultipleModels({
+      const anySent = await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1290,6 +1310,7 @@ export function useComposerSend(input: ComposerSendInput) {
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
       });
+      if (anySent) ackSharedBoards(sharedBoards);
       return;
     }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
@@ -1514,6 +1535,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        ackSharedBoards(sharedBoards);
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

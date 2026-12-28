@@ -1433,12 +1433,17 @@ async fn dispatch_rpc_inner(
     }
 
     if !auth.is_owner() {
-        let required = crate::auth_scope::required_scope_for_method(method);
-        if !auth.has(required) {
-            return Err(RpcError {
-                code: "forbidden".to_string(),
-                message: format!("This client lacks the {} permission", required.as_str()),
-            });
+        let required = [
+            Some(crate::auth_scope::required_scope_for_method(method)),
+            crate::auth_scope::additional_scope_for_method(method),
+        ];
+        for scope in required.into_iter().flatten() {
+            if !auth.has(scope) {
+                return Err(RpcError {
+                    code: "forbidden".to_string(),
+                    message: format!("This client lacks the {} permission", scope.as_str()),
+                });
+            }
         }
     }
     if !can_operate_computer {
@@ -1469,6 +1474,9 @@ async fn dispatch_rpc_inner(
                 state, auth, other, params, reply_tx, req_seq, subs,
             )
             .await,
+        ),
+        other if crate::board_rpc::handles(other) => serialize_value_result(
+            crate::board_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
         ),
         other if crate::notifications::handles(other) => serialize_value_result(
             crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await,

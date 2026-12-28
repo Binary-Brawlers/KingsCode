@@ -2,6 +2,7 @@
 //! shared between the KingsCode Rust daemon, desktop shell, and web client.
 
 pub mod automation;
+pub mod boards;
 pub mod bots;
 pub mod domain;
 pub mod envelope;
@@ -15,6 +16,7 @@ pub mod usage;
 pub const PROTOCOL_VERSION: u32 = 1;
 
 pub use automation::*;
+pub use boards::*;
 pub use bots::*;
 pub use domain::*;
 pub use envelope::*;

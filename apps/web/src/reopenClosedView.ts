@@ -157,6 +157,13 @@ export async function reopenClosedView(
     case "issue":
       panels.openIssue(ref, surface);
       break;
+    case "board":
+      panels.openBoard(ref, {
+        boardId: surface.boardId,
+        projectId: surface.projectId,
+        ...(surface.title ? { title: surface.title } : {}),
+      });
+      break;
     case "thread":
       panels.openThread(ref, surface.threadId);
       break;

@@ -157,6 +157,8 @@ peerDependencyRules:
     - vite
   allowedVersions:
     vite: "*"
+    "@radix-ui/*>react": "19"
+    "@radix-ui/*>react-dom": "19"
 
 permissions:
   "@tanstack/router-plugin":

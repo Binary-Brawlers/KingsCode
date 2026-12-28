@@ -30,6 +30,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "issue",
+  "board",
   "thread",
   "linked-thread",
 ] as const;
@@ -104,6 +105,16 @@ export type RightPanelSurface =
       url?: string;
     }
   /**
+   * An Excalidraw board opened in the right panel. Persists IDs/title only (never scene JSON).
+   */
+  | {
+      id: `board:${string}`;
+      kind: "board";
+      boardId: string;
+      projectId: string;
+      title?: string;
+    }
+  /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
    */
@@ -130,7 +141,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "kingscode:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 16;
+const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -187,7 +198,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "board" | "thread" | "linked-thread"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -223,6 +234,17 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  openBoard: (
+    ref: ScopedThreadRef,
+    target: {
+      boardId: string;
+      projectId: string;
+      title?: string;
+      /** The board tab this one takes the place of. */
+      replaceSurfaceId?: string;
+    },
+  ) => void;
+  setBoardTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -261,7 +283,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "board" | "thread" | "linked-thread"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -287,7 +309,7 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+    "file" | "preview" | "terminal" | "pull-request" | "issue" | "board" | "thread" | "linked-thread"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -972,6 +994,51 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               : next;
           }),
         ),
+      openBoard: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: Extract<RightPanelSurface, { kind: "board" }> = {
+              id: `board:${target.boardId}`,
+              kind: "board",
+              boardId: target.boardId,
+              projectId: target.projectId,
+              ...(target.title ? { title: target.title } : {}),
+            };
+            const open = current.surfaces.some((entry) => entry.id === surface.id);
+            const replaced = target.replaceSurfaceId;
+            const kept =
+              replaced === undefined || replaced === surface.id
+                ? current.surfaces
+                : open
+                  ? current.surfaces.filter((entry) => entry.id !== replaced)
+                  : current.surfaces.map((entry) => (entry.id === replaced ? surface : entry));
+            const next = upsertSurface({ ...current, surfaces: kept }, surface);
+            return target.title
+              ? {
+                  ...next,
+                  surfaces: next.surfaces.map((entry) =>
+                    entry.id === surface.id ? surface : entry,
+                  ),
+                }
+              : next;
+          }),
+        ),
+      setBoardTitle: (ref, surfaceId, title) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.id === surfaceId,
+          );
+          if (existing?.kind !== "board" || existing.title === title) return state;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId && surface.kind === "board"
+                ? { ...surface, title }
+                : surface,
+            ),
+          }));
+        }),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

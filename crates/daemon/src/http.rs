@@ -406,6 +406,7 @@ pub(crate) async fn environment_descriptor_handler(
             "peerPublicKey": state.peer_identity.public_key(),
             "threadStop": true,
             "serverOwnedFirstMessage": true,
+            "boards": true,
             "scheduledMessages": {
                 "triggers": ["at", "usage_reset", "after_turn"],
                 "payloadVersions": [1, 2],

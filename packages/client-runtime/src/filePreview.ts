@@ -6,6 +6,7 @@ import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@kingscode/s
 export async function readFilePreviewResponse(
   response: Pick<Response, "ok" | "body">,
   signal: AbortSignal,
+  maxBytes = FILE_TEXT_PREVIEW_MAX_BYTES,
 ) {
   if (!response.ok) {
     // A streamed error body holds the connection open until GC otherwise.
@@ -13,7 +14,7 @@ export async function readFilePreviewResponse(
     throw translatableError(msg("The file could not be loaded. Reconnect and try again."));
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
-  const limit = FILE_TEXT_PREVIEW_MAX_BYTES + 1;
+  const limit = maxBytes + 1;
   const reader = response.body?.getReader();
   if (!reader)
     throw translatableError(msg("Streaming file previews are unavailable in this runtime."));
@@ -43,5 +44,5 @@ export async function readFilePreviewResponse(
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
-  return decodeFilePreviewText(bytes);
+  return decodeFilePreviewText(bytes, false, maxBytes);
 }
