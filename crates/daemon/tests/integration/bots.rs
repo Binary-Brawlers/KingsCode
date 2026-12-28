@@ -2296,3 +2296,106 @@ async fn bot_skill_preview_and_import_with_companions() {
     );
     assert_eq!(skill_names.len(), 3, "design default should ship 3 playbooks");
 }
+
+#[tokio::test]
+async fn bot_run_now_and_peer_wake_support_temporary_model_override() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let lead_id = create_claude_bot(&mut ws).await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({
+            "id": lead_id,
+            "prompt": "Try a one-off model override.",
+            "modelOverride": {
+                "agentId": "claude-code",
+                "instanceId": "claude-code",
+                "model": "claude-sonnet-override",
+                "options": null,
+            },
+        }),
+    )
+    .await;
+    let run = some_or_panic(started.get("run"), "run");
+    let run_id = str_field(run, "id", "run").to_string();
+    let finished = wait_for_run_end(&mut ws, &lead_id, &run_id).await;
+    assert_eq!(
+        finished.get("model").and_then(Value::as_str),
+        Some("claude-sonnet-override"),
+        "expected temporary override model on run row: {finished}"
+    );
+
+    // Saved default stays untouched.
+    let bots_snap = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
+    let bots_arr = some_or_panic(bots_snap.get("bots").and_then(Value::as_array), "bots");
+    let lead_row = some_or_panic(
+        bots_arr.iter().find(|b| str_field(b, "id", "bot") == lead_id),
+        "lead bot",
+    );
+    let saved_model = lead_row.pointer("/modelSelection/model").and_then(Value::as_str);
+    assert_eq!(saved_model, None, "saved bot default model must stay unchanged");
+
+    // Peer wake via bot_message_peer also applies a temporary override without mutating peer default.
+    let designer = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI Designer",
+            "templateId": "ui-designer",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let designer_id = str_field(
+        some_or_panic(designer.get("bot"), "designer"),
+        "id",
+        "designer",
+    )
+    .to_string();
+    let lead_thread = bot_home_thread_id(&mut ws, &lead_id).await;
+    let state = handle.state();
+    let token = mcp_token(&handle, &lead_thread).await;
+    let app = build_router(state.clone());
+    let (is_error, sent) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "kind": "handoff",
+            "message": "Review layout with temporary model override.",
+            "provider": "claude-code",
+            "model": "claude-opus-override",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent}");
+    assert_eq!(
+        sent.pointer("/modelOverride/model").and_then(Value::as_str),
+        Some("claude-opus-override")
+    );
+    let peer_run_id = str_field(&sent, "runId", "sent").to_string();
+    let peer_finished = wait_for_run_end(&mut ws, &designer_id, &peer_run_id).await;
+    assert_eq!(
+        peer_finished.get("model").and_then(Value::as_str),
+        Some("claude-opus-override"),
+        "expected peer wake override model: {peer_finished}"
+    );
+    let bots_after = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
+    let bots_after_arr = some_or_panic(bots_after.get("bots").and_then(Value::as_array), "bots");
+    let designer_row = some_or_panic(
+        bots_after_arr
+            .iter()
+            .find(|b| str_field(b, "id", "bot") == designer_id),
+        "designer bot",
+    );
+    assert_eq!(
+        designer_row.pointer("/modelSelection/model").and_then(Value::as_str),
+        None,
+        "peer saved default model must stay unchanged"
+    );
+}

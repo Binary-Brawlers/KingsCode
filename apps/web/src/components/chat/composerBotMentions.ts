@@ -1,10 +1,31 @@
 /**
- * Matches and extracts on-demand `@<slug>` Agent summons in the chat composer.
+ * Matches and extracts on-demand `@<slug>` Agent summons and optional per-run
+ * provider/model overrides in the chat composer.
  */
 import type { Bot } from "@kingscode/protocol";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 
 type ComposerBotItem = Extract<ComposerCommandItem, { type: "bot" }>;
+
+/** Minimal structural view of a configured provider entry and its models. */
+export interface ProviderChoiceEntry {
+  readonly instanceId: string;
+  readonly displayName: string;
+  readonly driverKind: string;
+  readonly models: ReadonlyArray<{
+    readonly slug: string;
+    readonly name: string;
+    readonly shortName?: string | null | undefined;
+  }>;
+}
+
+/** One temporary provider/model assignment detected from a summon prompt. */
+export interface PromptModelOverride {
+  readonly botId: string;
+  readonly instanceId: string;
+  readonly model: string;
+  readonly label: string;
+}
 
 /**
  * Matches non-paused Agents by slug, name, or purpose for the `@` composer menu.
@@ -44,8 +65,12 @@ export function matchComposerBotItems(
     }));
 }
 
+const MENTION_WITH_INLINE_RE =
+  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^\[\]]{1,80})\])?(?=\s|$|[.,!?;:])/gi;
+
 /**
- * Parses `@<slug>` tokens from a composer prompt that match known non-paused Agents.
+ * Parses `@<slug>` tokens (including optional inline `@slug(provider:model)` or
+ * `@slug[model]` hints) from a composer prompt that match known non-paused Agents.
  * Returns the unique summoned Agents in order of appearance and the cleaned prompt text.
  */
 export function extractSummonedBots(
@@ -63,18 +88,275 @@ export function extractSummonedBots(
 
   const found: Bot[] = [];
   const seen = new Set<string>();
-  const cleaned = prompt.replace(/(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?=\s|$|[.,!?;:])/gi, (match, prefix: string, rawSlug: string) => {
-    const bot = bySlug.get(rawSlug.toLowerCase());
-    if (!bot) return match;
-    if (!seen.has(bot.id)) {
-      seen.add(bot.id);
-      found.push(bot);
-    }
-    return prefix;
-  });
+  const cleaned = prompt.replace(
+    MENTION_WITH_INLINE_RE,
+    (match, prefix: string, rawSlug: string) => {
+      const bot = bySlug.get(rawSlug.toLowerCase());
+      if (!bot) return match;
+      if (!seen.has(bot.id)) {
+        seen.add(bot.id);
+        found.push(bot);
+      }
+      return prefix;
+    },
+  );
 
   return {
     summoned: found,
     cleanedPrompt: cleaned.replace(/\s{2,}/g, " ").trim(),
   };
+}
+
+function normalizeHint(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9.:-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function compactText(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function formatSelectionLabel(
+  entry: ProviderChoiceEntry,
+  model: { readonly slug: string; readonly name: string; readonly shortName?: string | null | undefined } | null,
+): string {
+  if (!model) return entry.displayName;
+  return `${entry.displayName} · ${model.shortName ?? model.name}`;
+}
+
+/**
+ * Matches a short free-text hint (like `"codex:gpt-5"`, `"Claude Opus"`, `"gpt-5"`, or `"gemini"`)
+ * against the user's configured provider entries and models.
+ */
+export function resolveProviderModelHint(
+  rawHint: string,
+  entries: ReadonlyArray<ProviderChoiceEntry>,
+): Omit<PromptModelOverride, "botId"> | null {
+  const trimmed = rawHint.trim();
+  if (!trimmed || entries.length === 0) return null;
+
+  // Support explicit `provider:model` syntax first.
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0) {
+    const providerPart = trimmed.slice(0, colonIdx).trim();
+    const modelPart = trimmed.slice(colonIdx + 1).trim();
+    const providerEntry = findMatchingProvider(providerPart, entries);
+    if (providerEntry) {
+      if (!modelPart) {
+        return {
+          instanceId: providerEntry.instanceId,
+          model: "",
+          label: providerEntry.displayName,
+        };
+      }
+      const matchedModel = findBestModelInEntry(modelPart, providerEntry);
+      return {
+        instanceId: providerEntry.instanceId,
+        model: matchedModel ? matchedModel.slug : modelPart,
+        label: matchedModel
+          ? formatSelectionLabel(providerEntry, matchedModel)
+          : `${providerEntry.displayName} · ${modelPart}`,
+      };
+    }
+  }
+
+  const hintNorm = normalizeHint(trimmed);
+  const hintCompact = compactText(trimmed);
+  if (!hintNorm || !hintCompact) return null;
+
+  // Score models across all providers (prefer exact slug/shortName/name, then longest substring match).
+  let best: {
+    entry: ProviderChoiceEntry;
+    model: ProviderChoiceEntry["models"][number];
+    score: number;
+  } | null = null;
+
+  for (const entry of entries) {
+    const providerTokens = [entry.displayName, entry.instanceId, entry.driverKind].map(normalizeHint);
+    const providerMentioned = providerTokens.some((tok) => tok.length > 0 && hintNorm.includes(tok));
+    for (const model of entry.models) {
+      const candidates = [model.slug, model.shortName ?? "", model.name]
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0);
+      for (const candidate of candidates) {
+        const candNorm = normalizeHint(candidate);
+        const candCompact = compactText(candidate);
+        if (!candNorm || !candCompact) continue;
+        let score = 0;
+        if (candNorm === hintNorm || candCompact === hintCompact) {
+          score = 1000 + candNorm.length;
+        } else if (
+          candNorm.length >= 3 &&
+          (hintNorm === candNorm ||
+            hintNorm.includes(candNorm) ||
+            (hintCompact.length >= 4 && hintCompact.includes(candCompact)))
+        ) {
+          score = 500 + candNorm.length;
+        } else if (
+          hintNorm.length >= 4 &&
+          candNorm.includes(hintNorm)
+        ) {
+          score = 250 + hintNorm.length;
+        }
+        if (score > 0 && providerMentioned) score += 100;
+        if (score > 0 && (!best || score > best.score)) {
+          best = { entry, model, score };
+        }
+      }
+    }
+  }
+
+  if (best) {
+    return {
+      instanceId: best.entry.instanceId,
+      model: best.model.slug,
+      label: formatSelectionLabel(best.entry, best.model),
+    };
+  }
+
+  // Fallback: match provider name alone (e.g., "on codex", "with claude").
+  const providerOnly = findMatchingProvider(trimmed, entries);
+  if (providerOnly) {
+    return {
+      instanceId: providerOnly.instanceId,
+      model: "",
+      label: providerOnly.displayName,
+    };
+  }
+  return null;
+}
+
+function findMatchingProvider(
+  raw: string,
+  entries: ReadonlyArray<ProviderChoiceEntry>,
+): ProviderChoiceEntry | null {
+  const norm = normalizeHint(raw);
+  const compact = compactText(raw);
+  if (!norm) return null;
+  let best: { entry: ProviderChoiceEntry; score: number } | null = null;
+  for (const entry of entries) {
+    const names = [entry.instanceId, entry.displayName, entry.driverKind];
+    for (const candidate of names) {
+      const candNorm = normalizeHint(candidate);
+      const candCompact = compactText(candidate);
+      if (!candNorm) continue;
+      let score = 0;
+      if (candNorm === norm || candCompact === compact) {
+        score = 200 + candNorm.length;
+      } else if (
+        norm.length >= 3 &&
+        candNorm.length >= 3 &&
+        (norm.includes(candNorm) || candNorm.includes(norm))
+      ) {
+        score = 100 + Math.min(norm.length, candNorm.length);
+      }
+      if (score > 0 && (!best || score > best.score)) {
+        best = { entry, score };
+      }
+    }
+  }
+  return best?.entry ?? null;
+}
+
+function findBestModelInEntry(
+  raw: string,
+  entry: ProviderChoiceEntry,
+): ProviderChoiceEntry["models"][number] | null {
+  const norm = normalizeHint(raw);
+  const compact = compactText(raw);
+  if (!norm) return null;
+  let best: { model: ProviderChoiceEntry["models"][number]; score: number } | null = null;
+  for (const model of entry.models) {
+    const candidates = [model.slug, model.shortName ?? "", model.name];
+    for (const candidate of candidates) {
+      const candNorm = normalizeHint(candidate);
+      const candCompact = compactText(candidate);
+      if (!candNorm) continue;
+      let score = 0;
+      if (candNorm === norm || candCompact === compact) {
+        score = 200 + candNorm.length;
+      } else if (
+        candNorm.length >= 3 &&
+        (norm.includes(candNorm) || candNorm.includes(norm))
+      ) {
+        score = 100 + Math.min(norm.length, candNorm.length);
+      }
+      if (score > 0 && (!best || score > best.score)) {
+        best = { model, score };
+      }
+    }
+  }
+  return best?.model ?? null;
+}
+
+const CLAUSE_ASSIGNMENT_RE =
+  /\b(?:working\s+with|works?\s+with|running\s+on|runs?\s+on|using|with|via|on)\s+([^,;.!?@—\n]+)/i;
+
+/**
+ * Extracts per-specialist provider/model overrides stated inline (`@slug(codex:gpt-5)`)
+ * or naturally in the clause right after each `@slug` mention.
+ */
+export function extractPromptModelOverrides(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+  entries: ReadonlyArray<ProviderChoiceEntry>,
+): ReadonlyMap<string, PromptModelOverride> {
+  const overrides = new Map<string, PromptModelOverride>();
+  if (!prompt.includes("@") || summonedBots.length === 0 || entries.length === 0) {
+    return overrides;
+  }
+  const bySlug = new Map<string, Bot>();
+  for (const bot of summonedBots) {
+    bySlug.set(bot.slug.toLowerCase(), bot);
+  }
+
+  const matches: Array<{
+    bot: Bot;
+    endIndex: number;
+    inlineHint: string | undefined;
+  }> = [];
+
+  MENTION_WITH_INLINE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_WITH_INLINE_RE.exec(prompt)) !== null) {
+    const rawSlug = match[2];
+    if (!rawSlug) continue;
+    const bot = bySlug.get(rawSlug.toLowerCase());
+    if (!bot) continue;
+    matches.push({
+      bot,
+      endIndex: match.index + match[0].length,
+      inlineHint: match[3] ?? match[4],
+    });
+  }
+
+  for (let i = 0; i < matches.length; i += 1) {
+    const current = matches[i]!;
+    if (overrides.has(current.bot.id)) continue;
+
+    // 1. Explicit inline tag (`@slug(codex:gpt-5)` or `@slug[claude opus]`) always wins.
+    if (current.inlineHint) {
+      const resolved = resolveProviderModelHint(current.inlineHint, entries);
+      if (resolved) {
+        overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
+        continue;
+      }
+    }
+
+    // 2. Natural-language clause scoped between this mention and the next mention / punctuation.
+    const nextStart = matches[i + 1]?.endIndex ?? prompt.length;
+    const windowText = prompt.slice(current.endIndex, nextStart);
+    const clause = CLAUSE_ASSIGNMENT_RE.exec(windowText);
+    if (clause?.[1]) {
+      const resolved = resolveProviderModelHint(clause[1], entries);
+      if (resolved) {
+        overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
+      }
+    }
+  }
+
+  return overrides;
 }

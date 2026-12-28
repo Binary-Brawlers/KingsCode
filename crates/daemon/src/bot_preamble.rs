@@ -101,7 +101,7 @@ pub(crate) fn build_preamble(
          - `bot_check_peer` — inspect another agent's live status, active run, open items, and recent \
          messages between you two.\n\
          - `bot_message_peer` — send a message, handoff, or reply to another agent (optionally waking \
-         them). Share concise context and file paths rather than huge dumps, and stop when work is complete.\n\
+         them, and optionally passing `provider`/`model` to run that peer on a requested model for that single run). Share concise context and file paths rather than huge dumps, and stop when work is complete.\n\
          - You can read and edit files in your home folder. SOUL.md is who you are; keep it \
          current when the owner changes your purpose, rules or style.\n\
          \n\

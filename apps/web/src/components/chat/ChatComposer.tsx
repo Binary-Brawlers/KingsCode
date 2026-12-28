@@ -224,8 +224,13 @@ import type {
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import { BotAvatar } from "../bots/BotAvatar";
 import { useBotDirectory } from "../bots/BotDirectory";
+import { taskModelSelection, useBotModelChoices } from "../bots/BotModelPicker";
+import { BotQuickModelButton } from "../bots/BotQuickModelButton";
 import { runBotNow } from "../bots/useBots";
-import { extractSummonedBots } from "./composerBotMentions";
+import {
+  extractPromptModelOverrides,
+  extractSummonedBots,
+} from "./composerBotMentions";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1148,7 +1153,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const { bots: directoryBots, autoFloat: stageAutoFloat } = useBotDirectory();
+  const { entries: botModelEntries } = useBotModelChoices();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
+  const [manualSummonOverrides, setManualSummonOverrides] = useState<
+    ReadonlyMap<string, ModelSelection | null>
+  >(() => new Map());
   const [summoningAgents, setSummoningAgents] = useState(false);
   const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } =
     KINGSCODE_SUPPORTS.bots && !isLiteralPendingAnswer
@@ -1157,6 +1166,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const summonKey = rawSummonedBots.map((bot) => bot.id).join(",");
   const summonedBots =
     summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
+  const promptModelOverrides =
+    summonedBots.length > 0
+      ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
+      : new Map();
+  const resolveSummonOverride = (botId: string): {
+    readonly selection: ModelSelection | null;
+    readonly source: "prompt" | "manual" | null;
+  } => {
+    if (manualSummonOverrides.has(botId)) {
+      const manual = manualSummonOverrides.get(botId) ?? null;
+      return { selection: manual, source: manual ? "manual" : null };
+    }
+    const detected = promptModelOverrides.get(botId);
+    if (detected) {
+      return {
+        selection: createModelSelection(
+          detected.instanceId as ProviderInstanceId,
+          detected.model,
+          null,
+        ),
+        source: "prompt",
+      };
+    }
+    return { selection: null, source: null };
+  };
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
@@ -2476,16 +2510,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (summoned.length > 0) {
         const taskPrompt = cleanedPrompt || rawPrompt.trim();
         const subject = taskPrompt.slice(0, 72) || undefined;
+        const freshPromptOverrides = extractPromptModelOverrides(
+          rawPrompt,
+          summoned,
+          botModelEntries,
+        );
         setSummoningAgents(true);
         void Promise.allSettled(
-          summoned.map((bot) =>
-            runBotNow(bot.id, {
+          summoned.map((bot) => {
+            const manualHit = manualSummonOverrides.has(bot.id);
+            const detected = freshPromptOverrides.get(bot.id);
+            const chosen = manualHit
+              ? (manualSummonOverrides.get(bot.id) ?? null)
+              : detected
+                ? createModelSelection(
+                    detected.instanceId as ProviderInstanceId,
+                    detected.model,
+                    null,
+                  )
+                : null;
+            return runBotNow(bot.id, {
               prompt: taskPrompt,
               ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
               ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
               ...(subject ? { subject } : {}),
-            }),
-          ),
+              ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
+            });
+          }),
         ).then((results) => {
           setSummoningAgents(false);
           const okCount = results.filter((result) => result.status === "fulfilled").length;
@@ -2495,6 +2546,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               expectedText: promptRef.current,
             });
             setDismissedSummonKey(null);
+            setManualSummonOverrides(new Map());
             resetComposerTrigger(null);
             toastManager.add({
               type: "success",
@@ -4021,37 +4073,67 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 <div
                   role="status"
                   data-testid="composer-summon-bar"
-                  className="mb-2 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-foreground"
+                  className="mb-2 space-y-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-foreground"
                 >
-                  <div className="flex shrink-0 -space-x-1.5">
-                    {summonedBots.slice(0, 4).map((bot) => (
-                      <BotAvatar
-                        key={bot.id}
-                        avatar={bot.avatar}
-                        avatarKey={bot.id}
-                        size="xs"
-                        still
-                        badges={false}
-                        className="rounded-full ring-2 ring-background"
-                      />
-                    ))}
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {summonedBots.length === 1
+                        ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
+                        : gt("Send to summon {count} specialists", {
+                            count: summonedBots.length,
+                          })}
+                      {summonCleanedPrompt.length === 0 ? (
+                        <span className="font-normal text-muted-foreground">
+                          {` — ${gt("add a task")}`}
+                        </span>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={gt("Send as normal message instead")}
+                      onClick={() => setDismissedSummonKey(summonKey)}
+                      className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      {gt("Dismiss")}
+                    </button>
                   </div>
-                  <span className="min-w-0 flex-1 truncate">
-                    {summonedBots.length === 1
-                      ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
-                      : gt("Send to summon {names}", {
-                          names: summonedBots.map((bot) => bot.name).join(", "),
-                        })}
-                    {summonCleanedPrompt.length === 0 ? ` — ${gt("add a task")}` : ""}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={gt("Send as normal message instead")}
-                    onClick={() => setDismissedSummonKey(summonKey)}
-                    className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    {gt("Dismiss")}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {summonedBots.map((bot) => {
+                      const resolved = resolveSummonOverride(bot.id);
+                      return (
+                        <div
+                          key={bot.id}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-background/85 py-0.5 pr-1 pl-1"
+                        >
+                          <BotAvatar
+                            avatar={bot.avatar}
+                            avatarKey={bot.id}
+                            size="xs"
+                            still
+                            badges={false}
+                            className="rounded-full"
+                          />
+                          <span className="max-w-32 truncate text-[11px] font-medium">
+                            {bot.name}
+                          </span>
+                          <BotQuickModelButton
+                            bot={bot}
+                            mode="override"
+                            size="xs"
+                            override={resolved.selection}
+                            overrideSource={resolved.source}
+                            onOverrideChange={(next) =>
+                              setManualSummonOverrides((current) => {
+                                const updated = new Map(current);
+                                updated.set(bot.id, next);
+                                return updated;
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
               {isStashMenuOpen && !composerMenuOpen && (

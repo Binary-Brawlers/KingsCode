@@ -994,6 +994,10 @@ pub struct BotRunNowInput {
     #[serde(default)]
     #[ts(optional)]
     pub runs_in: Option<BotRunsIn>,
+    /// Optional provider/model override used for this single run without altering the bot's saved default.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model_override: Option<TaskModelSelection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

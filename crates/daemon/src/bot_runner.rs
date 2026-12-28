@@ -36,6 +36,8 @@ pub(crate) struct BotRunRequest {
     pub collab_depth: i64,
     /// Optional `(project_name, workspace_path)` injected as `<kingscode-context>`.
     pub project_context: Option<(String, String)>,
+    /// Optional provider/model override for this single run (leaves saved default unchanged).
+    pub model_override: Option<TaskModelSelection>,
 }
 
 /// How the turn part of a run ended, before the run row is finished.
@@ -288,16 +290,31 @@ struct Candidate<'a> {
     backup: bool,
 }
 
-/// The models a run tries, in order: the main model, then each backup. A backup that repeats an
-/// earlier agent and model is left out, since it would hit the same limit.
-fn model_chain(bot: &Bot) -> Vec<Candidate<'_>> {
-    let mut chain: Vec<Candidate<'_>> = Vec::new();
-    let all = std::iter::once((&bot.model_selection, false)).chain(
-        bot.fallback
-            .models
-            .iter()
-            .map(|selection| (selection, true)),
-    );
+/// The models a run tries, in order: the temporary override (if given), then the bot's saved
+/// main model, then each backup. Repeats of an earlier agent and model are left out.
+fn model_chain<'a>(
+    bot: &'a Bot,
+    model_override: Option<&'a TaskModelSelection>,
+) -> Vec<Candidate<'a>> {
+    let mut chain: Vec<Candidate<'a>> = Vec::new();
+    let has_override = match model_override {
+        Some(selection) => !selection.resolved_agent_id().trim().is_empty(),
+        None => false,
+    };
+    let primary: Option<(&'a TaskModelSelection, bool)> = if has_override {
+        model_override.map(|selection| (selection, false))
+    } else {
+        None
+    };
+    let all = primary
+        .into_iter()
+        .chain(std::iter::once((&bot.model_selection, has_override)))
+        .chain(
+            bot.fallback
+                .models
+                .iter()
+                .map(|selection| (selection, true)),
+        );
     for (selection, backup) in all {
         let agent_id = selection.resolved_agent_id();
         if agent_id.trim().is_empty() {
@@ -387,7 +404,7 @@ async fn run_turn(
         return RunOutcome::Failed("The chat is busy.".to_string());
     }
 
-    let chain = model_chain(bot);
+    let chain = model_chain(bot, request.model_override.as_ref());
     if chain.is_empty() {
         return RunOutcome::Failed("The bot has no model to run on.".to_string());
     }
@@ -669,7 +686,7 @@ mod tests {
     }
 
     fn chain_of(bot: &Bot) -> Vec<(String, Option<String>, bool)> {
-        model_chain(bot)
+        model_chain(bot, None)
             .iter()
             .map(|candidate| {
                 (
@@ -679,6 +696,53 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_run_override_leads_the_chain_and_keeps_saved_model_as_backup() {
+        let mut bot = crate::bot_preamble::tests::sample_bot();
+        bot.fallback.models = vec![selection("opencode", None)];
+        let override_sel = selection("codex", Some("gpt-5"));
+        let result: Vec<_> = model_chain(&bot, Some(&override_sel))
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.agent_id.clone(),
+                    candidate.selection.model.clone(),
+                    candidate.backup,
+                )
+            })
+            .collect();
+        assert_eq!(
+            result,
+            vec![
+                ("codex".to_string(), Some("gpt-5".to_string()), false),
+                ("claude".to_string(), None, true),
+                ("opencode".to_string(), None, true),
+            ]
+        );
+        // Same model as default deduplicates cleanly.
+        let same_sel = selection("claude", None);
+        let deduped: Vec<_> = model_chain(&bot, Some(&same_sel))
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.agent_id.clone(),
+                    candidate.selection.model.clone(),
+                    candidate.backup,
+                )
+            })
+            .collect();
+        assert_eq!(
+            deduped,
+            vec![
+                ("claude".to_string(), None, false),
+                ("opencode".to_string(), None, true),
+            ]
+        );
+        // Saved bot model is unchanged.
+        assert_eq!(bot.model_selection.agent_id, "claude");
+        assert_eq!(bot.model_selection.model, None);
     }
 
     #[test]

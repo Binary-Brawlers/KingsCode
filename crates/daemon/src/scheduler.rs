@@ -478,6 +478,7 @@ async fn start_bot_task(
         summoned_by_bot_id: None,
         collab_depth: 0,
         project_context: None,
+        model_override: None,
     };
     match crate::bot_runner::start_bot_run(state, request).await {
         Ok(run) => (run.thread_id, true, None),

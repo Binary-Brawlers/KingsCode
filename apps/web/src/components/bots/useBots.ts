@@ -82,6 +82,7 @@ import type {
   BotUpdateInput,
   BotWriteHomeInput,
   BotWriteHomeResult,
+  TaskModelSelection,
 } from "@kingscode/protocol";
 import { useCallback, useEffect, useState } from "react";
 
@@ -334,6 +335,7 @@ export interface RunBotNowOptions {
   readonly sourceThreadId?: string | undefined;
   readonly subject?: string | undefined;
   readonly runsIn?: BotRunsIn | undefined;
+  readonly modelOverride?: TaskModelSelection | undefined;
 }
 
 /** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
@@ -357,6 +359,9 @@ export function runBotNow(
               : { sourceThreadId: promptOrOptions.sourceThreadId }),
             ...(promptOrOptions.subject === undefined ? {} : { subject: promptOrOptions.subject }),
             ...(promptOrOptions.runsIn === undefined ? {} : { runsIn: promptOrOptions.runsIn }),
+            ...(promptOrOptions.modelOverride === undefined
+              ? {}
+              : { modelOverride: promptOrOptions.modelOverride }),
           };
   return request<BotRunNowResult>("bots.runNow", input);
 }

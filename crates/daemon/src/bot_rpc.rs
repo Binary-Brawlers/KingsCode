@@ -1878,6 +1878,7 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
         summoned_by_bot_id: None,
         collab_depth: 0,
         project_context: None,
+        model_override: None,
     };
     if let Err(message) = crate::bot_runner::start_bot_run(state, request).await {
         // The answer is saved either way; a paused bot or a reached limit only stops the wake-up.
@@ -2113,6 +2114,17 @@ async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcEr
     if let Some(thread_id) = input.source_thread_id.as_deref() {
         facts.push(("source_thread".to_string(), thread_id.to_string()));
     }
+    let model_override = match input.model_override {
+        Some(selection) => {
+            if selection.resolved_agent_id().trim().is_empty() {
+                return Err(invalid_params(
+                    "Model override needs a provider/agent id.",
+                ));
+            }
+            Some(selection)
+        }
+        None => None,
+    };
     let request = crate::bot_runner::BotRunRequest {
         bot_id: input.id,
         prompt,
@@ -2133,6 +2145,7 @@ async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcEr
         summoned_by_bot_id: None,
         collab_depth: 0,
         project_context,
+        model_override,
     };
     match crate::bot_runner::start_bot_run(state, request).await {
         Ok(run) => serialize(BotRunNowResult { run }),

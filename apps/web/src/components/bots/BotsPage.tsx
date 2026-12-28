@@ -4,7 +4,7 @@
  * one tab away.
  */
 import type { Bot } from "@kingscode/protocol";
-import { ThreadId } from "@kingscode/contracts";
+import { type ModelSelection, ThreadId } from "@kingscode/contracts";
 import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { deriveThreadStructureRuntime } from "@kingscode/client-runtime/state/thread-execution";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -39,7 +39,9 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotAvatar } from "./BotAvatar";
 import { BotCompanionControls } from "./BotCompanionControls";
 import { BotChatTab } from "./BotChatTab";
+import { taskModelSelection } from "./BotModelPicker";
 import { BotOverviewTab } from "./BotOverviewTab";
+import { BotQuickModelButton } from "./BotQuickModelButton";
 import { BotSetupTab } from "./BotSetupTab";
 import { BotsHome } from "./BotsHome";
 import { NewBotDialog } from "./NewBotDialog";
@@ -185,6 +187,7 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
   const [wake, setWake] = useState<PendingWake | null>(null);
   const [promptOpen, setPromptOpen] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
+  const [runModelOverride, setRunModelOverride] = useState<ModelSelection | null>(null);
   const tab: BotTab = search.tab ?? "overview";
   const mood = botMood(bot, summary, nowMs);
   // "Waking up…" bridges the gap between pressing Run now and the run reaching the summary.
@@ -243,11 +246,22 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
     return succeeded;
   };
 
-  const runNow = async (prompt?: string): Promise<boolean> => {
+  const runNow = async (
+    prompt?: string,
+    override?: ModelSelection | null,
+  ): Promise<boolean> => {
     setReaction("none");
     setWake({ runId: null, requestedAtMs: Date.now() });
     const succeeded = await act(async () => {
-      const result = await runBotNow(bot.id, prompt);
+      const result = await runBotNow(
+        bot.id,
+        prompt === undefined && !override
+          ? undefined
+          : {
+              ...(prompt === undefined ? {} : { prompt }),
+              ...(override ? { modelOverride: taskModelSelection(override) } : {}),
+            },
+      );
       setWake((current) => (current === null ? null : { ...current, runId: result.run.id }));
     });
     if (!succeeded) setWake(null);
@@ -259,7 +273,10 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
     const prompt = customPrompt.trim();
     if (prompt.length === 0) return;
     setPromptOpen(false);
-    if (await runNow(prompt)) setCustomPrompt("");
+    if (await runNow(prompt, runModelOverride)) {
+      setCustomPrompt("");
+      setRunModelOverride(null);
+    }
   };
 
   return (
@@ -339,6 +356,7 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
                 <BookOpenIcon className="size-3" />
                 {gt("Knowledge & skills")}
               </Button>
+              <BotQuickModelButton bot={bot} mode="default" size="xs" />
             </div>
             {actionError === null ? null : (
               <p role="alert" className="text-xs text-destructive">
@@ -400,15 +418,27 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
                         }
                       }}
                     />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      className="justify-self-end"
-                      disabled={customPrompt.trim().length === 0}
-                    >
-                      <PlayIcon className="size-3.5" />
-                      {gt("Run")}
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span>{gt("Model")}</span>
+                        <BotQuickModelButton
+                          bot={bot}
+                          mode="override"
+                          size="xs"
+                          override={runModelOverride}
+                          overrideSource={runModelOverride ? "manual" : null}
+                          onOverrideChange={setRunModelOverride}
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={customPrompt.trim().length === 0}
+                      >
+                        <PlayIcon className="size-3.5" />
+                        {gt("Run")}
+                      </Button>
+                    </div>
                   </form>
                 </PopoverPopup>
               </Popover>

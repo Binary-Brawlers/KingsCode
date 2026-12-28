@@ -3,6 +3,7 @@
  * right now, the questions bots are waiting on, what runs next, and, before there are any bots,
  * a short explanation of what a bot is with a few starters to begin from.
  */
+import type { ModelSelection } from "@kingscode/contracts";
 import type { Bot, BotItem, BotRun, BotTemplate } from "@kingscode/protocol";
 import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
@@ -25,7 +26,9 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotAvatar } from "./BotAvatar";
+import { taskModelSelection } from "./BotModelPicker";
 import { BotPipelineStrip } from "./BotPipelineStrip";
+import { BotQuickModelButton } from "./BotQuickModelButton";
 import { runSubjectLabel } from "./botActivity.logic";
 import { type BotAvatarReaction, KINGSBOT, resolveBotAvatar } from "./botAvatar.logic";
 import {
@@ -105,6 +108,7 @@ function QuickSummonBar({
   const gt = useGT();
   const active = bots.filter((bot) => !bot.paused);
   const [selectedId, setSelectedId] = useState(() => active[0]?.id ?? "");
+  const [modelOverride, setModelOverride] = useState<ModelSelection | null>(null);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,8 +122,13 @@ function QuickSummonBar({
     setBusy(true);
     setError(null);
     try {
-      await runBotNow(target.id, { prompt: task, subject: task.slice(0, 72) });
+      await runBotNow(target.id, {
+        prompt: task,
+        subject: task.slice(0, 72),
+        ...(modelOverride ? { modelOverride: taskModelSelection(modelOverride) } : {}),
+      });
       setPrompt("");
+      setModelOverride(null);
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -134,7 +143,10 @@ function QuickSummonBar({
       <select
         aria-label={gt("Choose agent to summon")}
         value={target.id}
-        onChange={(event) => setSelectedId(event.target.value)}
+        onChange={(event) => {
+          setSelectedId(event.target.value);
+          setModelOverride(null);
+        }}
         className="h-9 rounded-xl border bg-background px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {active.map((bot) => (
@@ -150,6 +162,15 @@ function QuickSummonBar({
         onChange={(event) => setPrompt(event.target.value)}
         placeholder={gt("Summon {name} for a task…", { name: target.name })}
         className="h-9 min-w-0 flex-1 rounded-xl bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
+      />
+      <BotQuickModelButton
+        bot={target}
+        mode="override"
+        size="sm"
+        disabled={busy || offline}
+        override={modelOverride}
+        overrideSource={modelOverride ? "manual" : null}
+        onOverrideChange={setModelOverride}
       />
       <Button size="sm" type="submit" disabled={busy || offline || !prompt.trim()}>
         <PlayIcon className="size-3.5" />
@@ -302,7 +323,7 @@ function BotCard({
             {actionError}
           </p>
         )}
-        <div className="mt-auto flex flex-wrap gap-1.5">
+        <div className="mt-auto flex flex-wrap gap-1.5 pr-28">
           {unscheduled ? (
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
               {gt("Runs when you ask")}
@@ -321,6 +342,11 @@ function BotCard({
         </div>
       </button>
       {/* Siblings of the card's button, not children, so they stay valid separate controls. */}
+      <div className="pointer-events-none absolute right-4 bottom-3.5 flex justify-end">
+        <div className="pointer-events-auto">
+          <BotQuickModelButton bot={bot} mode="default" size="xs" />
+        </div>
+      </div>
       <div className="absolute top-3 right-3 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
         <QuickAction
           label={gt("Run {bot} now", { bot: bot.name })}

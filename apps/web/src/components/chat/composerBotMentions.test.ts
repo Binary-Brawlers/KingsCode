@@ -1,6 +1,11 @@
 import type { Bot } from "@kingscode/protocol";
 import { describe, expect, it } from "vite-plus/test";
-import { extractSummonedBots, matchComposerBotItems } from "./composerBotMentions";
+import {
+  extractPromptModelOverrides,
+  extractSummonedBots,
+  matchComposerBotItems,
+  type ProviderChoiceEntry,
+} from "./composerBotMentions";
 
 function makeBot(id: string, name: string, slug: string, purpose: string, paused = false): Bot {
   return {
@@ -50,7 +55,32 @@ function makeBot(id: string, name: string, slug: string, purpose: string, paused
 
 const researcher = makeBot("b1", "UI/UX Researcher", "ui-ux-researcher", "User research & synthesis");
 const designer = makeBot("b2", "UI Designer", "ui-designer", "Visual systems and specs");
+const lead = makeBot("b4", "Senior Product Designer", "senior-product-designer", "Critique and strategy");
 const paused = makeBot("b3", "Paused Bot", "paused-bot", "Sleeping", true);
+
+const providers: ReadonlyArray<ProviderChoiceEntry> = [
+  {
+    instanceId: "claude-code",
+    displayName: "Claude",
+    driverKind: "claudeAgent",
+    models: [
+      { slug: "claude-opus-4-5", name: "Claude Opus 4.5", shortName: "Opus 4.5" },
+      { slug: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", shortName: "Sonnet 4.5" },
+    ],
+  },
+  {
+    instanceId: "codex",
+    displayName: "Codex",
+    driverKind: "codex",
+    models: [{ slug: "gpt-5", name: "GPT-5", shortName: "GPT-5" }],
+  },
+  {
+    instanceId: "gemini-cli",
+    displayName: "Gemini",
+    driverKind: "acp",
+    models: [{ slug: "gemini-2.5-pro", name: "Gemini 2.5 Pro", shortName: "Gemini Pro" }],
+  },
+];
 
 describe("matchComposerBotItems", () => {
   it("excludes paused agents and ranks prefix matches first", () => {
@@ -83,5 +113,60 @@ describe("extractSummonedBots", () => {
       [researcher, designer, paused],
     );
     expect(result.summoned).toEqual([]);
+  });
+
+  it("strips inline provider/model tags when extracting summoned bots", () => {
+    const result = extractSummonedBots(
+      "@senior-product-designer[claude-code:claude-opus-4-5] and @ui-designer(codex:gpt-5) review onboarding",
+      [lead, designer, researcher],
+    );
+    expect(result.summoned.map((bot) => bot.slug)).toEqual([
+      "senior-product-designer",
+      "ui-designer",
+    ]);
+    expect(result.cleanedPrompt).toBe("and review onboarding");
+  });
+});
+
+describe("extractPromptModelOverrides", () => {
+  it("parses inline tags with explicit provider:model syntax", () => {
+    const prompt =
+      "@senior-product-designer[claude-code:claude-opus-4-5] @ui-designer(codex:gpt-5) design checkout";
+    const { summoned } = extractSummonedBots(prompt, [lead, designer, researcher]);
+    const overrides = extractPromptModelOverrides(prompt, summoned, providers);
+    expect(overrides.get("b4")).toMatchObject({
+      instanceId: "claude-code",
+      model: "claude-opus-4-5",
+    });
+    expect(overrides.get("b2")).toMatchObject({
+      instanceId: "codex",
+      model: "gpt-5",
+    });
+  });
+
+  it("parses natural-language multi-specialist model assignments", () => {
+    const prompt =
+      "@senior-product-designer using Claude Opus, @ui-designer working with GPT-5, and @ui-ux-researcher on Gemini — design onboarding";
+    const { summoned } = extractSummonedBots(prompt, [lead, designer, researcher]);
+    const overrides = extractPromptModelOverrides(prompt, summoned, providers);
+    expect(overrides.get("b4")).toMatchObject({
+      instanceId: "claude-code",
+      model: "claude-opus-4-5",
+    });
+    expect(overrides.get("b2")).toMatchObject({
+      instanceId: "codex",
+      model: "gpt-5",
+    });
+    expect(overrides.get("b1")).toMatchObject({
+      instanceId: "gemini-cli",
+      model: "gemini-2.5-pro",
+    });
+  });
+
+  it("returns no overrides when no model or provider is mentioned", () => {
+    const prompt = "@ui-designer please polish the empty state card";
+    const { summoned } = extractSummonedBots(prompt, [designer]);
+    const overrides = extractPromptModelOverrides(prompt, summoned, providers);
+    expect(overrides.size).toBe(0);
   });
 });

@@ -11,7 +11,7 @@ use kingscode_core::{BotItemPatch, NewBotItem, NewBotMessage, NewNotification};
 use kingscode_protocol::{
     Bot, BotItem, BotItemLink, BotItemQuestion, BotItemStatus, BotMessageKind, BotResultsTo,
     BotRunsIn, BotScheduleUpsertInput, NotificationAction, NotificationLevel,
-    NotificationSourceKind, ScheduledTaskUpsertSchedule,
+    NotificationSourceKind, ScheduledTaskUpsertSchedule, TaskModelSelection,
 };
 use serde_json::{Value, json};
 
@@ -425,6 +425,16 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "wake": {
                         "type": "boolean",
                         "description": "Whether to wake the peer agent right away; defaults to true.",
+                    },
+                    "provider": {
+                        "type": "string",
+                        "description": "Optional provider/agent id or name to run the peer on for this wake-up only (e.g. 'claude', 'codex', 'opencode'). Leaves the peer's saved default unchanged.",
+                        "maxLength": MAX_ID_CHARS,
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional model slug to run the peer on for this wake-up only (e.g. 'claude-sonnet-4-5', 'gpt-5'). Leaves the peer's saved default unchanged.",
+                        "maxLength": MAX_ID_CHARS,
                     },
                 },
                 "required": ["bot", "message"],
@@ -1170,6 +1180,8 @@ pub(super) async fn bot_list(ctx: &ToolContext, _args: &Value) -> ToolResult {
             "purpose": &each.purpose,
             "paused": each.paused,
             "status": status,
+            "provider": each.model_selection.resolved_agent_id(),
+            "model": &each.model_selection.model,
             "activeSubject": active_run.and_then(|run| run.subject),
             "needsYouCount": needs_you,
             "isYou": each.id == bot.id,
@@ -1367,11 +1379,24 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         Some(Value::Bool(value)) => *value,
         Some(_) => return ToolResult::Err("`wake` must be true or false".to_string()),
     };
+    let provider_arg = match optional_text(args, "provider", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let model_arg = match optional_text(args, "model", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
 
     let peer = match resolve_peer_bot(ctx, &caller, &target_ref).await {
         Ok(peer) => peer,
         Err(err) => return ToolResult::Err(err),
     };
+    let model_override =
+        match resolve_peer_model_override(ctx, &peer, provider_arg, model_arg).await {
+            Ok(selection) => selection,
+            Err(err) => return ToolResult::Err(err),
+        };
     if wake && peer.paused {
         return ToolResult::Err(format!("{} is paused and cannot be woken.", peer.name));
     }
@@ -1468,6 +1493,7 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             summoned_by_bot_id: Some(caller.id.clone()),
             collab_depth: next_depth,
             project_context: None,
+            model_override: model_override.clone(),
         };
         match crate::bot_runner::start_bot_run(&ctx.state, request).await {
             Ok(run) => {
@@ -1489,6 +1515,13 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         .publish(HubEvent::BotMessagesChanged);
     ctx.state.automation_hub.publish(HubEvent::BotsChanged);
 
+    let model_override_json = model_override.as_ref().map(|selection| {
+        json!({
+            "provider": selection.resolved_agent_id(),
+            "model": selection.model,
+        })
+    });
+
     ToolResult::Ok(json!({
         "messageId": recorded.id,
         "to": peer.name,
@@ -1497,6 +1530,64 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         "runId": woke_run_id,
         "wakeError": wake_error,
         "depth": next_depth,
+        "modelOverride": model_override_json,
+    }))
+}
+
+/// Builds a one-off `TaskModelSelection` for waking a peer without altering its saved default.
+async fn resolve_peer_model_override(
+    ctx: &ToolContext,
+    peer: &Bot,
+    provider_arg: Option<String>,
+    model_arg: Option<String>,
+) -> Result<Option<TaskModelSelection>, String> {
+    let provider_trimmed = provider_arg
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let model_trimmed = model_arg
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if provider_trimmed.is_none() && model_trimmed.is_none() {
+        return Ok(None);
+    }
+    let agent_id = match provider_trimmed {
+        Some(raw) => {
+            if raw.chars().any(|ch| ch.is_control()) {
+                return Err("`provider` cannot contain control characters.".to_string());
+            }
+            let lower = raw.to_ascii_lowercase();
+            let resolved = match ctx.state.store.get_settings().await {
+                Ok(settings) => settings
+                    .acp_agents
+                    .iter()
+                    .find(|agent| {
+                        agent.id.eq_ignore_ascii_case(&lower)
+                            || agent.display_name.eq_ignore_ascii_case(&lower)
+                            || agent.command.eq_ignore_ascii_case(&lower)
+                    })
+                    .map(|agent| agent.id.clone()),
+                Err(_) => None,
+            };
+            match resolved {
+                Some(id) => id,
+                None => {
+                    if raw.chars().any(|ch| ch.is_whitespace()) {
+                        return Err(format!("Unknown provider '{raw}'."));
+                    }
+                    raw
+                }
+            }
+        }
+        None => peer.model_selection.resolved_agent_id(),
+    };
+    if agent_id.trim().is_empty() {
+        return Err("Peer has no configured provider; pass `provider` explicitly.".to_string());
+    }
+    Ok(Some(TaskModelSelection {
+        agent_id: agent_id.clone(),
+        instance_id: Some(agent_id),
+        model: model_trimmed,
+        options: None,
     }))
 }
 
