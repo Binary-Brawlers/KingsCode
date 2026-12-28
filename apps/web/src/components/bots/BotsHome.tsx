@@ -11,15 +11,18 @@ import {
   BellRingIcon,
   BriefcaseIcon,
   CalendarClockIcon,
+  ChevronDownIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotAvatar } from "./BotAvatar";
 import { BotPipelineStrip } from "./BotPipelineStrip";
@@ -50,13 +53,18 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export type NewBotOptions =
+  | string
+  | { readonly templateId?: string; readonly mode?: "pick" | "skill" }
+  | undefined;
+
 export function BotsHome({
   bots,
   onNewBot,
 }: {
   readonly bots: ReadonlyArray<Bot>;
-  /** Opens the New bot dialog, at a template when one is given. */
-  readonly onNewBot: (templateId?: string) => void;
+  /** Opens the New agent dialog, optionally at a template or directly in Skill import mode. */
+  readonly onNewBot: (options?: NewBotOptions) => void;
 }) {
   const { summaries, botMessages, nowMs, offline } = useBotDirectory();
   if (bots.length === 0) return <BotsIntro onNewBot={onNewBot} />;
@@ -417,7 +425,7 @@ function NewBotCard({ onClick }: { readonly onClick: () => void }) {
       onClick={onClick}
     >
       <PlusIcon aria-hidden="true" className="size-5" />
-      {gt("New bot")}
+      {gt("New agent")}
     </button>
   );
 }
@@ -526,10 +534,11 @@ function ComingUpStrip({
   );
 }
 
-/** What a bot is, for someone who has never made one, with starters to begin from. */
-function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => void }) {
+/** What an agent is, for someone who has never made one, with optional KingsCode defaults. */
+function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) => void }) {
   const gt = useGT();
   const [templates, setTemplates] = useState<ReadonlyArray<BotTemplate>>([]);
+  const [showDefaults, setShowDefaults] = useState(false);
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the starter gallery once for the empty home
   useEffect(() => {
@@ -577,10 +586,10 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => v
           <BotAvatar avatar={KINGSBOT} size="xl" className="size-36" welcome interactive />
         </div>
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your bots")}</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your agents")}</h2>
           <p className="mx-auto max-w-md text-sm text-muted-foreground">
             {gt(
-              "A bot is a personal helper with one job. It works quietly in the background so you don't have to remember everything yourself.",
+              "Build focused specialists from scratch, convert any SKILL.md pack, and equip them with files, images, links, and live folders.",
             )}
           </p>
         </div>
@@ -596,22 +605,45 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => v
             ))}
           </ul>
         </div>
-        <Button size="lg" onClick={() => onNewBot()}>
-          <PlusIcon className="size-4" />
-          {gt("Create your first bot")}
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Button size="lg" onClick={() => onNewBot()}>
+            <PlusIcon className="size-4" />
+            {gt("Create your first specialist")}
+          </Button>
+          <Button size="lg" variant="outline" onClick={() => onNewBot({ mode: "skill" })}>
+            <SparklesIcon className="size-4" />
+            {gt("Convert from a Skill")}
+          </Button>
+        </div>
         {featured.length === 0 ? null : (
           <div className="w-full space-y-3 text-left">
-            <h3 className="text-xs font-semibold text-muted-foreground">
-              {gt("Or start with a ready-made helper")}
-            </h3>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {featured.map((template) => (
-                <li key={template.id}>
-                  <StarterCard template={template} onPick={() => onNewBot(template.id)} />
-                </li>
-              ))}
-            </ul>
+            <button
+              type="button"
+              aria-expanded={showDefaults}
+              className="flex w-full items-center justify-between rounded-xl border border-dashed border-border/80 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              onClick={() => setShowDefaults((open) => !open)}
+            >
+              <span>{gt("Browse KingsCode default specialists (optional)")}</span>
+              <ChevronDownIcon
+                className={cn("size-4 transition-transform", showDefaults && "rotate-180")}
+              />
+            </button>
+            {showDefaults && (
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  {gt(
+                    "Default specialists built by KingsCode — pick any as a starting point, or create your own from scratch. You can edit their look, skills, and knowledge anytime.",
+                  )}
+                </p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {featured.map((template) => (
+                    <li key={template.id}>
+                      <StarterCard template={template} onPick={() => onNewBot(template.id)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -627,6 +659,7 @@ function StarterCard({
   readonly template: BotTemplate;
   readonly onPick: () => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const [hovered, setHovered] = useState(false);
   return (
@@ -648,6 +681,11 @@ function StarterCard({
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-2">
           <span className="min-w-0 truncate text-sm font-medium">{template.name}</span>
+          {(template.skillNames?.length ?? 0) > 0 && (
+            <Badge size="sm" variant="secondary" className="shrink-0">
+              {gt("{count} playbooks", { count: template.skillNames?.length ?? 0 })}
+            </Badge>
+          )}
           <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground">
             {templateCategoryLabel(template.category, messages)}
           </span>

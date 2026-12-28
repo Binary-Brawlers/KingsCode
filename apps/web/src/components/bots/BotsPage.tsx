@@ -12,9 +12,11 @@ import { useQuietThreadProjection } from "../../state/entities";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  BookOpenIcon,
   CalendarPlusIcon,
   ChevronDownIcon,
   MessageCircleIcon,
+  PaletteIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
@@ -82,7 +84,10 @@ export function BotsPage() {
   const gt = useGT();
   const { bots, loaded, error } = useBotDirectory();
   const daemonActive = isKingsCodeDaemonActive();
-  const [newBot, setNewBot] = useState<{ readonly templateId?: string } | null>(null);
+  const [newBot, setNewBot] = useState<{
+    readonly templateId?: string;
+    readonly mode?: "pick" | "skill";
+  } | null>(null);
   const selected =
     search.bot === undefined ? null : (bots.find((bot) => bot.id === search.bot) ?? null);
 
@@ -140,7 +145,15 @@ export function BotsPage() {
         ) : selected === null ? (
           <BotsHome
             bots={bots}
-            onNewBot={(templateId) => setNewBot(templateId === undefined ? {} : { templateId })}
+            onNewBot={(options) =>
+              setNewBot(
+                typeof options === "string"
+                  ? { templateId: options }
+                  : options === undefined
+                    ? {}
+                    : options,
+              )
+            }
           />
         ) : (
           <BotDetail key={selected.id} bot={selected} bots={bots} />
@@ -149,6 +162,7 @@ export function BotsPage() {
       <NewBotDialog
         open={newBot !== null}
         {...(newBot?.templateId === undefined ? {} : { initialTemplateId: newBot.templateId })}
+        {...(newBot?.mode === undefined ? {} : { initialMode: newBot.mode })}
         onOpenChange={(open) => {
           if (!open) setNewBot(null);
         }}
@@ -252,16 +266,29 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-4 px-4 py-4 sm:px-6">
-          <BotAvatar
-            avatar={bot.avatar}
-            avatarKey={bot.id}
-            size="xl"
-            className="size-24"
-            activity={activity}
-            mood={effectiveMood}
-            reaction={reaction}
-            interactive
-          />
+          <button
+            type="button"
+            aria-label={gt("Customize {bot} appearance", { bot: bot.name })}
+            title={gt("Customize appearance")}
+            className="rounded-2xl transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() =>
+              void navigate({
+                to: "/bots",
+                search: { bot: bot.id, tab: "setup", section: "profile" },
+              })
+            }
+          >
+            <BotAvatar
+              avatar={bot.avatar}
+              avatarKey={bot.id}
+              size="xl"
+              className="size-24"
+              activity={activity}
+              mood={effectiveMood}
+              reaction={reaction}
+              interactive
+            />
+          </button>
           <div className="min-w-0 flex-1 space-y-0.5">
             <h2 className="truncate text-lg font-semibold">{bot.name}</h2>
             <p
@@ -283,6 +310,36 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
             {bot.purpose.length === 0 ? null : (
               <p className="line-clamp-2 text-xs text-muted-foreground">{bot.purpose}</p>
             )}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots",
+                    search: { bot: bot.id, tab: "setup", section: "profile" },
+                  })
+                }
+              >
+                <PaletteIcon className="size-3" />
+                {gt("Edit look")}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots",
+                    search: { bot: bot.id, tab: "setup", section: "knowledge" },
+                  })
+                }
+              >
+                <BookOpenIcon className="size-3" />
+                {gt("Knowledge & skills")}
+              </Button>
+            </div>
             {actionError === null ? null : (
               <p role="alert" className="text-xs text-destructive">
                 {actionError}

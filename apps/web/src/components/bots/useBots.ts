@@ -11,6 +11,7 @@ import type {
   BotCreateInput,
   BotDeleteInput,
   BotDeleteResult,
+  BotDiscoverableSkill,
   BotEventTrigger,
   BotEventTriggerDeleteInput,
   BotEventTriggerDeleteResult,
@@ -30,6 +31,18 @@ import type {
   BotItemStatus,
   BotItemsListInput,
   BotItemsListResult,
+  BotKnowledgeAddFileInput,
+  BotKnowledgeAddFolderInput,
+  BotKnowledgeAddLinkInput,
+  BotKnowledgeDeleteInput,
+  BotKnowledgeDeleteResult,
+  BotKnowledgeEntry,
+  BotKnowledgeListInput,
+  BotKnowledgeListResult,
+  BotKnowledgeMutationResult,
+  BotKnowledgeReadPreviewInput,
+  BotKnowledgeReadPreviewResult,
+  BotKnowledgeUpdateInput,
   BotListResult,
   BotMessage,
   BotMessagesListInput,
@@ -52,8 +65,14 @@ import type {
   BotSchedulesListResult,
   BotSetPausedInput,
   BotSkill,
+  BotSkillCatalogInput,
+  BotSkillCatalogResult,
   BotSkillDeleteInput,
   BotSkillDeleteResult,
+  BotSkillImportPreview,
+  BotSkillImportToBotInput,
+  BotSkillImportToBotResult,
+  BotSkillPreviewImportInput,
   BotSkillWriteInput,
   BotSkillWriteResult,
   BotSkillsListInput,
@@ -214,6 +233,87 @@ export async function writeBotSkill(id: string, name: string, content: string): 
 export function deleteBotSkill(id: string, name: string): Promise<BotSkillDeleteResult> {
   const input: BotSkillDeleteInput = { id, name };
   return request<BotSkillDeleteResult>("bots.skills.delete", input);
+}
+
+/** Discover local `SKILL.md` skills installed on this computer. */
+export async function listDiscoverableSkills(
+  projectCwd?: string,
+): Promise<ReadonlyArray<BotDiscoverableSkill>> {
+  const input: BotSkillCatalogInput =
+    projectCwd === undefined ? {} : { projectCwd };
+  const result = await request<BotSkillCatalogResult>("bots.skills.catalog", input);
+  return result.skills;
+}
+
+/** Parse a local path, GitHub/raw URL, or pasted `SKILL.md` into a specialist draft. */
+export function previewBotSkillImport(
+  input: BotSkillPreviewImportInput,
+): Promise<BotSkillImportPreview> {
+  return request<BotSkillImportPreview>("bots.skills.previewImport", input);
+}
+
+/** Install a `SKILL.md` (and any local companion files) onto an existing specialist. */
+export function importSkillToBot(
+  input: BotSkillImportToBotInput,
+): Promise<BotSkillImportToBotResult> {
+  return request<BotSkillImportToBotResult>("bots.skills.importToBot", input);
+}
+
+/** List all files, images, links, and live folders attached to a specialist. */
+export async function listBotKnowledge(id: string): Promise<ReadonlyArray<BotKnowledgeEntry>> {
+  const input: BotKnowledgeListInput = { id };
+  const result = await request<BotKnowledgeListResult>("bots.knowledge.list", input);
+  return result.entries;
+}
+
+/** Attach a base64-encoded file or reference image to a specialist's knowledge pack. */
+export async function addBotKnowledgeFile(
+  input: BotKnowledgeAddFileInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addFile", input);
+  return result.entry;
+}
+
+/** Save a reference URL (with optional markdown snapshot) to a specialist's knowledge pack. */
+export async function addBotKnowledgeLink(
+  input: BotKnowledgeAddLinkInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addLink", input);
+  return result.entry;
+}
+
+/** Mount a local directory as a live read-only reference folder on a specialist. */
+export async function addBotKnowledgeFolder(
+  input: BotKnowledgeAddFolderInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addFolder", input);
+  return result.entry;
+}
+
+/** Edit an existing knowledge entry's title, note, or tag. */
+export async function updateBotKnowledge(
+  input: BotKnowledgeUpdateInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.update", input);
+  return result.entry;
+}
+
+/** Remove an entry from a specialist's knowledge pack (never deletes live mounted folders). */
+export function deleteBotKnowledge(
+  id: string,
+  entryId: string,
+): Promise<BotKnowledgeDeleteResult> {
+  const input: BotKnowledgeDeleteInput = { id, entryId };
+  return request<BotKnowledgeDeleteResult>("bots.knowledge.delete", input);
+}
+
+/** Read an inline preview (image data URI payload, text snippet, or folder listing). */
+export function readBotKnowledgePreview(
+  id: string,
+  entryId: string,
+): Promise<BotKnowledgeReadPreviewResult> {
+  const input: BotKnowledgeReadPreviewInput = { id, entryId };
+  return request<BotKnowledgeReadPreviewResult>("bots.knowledge.readPreview", input);
 }
 
 /** A bot's chats and its home chat, which may not exist yet. */

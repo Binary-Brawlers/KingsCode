@@ -42,6 +42,7 @@ function template(
     summary: `${id} summary`,
     avatar: { style: "orb", color: "#4F86C6", seed: 1 },
     wakesOn: "Weekdays at 09:00",
+    skillNames: [],
     schedules: [...schedules],
     eventTriggers: [...eventTriggers],
   };

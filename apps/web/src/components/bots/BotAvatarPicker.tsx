@@ -9,7 +9,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotAvatar } from "./BotAvatar";
-import { BOT_PREVIEW_MOODS, type BotMood, botMoodLabel } from "./botAvatar.logic";
+import { BOT_AVATAR_COLORS, BOT_PREVIEW_MOODS, type BotMood, botMoodLabel } from "./botAvatar.logic";
 
 function displayName(value: string) {
   return value.replace(/([a-z])([A-Z])/g, "$1 $2");
@@ -170,6 +170,41 @@ export function BotAvatarPicker({
               ))}
             </select>
           </label>
+          <fieldset disabled={disabled} className="grid gap-1.5">
+            <legend className="text-xs font-medium">{gt("Accent color")}</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              {BOT_AVATAR_COLORS.map((color) => {
+                const active = value.color.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    aria-label={gt("Set accent color {color}", { color })}
+                    aria-pressed={active}
+                    className={cn(
+                      "size-6 rounded-full border border-black/15 transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                      active && "scale-110 ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    )}
+                    style={{ backgroundColor: color }}
+                    onClick={() => onChange({ ...value, color })}
+                  />
+                );
+              })}
+              <label
+                className="relative flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-dashed border-foreground/30 text-2xs text-muted-foreground hover:border-foreground/60"
+                title={gt("Pick custom hex color")}
+              >
+                <span aria-hidden="true">+</span>
+                <input
+                  type="color"
+                  aria-label={gt("Custom accent color")}
+                  value={/^#[0-9a-fA-F]{6}$/.test(value.color) ? value.color : "#6366f1"}
+                  onChange={(event) => onChange({ ...value, color: event.target.value })}
+                  className="absolute inset-0 cursor-pointer opacity-0"
+                />
+              </label>
+            </div>
+          </fieldset>
           {model && (
             <div className="flex items-center gap-3 text-xs">
               <Button
