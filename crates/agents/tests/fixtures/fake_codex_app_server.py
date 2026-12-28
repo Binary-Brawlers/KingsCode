@@ -16,6 +16,10 @@ turn_counter = [0]
 server_request_counter = [0]
 # Whether the client opted into the experimental API in `initialize`.
 experimental = [False]
+# Whether the thread is in plan mode, as its last `collaborationMode` set it.
+plan_mode = [False]
+# Codex offers `request_user_input` outside plan mode only with this feature on.
+DEFAULT_MODE_QUESTIONS = "features.default_mode_request_user_input=true" in sys.argv
 # Request fields the real app-server rejects without the experimental API.
 EXPERIMENTAL_FIELDS = {
     "thread/start": ["runtimeWorkspaceRoots"],
@@ -115,6 +119,25 @@ def run_turn(turn_id, text):
         decision = (answer or {}).get("decision")
         notify("item/completed", {"item": dict(item, status="completed")})
         message_item("msg-edit", "decision:%s" % decision)
+        complete(turn_id)
+    elif text == "ask" and not (plan_mode[0] or DEFAULT_MODE_QUESTIONS):
+        message_item("msg-ask", "request_user_input is unavailable in Default mode")
+        complete(turn_id)
+    elif text in ("ask_async", "ask_async_and_end"):
+        # `request_user_input_async`: a completed message with questions, and no server request.
+        questions = [{"title": "Start now?", "options": ["Yes", "Wait"]},
+                     {"title": "How far?", "options": ["Plan only", "Part 2"]}]
+        if text == "ask_async_and_end":
+            questions = questions[:1]
+        listed = "\n\n".join("\n- ".join([q["title"]] + q["options"]) for q in questions)
+        item = {"type": "agentMessage", "id": "call-async", "text": listed,
+                "phase": "final_answer", "delivery": "async", "questions": questions}
+        notify("item/started", {"item": item})
+        notify("item/completed", {"item": item})
+        if text == "ask_async":
+            steer = wait_for("turn/steer")
+            send({"jsonrpc": "2.0", "id": steer["id"], "result": {"turnId": turn_id}})
+            message_item("msg-async", steer["params"]["input"][0]["text"])
         complete(turn_id)
     elif text == "ask":
         answer = ask("item/tool/requestUserInput", {
@@ -259,6 +282,8 @@ def handle(message):
                          "sandbox": {"type": "workspaceWrite"}}})
     elif method == "turn/start":
         turn_counter[0] += 1
+        if params.get("collaborationMode"):
+            plan_mode[0] = params["collaborationMode"].get("mode") == "plan"
         turn_id = "turn-%d" % turn_counter[0]
         send({"jsonrpc": "2.0", "id": request_id,
               "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})

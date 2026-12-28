@@ -510,6 +510,7 @@ import {
 import {
   buildSecretRequestItem,
   presentKingsCodeToolItem,
+  questionResponseMode,
   readSecretCard,
   resolveSecretRequestItem,
   secretAnswerToDaemonParams,
@@ -5253,6 +5254,7 @@ export class IncrementalThreadProjection {
           type: "user_input_request",
           requestId,
           questions: [...spec.questions],
+          ...questionResponseMode(evt.requested_schema),
         });
         break;
       }
@@ -6273,6 +6275,7 @@ export class IncrementalThreadProjection {
         type: "user_input_request",
         requestId,
         questions: [...spec.questions],
+        ...questionResponseMode(pending.requestedSchema),
       });
     }
 

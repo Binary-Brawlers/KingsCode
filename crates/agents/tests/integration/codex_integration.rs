@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use kingscode_agents::AgentManager;
@@ -65,6 +66,23 @@ where
     match items.into_iter().last() {
         Some(ThreadBroadcastItem::Durable(rec)) => rec.event,
         _ => panic!("expected a durable event"),
+    }
+}
+
+async fn wait_for_question(
+    rx: &mut tokio::sync::broadcast::Receiver<ThreadBroadcastItem>,
+) -> (String, Value) {
+    match wait_for_event(rx, |event| {
+        matches!(event, DurableEvent::UserInputRequested { .. })
+    })
+    .await
+    {
+        DurableEvent::UserInputRequested {
+            request_id,
+            requested_schema,
+            ..
+        } => (request_id, requested_schema),
+        other => panic!("unexpected event {other:?}"),
     }
 }
 
@@ -231,6 +249,33 @@ impl Fixture {
             std::fs::write(self.bin_dir.path().join(marker), ""),
             "write marker",
         );
+    }
+
+    /// Answers an asynchronous question the way the daemon does; returns the turn that got it.
+    async fn answer_async(&self, request_id: &str, content: Value) -> Option<String> {
+        let resolution = ok_or_panic(
+            self.manager
+                .respond_user_input(
+                    &self.thread_id,
+                    request_id,
+                    UserInputAction::Accept,
+                    Some(content),
+                )
+                .await,
+            "answer",
+        );
+        let Some(message) =
+            kingscode_agents::async_questions::answer_message(&resolution.user_input, false)
+        else {
+            panic!("the answer makes a message");
+        };
+        let delivered = ok_or_panic(
+            self.manager
+                .deliver_answer(&self.thread_id, message, None)
+                .await,
+            "deliver_answer",
+        );
+        delivered.turn.map(|turn| turn.id)
     }
 
     async fn thread_status(&self) -> ThreadStatus {
@@ -881,6 +926,153 @@ async fn codex_questions_become_forms() {
             .await,
         Err(kingscode_agents::acp::SecretReplyError::NotFound)
     );
+}
+
+#[tokio::test]
+async fn codex_async_questions_are_answered_with_messages() {
+    let fx = setup().await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    // Codex keeps working while the card is open, and the answer is steered into its turn.
+    fx.send("ask_async").await;
+    let (request_id, schema) = wait_for_question(&mut sub.live_rx).await;
+    assert_eq!(
+        schema.pointer("/properties/question_1/oneOf/1/const"),
+        Some(&json!("Part 2"))
+    );
+    assert_eq!(fx.thread_status().await, ThreadStatus::Running);
+    let answer = json!({ "question_0": "Yes", "question_1_custom": "Part 3" });
+    let turn = fx.answer_async(&request_id, answer.clone()).await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert_eq!(
+        completed_texts(&events),
+        vec!["Question: Start now?\nAnswer: Yes\n\nQuestion: How far?\nAnswer: Part 3"]
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DurableEvent::UserInputResolved { content: Some(content), .. } if *content == answer
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DurableEvent::UserMessage { text, turn_id, .. }
+            if text == "Yes\nPart 3" && Some(turn_id) == turn.as_ref()
+    )));
+
+    // The turn can end first: the card stays open and its answer starts the next turn.
+    fx.send("ask_async_and_end").await;
+    let (request_id, _) = wait_for_question(&mut sub.live_rx).await;
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+    let stored = ok_or_panic(fx.store.get_user_input(&request_id).await, "get_user_input");
+    assert_eq!(stored.status, kingscode_protocol::UserInputStatus::Pending);
+    fx.answer_async(&request_id, json!({ "question_0": "Wait" }))
+        .await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    assert_eq!(
+        completed_texts(&durable_events(&items)),
+        vec!["fake-codex: Question: Start now?\nAnswer: Wait"]
+    );
+
+    // Plan mode asks as before.
+    ok_or_panic(
+        fx.store
+            .set_thread_interaction_mode(&fx.thread_id, InteractionMode::Plan)
+            .await,
+        "plan mode",
+    );
+    fx.send("ask").await;
+    let (request_id, _) = wait_for_question(&mut sub.live_rx).await;
+    ok_or_panic(
+        fx.manager
+            .respond_user_input(
+                &fx.thread_id,
+                &request_id,
+                UserInputAction::Accept,
+                Some(json!({ "color": "Red" })),
+            )
+            .await,
+        "answer",
+    );
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    assert_eq!(completed_texts(&durable_events(&items)), vec!["picked:Red"]);
+}
+
+#[tokio::test]
+async fn codex_queued_answers_keep_the_check_on_their_permissions() {
+    let fx = setup().await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+    // Lets any other queued message's turn use the computer, without a check.
+    let unchecked = Arc::new(AtomicUsize::new(0));
+    let count = unchecked.clone();
+    fx.manager.set_computer_use_authorizer(Box::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    fx.send("ask_async_and_end").await;
+    let (request_id, _) = wait_for_question(&mut sub.live_rx).await;
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+
+    // A turn that waits for an approval can't take the answer, so it goes to the queue.
+    fx.send("cmd:rm -rf build").await;
+    let (approval_id, _, _) = wait_for_permission(&mut sub.live_rx).await;
+    let resolution = ok_or_panic(
+        fx.manager
+            .respond_user_input(
+                &fx.thread_id,
+                &request_id,
+                UserInputAction::Accept,
+                Some(json!({ "question_0": "Yes" })),
+            )
+            .await,
+        "answer",
+    );
+    let Some(message) =
+        kingscode_agents::async_questions::answer_message(&resolution.user_input, true)
+    else {
+        panic!("the answer makes a message");
+    };
+    let checked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let turns = checked.clone();
+    let delivered = ok_or_panic(
+        fx.manager
+            .deliver_answer(
+                &fx.thread_id,
+                message,
+                Some(Box::new(move |turn| turns.lock().push(turn.id.clone()))),
+            )
+            .await,
+        "deliver_answer",
+    );
+    assert!(delivered.turn.is_none() && delivered.queued.is_some());
+    assert!(checked.lock().is_empty());
+
+    ok_or_panic(
+        fx.manager
+            .respond_approval(&approval_id, ApprovalDecision::Deny)
+            .await,
+        "deny",
+    );
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert_eq!(
+        completed_texts(&events),
+        vec!["fake-codex: Question: Start now?\nAnswer: Yes"]
+    );
+    // The answer's turn went through its own check, not the unchecked authorizer.
+    let checked = checked.lock().clone();
+    assert_eq!(checked.len(), 1);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DurableEvent::UserMessage { turn_id, .. } if checked.contains(turn_id)
+    )));
+    assert_eq!(unchecked.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
