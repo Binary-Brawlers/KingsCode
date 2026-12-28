@@ -155,6 +155,15 @@ pub fn format_scope_list(scopes: &[AuthScope]) -> String {
         .join(" ")
 }
 
+/// A second scope `method` needs besides [`required_scope_for_method`].
+pub fn additional_scope_for_method(method: &str) -> Option<AuthScope> {
+    match method {
+        // Writes a file with what the board holds, so it takes reading the board too.
+        "boards.exportFile" => Some(AuthScope::OrchestrationRead),
+        _ => None,
+    }
+}
+
 /// Returns the scope a non-owner client needs to call the WebSocket RPC `method`.
 ///
 /// Unknown and future methods require [`AuthScope::OrchestrationOperate`] so a read-only client

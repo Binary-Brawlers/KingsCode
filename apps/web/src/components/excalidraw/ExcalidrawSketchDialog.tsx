@@ -15,6 +15,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import {
   closeExcalidrawSketchDialog,
   sketchDialogAtom,
+  type SketchAttachHandler,
   type SketchAttachResult,
 } from "./excalidrawSketchBus";
 import type { ExcalidrawSurfaceHandle } from "./ExcalidrawSurface";
@@ -26,7 +27,7 @@ export function ExcalidrawSketchDialogHost(props: {
   readonly projectId?: ProjectId | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly boardsSupported?: boolean;
-  readonly onAttachToComposer: (result: SketchAttachResult) => void;
+  readonly onAttachToComposer: SketchAttachHandler;
 }) {
   const request = useAtomValue(sketchDialogAtom);
   const gt = useGT();
@@ -79,12 +80,8 @@ export function ExcalidrawSketchDialogHost(props: {
         title: effectiveTitle,
         ...(request.editingAttachmentId ? { editingAttachmentId: request.editingAttachmentId } : {}),
       };
-      if (request.onAttach) {
-        request.onAttach(attachResult);
-      } else {
-        props.onAttachToComposer(attachResult);
-      }
-      closeExcalidrawSketchDialog();
+      const attached = (request.onAttach ?? props.onAttachToComposer)(attachResult);
+      if (attached) closeExcalidrawSketchDialog(request.key);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -118,7 +115,7 @@ export function ExcalidrawSketchDialogHost(props: {
           projectId: res.value.board.projectId,
           title: res.value.board.title,
         });
-        closeExcalidrawSketchDialog();
+        closeExcalidrawSketchDialog(request.key);
       } else {
         toastManager.add({
           type: "error",
@@ -136,7 +133,7 @@ export function ExcalidrawSketchDialogHost(props: {
       onOpenChange={(nextOpen, { reason }) => {
         // Escape finishes text or clears a selection in Excalidraw; neither it nor a stray
         // outside click may discard an unsaved sketch.
-        if (nextOpen || reason === "escape-key" || reason === "outside-press") return;
+        if (nextOpen || busy || reason === "escape-key" || reason === "outside-press") return;
         closeExcalidrawSketchDialog();
       }}
     >
@@ -172,13 +169,15 @@ export function ExcalidrawSketchDialogHost(props: {
               size="icon-sm"
               variant="ghost"
               aria-label={gt("Close")}
-              onClick={closeExcalidrawSketchDialog}
+              disabled={busy}
+              onClick={() => closeExcalidrawSketchDialog()}
             >
               <XIcon className="size-4" />
             </Button>
           </div>
         </div>
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        {/* What is being attached or saved must not change underneath it. */}
+        <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
           <ExcalidrawSurfaceLazy
             key={request.key}
             ref={surfaceRef}

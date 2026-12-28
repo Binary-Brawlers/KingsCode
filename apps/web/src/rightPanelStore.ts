@@ -236,7 +236,13 @@ interface RightPanelStoreState {
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
   openBoard: (
     ref: ScopedThreadRef,
-    target: { boardId: string; projectId: string; title?: string },
+    target: {
+      boardId: string;
+      projectId: string;
+      title?: string;
+      /** The board tab this one takes the place of. */
+      replaceSurfaceId?: string;
+    },
   ) => void;
   setBoardTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   setPullRequestDetailTab: (
@@ -998,7 +1004,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               projectId: target.projectId,
               ...(target.title ? { title: target.title } : {}),
             };
-            const next = upsertSurface(current, surface);
+            const open = current.surfaces.some((entry) => entry.id === surface.id);
+            const replaced = target.replaceSurfaceId;
+            const kept =
+              replaced === undefined || replaced === surface.id
+                ? current.surfaces
+                : open
+                  ? current.surfaces.filter((entry) => entry.id !== replaced)
+                  : current.surfaces.map((entry) => (entry.id === replaced ? surface : entry));
+            const next = upsertSurface({ ...current, surfaces: kept }, surface);
             return target.title
               ? {
                   ...next,

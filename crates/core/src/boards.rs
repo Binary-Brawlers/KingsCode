@@ -371,6 +371,21 @@ impl CoreStore {
         board_id: &str,
         include_baseline: bool,
     ) -> Result<BoardDetail, CoreError> {
+        // A save can replace and reclaim a scene between reading its row and its blob.
+        for _ in 0..4 {
+            match self.read_board_detail(board_id, include_baseline).await {
+                Err(CoreError::NotFound(_)) => {}
+                result => return result,
+            }
+        }
+        self.read_board_detail(board_id, include_baseline).await
+    }
+
+    async fn read_board_detail(
+        &self,
+        board_id: &str,
+        include_baseline: bool,
+    ) -> Result<BoardDetail, CoreError> {
         let meta = match self.fetch_board_meta(board_id).await {
             Ok(meta) => meta,
             Err(err) => return Err(err),
@@ -601,7 +616,8 @@ impl CoreStore {
             "UPDATE boards \
              SET title = ?, scene_blob_id = ?, agent_baseline_blob_id = ?, \
                  pending_spec_json = ?, pending_spec_revision = ?, \
-                 revision = ?, agent_baseline_revision = ?, last_shared_revision = ?, \
+                 revision = ?, agent_baseline_revision = ?, \
+                 last_shared_revision = MAX(last_shared_revision, ?), \
                  archived = ?, updated_at_ms = ? \
              WHERE id = ? AND revision = ?",
         )
@@ -766,13 +782,14 @@ impl CoreStore {
                 existing.summary.revision
             )));
         }
-        let next_shared = existing.summary.last_shared_revision.max(shared_revision);
-        if let Err(err) = sqlx::query("UPDATE boards SET last_shared_revision = ? WHERE id = ?")
-            .bind(next_shared)
-            .bind(board_id)
-            .execute(self.db().writer())
-            .await
-        {
+        let acked = sqlx::query(
+            "UPDATE boards SET last_shared_revision = MAX(last_shared_revision, ?) WHERE id = ?",
+        )
+        .bind(shared_revision)
+        .bind(board_id)
+        .execute(self.db().writer())
+        .await;
+        if let Err(err) = acked {
             return Err(CoreError::Database(format!("ack board shared: {err}")));
         }
         self.get_board_summary(board_id).await
@@ -1032,6 +1049,11 @@ mod tests {
             Err(err) => panic!("ack shared: {err}"),
         };
         assert_eq!(shared.last_shared_revision, 2);
+        // A late, older ack never takes the newer one back.
+        match store.ack_board_shared(&created.id, 1).await {
+            Ok(board) => assert_eq!(board.last_shared_revision, 2),
+            Err(err) => panic!("late ack: {err}"),
+        }
         assert_eq!(shared.agent_baseline_revision, 1);
 
         // Minimal valid 8-byte PNG header accepted for preview_revision = 2.

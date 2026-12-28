@@ -172,6 +172,10 @@ export function clientRpcRequiredScopes(
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
+  // Writes a file with what the board holds, so it takes reading the board too.
+  if (method === WS_METHODS.boardsExportFile) {
+    return [AuthFilesystemWriteScope, AuthOrchestrationReadScope];
+  }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }

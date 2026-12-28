@@ -1,4 +1,9 @@
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@kingscode/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@kingscode/contracts";
 import {
   parseExcalidrawScene,
   summarizeExcalidrawScene,
@@ -11,9 +16,8 @@ import {
   ImageIcon,
   LayoutDashboardIcon,
   PaperclipIcon,
-  SaveIcon,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
@@ -24,6 +28,7 @@ import {
   type DraftId,
 } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
+import { useEnvironment } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -31,7 +36,26 @@ import type { ExcalidrawSurfaceHandle } from "../excalidraw/ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "../excalidraw/ExcalidrawSurfaceLazy";
 import { openKingsCodeBoardLink } from "../excalidraw/kingscodeBoardLinks";
 import { BoardLinkPopover } from "../excalidraw/BoardLinkPopover";
+import { type FilePendingListener, useFileSaveSession } from "./fileSaveSessions";
 import { FileSurfaceFailure } from "./fileSurfaceChrome";
+
+const AUTOSAVE_DELAY_MS = 600;
+
+/** Keeps the file's save session open while its canvas is, or edits would be dropped. */
+export function EditableExcalidrawFile({
+  cwd,
+  relativePath,
+  onPendingChange,
+  ...props
+}: Parameters<typeof ExcalidrawFilePreview>[0] & {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly relativePath: string;
+  readonly onPendingChange: FilePendingListener;
+}) {
+  useFileSaveSession({ environmentId: props.environmentId, cwd, relativePath }, onPendingChange);
+  return <ExcalidrawFilePreview {...props} />;
+}
 
 export function ExcalidrawFilePreview(props: {
   readonly text: string;
@@ -53,23 +77,61 @@ export function ExcalidrawFilePreview(props: {
 }) {
   const gt = useGT();
   const surfaceRef = useRef<ExcalidrawSurfaceHandle | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const baseName = (props.name.split("/").at(-1) ?? props.name).replace(
+    /\.excalidraw(?:\.json)?$/i,
+    "",
+  );
   const [selectedCount, setSelectedCount] = useState(0);
-  const lastSavedSigRef = useRef<string | null>(null);
+  const boardsSupported =
+    useEnvironment(props.environmentId ?? null)?.serverConfig?.environment.capabilities.boards ===
+    true;
   const createBoard = useAtomCommand(serverEnvironment.createBoard, { reportFailure: false });
 
-  // P0 guard: never allow editing a workspace file truncated at the 2 MiB read cap.
+  // The canvas keeps its own state, so it remounts only for text it did not write itself.
+  const [canvas, setCanvas] = useState({ key: 0, text: props.text });
+  const lastTextRef = useRef(props.text);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (props.text === lastTextRef.current || saveTimerRef.current !== null) return;
+    lastTextRef.current = props.text;
+    setCanvas((current) => ({ key: current.key + 1, text: props.text }));
+  }, [props.text]);
+
+  const parsed = parseExcalidrawScene(canvas.text);
+  const canEdit =
+    !props.readOnly && props.onSaveText !== undefined && parsed.ok && !parsed.lossy;
+
+  const saveNow = () => {
+    if (saveTimerRef.current === null) return;
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const text = `${JSON.stringify(surface.getSceneJson(), null, 2)}\n`;
+    lastTextRef.current = text;
+    props.onSaveText?.(text);
+  };
+  const scheduleSave = () => {
+    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(saveNow, AUTOSAVE_DELAY_MS);
+  };
+  const saveNowRef = useRef(saveNow);
+  useLayoutEffect(() => {
+    saveNowRef.current = saveNow;
+  });
+  // A layout cleanup still sees the canvas, so closing the tab keeps the last strokes.
+  useLayoutEffect(() => () => saveNowRef.current(), []);
+
+  // A truncated read is not the whole file; saving it would cut the rest off.
   if (props.truncated) {
     return (
       <FileSurfaceFailure
         message={gt(
-          "This `.excalidraw` file exceeds the 2 MiB inline editor limit and was truncated during workspace read. Open it in an external editor to avoid data loss.",
+          "This drawing is larger than 2 MB, so KingsCode can't open it on the canvas. Open it in another editor.",
         )}
       />
     );
   }
-
-  const parsed = useMemo(() => parseExcalidrawScene(props.text), [props.text]);
   if (!parsed.ok) {
     return (
       <FileSurfaceFailure
@@ -77,18 +139,6 @@ export function ExcalidrawFilePreview(props: {
       />
     );
   }
-
-  const canEdit = !props.readOnly && Boolean(props.onSaveText);
-
-  const handleSave = () => {
-    const surface = surfaceRef.current;
-    if (!surface || !props.onSaveText) return;
-    const scene = surface.getSceneJson();
-    const serialized = `${JSON.stringify(scene, null, 2)}\n`;
-    lastSavedSigRef.current = `${scene.elements.length}`;
-    props.onSaveText(serialized);
-    setDirty(false);
-  };
 
   const handleExportPng = async () => {
     const surface = surfaceRef.current;
@@ -98,7 +148,7 @@ export function ExcalidrawFilePreview(props: {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${props.name.replace(/\.excalidraw(?:\.json)?$/i, "")}.png`;
+    a.download = `${baseName}.png`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -112,7 +162,7 @@ export function ExcalidrawFilePreview(props: {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${props.name.replace(/\.excalidraw(?:\.json)?$/i, "")}.excalidraw.svg`;
+    a.download = `${baseName}.excalidraw.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -122,19 +172,20 @@ export function ExcalidrawFilePreview(props: {
     if (!surface || (!props.onAttachSketch && !props.composerDraftTarget)) return;
     const selected = surface.getSelectedElements();
     const selectedOnly = selected.length > 0;
+    // Read before the export, so the text describes the same drawing as the image.
+    const scene = surface.getSceneJson();
     const blob = await surface.exportPng({ selectedOnly });
     if (!blob) {
       toastManager.add({ type: "info", title: gt("Canvas is empty") });
       return;
     }
-    const scene = surface.getSceneJson();
     const targetElements: ReadonlyArray<ExcalidrawRawElement> = selectedOnly
       ? selected
       : scene.elements;
     const summary = summarizeExcalidrawScene(targetElements, { title: props.name });
     const pngFile = new File(
       [blob],
-      `${props.name.replace(/\.excalidraw(?:\.json)?$/i, "")}.png`,
+      `${baseName}.png`,
       { type: "image/png" },
     );
     const previewUrl = URL.createObjectURL(blob);
@@ -151,7 +202,19 @@ export function ExcalidrawFilePreview(props: {
         previewUrl,
         file: pngFile,
       };
-      store.addImages(props.composerDraftTarget, [image], { allowDuplicates: true });
+      const accepted = store.addImages(props.composerDraftTarget, [image], {
+        allowDuplicates: true,
+      });
+      if (accepted.length === 0) {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not attach diagram"),
+          description: gt("You can attach up to {count} files per message.", {
+            count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          }),
+        });
+        return;
+      }
       const existing = (readComposerDraftPrompt(props.composerDraftTarget) ?? "").trim();
       store.setPrompt(
         props.composerDraftTarget,
@@ -170,7 +233,7 @@ export function ExcalidrawFilePreview(props: {
       input: {
         projectId: props.projectId,
         threadId: props.threadRef.threadId,
-        title: props.name.replace(/\.excalidraw(?:\.json)?$/i, ""),
+        title: baseName,
         sourceKind: "scratchpad",
         sceneJson: scene,
       },
@@ -185,6 +248,8 @@ export function ExcalidrawFilePreview(props: {
         type: "success",
         title: gt("Copied to a KingsCode Board"),
       });
+    } else {
+      toastManager.add({ type: "error", title: gt("Could not copy to a board") });
     }
   };
 
@@ -193,20 +258,18 @@ export function ExcalidrawFilePreview(props: {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border bg-card/60 px-2.5 py-1.5">
         <div className="flex items-center gap-1.5">
           {canEdit ? (
-            <Button size="xs" variant={dirty ? "default" : "ghost"} disabled={!dirty} onClick={handleSave}>
-              <SaveIcon className="size-3.5" />
-              <T>Save</T>
-            </Button>
-          ) : null}
-          {canEdit ? (
             <BoardLinkPopover
               disabled={!canEdit}
               selectedCount={selectedCount}
               onApplyLink={(link) => {
-                const count = surfaceRef.current?.setSelectedElementsLink(link) ?? 0;
-                if (count > 0) setDirty(true);
+                surfaceRef.current?.setSelectedElementsLink(link);
               }}
             />
+          ) : null}
+          {parsed.lossy && !props.readOnly ? (
+            <span className="text-muted-foreground text-xs">
+              <T>Read-only: this file has web embeds or links KingsCode can't keep.</T>
+            </span>
           ) : null}
         </div>
         <div className="flex items-center gap-1">
@@ -216,7 +279,7 @@ export function ExcalidrawFilePreview(props: {
               {selectedCount > 0 ? <T>Attach selection</T> : <T>Attach to chat</T>}
             </Button>
           ) : null}
-          {props.environmentId && props.projectId && props.threadRef ? (
+          {boardsSupported && props.projectId && props.threadRef ? (
             <Button size="xs" variant="ghost" onClick={() => void handleCopyAsBoard()}>
               <LayoutDashboardIcon className="size-3.5" />
               <T>Copy as Board</T>
@@ -238,11 +301,12 @@ export function ExcalidrawFilePreview(props: {
         </div>
       </div>
       <ExcalidrawSurfaceLazy
+        key={canvas.key}
         ref={surfaceRef}
         initialScene={parsed.scene}
         viewModeEnabled={!canEdit}
         onSceneChange={() => {
-          if (canEdit) setDirty(true);
+          if (canEdit) scheduleSave();
         }}
         onSelectionChange={(els) => setSelectedCount(els.length)}
         onOpenKingsCodeLink={

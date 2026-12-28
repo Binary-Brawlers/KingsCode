@@ -97,6 +97,7 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@kingscode/contracts";
 import {
   canResumeThread,
@@ -323,8 +324,10 @@ import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { ExcalidrawSketchDialogHost } from "./excalidraw/ExcalidrawSketchDialog";
 import {
-  rememberSketchScene,
-  type SketchAttachResult,
+  placeSketchSummary,
+  readRememberedSketch,
+  rememberSketch,
+  type SketchAttachHandler,
 } from "./excalidraw/excalidrawSketchBus";
 import type { BoardStartThreadPayload } from "./excalidraw/BoardPanel";
 import { buildDraftThreadRouteParams } from "../threadRoutes";
@@ -3477,11 +3480,19 @@ export default function ChatView(props: ChatViewProps) {
         .slice(0, 20)
         .map((t) => ({ id: t.id, title: t.title || gt("Untitled thread") }))
     : [];
-  const handleAttachSketchToComposer = (result: SketchAttachResult) => {
+  const handleAttachSketchToComposer: SketchAttachHandler = (result, board) => {
     const draftStore = useComposerDraftStore.getState();
-    if (result.editingAttachmentId) {
-      draftStore.removeImage(composerDraftTarget, result.editingAttachmentId);
-    }
+    // Sending a board's edits again before the message goes out replaces the earlier copy.
+    const replacedId =
+      result.editingAttachmentId ??
+      (board === undefined
+        ? undefined
+        : draftStore
+            .getComposerDraft(composerDraftTarget)
+            ?.images.find(
+              (image) => readRememberedSketch(image.id)?.board?.boardId === board.boardId,
+            )?.id);
+    if (replacedId !== undefined) draftStore.removeImage(composerDraftTarget, replacedId);
     const attachmentId = randomUUID();
     const imageAttachment: ComposerImageAttachment = {
       type: "image",
@@ -3492,16 +3503,39 @@ export default function ChatView(props: ChatViewProps) {
       previewUrl: result.previewUrl,
       file: result.pngFile,
     };
-    draftStore.addImages(composerDraftTarget, [imageAttachment], { allowDuplicates: true });
-    rememberSketchScene(attachmentId, result.scene);
-    const currentPrompt = (readComposerDraftPrompt(composerDraftTarget) ?? "").trim();
-    const summaryBlock = result.summary.trim();
-    if (summaryBlock.length > 0 && !currentPrompt.includes(summaryBlock)) {
-      const nextPrompt =
-        currentPrompt.length > 0 ? `${currentPrompt}\n\n${summaryBlock}` : summaryBlock;
-      draftStore.setPrompt(composerDraftTarget, nextPrompt);
+    const accepted = draftStore.addImages(composerDraftTarget, [imageAttachment], {
+      allowDuplicates: true,
+    });
+    if (accepted.length === 0) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not attach sketch"),
+        description: gt("You can attach up to {count} files per message.", {
+          count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      });
+      return false;
     }
-    composerRef.current?.focusAtEnd();
+    const summaryBlock = result.summary.trim();
+    const replacedSummary =
+      replacedId === undefined ? undefined : readRememberedSketch(replacedId)?.summary;
+    rememberSketch(attachmentId, {
+      scene: result.scene,
+      title: result.title,
+      summary: summaryBlock,
+      board,
+    });
+    draftStore.setPrompt(
+      composerDraftTarget,
+      placeSketchSummary(
+        readComposerDraftPrompt(composerDraftTarget) ?? "",
+        summaryBlock,
+        replacedSummary,
+      ),
+    );
+    // Moving the caret before the editor has the new prompt would write its old text back.
+    window.requestAnimationFrame(() => composerRef.current?.focusAtEnd());
+    return true;
   };
   const handleAttachSketchToComposerStable = useStableCallback(handleAttachSketchToComposer);
   const handleStartThreadFromBoardSelection = async (
@@ -3542,11 +3576,11 @@ export default function ChatView(props: ChatViewProps) {
     );
     const fileMentions =
       payload.referencedFiles.length > 0
-        ? `Referenced files: ${payload.referencedFiles.map((p) => `@${p}`).join(" ")}\n\n`
+        ? `\n\nReferenced files: ${payload.referencedFiles.map((p) => `@${p}`).join(" ")} `
         : "";
     draftStore.setPrompt(
       nextDraftId,
-      `${fileMentions}From board "${payload.title}" (boardId: ${payload.boardId}):\n\n${payload.summary}`,
+      `From board "${payload.title}" (boardId: ${payload.boardId}):\n\n${payload.summary}${fileMentions}`,
     );
     void navigate({
       to: "/draft/$draftId",
@@ -4236,6 +4270,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
+                                onAttachSketch={handleAttachSketchToComposerStable}
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}

@@ -1598,7 +1598,11 @@ function OpenCommandPaletteDialog(props: {
         openExcalidrawSketchDialog({ mode: "sketch" });
       },
     });
-    if (currentProjectId !== null) {
+    const supportsBoards =
+      environments.find(
+        (environment) => environment.environmentId === previewPanelThreadRef.environmentId,
+      )?.serverConfig?.environment.capabilities.boards === true;
+    if (supportsBoards && currentProjectId !== null) {
       const targetThreadRef = previewPanelThreadRef;
       const targetProjectId = currentProjectId;
       actionItems.push({

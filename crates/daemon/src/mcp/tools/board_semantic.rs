@@ -87,7 +87,14 @@ pub fn sanitize_raw_elements(elements: &[Value]) -> Result<Vec<Value>, String> {
             .get("y")
             .and_then(Value::as_f64)
             .is_some_and(|n| n.is_finite() && n.abs() <= 1_000_000.0);
-        if !x_ok || !y_ok {
+        // The canvas drops anything larger, so it must not be reported as drawn.
+        let size_ok = ["width", "height"].iter().all(|key| match obj.get(*key) {
+            Some(value) => value
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && n.abs() <= 100_000.0),
+            None => true,
+        });
+        if !x_ok || !y_ok || !size_ok {
             continue;
         }
         let mut cloned = obj.clone();
@@ -104,6 +111,26 @@ pub fn sanitize_raw_elements(elements: &[Value]) -> Result<Vec<Value>, String> {
         out.push(Value::Object(cloned));
     }
     Ok(out)
+}
+
+/// Takes `requested` when it is free and short enough, or the first free `{prefix}_{n}`. Element
+/// ids share one namespace across nodes, edges and notes.
+fn claim_id(used: &mut BTreeSet<String>, requested: Option<&str>, prefix: &str) -> String {
+    if let Some(id) = requested.map(str::trim)
+        && !id.is_empty()
+        && id.len() <= 64
+        && used.insert(id.to_string())
+    {
+        return id.to_string();
+    }
+    let mut n: usize = 0;
+    loop {
+        let id = format!("{prefix}_{n}");
+        if used.insert(id.clone()) {
+            return id;
+        }
+        n += 1;
+    }
 }
 
 /// Validates a constrained diagram spec (`nodes`, `edges`, `notes`, `groups`, `layout`) and
@@ -180,6 +207,7 @@ pub fn normalize_and_build_spec_scene(spec: &Value) -> Result<(Value, Value, usi
         clean_nodes.push(Value::Object(entry));
     }
 
+    let mut used_ids = node_ids.clone();
     let mut clean_edges = Vec::new();
     if let Some(raw_edges) = obj.get("edges").and_then(Value::as_array) {
         if raw_edges.len() > MAX_SPEC_EDGES {
@@ -199,12 +227,8 @@ pub fn normalize_and_build_spec_scene(spec: &Value) -> Result<(Value, Value, usi
                 continue;
             }
             let mut entry = Map::new();
-            if let Some(id) = e.get("id").and_then(Value::as_str).map(str::trim)
-                && !id.is_empty()
-                && id.len() <= 64
-            {
-                entry.insert("id".to_string(), json!(id));
-            }
+            let id = claim_id(&mut used_ids, e.get("id").and_then(Value::as_str), "edge");
+            entry.insert("id".to_string(), json!(id));
             entry.insert("from".to_string(), json!(from));
             entry.insert("to".to_string(), json!(to));
             if let Some(label) = e.get("label").and_then(Value::as_str) {
@@ -240,12 +264,8 @@ pub fn normalize_and_build_spec_scene(spec: &Value) -> Result<(Value, Value, usi
                 continue;
             }
             let mut entry = Map::new();
-            if let Some(id) = note.get("id").and_then(Value::as_str).map(str::trim)
-                && !id.is_empty()
-                && id.len() <= 64
-            {
-                entry.insert("id".to_string(), json!(id));
-            }
+            let id = claim_id(&mut used_ids, note.get("id").and_then(Value::as_str), "note");
+            entry.insert("id".to_string(), json!(id));
             entry.insert("text".to_string(), json!(text));
             if let Some(near) = note.get("near").and_then(Value::as_str).map(str::trim)
                 && node_ids.contains(near)
@@ -440,58 +460,84 @@ pub fn apply_patch_to_spec(existing_spec: &Value, patch: &Value) -> Result<Value
     }))
 }
 
-/// Builds a simple, valid fallback Excalidraw scene from a normalized diagram spec so headless
-/// reads and `.excalidraw` exports work immediately before the frontend materializes rich bindings.
-fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
-    let empty: Vec<Value> = Vec::new();
-    let nodes = match normalized_spec.get("nodes").and_then(Value::as_array) {
-        Some(arr) => arr.as_slice(),
-        None => empty.as_slice(),
-    };
-    let edges = match normalized_spec.get("edges").and_then(Value::as_array) {
-        Some(arr) => arr.as_slice(),
-        None => empty.as_slice(),
-    };
-    let notes = match normalized_spec.get("notes").and_then(Value::as_array) {
-        Some(arr) => arr.as_slice(),
-        None => empty.as_slice(),
-    };
-    let layout = match normalized_spec.get("layout").and_then(Value::as_str) {
-        Some(v) => v,
-        None => "TB",
-    };
+const SHAPE_WIDTH: f64 = 200.0;
+const SHAPE_HEIGHT: f64 = 80.0;
+const ARROW_GAP: f64 = 4.0;
 
-    let mut elements = Vec::new();
-    let mut coords: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+/// `x`, `y`, `width`, `height`.
+type Rect = (f64, f64, f64, f64);
 
-    for (idx, node) in nodes.iter().enumerate() {
-        let Some(id) = node.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let label = match node.get("label").and_then(Value::as_str) {
-            Some(v) => v,
-            None => id,
-        };
-        let shape = match node.get("shape").and_then(Value::as_str) {
-            Some(v) => v,
-            None => "rectangle",
-        };
-        let w = 200.0_f64;
-        let h = 80.0_f64;
-        let (x, y) = if layout == "LR" {
-            (80.0 + (idx as f64) * 260.0, 80.0)
-        } else {
-            let col = idx % 3;
-            let row = idx / 3;
-            (80.0 + (col as f64) * 260.0, 80.0 + (row as f64) * 150.0)
-        };
-        coords.insert(id.to_string(), (x, y, w, h));
-        let link = match node.get("link") {
-            Some(v) => v.clone(),
-            None => Value::Null,
-        };
-        let text_id = format!("{id}_label");
-        elements.push(json!({
+/// Fill and stroke for a spec color; mirrors `COLOR_FILL_PALETTE` in `packages/shared/src/excalidraw.ts`.
+fn node_colors(color: Option<&str>) -> (String, String) {
+    let named = |bg: &str, stroke: &str| (bg.to_string(), stroke.to_string());
+    let Some(raw) = color else {
+        return named("#a5d8ff", "#1971c2");
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "green" => named("#b2f2bb", "#2f9e44"),
+        "yellow" => named("#ffec99", "#f08c00"),
+        "orange" => named("#ffd8a8", "#e8590c"),
+        "red" => named("#ffc9c9", "#e03131"),
+        "purple" => named("#d0bfff", "#6741d9"),
+        "gray" => named("#e9ecef", "#495057"),
+        hex if hex.len() >= 4
+            && hex.len() <= 9
+            && hex.starts_with('#')
+            && hex.chars().skip(1).all(|c| c.is_ascii_hexdigit()) =>
+        {
+            named(hex, "#1e1e1e")
+        }
+        _ => named("#a5d8ff", "#1971c2"),
+    }
+}
+
+fn label_element(container_id: &str, rect: Rect, label: &str, font_size: i64) -> Value {
+    let (x, y, w, h) = rect;
+    json!({
+        "id": format!("{container_id}_label"),
+        "type": "text",
+        "x": x + 16.0,
+        "y": y + (h - 24.0) / 2.0,
+        "width": (w - 32.0).max(1.0),
+        "height": 24.0,
+        "angle": 0,
+        "strokeColor": "#1e1e1e",
+        "backgroundColor": "transparent",
+        "fillStyle": "solid",
+        "strokeWidth": 1,
+        "strokeStyle": "solid",
+        "roughness": 1,
+        "opacity": 100,
+        "groupIds": [],
+        "text": label,
+        "originalText": label,
+        "fontSize": font_size,
+        "fontFamily": 5,
+        "textAlign": "center",
+        "verticalAlign": "middle",
+        "containerId": container_id,
+        "isDeleted": false,
+    })
+}
+
+fn shape_elements(
+    id: &str,
+    shape: &str,
+    rect: Rect,
+    label: &str,
+    color: Option<&str>,
+    link: Option<&str>,
+    note: bool,
+) -> [Value; 2] {
+    let (x, y, w, h) = rect;
+    let (background, stroke) = node_colors(color);
+    let custom_data = if note {
+        json!({ "isNote": true })
+    } else {
+        json!({ "specNodeId": id })
+    };
+    [
+        json!({
             "id": id,
             "type": shape,
             "x": x,
@@ -499,125 +545,200 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
             "width": w,
             "height": h,
             "angle": 0,
-            "strokeColor": "#1971c2",
-            "backgroundColor": "#a5d8ff",
+            "strokeColor": stroke,
+            "backgroundColor": background,
             "fillStyle": "solid",
             "strokeWidth": 2,
-            "strokeStyle": "solid",
+            "strokeStyle": if note { "dashed" } else { "solid" },
             "roughness": 1,
             "opacity": 100,
             "groupIds": [],
-            "roundness": { "type": 3 },
-            "boundElements": [{ "id": text_id, "type": "text" }],
+            "roundness": if shape == "ellipse" { Value::Null } else { json!({ "type": 3 }) },
+            "boundElements": [{ "id": format!("{id}_label"), "type": "text" }],
             "link": link,
             "isDeleted": false,
-            "customData": { "specNodeId": id, "label": label },
-        }));
-        elements.push(json!({
-            "id": text_id,
-            "type": "text",
-            "x": x + 16.0,
-            "y": y + 28.0,
-            "width": w - 32.0,
-            "height": 24.0,
-            "angle": 0,
-            "strokeColor": "#1e1e1e",
-            "backgroundColor": "transparent",
-            "fillStyle": "solid",
-            "strokeWidth": 1,
-            "strokeStyle": "solid",
-            "roughness": 1,
-            "opacity": 100,
-            "groupIds": [],
-            "text": label,
-            "originalText": label,
-            "fontSize": 18,
-            "fontFamily": 5,
-            "textAlign": "center",
-            "verticalAlign": "middle",
-            "containerId": id,
-            "isDeleted": false,
-        }));
-    }
+            "customData": custom_data,
+        }),
+        label_element(id, rect, label, if note { 15 } else { 18 }),
+    ]
+}
 
-    for (idx, edge) in edges.iter().enumerate() {
-        let Some(from) = edge.get("from").and_then(Value::as_str) else {
+/// The point where the line from `rect`'s center toward (`tx`, `ty`) leaves the shape.
+fn border_point(rect: Rect, tx: f64, ty: f64) -> (f64, f64) {
+    let (x, y, w, h) = rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let (dx, dy) = (tx - cx, ty - cy);
+    let length = dx.hypot(dy);
+    if length < 1.0 {
+        return (cx, cy);
+    }
+    let along_x = if dx.abs() < f64::EPSILON { f64::INFINITY } else { (w / 2.0) / dx.abs() };
+    let along_y = if dy.abs() < f64::EPSILON { f64::INFINITY } else { (h / 2.0) / dy.abs() };
+    let t = (along_x.min(along_y) + ARROW_GAP / length).min(1.0);
+    (cx + dx * t, cy + dy * t)
+}
+
+fn arrow_elements(
+    id: &str,
+    from: (&str, Rect),
+    to: (&str, Rect),
+    label: Option<&str>,
+    style: &str,
+) -> Vec<Value> {
+    let (from_id, from_rect) = from;
+    let (to_id, to_rect) = to;
+    let center = |(x, y, w, h): Rect| (x + w / 2.0, y + h / 2.0);
+    let (from_cx, from_cy) = center(from_rect);
+    let (to_cx, to_cy) = center(to_rect);
+    let (x, y, w, h) = from_rect;
+    let (sx, sy, dx, dy, points) = if from_id == to_id {
+        // A loop out of the right side.
+        let drop = h * 0.4;
+        let points = json!([[0, 0], [48, 0], [48, drop], [0, drop]]);
+        (x + w, y + h * 0.3, 48.0, drop, points)
+    } else {
+        let (sx, sy) = border_point(from_rect, to_cx, to_cy);
+        let (ex, ey) = border_point(to_rect, from_cx, from_cy);
+        let (dx, dy) = (ex - sx, ey - sy);
+        (sx, sy, dx, dy, json!([[0, 0], [dx, dy]]))
+    };
+    let bound = match label {
+        Some(_) => json!([{ "id": format!("{id}_label"), "type": "text" }]),
+        None => json!([]),
+    };
+    let mut out = vec![json!({
+        "id": id,
+        "type": "arrow",
+        "x": sx,
+        "y": sy,
+        "width": dx.abs(),
+        "height": dy.abs(),
+        "points": points,
+        "strokeColor": "#495057",
+        "strokeStyle": style,
+        "strokeWidth": 2,
+        "endArrowhead": "arrow",
+        "boundElements": bound,
+        "startBinding": { "elementId": from_id, "focus": 0, "gap": ARROW_GAP },
+        "endBinding": { "elementId": to_id, "focus": 0, "gap": ARROW_GAP },
+        "isDeleted": false,
+    })];
+    if let Some(text) = label {
+        let rect = (sx + dx / 2.0 - 60.0, sy + dy / 2.0 - 12.0, 120.0, 24.0);
+        out.push(label_element(id, rect, text, 15));
+    }
+    out
+}
+
+fn element_id(element: &Value) -> Option<&str> {
+    element.get("id").and_then(Value::as_str)
+}
+
+fn bump_version(element: &mut Map<String, Value>) {
+    let version = match element.get("version").and_then(Value::as_i64) {
+        Some(v) => v.saturating_add(1),
+        None => 1,
+    };
+    element.insert("version".to_string(), json!(version));
+}
+
+fn add_bound_element(elements: &mut [Value], owner_id: &str, bound_id: &str, bound_type: &str) {
+    for element in elements {
+        if element_id(element) != Some(owner_id) {
             continue;
-        };
-        let Some(to) = edge.get("to").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(&(fx, fy, fw, fh)) = coords.get(from) else {
-            continue;
-        };
-        let Some(&(tx, ty, tw, th)) = coords.get(to) else {
-            continue;
-        };
-        let eid = match edge.get("id").and_then(Value::as_str) {
-            Some(v) => v.to_string(),
-            None => format!("edge_{idx}_{from}_{to}"),
-        };
-        let sx = fx + fw / 2.0;
-        let sy = fy + fh / 2.0;
-        let dx = (tx + tw / 2.0) - sx;
-        let dy = (ty + th / 2.0) - sy;
-        let stroke_style = match edge.get("style").and_then(Value::as_str) {
-            Some(v) => v,
-            None => "solid",
-        };
-        elements.push(json!({
-            "id": eid,
-            "type": "arrow",
-            "x": sx,
-            "y": sy,
-            "width": dx.abs(),
-            "height": dy.abs(),
-            "points": [[0, 0], [dx, dy]],
-            "strokeColor": "#495057",
-            "strokeStyle": stroke_style,
-            "startBinding": { "elementId": from, "focus": 0, "gap": 4 },
-            "endBinding": { "elementId": to, "focus": 0, "gap": 4 },
-            "isDeleted": false,
-        }));
-        if let Some(label) = edge.get("label").and_then(Value::as_str) {
-            elements.push(json!({
-                "id": format!("{eid}_label"),
-                "type": "text",
-                "x": sx + dx / 2.0,
-                "y": sy + dy / 2.0,
-                "width": 120.0,
-                "height": 20.0,
-                "text": label,
-                "originalText": label,
-                "fontSize": 14,
-                "fontFamily": 5,
-                "containerId": eid,
-                "isDeleted": false,
-            }));
         }
-    }
-
-    for (idx, note) in notes.iter().enumerate() {
-        let Some(text) = note.get("text").and_then(Value::as_str) else {
+        let Some(obj) = element.as_object_mut() else {
             continue;
         };
-        let nid = match note.get("id").and_then(Value::as_str) {
-            Some(v) => v.to_string(),
-            None => format!("note_{idx}"),
+        let mut bound = match obj.get("boundElements").and_then(Value::as_array) {
+            Some(arr) => arr.clone(),
+            None => Vec::new(),
         };
-        elements.push(json!({
-            "id": nid,
-            "type": "text",
-            "x": 80.0 + (idx as f64) * 220.0,
-            "y": 16.0,
-            "width": 200.0,
-            "height": 40.0,
-            "text": text,
-            "originalText": text,
-            "fontSize": 15,
-            "fontFamily": 5,
-            "isDeleted": false,
-        }));
+        bound.push(json!({ "id": bound_id, "type": bound_type }));
+        obj.insert("boundElements".to_string(), Value::Array(bound));
+        bump_version(obj);
+    }
+}
+
+fn element_rect(element: &Value) -> Option<Rect> {
+    let number = |key: &str| element.get(key).and_then(Value::as_f64);
+    match (number("x"), number("y"), number("width"), number("height")) {
+        (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
+        _ => None,
+    }
+}
+
+/// Builds a simple, valid fallback Excalidraw scene from a normalized diagram spec so headless
+/// reads and `.excalidraw` exports work immediately before the frontend materializes rich bindings.
+fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
+    let list = |key: &str| match normalized_spec.get(key).and_then(Value::as_array) {
+        Some(arr) => arr.clone(),
+        None => Vec::new(),
+    };
+    let text = |item: &Value, key: &str| item.get(key).and_then(Value::as_str).map(str::to_string);
+    let horizontal = normalized_spec.get("layout").and_then(Value::as_str) == Some("LR");
+
+    let mut elements = Vec::new();
+    let mut rects: BTreeMap<String, Rect> = BTreeMap::new();
+    for (idx, node) in list("nodes").iter().enumerate() {
+        let (Some(id), Some(label)) = (text(node, "id"), text(node, "label")) else {
+            continue;
+        };
+        let (col, row) = if horizontal { (idx, 0) } else { (idx % 3, idx / 3) };
+        let rect = (
+            80.0 + (col as f64) * 260.0,
+            80.0 + (row as f64) * 150.0,
+            SHAPE_WIDTH,
+            SHAPE_HEIGHT,
+        );
+        rects.insert(id.clone(), rect);
+        let shape = match text(node, "shape") {
+            Some(v) => v,
+            None => "rectangle".to_string(),
+        };
+        elements.extend(shape_elements(
+            &id,
+            &shape,
+            rect,
+            &label,
+            text(node, "color").as_deref(),
+            text(node, "link").as_deref(),
+            false,
+        ));
+    }
+    for (idx, note) in list("notes").iter().enumerate() {
+        let (Some(id), Some(label)) = (text(note, "id"), text(note, "text")) else {
+            continue;
+        };
+        let color = match text(note, "color") {
+            Some(v) => v,
+            None => "yellow".to_string(),
+        };
+        let rect = (80.0 + (idx as f64) * 260.0, -60.0, SHAPE_WIDTH, SHAPE_HEIGHT);
+        elements.extend(shape_elements(&id, "rectangle", rect, &label, Some(&color), None, true));
+    }
+    for edge in &list("edges") {
+        let (Some(id), Some(from), Some(to)) =
+            (text(edge, "id"), text(edge, "from"), text(edge, "to"))
+        else {
+            continue;
+        };
+        let (Some(&from_rect), Some(&to_rect)) = (rects.get(&from), rects.get(&to)) else {
+            continue;
+        };
+        let style = match text(edge, "style") {
+            Some(v) => v,
+            None => "solid".to_string(),
+        };
+        elements.extend(arrow_elements(
+            &id,
+            (&from, from_rect),
+            (&to, to_rect),
+            text(edge, "label").as_deref(),
+            &style,
+        ));
+        add_bound_element(&mut elements, &from, &id, "arrow");
+        add_bound_element(&mut elements, &to, &id, "arrow");
     }
 
     json!({
@@ -632,12 +753,300 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
     })
 }
 
+/// Applies a semantic patch straight to a drawn scene, so the user's layout, arrows, notes and
+/// freehand drawings stay as they are. Unknown ids are errors, never silent no-ops.
+pub fn apply_patch_to_scene(scene: &Value, patch: &Value) -> Result<(Value, usize), String> {
+    let Some(patch_obj) = patch.as_object() else {
+        return Err("`patch` must be an object".to_string());
+    };
+    let list = |key: &str| match patch_obj.get(key).and_then(Value::as_array) {
+        Some(arr) => arr.clone(),
+        None => Vec::new(),
+    };
+    let text = |item: &Value, key: &str| {
+        item.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let mut elements: Vec<Value> = match scene.get("elements").and_then(Value::as_array) {
+        Some(arr) => arr
+            .iter()
+            .filter(|el| el.get("isDeleted").and_then(Value::as_bool) != Some(true))
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
+    let has_id = |elements: &[Value], id: &str| elements.iter().any(|el| element_id(el) == Some(id));
+    let unknown = |id: &str| format!("Board has no element with id `{id}`; board_read lists the ids.");
+
+    let mut removed = BTreeSet::new();
+    for item in list("removeIds") {
+        if let Some(id) = item.as_str() {
+            if !has_id(&elements, id) {
+                return Err(unknown(id));
+            }
+            removed.insert(id.to_string());
+        }
+    }
+    if !removed.is_empty() {
+        // Arrows go with the shape they were attached to, then labels go with their owner.
+        let refers_to_removed = |el: &Value, removed: &BTreeSet<String>, key: &str| {
+            el.get(key)
+                .and_then(|b| b.get("elementId"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| removed.contains(id))
+        };
+        let arrows: Vec<String> = elements
+            .iter()
+            .filter(|el| {
+                refers_to_removed(el, &removed, "startBinding")
+                    || refers_to_removed(el, &removed, "endBinding")
+            })
+            .filter_map(|el| element_id(el).map(str::to_string))
+            .collect();
+        removed.extend(arrows);
+        let labels: Vec<String> = elements
+            .iter()
+            .filter(|el| {
+                el.get("containerId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| removed.contains(id))
+            })
+            .filter_map(|el| element_id(el).map(str::to_string))
+            .collect();
+        removed.extend(labels);
+        elements.retain(|el| element_id(el).is_none_or(|id| !removed.contains(id)));
+        for element in &mut elements {
+            let Some(obj) = element.as_object_mut() else {
+                continue;
+            };
+            if let Some(bound) = obj.get_mut("boundElements").and_then(Value::as_array_mut) {
+                bound.retain(|b| element_id(b).is_none_or(|id| !removed.contains(id)));
+            }
+            if obj
+                .get("frameId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| removed.contains(id))
+            {
+                obj.insert("frameId".to_string(), Value::Null);
+            }
+        }
+    }
+
+    for update in list("updateNodes") {
+        let Some(id) = text(&update, "id") else {
+            return Err("each item in `updateNodes` requires an `id`".to_string());
+        };
+        if !has_id(&elements, &id) {
+            return Err(unknown(&id));
+        }
+        let label = text(&update, "label").map(|raw| clean_text(&raw));
+        let mut missing_label_rect = None;
+        if let Some(ref label) = label {
+            let mut found = false;
+            for element in &mut elements {
+                let owns_text = element.get("type").and_then(Value::as_str) == Some("text")
+                    && (element_id(element) == Some(&id)
+                        || element.get("containerId").and_then(Value::as_str) == Some(&id));
+                if owns_text && let Some(obj) = element.as_object_mut() {
+                    obj.insert("text".to_string(), json!(label));
+                    obj.insert("originalText".to_string(), json!(label));
+                    bump_version(obj);
+                    found = true;
+                }
+            }
+            if !found {
+                missing_label_rect = elements
+                    .iter()
+                    .find(|el| element_id(el) == Some(&id))
+                    .and_then(element_rect);
+            }
+        }
+        if let (Some(label), Some(rect)) = (label.as_ref(), missing_label_rect) {
+            elements.push(label_element(&id, rect, label, 18));
+            add_bound_element(&mut elements, &id, &format!("{id}_label"), "text");
+        }
+        for element in &mut elements {
+            if element_id(element) != Some(&id) {
+                continue;
+            }
+            let Some(obj) = element.as_object_mut() else {
+                continue;
+            };
+            let is_shape = obj
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| matches!(t, "rectangle" | "ellipse" | "diamond"));
+            if is_shape {
+                if let Some(shape) = text(&update, "shape")
+                    && matches!(shape.as_str(), "rectangle" | "ellipse" | "diamond")
+                {
+                    obj.insert("type".to_string(), json!(shape));
+                }
+                if let Some(color) = text(&update, "color") {
+                    let (background, stroke) = node_colors(Some(&color));
+                    obj.insert("backgroundColor".to_string(), json!(background));
+                    obj.insert("strokeColor".to_string(), json!(stroke));
+                }
+            }
+            if let Some(link) = update.get("link") {
+                obj.insert(
+                    "link".to_string(),
+                    json!(link.as_str().and_then(sanitize_board_link)),
+                );
+            }
+            bump_version(obj);
+        }
+    }
+
+    // New shapes go in rows under everything already drawn.
+    let mut left = f64::INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    for rect in elements.iter().filter_map(element_rect) {
+        left = left.min(rect.0);
+        bottom = bottom.max(rect.1 + rect.3);
+    }
+    let (left, top) = if left.is_finite() && bottom.is_finite() {
+        (left, bottom + 80.0)
+    } else {
+        (80.0, 80.0)
+    };
+    let nodes = list("addNodes");
+    let notes = list("addNotes");
+    if nodes.len() > MAX_SPEC_NODES || notes.len() > MAX_SPEC_NOTES {
+        return Err(format!(
+            "`patch` can add at most {MAX_SPEC_NODES} nodes and {MAX_SPEC_NOTES} notes"
+        ));
+    }
+    let mut slot: usize = 0;
+    for (items, note) in [(nodes, false), (notes, true)] {
+        for item in items {
+            let label = match text(&item, if note { "text" } else { "label" }) {
+                Some(raw) => clean_text(&raw),
+                None if note => return Err("each item in `addNotes` requires `text`".to_string()),
+                None => return Err("each item in `addNodes` requires a `label`".to_string()),
+            };
+            let id = match text(&item, "id") {
+                Some(id) => id,
+                None if note => format!("note_{}", uuid::Uuid::new_v4().simple()),
+                None => return Err("each item in `addNodes` requires an `id`".to_string()),
+            };
+            if id.len() > 64 {
+                return Err("`id` must be 1..=64 characters".to_string());
+            }
+            if has_id(&elements, &id) {
+                return Err(format!("Board already has an element with id `{id}`; use `updateNodes`."));
+            }
+            let shape = match text(&item, "shape").as_deref() {
+                Some("ellipse") if !note => "ellipse",
+                Some("diamond") if !note => "diamond",
+                _ => "rectangle",
+            };
+            let color = match text(&item, "color") {
+                Some(color) => Some(color),
+                None if note => Some("yellow".to_string()),
+                None => None,
+            };
+            let near = text(&item, "near").and_then(|near| {
+                elements
+                    .iter()
+                    .find(|el| element_id(el) == Some(&near))
+                    .and_then(element_rect)
+            });
+            let rect = match near {
+                Some((x, y, w, _)) => (x + w + 28.0, y - 12.0, SHAPE_WIDTH, SHAPE_HEIGHT),
+                None => {
+                    let rect = (
+                        left + ((slot % 3) as f64) * 260.0,
+                        top + ((slot / 3) as f64) * 150.0,
+                        SHAPE_WIDTH,
+                        SHAPE_HEIGHT,
+                    );
+                    slot += 1;
+                    rect
+                }
+            };
+            let link = item
+                .get("link")
+                .and_then(Value::as_str)
+                .and_then(sanitize_board_link);
+            elements.extend(shape_elements(
+                &id,
+                shape,
+                rect,
+                &label,
+                color.as_deref(),
+                link.as_deref(),
+                note,
+            ));
+        }
+    }
+
+    let edges = list("addEdges");
+    if edges.len() > MAX_SPEC_EDGES {
+        return Err(format!("`patch` can add at most {MAX_SPEC_EDGES} edges"));
+    }
+    for edge in edges {
+        let (Some(from), Some(to)) = (text(&edge, "from"), text(&edge, "to")) else {
+            return Err("each item in `addEdges` requires `from` and `to`".to_string());
+        };
+        let rect_of = |id: &str| {
+            elements
+                .iter()
+                .find(|el| element_id(el) == Some(id))
+                .and_then(element_rect)
+        };
+        let (Some(from_rect), Some(to_rect)) = (rect_of(&from), rect_of(&to)) else {
+            return Err(unknown(if rect_of(&from).is_none() { &from } else { &to }));
+        };
+        let id = match text(&edge, "id") {
+            Some(id) if id.len() <= 64 && !has_id(&elements, &id) => id,
+            Some(id) => return Err(format!("Edge id `{id}` is already used or too long.")),
+            None => format!("edge_{}", uuid::Uuid::new_v4().simple()),
+        };
+        let style = match text(&edge, "style").as_deref() {
+            Some("dashed") => "dashed",
+            Some("dotted") => "dotted",
+            _ => "solid",
+        };
+        let label = text(&edge, "label").map(|raw| clean_text(&raw));
+        elements.extend(arrow_elements(
+            &id,
+            (&from, from_rect),
+            (&to, to_rect),
+            label.as_deref(),
+            style,
+        ));
+        add_bound_element(&mut elements, &from, &id, "arrow");
+        add_bound_element(&mut elements, &to, &id, "arrow");
+    }
+
+    if elements.len() > MAX_RAW_ELEMENTS {
+        return Err(format!("board exceeds the maximum of {MAX_RAW_ELEMENTS} elements"));
+    }
+    let count = elements.len();
+    let mut next = scene.clone();
+    match next.as_object_mut() {
+        Some(obj) => {
+            obj.insert("elements".to_string(), Value::Array(elements));
+        }
+        None => return Err("existing board scene is not an object".to_string()),
+    }
+    Ok((next, count))
+}
+
 #[derive(Debug, Clone)]
 pub struct SemanticSummary {
     pub element_count: usize,
     pub nodes: Vec<(String, String, String, Option<String>)>,
-    pub edges: Vec<(String, String, Option<String>)>,
-    pub notes: Vec<String>,
+    /// Id, from label, to label, own label.
+    pub edges: Vec<(String, String, String, Option<String>)>,
+    /// What each of `edges` joins, by element id, in the same order.
+    edge_ends: Vec<(String, String)>,
+    /// Id, text.
+    pub notes: Vec<(String, String)>,
     pub text_summary: String,
 }
 
@@ -675,7 +1084,7 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
 
     let mut nodes: Vec<(String, String, String, Option<String>)> = Vec::new();
     let mut label_by_id: BTreeMap<String, String> = BTreeMap::new();
-    let mut notes: Vec<String> = Vec::new();
+    let mut notes: Vec<(String, String)> = Vec::new();
 
     for el in elements {
         if el.get("isDeleted").and_then(Value::as_bool) == Some(true) {
@@ -712,6 +1121,15 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
                 .and_then(Value::as_str)
                 .and_then(sanitize_board_link);
             label_by_id.insert(id.to_string(), label.clone());
+            let is_note = el
+                .get("customData")
+                .and_then(|d| d.get("isNote"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            if is_note {
+                notes.push((id.to_string(), label));
+                continue;
+            }
             nodes.push((id.to_string(), el_type.to_string(), label, link));
         } else if el_type == "text" {
             let has_container = el
@@ -729,13 +1147,14 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
                 };
                 if !text.is_empty() {
                     label_by_id.insert(id.to_string(), text.clone());
-                    notes.push(text);
+                    notes.push((id.to_string(), text));
                 }
             }
         }
     }
 
-    let mut edges: Vec<(String, String, Option<String>)> = Vec::new();
+    let mut edges: Vec<(String, String, String, Option<String>)> = Vec::new();
+    let mut edge_ends: Vec<(String, String)> = Vec::new();
     for el in elements {
         if el.get("isDeleted").and_then(Value::as_bool) == Some(true) {
             continue;
@@ -775,7 +1194,9 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
             },
             None => "(unattached)".to_string(),
         };
-        edges.push((from_label, to_label, label));
+        let end = |id: Option<&str>| id.map_or_else(String::new, str::to_string);
+        edge_ends.push((end(from_id), end(to_id)));
+        edges.push((id.to_string(), from_label, to_label, label));
     }
 
     let mut lines = vec![format!("Board: {title} ({active_count} elements)")];
@@ -790,7 +1211,7 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
     }
     if !edges.is_empty() {
         lines.push("Connections:".to_string());
-        for (from, to, label) in edges.iter().take(80) {
+        for (_, from, to, label) in edges.iter().take(80) {
             match label {
                 Some(l) if !l.is_empty() => lines.push(format!("- {from} --({l})--> {to}")),
                 _ => lines.push(format!("- {from} --> {to}")),
@@ -799,7 +1220,7 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
     }
     if !notes.is_empty() {
         lines.push("Notes:".to_string());
-        for note in notes.iter().take(60) {
+        for (_, note) in notes.iter().take(60) {
             lines.push(format!("- {note}"));
         }
     }
@@ -808,6 +1229,7 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
         element_count: active_count,
         nodes,
         edges,
+        edge_ends,
         notes,
         text_summary: lines.join("\n"),
     }
@@ -847,27 +1269,37 @@ pub fn diff_scenes_semantic(before_scene: &Value, after_scene: &Value, title: &s
         }
     }
 
-    let before_edges: BTreeSet<String> = before
-        .edges
-        .iter()
-        .map(|(f, t, l)| match l {
-            Some(label) if !label.is_empty() => format!("{f} --({label})--> {t}"),
-            _ => format!("{f} --> {t}"),
-        })
-        .collect();
-    let after_edges: BTreeSet<String> = after
-        .edges
-        .iter()
-        .map(|(f, t, l)| match l {
-            Some(label) if !label.is_empty() => format!("{f} --({label})--> {t}"),
-            _ => format!("{f} --> {t}"),
-        })
-        .collect();
-    let added_edges: Vec<String> = after_edges.difference(&before_edges).cloned().collect();
-    let removed_edges: Vec<String> = before_edges.difference(&after_edges).cloned().collect();
+    // Compared by the shapes they join: two shapes can have the same label.
+    let describe = |scene: &SemanticSummary| -> BTreeMap<(String, String, String), String> {
+        scene
+            .edges
+            .iter()
+            .zip(&scene.edge_ends)
+            .map(|((_, from, to, label), (from_id, to_id))| {
+                let (own, text) = match label.as_deref() {
+                    Some(own) if !own.is_empty() => (own, format!("{from} --({own})--> {to}")),
+                    _ => ("", format!("{from} --> {to}")),
+                };
+                ((from_id.clone(), to_id.clone(), own.to_string()), text)
+            })
+            .collect()
+    };
+    let before_edges = describe(&before);
+    let after_edges = describe(&after);
+    let only_in = |edges: &BTreeMap<(String, String, String), String>,
+                   other: &BTreeMap<(String, String, String), String>|
+     -> Vec<String> {
+        edges
+            .iter()
+            .filter(|(key, _)| !other.contains_key(*key))
+            .map(|(_, text)| text.clone())
+            .collect()
+    };
+    let added_edges = only_in(&after_edges, &before_edges);
+    let removed_edges = only_in(&before_edges, &after_edges);
 
-    let before_notes: BTreeSet<&str> = before.notes.iter().map(String::as_str).collect();
-    let after_notes: BTreeSet<&str> = after.notes.iter().map(String::as_str).collect();
+    let before_notes: BTreeSet<&str> = before.notes.iter().map(|(_, text)| text.as_str()).collect();
+    let after_notes: BTreeSet<&str> = after.notes.iter().map(|(_, text)| text.as_str()).collect();
     let added_notes: Vec<String> = after_notes
         .difference(&before_notes)
         .map(|s| (*s).to_string())
@@ -890,10 +1322,10 @@ pub fn diff_scenes_semantic(before_scene: &Value, after_scene: &Value, title: &s
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{
-        apply_patch_to_spec, diff_scenes_semantic, extract_scene_semantic,
+        apply_patch_to_scene, apply_patch_to_spec, diff_scenes_semantic, extract_scene_semantic,
         normalize_and_build_spec_scene, sanitize_board_link, sanitize_raw_elements,
     };
 
@@ -976,5 +1408,108 @@ mod tests {
         assert_eq!(diff.get("addedNodes"), Some(&json!(["SQLite"])));
         assert_eq!(diff.get("removedNodes"), Some(&json!(["Redis"])));
         assert_eq!(diff.get("addedNotes"), Some(&json!(["Single writer pool"])));
+    }
+
+    #[test]
+    fn scene_patch_keeps_what_the_user_drew() {
+        let scene = json!({
+            "type": "excalidraw",
+            "elements": [
+                {"id": "api", "type": "rectangle", "x": 500, "y": 40, "width": 200, "height": 80,
+                 "boundElements": [{"id": "t1", "type": "text"}, {"id": "e1", "type": "arrow"}]},
+                {"id": "t1", "type": "text", "x": 510, "y": 60, "width": 40, "height": 20, "text": "API", "containerId": "api"},
+                {"id": "db", "type": "ellipse", "x": 900, "y": 40, "width": 200, "height": 80},
+                {"id": "e1", "type": "arrow", "x": 700, "y": 80, "width": 200, "height": 0,
+                 "startBinding": {"elementId": "api"}, "endBinding": {"elementId": "db"}},
+                {"id": "pen", "type": "freedraw", "x": 1, "y": 2, "width": 5, "height": 5},
+                {"id": "note", "type": "text", "x": 0, "y": 300, "width": 90, "height": 20, "text": "Keep me"}
+            ]
+        });
+        let patched = |patch: serde_json::Value| match apply_patch_to_scene(&scene, &patch) {
+            Ok((next, _)) => next,
+            Err(err) => panic!("patch failed: {err}"),
+        };
+        let find = |scene: &serde_json::Value, id: &str| {
+            scene
+                .get("elements")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|els| els.iter().find(|el| el.get("id") == Some(&json!(id))).cloned())
+        };
+
+        let added = patched(json!({
+            "updateNodes": [{"id": "api", "label": "Gateway"}],
+            "addNodes": [{"id": "cache", "label": "Cache"}],
+            "addEdges": [{"id": "e2", "from": "api", "to": "cache", "label": "reads"}]
+        }));
+        for id in ["e1", "pen", "note", "db"] {
+            assert!(find(&added, id).is_some(), "{id} must survive");
+        }
+        assert_eq!(
+            find(&added, "api").and_then(|el| el.get("x").cloned()),
+            Some(json!(500))
+        );
+        let summary = extract_scene_semantic(&added, "Arch").text_summary;
+        assert!(summary.contains("Gateway --(reads)--> Cache"), "{summary}");
+        assert!(summary.contains("Keep me"), "{summary}");
+
+        let removed = patched(json!({ "removeIds": ["api"] }));
+        for id in ["api", "t1", "e1"] {
+            assert_eq!(find(&removed, id), None, "{id} must go");
+        }
+        assert!(find(&removed, "pen").is_some());
+
+        for bad in [
+            json!({ "removeIds": ["ghost"] }),
+            json!({ "updateNodes": [{"id": "ghost", "label": "x"}] }),
+            json!({ "addEdges": [{"from": "api", "to": "ghost"}] }),
+            json!({ "addNodes": [{"id": "api", "label": "dup"}] }),
+        ] {
+            assert!(apply_patch_to_scene(&scene, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn repeated_ids_and_oversized_shapes_never_reach_the_canvas() {
+        let spec = json!({
+            "nodes": [{ "id": "edge_0", "label": "A" }, { "id": "b", "label": "B" }],
+            "edges": [{ "from": "edge_0", "to": "b" }, { "id": "b", "from": "b", "to": "edge_0" }],
+            "notes": [{ "id": "b", "text": "N" }]
+        });
+        let scene = match normalize_and_build_spec_scene(&spec) {
+            Ok((_, scene, _)) => scene,
+            Err(err) => panic!("build: {err}"),
+        };
+        let ids: Vec<&str> = scene
+            .get("elements")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|el| el.get("id").and_then(Value::as_str))
+            .collect();
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "{ids:?}");
+        assert_eq!(extract_scene_semantic(&scene, "T").edges.len(), 2);
+
+        let huge = [json!({ "id": "x", "type": "rectangle", "x": 0, "y": 0, "width": 200_000 })];
+        match sanitize_raw_elements(&huge) {
+            Ok(kept) => assert!(kept.is_empty()),
+            Err(err) => panic!("sanitize: {err}"),
+        }
+    }
+
+    #[test]
+    fn an_arrow_moved_between_same_label_shapes_is_a_change() {
+        let scene = |target: &str| {
+            json!({ "elements": [
+                { "id": "a", "type": "rectangle" }, { "id": "b", "type": "rectangle" },
+                { "id": "api", "type": "ellipse" },
+                { "id": "e", "type": "arrow", "startBinding": { "elementId": "api" },
+                  "endBinding": { "elementId": target } }
+            ] })
+        };
+        let diff = diff_scenes_semantic(&scene("a"), &scene("b"), "T");
+        for key in ["addedEdges", "removedEdges"] {
+            assert_eq!(diff.get(key).and_then(Value::as_array).map(Vec::len), Some(1));
+        }
     }
 }

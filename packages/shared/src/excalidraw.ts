@@ -5,7 +5,6 @@
  * - Semantic diff engine for "Send edits to agent"
  * - Zero-DOM Mermaid flowchart/sequence parser -> constrained BoardDiagramSpec
  * - BoardDiagramSpec -> Excalidraw skeleton conversion (layout + groups + notes + links)
- * - Semantic patch application (`addNodes`, `updateNodes`, `removeIds`, `addEdges`, `addNotes`, `rename`)
  */
 
 export const EXCALIDRAW_MAX_SCENE_BYTES = 2 * 1024 * 1024;
@@ -53,22 +52,6 @@ export interface BoardDiagramSpec {
   readonly edges?: ReadonlyArray<BoardEdgeSpec>;
   readonly notes?: ReadonlyArray<BoardNoteSpec>;
   readonly groups?: ReadonlyArray<BoardGroupSpec>;
-}
-
-export interface BoardPatchSpec {
-  readonly rename?: string;
-  readonly addNodes?: ReadonlyArray<BoardNodeSpec>;
-  readonly updateNodes?: ReadonlyArray<{
-    readonly id: string;
-    readonly label?: string;
-    readonly shape?: BoardNodeShape;
-    readonly group?: string | null;
-    readonly color?: string;
-    readonly link?: string | null;
-  }>;
-  readonly removeIds?: ReadonlyArray<string>;
-  readonly addEdges?: ReadonlyArray<BoardEdgeSpec>;
-  readonly addNotes?: ReadonlyArray<BoardNoteSpec>;
 }
 
 export interface ExcalidrawRawElement {
@@ -275,7 +258,12 @@ function isFiniteBounded(value: unknown, limit: number): value is number {
 }
 
 export type ParseSceneResult =
-  | { readonly ok: true; readonly scene: ExcalidrawSceneFile }
+  | {
+      readonly ok: true;
+      readonly scene: ExcalidrawSceneFile;
+      /** Whether sanitizing dropped elements or links, so saving the scene would lose them. */
+      readonly lossy: boolean;
+    }
   | { readonly ok: false; readonly error: string };
 
 export function validateExcalidrawScene(value: unknown): ParseSceneResult {
@@ -293,6 +281,7 @@ export function validateExcalidrawScene(value: unknown): ParseSceneResult {
     };
   }
   const sanitizedElements: ExcalidrawRawElement[] = [];
+  let droppedLinks = 0;
   for (const item of obj.elements) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
     const el = item as Record<string, unknown>;
@@ -307,6 +296,7 @@ export function validateExcalidrawScene(value: unknown): ParseSceneResult {
     if (el.height !== undefined && !isFiniteBounded(el.height, EXCALIDRAW_MAX_DIMENSION)) continue;
     const rawLink = typeof el.link === "string" ? el.link : null;
     const safeLink = rawLink !== null ? sanitizeExcalidrawLink(rawLink) : null;
+    if (rawLink && safeLink === null) droppedLinks += 1;
     sanitizedElements.push({
       ...(el as ExcalidrawRawElement),
       ...(rawLink !== null ? { link: safeLink } : {}),
@@ -322,6 +312,7 @@ export function validateExcalidrawScene(value: unknown): ParseSceneResult {
       : {};
   return {
     ok: true,
+    lossy: droppedLinks > 0 || sanitizedElements.length < obj.elements.length,
     scene: {
       type: typeof obj.type === "string" ? obj.type : "excalidraw",
       version: typeof obj.version === "number" ? obj.version : 2,
@@ -340,6 +331,8 @@ export function parseExcalidrawScene(text: string): ParseSceneResult {
       error: "Excalidraw file exceeds the 2 MiB inline size limit.",
     };
   }
+  // A new, empty file is a blank canvas.
+  if (text.trim().length === 0) return validateExcalidrawScene({ elements: [] });
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -431,6 +424,12 @@ export function extractSemanticBoardGraph(
         typeof el.customData?.label === "string" ? cleanLabel(el.customData.label) : "";
       const label = bound || customLabel || (el.type === "image" ? "[image]" : `[${el.type}]`);
       const safeLink = sanitizeExcalidrawLink(el.link);
+      if (el.customData?.isNote === true) {
+        standaloneTexts.push({ id: el.id, text: label, ...(safeLink ? { link: safeLink } : {}) });
+        nodeLabelById.set(el.id, label);
+        recordLink(label, safeLink);
+        continue;
+      }
       nodes.push({
         id: el.id,
         type: el.type,
@@ -558,13 +557,36 @@ export interface ExcalidrawSceneDiff {
   readonly addedNotes: ReadonlyArray<string>;
   readonly removedNotes: ReadonlyArray<string>;
   readonly movedNodeCount: number;
+  /** Freehand strokes and lines or arrows attached to nothing: only visible in the image. */
+  readonly addedDrawingCount: number;
+  readonly removedDrawingCount: number;
   readonly totalChanges: number;
   readonly summary: string;
 }
 
-function edgeSignature(edge: SemanticBoardEdge): string {
-  const label = edge.label ? ` (${edge.label})` : "";
-  return `${edge.fromLabel} -> ${edge.toLabel}${label}`;
+/** Connections keyed by what they join, so two shapes with the same label stay apart. */
+function describeEdges(edges: ReadonlyArray<SemanticBoardEdge>): Map<string, string> {
+  return new Map(
+    edges.map((edge) => [
+      JSON.stringify([edge.fromId, edge.toId, edge.label ?? ""]),
+      `${edge.fromLabel} -> ${edge.toLabel}${edge.label ? ` (${edge.label})` : ""}`,
+    ]),
+  );
+}
+
+function looseDrawingIds(elements: ReadonlyArray<ExcalidrawRawElement>): Set<string> {
+  return new Set(
+    elements
+      .filter(
+        (el) =>
+          el.isDeleted !== true &&
+          (el.type === "freedraw" ||
+            ((el.type === "line" || el.type === "arrow") &&
+              !el.startBinding?.elementId &&
+              !el.endBinding?.elementId)),
+      )
+      .map((el) => el.id),
+  );
 }
 
 export function diffExcalidrawScenes(
@@ -601,17 +623,26 @@ export function diffExcalidrawScenes(
     }
   }
 
-  const beforeEdgeSet = new Set(before.edges.map(edgeSignature));
-  const afterEdgeSet = new Set(after.edges.map(edgeSignature));
-  const addedEdges = [...afterEdgeSet].filter((sig) => !beforeEdgeSet.has(sig));
-  const removedEdges = [...beforeEdgeSet].filter((sig) => !afterEdgeSet.has(sig));
+  const beforeEdges = describeEdges(before.edges);
+  const afterEdges = describeEdges(after.edges);
+  const addedEdges = [...afterEdges].filter(([key]) => !beforeEdges.has(key)).map(([, text]) => text);
+  const removedEdges = [...beforeEdges]
+    .filter(([key]) => !afterEdges.has(key))
+    .map(([, text]) => text);
 
   const beforeNoteSet = new Set(before.standaloneTexts.map((n) => n.text));
   const afterNoteSet = new Set(after.standaloneTexts.map((n) => n.text));
   const addedNotes = [...afterNoteSet].filter((text) => !beforeNoteSet.has(text));
   const removedNotes = [...beforeNoteSet].filter((text) => !afterNoteSet.has(text));
 
+  const beforeDrawings = looseDrawingIds(beforeElements);
+  const afterDrawings = looseDrawingIds(afterElements);
+  const addedDrawingCount = [...afterDrawings].filter((id) => !beforeDrawings.has(id)).length;
+  const removedDrawingCount = [...beforeDrawings].filter((id) => !afterDrawings.has(id)).length;
+
   const totalChanges =
+    addedDrawingCount +
+    removedDrawingCount +
     addedNodes.length +
     removedNodes.length +
     renamedNodes.length +
@@ -639,6 +670,13 @@ export function diffExcalidrawScenes(
     lines.push(`Repositioned ${movedNodeCount} shape${movedNodeCount === 1 ? "" : "s"}.`);
   }
 
+  if (addedDrawingCount > 0) {
+    lines.push(`Added ${addedDrawingCount} freehand or loose line drawing(s); see the image.`);
+  }
+  if (removedDrawingCount > 0) {
+    lines.push(`Removed ${removedDrawingCount} freehand or loose line drawing(s).`);
+  }
+
   return {
     addedNodes,
     removedNodes,
@@ -648,6 +686,8 @@ export function diffExcalidrawScenes(
     addedNotes,
     removedNotes,
     movedNodeCount,
+    addedDrawingCount,
+    removedDrawingCount,
     totalChanges,
     summary: lines.length > 0 ? lines.join("\n") : "Minor visual/style edits.",
   };
@@ -658,7 +698,7 @@ export function diffExcalidrawScenes(
  * Rejects markup/config directives and converts safe Mermaid syntax into a `BoardDiagramSpec`.
  */
 export function parseMermaidToBoardSpec(source: string): BoardDiagramSpec | null {
-  const trimmed = source.trim();
+  const trimmed = source.trim().replace(/<br\s*\/?>/gi, " ");
   if (trimmed.length === 0 || trimmed.length > 64_000) return null;
   if (/%%\s*\{|<\/?[A-Za-z]|(?:https?|data|blob|file):/i.test(trimmed)) return null;
 
@@ -728,10 +768,14 @@ function parseMermaidSequence(lines: ReadonlyArray<string>): BoardDiagramSpec | 
 }
 
 function parseMermaidNodeToken(raw: string): { id: string; label?: string; shape?: BoardNodeShape } | null {
-  const token = raw.trim();
+  const token = raw.trim().replace(/:::[A-Za-z0-9_-]+$/, "");
   if (!token) return null;
   const patterns: ReadonlyArray<{ regex: RegExp; shape: BoardNodeShape }> = [
     { regex: /^([A-Za-z0-9_-]+)\(\((.+)\)\)$/, shape: "ellipse" },
+    { regex: /^([A-Za-z0-9_-]+)\(\[(.+)\]\)$/, shape: "ellipse" },
+    { regex: /^([A-Za-z0-9_-]+)\[\((.+)\)\]$/, shape: "ellipse" },
+    { regex: /^([A-Za-z0-9_-]+)\[\[(.+)\]\]$/, shape: "rectangle" },
+    { regex: /^([A-Za-z0-9_-]+)\{\{(.+)\}\}$/, shape: "diamond" },
     { regex: /^([A-Za-z0-9_-]+)\{(.+)\}$/, shape: "diamond" },
     { regex: /^([A-Za-z0-9_-]+)\[(.+)\]$/, shape: "rectangle" },
     { regex: /^([A-Za-z0-9_-]+)\((.+)\)$/, shape: "rectangle" },
@@ -748,6 +792,46 @@ function parseMermaidNodeToken(raw: string): { id: string; label?: string; shape
     return { id: token };
   }
   return null;
+}
+
+interface MermaidLink {
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+  readonly dotted: boolean;
+}
+
+/** Finds the links of one statement, skipping text inside brackets or quotes. */
+function findMermaidLinks(line: string): MermaidLink[] {
+  const links: MermaidLink[] = [];
+  let depth = 0;
+  let quoted = false;
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index]!;
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && "[({".includes(char)) depth += 1;
+    else if (!quoted && "])}".includes(char)) depth = Math.max(0, depth - 1);
+    else if (!quoted && depth === 0) {
+      // `-->|label|`, `---`, `-.->`, `==>`, or `-- label -->`, `-. label .->`, `== label ==>`.
+      const rest = line.slice(index);
+      const match =
+        /^(?:<|[ox](?=--))?(?:-{2,}[>xo-]|-\.+->?|={2,}[>=])(?:\s*\|([^|]*)\|)?/.exec(rest) ??
+        /^<?(?:--|-\.|==)\s*(\S.*?)\s*(?:-{2,}[>xo-]|\.+->?|={2,}[>=])/.exec(rest);
+      if (match && (index === 0 || !/[A-Za-z0-9_]/.test(char))) {
+        links.push({
+          start: index,
+          end: index + match[0].length,
+          label: (match[1] ?? "").trim().replace(/^["']|["']$/g, ""),
+          dotted: /^<?-\./.test(match[0]),
+        });
+        index += match[0].length;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  return links;
 }
 
 function parseMermaidFlowchart(
@@ -794,27 +878,32 @@ function parseMermaidFlowchart(
     }
     if (/^(?:style|classDef|class|click|linkStyle)\b/i.test(line)) continue;
 
-    // Edge formats: A -->|label| B, A -- label --> B, A -.-> B, A ==> B
-    const edgeMatch =
-      /^(.+?)\s*(?:(-->|-\.->|==>|--)\s*(?:\|([^|]+)\|)?|(--)\s+([^-\n]+?)\s*(-->))\s*(.+)$/.exec(
-        line,
+    const statement = line.replace(/;$/, "");
+    const links = findMermaidLinks(statement);
+    if (links.length > 0) {
+      // `A --> B --> C` chains links, and `A & B --> C` links every pair.
+      const sides = [...links, null].map((link, position) =>
+        statement
+          .slice(position === 0 ? 0 : links[position - 1]!.end, link?.start)
+          .split(/\s+&\s+/)
+          .map(parseMermaidNodeToken),
       );
-    if (edgeMatch) {
-      const left = parseMermaidNodeToken(edgeMatch[1]!);
-      const right = parseMermaidNodeToken(edgeMatch[7]!);
-      if (left && right) {
-        registerNode(left);
-        registerNode(right);
-        const rawArrow = edgeMatch[2] ?? edgeMatch[6] ?? "-->";
-        const label = (edgeMatch[3] ?? edgeMatch[5] ?? "").trim();
-        edges.push({
-          from: left.id,
-          to: right.id,
-          ...(label ? { label } : {}),
-          style: rawArrow.includes(".") ? "dashed" : "solid",
-        });
-        continue;
-      }
+      if (sides.some((side) => side.includes(null))) return null;
+      const chain = sides as Array<Array<NonNullable<ReturnType<typeof parseMermaidNodeToken>>>>;
+      for (const token of chain.flat()) registerNode(token);
+      links.forEach((link, position) => {
+        for (const from of chain[position]!) {
+          for (const to of chain[position + 1]!) {
+            edges.push({
+              from: from.id,
+              to: to.id,
+              ...(link.label ? { label: link.label } : {}),
+              style: link.dotted ? "dashed" : "solid",
+            });
+          }
+        }
+      });
+      continue;
     }
     const standalone = parseMermaidNodeToken(line.replace(/;$/, ""));
     if (standalone) registerNode(standalone);
@@ -826,66 +915,6 @@ function parseMermaidFlowchart(
     nodes: [...nodes.values()],
     edges,
     ...(groups.length > 0 ? { groups } : {}),
-  };
-}
-
-export function applyBoardPatchToSpec(
-  spec: BoardDiagramSpec,
-  patch: BoardPatchSpec,
-): BoardDiagramSpec {
-  const removeSet = new Set(patch.removeIds ?? []);
-  const nodesMap = new Map<string, BoardNodeSpec>();
-  for (const node of spec.nodes) {
-    if (!removeSet.has(node.id)) {
-      nodesMap.set(node.id, node);
-    }
-  }
-  for (const update of patch.updateNodes ?? []) {
-    const existing = nodesMap.get(update.id);
-    if (!existing) continue;
-    const nextGroup = update.group === null ? undefined : (update.group ?? existing.group);
-    const nextLink = update.link === null ? undefined : (update.link ?? existing.link);
-    const nextShape = update.shape ?? existing.shape;
-    const nextColor = update.color ?? existing.color;
-    nodesMap.set(update.id, {
-      id: existing.id,
-      label: update.label ?? existing.label,
-      ...(nextShape !== undefined ? { shape: nextShape } : {}),
-      ...(nextColor !== undefined ? { color: nextColor } : {}),
-      ...(nextGroup !== undefined ? { group: nextGroup } : {}),
-      ...(nextLink !== undefined ? { link: nextLink } : {}),
-    });
-  }
-  for (const added of patch.addNodes ?? []) {
-    if (!removeSet.has(added.id)) {
-      nodesMap.set(added.id, added);
-    }
-  }
-
-  const keptEdges = (spec.edges ?? []).filter(
-    (edge) =>
-      (!edge.id || !removeSet.has(edge.id)) &&
-      !removeSet.has(edge.from) &&
-      !removeSet.has(edge.to) &&
-      nodesMap.has(edge.from) &&
-      nodesMap.has(edge.to),
-  );
-  const nextEdges = [
-    ...keptEdges,
-    ...(patch.addEdges ?? []).filter((edge) => nodesMap.has(edge.from) && nodesMap.has(edge.to)),
-  ];
-
-  const keptNotes = (spec.notes ?? []).filter(
-    (note) => (!note.id || !removeSet.has(note.id)) && (!note.near || !removeSet.has(note.near)),
-  );
-  const nextNotes = [...keptNotes, ...(patch.addNotes ?? [])];
-
-  return {
-    ...(spec.layout ? { layout: spec.layout } : {}),
-    nodes: [...nodesMap.values()],
-    edges: nextEdges,
-    notes: nextNotes,
-    ...(spec.groups ? { groups: spec.groups.filter((g) => !removeSet.has(g.id)) } : {}),
   };
 }
 
@@ -912,6 +941,35 @@ function resolveNodeColors(color?: string): { bg: string; stroke: string } {
  * `@excalidraw/excalidraw`'s `convertToExcalidrawElements(...)`.
  * Performs clean deterministic topological layering (`TB` / `LR` / `grid`) so shapes never overlap.
  */
+interface ShapeBox {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+const ARROW_GAP = 6;
+
+/** Where the line from the shape's centre to `target` leaves its outline, plus a small gap. */
+function outlinePoint(
+  box: ShapeBox,
+  shape: BoardNodeSpec["shape"],
+  target: ShapeBox,
+): readonly [number, number] {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const dx = target.x + target.w / 2 - cx;
+  const dy = target.y + target.h / 2 - cy;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return [cx, cy];
+  const rx = Math.abs(dx) / (box.w / 2);
+  const ry = Math.abs(dy) / (box.h / 2);
+  const reach =
+    shape === "ellipse" ? Math.hypot(rx, ry) : shape === "diamond" ? rx + ry : Math.max(rx, ry);
+  const t = Math.min(1, 1 / reach + ARROW_GAP / length);
+  return [cx + dx * t, cy + dy * t];
+}
+
 export function boardSpecToExcalidrawSkeletons(
   spec: BoardDiagramSpec,
 ): ReadonlyArray<Record<string, unknown>> {
@@ -965,6 +1023,10 @@ export function boardSpecToExcalidrawSkeletons(
   const GAP_X = 72;
   const GAP_Y = 76;
 
+  const nodeWidth = (node: BoardNodeSpec) =>
+    Math.max(NODE_W, Math.min(320, node.label.length * 9 + 48));
+  const maxWidth = Math.max(NODE_W, ...nodes.map(nodeWidth));
+
   const positions = new Map<string, { x: number; y: number; w: number; h: number }>();
 
   if (layout === "grid") {
@@ -972,9 +1034,9 @@ export function boardSpecToExcalidrawSkeletons(
     nodes.forEach((node, index) => {
       const col = index % cols;
       const row = Math.floor(index / cols);
-      const w = Math.max(NODE_W, Math.min(320, node.label.length * 9 + 48));
+      const w = nodeWidth(node);
       positions.set(node.id, {
-        x: 80 + col * (NODE_W + GAP_X + 40),
+        x: 80 + col * (maxWidth + GAP_X + 40),
         y: 80 + row * (NODE_H + GAP_Y),
         w,
         h: NODE_H,
@@ -992,12 +1054,12 @@ export function boardSpecToExcalidrawSkeletons(
     for (const r of sortedRanks) {
       const layerNodes = layers.get(r)!;
       layerNodes.forEach((node, idx) => {
-        const w = Math.max(NODE_W, Math.min(320, node.label.length * 9 + 48));
+        const w = nodeWidth(node);
         const h = node.shape === "diamond" ? 104 : NODE_H;
         const x =
           layout === "LR"
-            ? 80 + r * (NODE_W + GAP_X + 70)
-            : 80 + idx * (NODE_W + GAP_X + 40);
+            ? 80 + r * (maxWidth + GAP_X + 70)
+            : 80 + idx * (maxWidth + GAP_X + 40);
         const y =
           layout === "LR"
             ? 80 + idx * (NODE_H + GAP_Y)
@@ -1008,6 +1070,14 @@ export function boardSpecToExcalidrawSkeletons(
   }
 
   const skeletons: Array<Record<string, unknown>> = [];
+  const usedIds = new Set(nodeIds);
+  /** Element ids share one namespace, so a repeated or missing id gets a free one. */
+  const elementId = (requested: string | undefined, prefix: string): string => {
+    let id = requested ?? `${prefix}_0`;
+    for (let n = 1; usedIds.has(id); n += 1) id = `${prefix}_${n}`;
+    usedIds.add(id);
+    return id;
+  };
 
   // Group frames (computed from bounding box of member nodes)
   for (const group of spec.groups ?? []) {
@@ -1027,13 +1097,14 @@ export function boardSpecToExcalidrawSkeletons(
     }
     if (!Number.isFinite(minX)) continue;
     skeletons.push({
-      id: `frame_${group.id}`,
+      id: elementId(`frame_${group.id}`, "frame"),
       type: "frame",
       name: group.label,
       x: minX - 32,
       y: minY - 40,
       width: maxX - minX + 64,
       height: maxY - minY + 72,
+      children: members.map((member) => member.id),
     });
   }
 
@@ -1057,27 +1128,41 @@ export function boardSpecToExcalidrawSkeletons(
       roundness: node.shape === "ellipse" ? null : { type: 3 },
       label: { text: node.label, fontSize: 18 },
       ...(safeLink ? { link: safeLink } : {}),
-      ...(node.group ? { frameId: `frame_${node.group}` } : {}),
-      customData: { specNodeId: node.id, label: node.label },
+      customData: { specNodeId: node.id },
     });
   }
 
   // Bound arrows
-  edges.forEach((edge, idx) => {
+  const shapeById = new Map(nodes.map((node) => [node.id, node.shape]));
+  edges.forEach((edge) => {
     const fromPos = positions.get(edge.from);
     const toPos = positions.get(edge.to);
     if (!fromPos || !toPos) return;
-    const startX = fromPos.x + fromPos.w / 2;
-    const startY = fromPos.y + fromPos.h / 2;
-    const endX = toPos.x + toPos.w / 2;
-    const endY = toPos.y + toPos.h / 2;
+    const [startX, startY] =
+      edge.from === edge.to
+        ? [fromPos.x + fromPos.w, fromPos.y + fromPos.h * 0.3]
+        : outlinePoint(fromPos, shapeById.get(edge.from), toPos);
+    const [endX, endY] = outlinePoint(toPos, shapeById.get(edge.to), fromPos);
+    const loop = fromPos.h * 0.4;
+    // Always given: Excalidraw replaces a width or height of 0 with 100.
+    const points =
+      edge.from === edge.to
+        ? [
+            [0, 0],
+            [48, 0],
+            [48, loop],
+            [0, loop],
+          ]
+        : [
+            [0, 0],
+            [endX - startX, endY - startY],
+          ];
     skeletons.push({
-      id: edge.id ?? `edge_${idx}_${edge.from}_${edge.to}`,
+      id: elementId(edge.id, "edge"),
       type: "arrow",
       x: startX,
       y: startY,
-      width: endX - startX,
-      height: endY - startY,
+      points,
       strokeStyle: edge.style ?? "solid",
       strokeColor: "#495057",
       start: { id: edge.from },
@@ -1089,11 +1174,11 @@ export function boardSpecToExcalidrawSkeletons(
   // Sticky notes
   notes.forEach((note, idx) => {
     const anchor = note.near ? positions.get(note.near) : undefined;
-    const x = anchor ? anchor.x + anchor.w + 28 : 80 + idx * 220;
-    const y = anchor ? anchor.y - 12 : 40;
+    const x = anchor ? anchor.x + anchor.w + 28 : 80 + idx * 250;
+    const y = anchor ? anchor.y - 12 : -60;
     const { bg, stroke } = resolveNodeColors(note.color ?? "yellow");
     skeletons.push({
-      id: note.id ?? `note_${idx}`,
+      id: elementId(note.id, "note"),
       type: "rectangle",
       x,
       y,
@@ -1104,7 +1189,7 @@ export function boardSpecToExcalidrawSkeletons(
       fillStyle: "solid",
       strokeStyle: "dashed",
       label: { text: note.text, fontSize: 15 },
-      customData: { isNote: true, near: note.near },
+      customData: { isNote: true },
     });
   });
 

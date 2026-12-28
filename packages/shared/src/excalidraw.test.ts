@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { readBoardToolReference } from "./boardRef.ts";
 import {
-  applyBoardPatchToSpec,
   boardSpecToExcalidrawSkeletons,
   diffExcalidrawScenes,
   formatKingsCodeFileLink,
@@ -123,17 +123,115 @@ describe("excalidraw shared utilities", () => {
     expect(spec?.edges).toHaveLength(2);
     expect(spec?.groups).toEqual([{ id: "backend", label: "Backend" }]);
 
-    const patched = applyBoardPatchToSpec(spec!, {
-      addNodes: [{ id: "D", label: "Worker" }],
-      addEdges: [{ from: "B", to: "D", label: "jobs" }],
-    });
-    expect(patched.nodes).toHaveLength(4);
-    const skeletons = boardSpecToExcalidrawSkeletons(patched);
-    expect(skeletons.length).toBeGreaterThanOrEqual(5);
+    const skeletons = boardSpecToExcalidrawSkeletons(spec!);
+    expect(skeletons).toHaveLength(6);
+    // Excalidraw throws on a frame without children.
+    expect(skeletons.find((el) => el.type === "frame")?.children).toEqual(["A", "B", "C"]);
 
     // Rejects dangerous Mermaid markup/directives
     expect(parseMermaidToBoardSpec("%%{init: {'theme': 'dark'}}%%\ngraph TD\nA-->B")).toBeNull();
     expect(parseMermaidToBoardSpec("graph TD\nA[<img src=x>]-->B")).toBeNull();
+  });
+
+  it("reads the Mermaid link forms agents write", () => {
+    const edges = (body: string) =>
+      parseMermaidToBoardSpec(`graph TD\n${body}`)?.edges?.map((edge) =>
+        [edge.from, edge.label ?? "", edge.to, edge.style].join("|"),
+      );
+    expect(edges("A --> B --> C")).toEqual(["A||B|solid", "B||C|solid"]);
+    expect(edges("A & B --> C;")).toEqual(["A||C|solid", "B||C|solid"]);
+    expect(edges("A -- sends --> B")).toEqual(["A|sends|B|solid"]);
+    expect(edges("A -. maybe .-> B")).toEqual(["A|maybe|B|dashed"]);
+    expect(edges("A[Say --> hi] ==>|go| B[(DB)]")).toEqual(["A|go|B|solid"]);
+    expect(edges("A --- B")).toEqual(["A||B|solid"]);
+    expect(edges("my-app-->web-ui")).toEqual(["my-app||web-ui|solid"]);
+    expect(parseMermaidToBoardSpec("graph TD\nA[Line<br/>two]")?.nodes[0]?.label).toBe("Line two");
+    // A link it cannot read fails the diagram instead of dropping the link.
+    expect(parseMermaidToBoardSpec("graph TD\nA --> B[unclosed")).toBeNull();
+  });
+
+  it("opens empty files as a blank canvas and reports scenes it cannot keep whole", () => {
+    expect(parseExcalidrawScene("  \n")).toMatchObject({ ok: true, lossy: false });
+    const box = { id: "a", type: "rectangle", x: 0, y: 0 };
+    const lossy = (element: object) => {
+      const parsed = parseExcalidrawScene(JSON.stringify({ elements: [box, element] }));
+      return parsed.ok && parsed.lossy;
+    };
+    expect(lossy({ ...box, id: "b" })).toBe(false);
+    expect(lossy({ ...box, id: "b", type: "embeddable" })).toBe(true);
+    expect(lossy({ ...box, id: "b", link: "mailto:a@example.com" })).toBe(true);
+  });
+
+  it("notices an arrow moved between shapes with the same label", () => {
+    const shape = (id: string, x: number) => [
+      { id, type: "rectangle", x, y: 0, width: 100, height: 60 },
+      { id: `${id}_t`, type: "text", x, y: 0, text: "Worker", containerId: id },
+    ];
+    const scene = (target: string) => [
+      ...shape("a", 0),
+      ...shape("b", 200),
+      { id: "api", type: "ellipse", x: 0, y: 200, width: 100, height: 60 },
+      {
+        id: "arrow",
+        type: "arrow",
+        x: 0,
+        y: 0,
+        startBinding: { elementId: "api" },
+        endBinding: { elementId: target },
+      },
+    ];
+    expect(diffExcalidrawScenes(scene("a"), scene("a")).totalChanges).toBe(0);
+    const diff = diffExcalidrawScenes(scene("a"), scene("b"));
+    expect(diff.addedEdges).toHaveLength(1);
+    expect(diff.removedEdges).toHaveLength(1);
+  });
+
+  it("never gives two drawn elements the same id", () => {
+    const ids = boardSpecToExcalidrawSkeletons({
+      nodes: [
+        { id: "edge_0", label: "A" },
+        { id: "note_0", label: "B" },
+      ],
+      edges: [
+        { from: "edge_0", to: "note_0" },
+        { id: "edge_0", from: "note_0", to: "edge_0" },
+      ],
+      notes: [{ text: "N" }],
+    }).map((el) => el.id);
+    expect(ids).toHaveLength(5);
+    expect(new Set(ids).size).toBe(5);
+  });
+
+  it("draws arrows from outline to outline, also straight down", () => {
+    const skeletons = boardSpecToExcalidrawSkeletons({
+      nodes: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    });
+    const byId = (id: string) => skeletons.find((el) => el.id === id) as Record<string, number>;
+    const arrow = skeletons.find((el) => el.type === "arrow")!;
+    const [, [dx, dy]] = arrow.points as [number, number][] as [
+      [number, number],
+      [number, number],
+    ];
+    const [a, b] = [byId("a"), byId("b")];
+    expect(dx).toBe(0);
+    expect(arrow.y).toBeGreaterThanOrEqual(a.y! + a.height!);
+    expect((arrow.y as number) + dy).toBeLessThanOrEqual(b.y!);
+  });
+
+  it("measures titles in characters, like the server", () => {
+    const board = { boardId: "brd_1", title: "😀".repeat(200), revision: 1, elementCount: 0 };
+    expect(readBoardToolReference(board)?.title).toBe(board.title);
+    expect(readBoardToolReference({ ...board, title: "😀".repeat(201) })).toBeUndefined();
+  });
+
+  it("counts freehand strokes as changes", () => {
+    const diff = diffExcalidrawScenes([], [{ id: "pen", type: "freedraw", x: 0, y: 0 }]);
+    expect(diff.totalChanges).toBe(1);
+    expect(diff.summary).toContain("see the image");
   });
 
   it("extracts board references from board_create/board_update tool outputs", () => {

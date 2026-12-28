@@ -3,6 +3,7 @@ import { filePreviewDelimiter } from "@kingscode/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@kingscode/client-runtime/file-preview";
+import { EXCALIDRAW_MAX_SCENE_BYTES } from "@kingscode/shared/excalidraw";
 import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -207,6 +208,9 @@ export function AttachmentFilePreview(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
   const url = props.file ? localUrl : remoteUrl;
+  // Drawings carry their images, and half of one cannot be opened.
+  const maxTextBytes =
+    kind === "excalidraw" ? EXCALIDRAW_MAX_SCENE_BYTES : FILE_TEXT_PREVIEW_MAX_BYTES;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -241,18 +245,18 @@ export function AttachmentFilePreview(props: {
         : await fetch(url, {
             signal: controller.signal,
             ...(props.sizeBytes > 0
-              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+              ? { headers: { Range: `bytes=0-${maxTextBytes}` } }
               : {}),
             cache: revision === 0 ? "default" : "reload",
           });
-      const result = await readFilePreviewResponse(response, controller.signal);
+      const result = await readFilePreviewResponse(response, controller.signal, maxTextBytes);
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
+  }, [url, needsText, streamsText, maxTextBytes, revision, props.sizeBytes, props.file, refresh]);
   const failure = error ?? (needsText ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -329,7 +333,7 @@ export function AttachmentFilePreview(props: {
       <DelimitedTablePreview name={props.name} text={content.text} delimiter={delimiter} />
     ) : kind === "excalidraw" && rendered ? (
       <Suspense fallback={<FileSurfaceLoading />}>
-        <ExcalidrawFilePreview name={props.name} text={content.text} readOnly />
+        <ExcalidrawFilePreview name={props.name} text={content.text} truncated={content.truncated} readOnly />
       </Suspense>
     ) : kind === "mermaid" && rendered ? (
       <Suspense fallback={<FileSurfaceLoading />}>

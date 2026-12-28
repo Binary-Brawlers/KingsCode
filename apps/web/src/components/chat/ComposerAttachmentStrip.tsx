@@ -243,6 +243,7 @@ export function ComposerAttachmentMediaRow({
   environmentId,
   attachmentDraftTarget,
   canOperateThread,
+  onEditSketch,
   onExpandImage,
   onCopySnapshot,
   onFileOpen,
@@ -264,6 +265,8 @@ export function ComposerAttachmentMediaRow({
   readonly attachmentDraftTarget: ScopedThreadRef | DraftId;
   readonly canOperateThread: boolean;
   readonly onCopySnapshot: (imageId: string) => Promise<void>;
+  /** Reopens an attached sketch on its canvas; false for any other image. */
+  readonly onEditSketch: (imageId: string) => boolean;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
   readonly onRemoveImage: (imageId: string) => void;
@@ -324,6 +327,7 @@ export function ComposerAttachmentMediaRow({
                   aria-label={gt("Preview {name}", { name: image.name })}
                   disabled={!ready}
                   onClick={() => {
+                    if (onEditSketch(image.id)) return;
                     const preview = buildExpandedImagePreview(images, image.id, onCopySnapshot);
                     if (!preview) return;
                     onExpandImage(preview);
@@ -711,6 +715,7 @@ export function ComposerRestingImagePreviews({
   images,
   allImages,
   resolvedTheme,
+  onEditSketch,
   onExpandImage,
   onCopySnapshot,
   onShowMore,
@@ -719,6 +724,8 @@ export function ComposerRestingImagePreviews({
   readonly allImages: ReadonlyArray<ComposerImageAttachment>;
   readonly resolvedTheme: "light" | "dark";
   readonly onCopySnapshot: (imageId: string) => Promise<void>;
+  /** Reopens an attached sketch on its canvas; false for any other image. */
+  readonly onEditSketch: (imageId: string) => boolean;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onShowMore: () => void;
 }) {
@@ -739,6 +746,7 @@ export function ComposerRestingImagePreviews({
             aria-label={gt("Preview {name}", { name: image.name })}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
+              if (onEditSketch(image.id)) return;
               const preview = buildExpandedImagePreview(allImages, image.id, onCopySnapshot);
               if (preview) onExpandImage(preview);
             }}

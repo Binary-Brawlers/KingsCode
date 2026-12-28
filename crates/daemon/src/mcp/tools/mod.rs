@@ -10,7 +10,7 @@
 //! user allowed to.
 
 mod background_tasks;
-mod board;
+pub(crate) mod board;
 mod board_semantic;
 mod bot_admin;
 mod bots;

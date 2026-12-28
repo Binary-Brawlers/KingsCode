@@ -32,6 +32,27 @@ describe("board surface & kingscode:// deep links", () => {
     expect(state.surfaces.some((s) => s.kind === "thread" && s.threadId === "thr-child")).toBe(true);
   });
 
+  it("opens issue and pull request links only with a project", () => {
+    const threadRef = scopeThreadRef(EnvironmentId.make("env-test"), ThreadId.make("thr-links"));
+    const projectId = ProjectId.make("proj-1");
+    const links = [
+      { kind: "issue", tracker: "github", scope: "acme/app", key: "7" },
+      { kind: "pr", repository: "acme/app", number: 9 },
+    ] as const;
+    const kinds = () =>
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      ).surfaces.map((surface) => surface.kind);
+
+    for (const link of links) expect(openKingsCodeBoardLink(link, { threadRef })).toBe(false);
+    expect(kinds()).toEqual([]);
+    for (const link of links) {
+      expect(openKingsCodeBoardLink(link, { threadRef, projectId })).toBe(true);
+    }
+    expect(kinds()).toEqual(["issue", "pull-request"]);
+  });
+
   it("opens, renames, and preserves board surfaces across persistence migration", () => {
     const envId = EnvironmentId.make("env-test");
     const threadId = ThreadId.make("thr-board");

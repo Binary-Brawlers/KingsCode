@@ -115,7 +115,10 @@ import {
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { readRememberedSketch } from "../excalidraw/excalidrawSketchBus";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@kingscode/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
@@ -345,6 +348,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const ackBoardShared = useAtomCommand(serverEnvironment.ackBoardShared, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -1514,6 +1520,10 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        for (const image of composerImages) {
+          const board = readRememberedSketch(image.id)?.board;
+          if (board) void ackBoardShared({ environmentId, input: board });
+        }
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

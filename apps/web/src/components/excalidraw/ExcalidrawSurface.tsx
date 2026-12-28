@@ -5,7 +5,10 @@ import {
   Excalidraw,
   exportToBlob,
   exportToSvg,
+  getSceneVersion,
   MainMenu,
+  restoreElements,
+  viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import type {
   AppState,
@@ -34,7 +37,11 @@ import { ensureLocalExcalidrawAssetPath } from "./excalidrawAssetPath";
 
 ensureLocalExcalidrawAssetPath();
 
+export type SurfaceViewport = Pick<AppState, "scrollX" | "scrollY" | "zoom">;
+
 export interface ExcalidrawSurfaceHandle {
+  /** What part of the drawing is on screen, or null while there is none. */
+  readonly getViewport: () => SurfaceViewport | null;
   readonly getSceneJson: () => ExcalidrawSceneFile;
   readonly getElements: () => ReadonlyArray<ExcalidrawRawElement>;
   readonly getSelectedElements: () => ReadonlyArray<ExcalidrawRawElement>;
@@ -49,7 +56,11 @@ export interface ExcalidrawSurfaceHandle {
   readonly replaceScene: (scene: ExcalidrawSceneFile) => void;
   readonly materializePendingSpec: (pendingSpec: unknown) => ExcalidrawSceneFile | null;
   readonly setSelectedElementsLink: (link: string | null) => number;
-  readonly appendLinkedFileNode: (relativePath: string, label?: string) => void;
+  /** Adds a box linked to the file, centred on a point of the window. */
+  readonly appendLinkedFileNode: (
+    relativePath: string,
+    at: { readonly clientX: number; readonly clientY: number },
+  ) => void;
   readonly appendThreadBadge: (threadId: string, label: string, nearSelected?: boolean) => void;
   readonly loadBackgroundImage: (input: {
     readonly dataUrl: string;
@@ -62,21 +73,48 @@ export interface ExcalidrawSurfaceHandle {
 export interface ExcalidrawSurfaceProps {
   readonly ref?: Ref<ExcalidrawSurfaceHandle>;
   readonly initialScene?: ExcalidrawSceneFile | null;
+  /** Where to open the scene; it is fitted to the canvas without one. */
+  readonly initialViewport?: SurfaceViewport | null;
   readonly viewModeEnabled?: boolean;
   readonly zenModeEnabled?: boolean;
   readonly autoFocus?: boolean;
   readonly className?: string;
-  readonly onSceneChange?: (
-    elements: ReadonlyArray<ExcalidrawRawElement>,
-    appState: Record<string, unknown>,
-    files: Record<string, unknown>,
-  ) => void;
+  /** The drawing itself changed; selecting, panning and zooming do not count. */
+  readonly onSceneChange?: () => void;
   readonly onSelectionChange?: (selectedElements: ReadonlyArray<ExcalidrawRawElement>) => void;
   readonly onOpenKingsCodeLink?: ((link: KingsCodeBoardLink) => void) | undefined;
+  /** The initial scene is on the canvas, so the handle can change it. */
   readonly onReady?: ((handle: ExcalidrawSurfaceHandle) => void) | undefined;
 }
 
 const MAX_EXCALIDRAW_EXPORT_DIM = 2_400;
+
+/** Elements from agents and files have rough text boxes and bindings; measure and repair them. */
+function normalizeElements(
+  elements: ReadonlyArray<ExcalidrawRawElement>,
+): ReturnType<typeof restoreElements> {
+  return restoreElements(elements as unknown as ExcalidrawElement[], null, {
+    // Only for text Excalidraw did not write itself; that has no `seed` yet.
+    refreshDimensions: elements.some((el) => el.type === "text" && el.seed === undefined),
+    repairBindings: true,
+  });
+}
+
+/** Changes whenever the saved drawing would. */
+function sceneSignature(elements: ReadonlyArray<ExcalidrawElement>, background: string): string {
+  return `${getSceneVersion(elements)}:${elements.length}:${background}`;
+}
+
+/** An edited copy with a new version, which is how Excalidraw notices a change. */
+function withChanges(element: ExcalidrawElement, changes: Partial<ExcalidrawElement>) {
+  return {
+    ...element,
+    ...changes,
+    version: element.version + 1,
+    versionNonce: Math.floor(Math.random() * 2 ** 31),
+    updated: Date.now(),
+  } as ExcalidrawElement;
+}
 
 function toSupportedImageMime(
   mimeType: string,
@@ -86,6 +124,20 @@ function toSupportedImageMime(
   if (lower === "image/webp") return "image/webp";
   if (lower === "image/gif") return "image/gif";
   return "image/png";
+}
+
+/** What is selected, with the labels of selected shapes and the contents of selected frames. */
+function selectedWithContents(api: ExcalidrawImperativeAPI) {
+  const elements = api.getSceneElements();
+  const selectedIds = api.getAppState().selectedElementIds ?? {};
+  const included = new Set(
+    elements
+      .filter((el) => selectedIds[el.id] === true || (el.frameId && selectedIds[el.frameId]))
+      .map((el) => el.id),
+  );
+  return elements.filter(
+    (el) => included.has(el.id) || (el.type === "text" && el.containerId && included.has(el.containerId)),
+  );
 }
 
 function buildSceneFile(api: ExcalidrawImperativeAPI): ExcalidrawSceneFile {
@@ -108,6 +160,7 @@ function buildSceneFile(api: ExcalidrawImperativeAPI): ExcalidrawSceneFile {
 export default function ExcalidrawSurface({
   ref,
   initialScene,
+  initialViewport = null,
   viewModeEnabled = false,
   zenModeEnabled = false,
   autoFocus = false,
@@ -120,9 +173,15 @@ export default function ExcalidrawSurface({
   const { resolvedTheme } = useTheme();
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const lastSelectionSigRef = useRef("");
-  const readySignaledRef = useRef(false);
+  const signatureRef = useRef<string | null>(null);
 
   const buildHandle = (): ExcalidrawSurfaceHandle => ({
+    getViewport: () => {
+      const api = apiRef.current;
+      if (!api || api.getSceneElements().length === 0) return null;
+      const { scrollX, scrollY, zoom } = api.getAppState();
+      return { scrollX, scrollY, zoom };
+    },
     getSceneJson: () => {
       const api = apiRef.current;
       if (!api) {
@@ -147,19 +206,12 @@ export default function ExcalidrawSurface({
     getSelectedElements: () => {
       const api = apiRef.current;
       if (!api) return [];
-      const selectedIds = api.getAppState().selectedElementIds ?? {};
-      return (api.getSceneElements() as unknown as ReadonlyArray<ExcalidrawRawElement>).filter(
-        (el) => el.isDeleted !== true && selectedIds[el.id] === true,
-      );
+      return selectedWithContents(api) as unknown as ReadonlyArray<ExcalidrawRawElement>;
     },
     exportPng: async (options) => {
       const api = apiRef.current;
       if (!api) return null;
-      const all = api.getSceneElements().filter((el) => !el.isDeleted);
-      const selectedIds = api.getAppState().selectedElementIds ?? {};
-      const target = options?.selectedOnly
-        ? all.filter((el) => selectedIds[el.id] === true)
-        : all;
+      const target = options?.selectedOnly ? selectedWithContents(api) : api.getSceneElements();
       if (target.length === 0) return null;
       const appState = api.getAppState();
       return exportToBlob({
@@ -177,11 +229,7 @@ export default function ExcalidrawSurface({
     exportSvg: async (options) => {
       const api = apiRef.current;
       if (!api) return null;
-      const all = api.getSceneElements().filter((el) => !el.isDeleted);
-      const selectedIds = api.getAppState().selectedElementIds ?? {};
-      const target = options?.selectedOnly
-        ? all.filter((el) => selectedIds[el.id] === true)
-        : all;
+      const target = options?.selectedOnly ? selectedWithContents(api) : api.getSceneElements();
       if (target.length === 0) return null;
       const appState = api.getAppState();
       const svg = await exportToSvg({
@@ -224,12 +272,27 @@ export default function ExcalidrawSurface({
       }
       if (!spec || spec.nodes.length === 0) return null;
       const skeletons = boardSpecToExcalidrawSkeletons(spec);
+      // Spec ids stay the element ids, so agents can patch the shapes they named.
       const converted = convertToExcalidrawElements(
         skeletons as unknown as Parameters<typeof convertToExcalidrawElements>[0],
+        { regenerateIds: false },
       );
-      api.updateScene({
-        elements: converted,
+      // Excalidraw puts an arrow in a frame when either end is; the frame then cuts it off.
+      const byId = new Map(converted.map((el) => [el.id, el]));
+      const drawn = converted.map((el) => {
+        const arrow = el.type === "text" && el.containerId ? byId.get(el.containerId) : el;
+        if (arrow?.type !== "arrow") return el;
+        const frames = [arrow.startBinding, arrow.endBinding].map(
+          (binding) => byId.get(binding?.elementId ?? "")?.frameId ?? null,
+        );
+        return { ...el, frameId: frames[0] === frames[1] ? (frames[0] ?? null) : null };
       });
+      api.updateScene({ elements: drawn });
+      // The agent's own drawing, not an edit.
+      signatureRef.current = sceneSignature(
+        api.getSceneElementsIncludingDeleted(),
+        api.getAppState().viewBackgroundColor,
+      );
       requestAnimationFrame(() => {
         api.scrollToContent(converted, { fitToContent: true });
       });
@@ -245,7 +308,7 @@ export default function ExcalidrawSurface({
       const nextElements = api.getSceneElements().map((el) => {
         if (!el.isDeleted && selectedIds[el.id] === true) {
           updatedCount += 1;
-          return { ...el, link: safeLink };
+          return withChanges(el, { link: safeLink });
         }
         return el;
       });
@@ -254,27 +317,29 @@ export default function ExcalidrawSurface({
       }
       return updatedCount;
     },
-    appendLinkedFileNode: (relativePath, label) => {
+    appendLinkedFileNode: (relativePath, at) => {
       const api = apiRef.current;
       if (!api) return;
       const fileLink = formatKingsCodeFileLink(relativePath);
       if (!fileLink) return;
-      const display = label || relativePath.split("/").at(-1) || relativePath;
+      const display = relativePath.split("/").at(-1) || relativePath;
       const existing = api.getSceneElements().filter((el) => !el.isDeleted);
-      const offset = existing.length * 16;
+      const center = viewportCoordsToSceneCoords(at, api.getAppState());
+      const width = Math.max(190, Math.min(320, display.length * 9 + 44));
+      const height = 74;
       const skeleton = {
         type: "rectangle",
-        x: 120 + (offset % 240),
-        y: 120 + (offset % 180),
-        width: Math.max(190, Math.min(320, display.length * 9 + 44)),
-        height: 74,
+        x: center.x - width / 2,
+        y: center.y - height / 2,
+        width,
+        height,
         backgroundColor: "#e7f5ff",
         strokeColor: "#1971c2",
         fillStyle: "solid",
         roundness: { type: 3 },
         link: fileLink,
         label: { text: display, fontSize: 16 },
-        customData: { linkedFile: relativePath, label: display },
+        customData: { linkedFile: relativePath },
       };
       const added = convertToExcalidrawElements([
         skeleton,
@@ -316,9 +381,10 @@ export default function ExcalidrawSurface({
       const api = apiRef.current;
       if (!api) return;
       const fileId = `bg_${Date.now()}` as FileId;
-      const safeWidth = Math.max(100, Math.min(1_600, width));
-      const scale = safeWidth / Math.max(1, width);
-      const safeHeight = Math.max(80, Math.round(height * scale));
+      // One scale for both sides, so nothing is stretched.
+      const scale = Math.min(1, 1_600 / Math.max(1, width, height));
+      const safeWidth = Math.max(1, width * scale);
+      const safeHeight = Math.max(1, height * scale);
       api.addFiles([
         {
           id: fileId,
@@ -358,6 +424,11 @@ export default function ExcalidrawSurface({
     <div
       data-excalidraw-surface="true"
       className={cn("relative size-full min-h-0 flex-1 overflow-hidden", className)}
+      onPointerDownCapture={(event) => {
+        // Excalidraw cancels the press, so focus would stay in the composer and take its shortcuts.
+        const root = event.currentTarget.querySelector<HTMLElement>(".excalidraw");
+        if (root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+      }}
       onPaste={(event) => {
         // Keep clipboard paste events inside Excalidraw rather than bubbling to ChatComposer.
         event.stopPropagation();
@@ -366,21 +437,18 @@ export default function ExcalidrawSurface({
       <Excalidraw
         excalidrawAPI={(api) => {
           apiRef.current = api;
-          if (!readySignaledRef.current) {
-            readySignaledRef.current = true;
-            onReady?.(buildHandle());
-          }
         }}
         initialData={
           initialScene
             ? {
-                elements: initialScene.elements as unknown as ExcalidrawElement[],
+                elements: normalizeElements(initialScene.elements),
                 appState: {
                   ...(initialScene.appState as Partial<AppState> | undefined),
+                  ...initialViewport,
                   theme: resolvedTheme,
                 },
                 files: (initialScene.files ?? {}) as BinaryFiles,
-                scrollToContent: true,
+                scrollToContent: initialViewport === null,
               }
             : {
                 appState: { theme: resolvedTheme },
@@ -415,13 +483,20 @@ export default function ExcalidrawSurface({
             event.preventDefault();
           }
         }}
-        onChange={(elements, appState, files) => {
+        onChange={(elements, appState) => {
+          // Excalidraw reports every state change, and none before the initial scene has loaded.
+          const signature = sceneSignature(elements, appState.viewBackgroundColor);
+          const previous = signatureRef.current;
+          signatureRef.current = signature;
+          if (previous === null) {
+            if (initialViewport === null && elements.length > 0) {
+              requestAnimationFrame(() =>
+                apiRef.current?.scrollToContent(undefined, { fitToContent: true }),
+              );
+            }
+            onReady?.(buildHandle());
+          } else if (previous !== signature) onSceneChange?.();
           const rawElements = elements as unknown as ReadonlyArray<ExcalidrawRawElement>;
-          onSceneChange?.(
-            rawElements,
-            appState as unknown as Record<string, unknown>,
-            files as unknown as Record<string, unknown>,
-          );
           if (onSelectionChange) {
             const selectedIds = appState.selectedElementIds ?? {};
             const keys = Object.keys(selectedIds)

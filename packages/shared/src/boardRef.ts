@@ -24,7 +24,7 @@ export interface BoardToolReference {
 function boundedString(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > maxLength) return undefined;
+  if (trimmed.length === 0 || [...trimmed].length > maxLength) return undefined;
   return trimmed;
 }
 

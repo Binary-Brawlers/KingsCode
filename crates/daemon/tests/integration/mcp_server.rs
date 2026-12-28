@@ -9,7 +9,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
-use kingscode_core::{NewAuthClient, NewBot, ThreadBroadcastItem};
+use kingscode_core::{NewAuthClient, NewBot, ThreadBroadcastItem, UpdateBoardRecord};
 use kingscode_daemon::auth::sha256_hex;
 use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, build_router};
@@ -3441,4 +3441,88 @@ async fn mcp_thread_group_tool_and_spawn_group_batching_work() {
     );
 
     h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_agent_patch_keeps_the_users_board_edits() {
+    let h = Harness::start().await;
+    let project_id = h.add_project("boards").await;
+    let thread = h.add_thread(&project_id, None).await;
+    let token = h.token_for(&thread.id).await;
+
+    let (is_error, created) = h
+        .call_tool(
+            &token,
+            "board_create",
+            json!({ "title": "Plan", "spec": {
+                "nodes": [{ "id": "api", "label": "API" }, { "id": "db", "label": "DB" }],
+                "edges": [{ "from": "api", "to": "db", "label": "SQL" }],
+            } }),
+        )
+        .await;
+    assert!(!is_error, "{created}");
+    let board_id = str_at(&created, "/board/boardId");
+
+    // The user opens the board (which clears the spec), moves a shape and adds a note.
+    let store = &h.state().store;
+    let detail = ok_or_panic(store.get_board_detail(&board_id, false).await, "board");
+    let mut scene = detail.scene_json;
+    let elements = some_or_panic(
+        scene.get_mut("elements").and_then(Value::as_array_mut),
+        "elements",
+    );
+    elements.push(json!({ "id": "mine", "type": "text", "x": 9, "y": 9, "width": 9, "height": 9, "text": "Use WAL" }));
+    let edited = ok_or_panic(
+        store
+            .update_board(UpdateBoardRecord {
+                board_id: board_id.clone(),
+                expected_revision: 1,
+                title: None,
+                scene_json: Some(scene),
+                pending_spec_json: Some(None),
+                archived: None,
+                update_agent_baseline: false,
+            })
+            .await,
+        "user edit",
+    );
+    assert_eq!(edited.revision, 2);
+
+    // Replacing the diagram needs proof the agent saw the edit; renaming does not adopt it.
+    let replacement = json!({ "boardId": board_id, "spec": { "nodes": [{ "id": "x", "label": "X" }] } });
+    let (is_error, refused) = h.call_tool(&token, "board_update", replacement).await;
+    assert!(is_error, "{refused}");
+    let (is_error, renamed) = h
+        .call_tool(&token, "board_update", json!({ "boardId": board_id, "title": "Plan B" }))
+        .await;
+    assert!(!is_error, "{renamed}");
+
+    let (is_error, patched) = h
+        .call_tool(
+            &token,
+            "board_update",
+            json!({ "boardId": board_id, "patch": {
+                "addNodes": [{ "id": "cache", "label": "Cache" }],
+                "addEdges": [{ "from": "api", "to": "cache" }],
+            } }),
+        )
+        .await;
+    assert!(!is_error, "{patched}");
+    let (_, read) = h
+        .call_tool(&token, "board_read", json!({ "boardId": board_id }))
+        .await;
+    let summary = str_at(&read, "/summary");
+    for expected in ["API --(SQL)--> DB", "API --> Cache", "Use WAL"] {
+        assert!(summary.contains(expected), "{expected} missing: {summary}");
+    }
+    assert_eq!(read.pointer("/notes/0/id"), Some(&json!("mine")));
+
+    let (is_error, stale) = h
+        .call_tool(
+            &token,
+            "board_update",
+            json!({ "boardId": board_id, "expectedRevision": 2, "patch": { "removeIds": ["mine"] } }),
+        )
+        .await;
+    assert!(is_error, "{stale}");
 }

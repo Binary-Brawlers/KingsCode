@@ -22,8 +22,8 @@ export function BoardRenderCard(props: {
   const getPreviewUrl = useAtomCommand(serverEnvironment.getBoardPreviewUrl, {
     reportFailure: false,
   });
-  const [rawPreviewUrl, setRawPreviewUrl] = useState<string | null>(null);
-  const previewSrc = useMediaElementSrc(rawPreviewUrl);
+  const [preview, setPreview] = useState<{ url: string; revision: number } | null>(null);
+  const previewSrc = useMediaElementSrc(preview?.url ?? null);
 
   useEffect(() => {
     if (!httpBaseUrl) return;
@@ -31,7 +31,7 @@ export function BoardRenderCard(props: {
     void getPreviewUrl({ environmentId, input: { boardId: board.boardId } }).then((res) => {
       if (cancelled || res._tag !== "Success") return;
       const full = resolveAssetUrl(httpBaseUrl, res.value.relativeUrl);
-      if (full) setRawPreviewUrl(full);
+      if (full) setPreview({ url: full, revision: res.value.previewRevision });
     });
     return () => {
       cancelled = true;
@@ -56,9 +56,16 @@ export function BoardRenderCard(props: {
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground text-xs">{board.title}</p>
             <p className="text-[11px] text-muted-foreground">
-              <T>
-                Board · v<Var>{board.revision}</Var> · <Var>{board.elementCount}</Var> elements
-              </T>
+              {/* A Mermaid board has no elements until it is first opened. */}
+              {board.elementCount === 0 ? (
+                <T>
+                  Board · v<Var>{board.revision}</Var>
+                </T>
+              ) : (
+                <T>
+                  Board · v<Var>{board.revision}</Var> · <Var>{board.elementCount}</Var> elements
+                </T>
+              )}
             </p>
           </div>
         </div>
@@ -80,6 +87,13 @@ export function BoardRenderCard(props: {
             alt={board.title}
             className="mx-auto max-h-64 w-auto rounded object-contain"
           />
+          {preview !== null && preview.revision !== board.revision ? (
+            <span className="mt-1 block text-center text-[11px] text-muted-foreground">
+              <T>
+                Shows v<Var>{preview.revision}</Var>
+              </T>
+            </span>
+          ) : null}
         </button>
       ) : null}
     </div>

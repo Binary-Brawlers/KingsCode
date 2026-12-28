@@ -42,7 +42,7 @@ const BoardPanel = lazy(() =>
 );
 import type { BoardStartThreadPayload } from "../excalidraw/BoardPanel";
 import type { BoardLinkThreadOption } from "../excalidraw/BoardLinkPopover";
-import type { SketchAttachResult } from "../excalidraw/excalidrawSketchBus";
+import type { SketchAttachHandler } from "../excalidraw/excalidrawSketchBus";
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -73,10 +73,7 @@ interface RightPanelBoardProps {
   readonly projectId: ProjectId | null;
   readonly cwd?: string | undefined;
   readonly projectThreads?: ReadonlyArray<BoardLinkThreadOption>;
-  readonly onAttachToComposer?: (
-    result: SketchAttachResult,
-    meta?: { readonly boardId: string; readonly sharedRevision: number; readonly isDiff?: boolean },
-  ) => void;
+  readonly onAttachToComposer?: SketchAttachHandler;
   readonly onStartThreadFromSelection?: (
     payload: BoardStartThreadPayload,
   ) => Promise<string | null> | void;
@@ -253,23 +250,31 @@ export function RightPanelSurfaceContent(props: {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "board": {
+      if (!props.board) {
+        return (
+          <PullRequestsUnavailableState
+            title={gt("Boards unavailable")}
+            error={gt("Update this environment's KingsCode server to use boards.")}
+          />
+        );
+      }
       const boardProjectId =
-        (surface.projectId as ProjectId | undefined) || props.board?.projectId || null;
+        (surface.projectId as ProjectId | undefined) || props.board.projectId || null;
       if (!boardProjectId) return null;
       return (
         <Suspense fallback={null}>
           <BoardPanel
-            key={`${props.environmentId}:${surface.boardId}`}
+            key={`${scopedThreadKey(threadRef)}:${boardProjectId}:${surface.boardId}`}
             environmentId={props.environmentId}
             projectId={boardProjectId}
             threadRef={threadRef}
             boardId={surface.boardId === "new" ? null : surface.boardId}
-            cwd={props.board?.cwd ?? props.files.workspaceRoot}
-            {...(props.board?.projectThreads ? { projectThreads: props.board.projectThreads } : {})}
-            {...(props.board?.onAttachToComposer
+            cwd={props.board.cwd ?? props.files.workspaceRoot}
+            {...(props.board.projectThreads ? { projectThreads: props.board.projectThreads } : {})}
+            {...(props.board.onAttachToComposer
               ? { onAttachToComposer: props.board.onAttachToComposer }
               : {})}
-            {...(props.board?.onStartThreadFromSelection
+            {...(props.board.onStartThreadFromSelection
               ? { onStartThreadFromSelection: props.board.onStartThreadFromSelection }
               : {})}
           />

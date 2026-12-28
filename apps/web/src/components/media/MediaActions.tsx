@@ -46,6 +46,8 @@ export interface MediaActionSource {
   readonly reference?: MediaReference;
   readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
   readonly onOpenFile?: () => void;
+  /** Runs as the annotation canvas opens, e.g. to close a viewer that would cover it. */
+  readonly onAnnotate?: () => void;
 }
 
 function mediaFileName(source: MediaActionSource): string {
@@ -241,6 +243,7 @@ export function MediaActions({
           mediaFileName(source),
         );
         toastManager.close(progressToast);
+        source.onAnnotate?.();
         openExcalidrawSketchDialog({
           mode: "annotate",
           title: m(msg("Annotate {name}"), { name: mediaFileName(source) }),

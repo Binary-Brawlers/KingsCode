@@ -14,6 +14,8 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   "summary",
   "video[controls]",
   '[role="application"]',
+  // The canvas takes single-key shortcuts and pastes of its own.
+  '[data-excalidraw-surface="true"]',
   '[role="button"]',
   '[role="checkbox"]',
   '[role="menuitem"]',

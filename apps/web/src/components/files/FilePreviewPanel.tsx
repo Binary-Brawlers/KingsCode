@@ -176,8 +176,8 @@ interface FilePreviewPanelProps {
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
-const ExcalidrawFilePreview = lazy(() =>
-  import("./ExcalidrawFilePreview").then((module) => ({ default: module.ExcalidrawFilePreview })),
+const EditableExcalidrawFile = lazy(() =>
+  import("./ExcalidrawFilePreview").then((module) => ({ default: module.EditableExcalidrawFile })),
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "kingscode.fileExplorerOpen";
@@ -1898,8 +1898,11 @@ export default function FilePreviewPanel({
           ) : relativePath && file.data ? (
             renderExcalidraw ? (
               <Suspense fallback={<FileSurfaceLoading />}>
-                <ExcalidrawFilePreview
-                  key={relativePath}
+                <EditableExcalidrawFile
+                  key={`${cwd}:${relativePath}`}
+                  cwd={cwd}
+                  relativePath={relativePath}
+                  onPendingChange={onPendingChange}
                   name={relativePath}
                   text={file.data.contents}
                   truncated={file.data.truncated}

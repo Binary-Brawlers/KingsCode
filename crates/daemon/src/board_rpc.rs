@@ -164,9 +164,12 @@ pub(crate) async fn dispatch(
             if let Err(err) = state.store.get_project(&input.project_id).await {
                 return Err(map_store_error(err));
             }
-            if let Some(ref tid) = input.thread_id {
+            let mut thread_id = input.thread_id;
+            if let Some(ref tid) = thread_id {
                 match state.store.get_thread(tid).await {
                     Ok(thread) if thread.project_id == input.project_id => {}
+                    // A draft thread exists only in the client until its first message.
+                    Err(CoreError::NotFound(_)) => thread_id = None,
                     Ok(_) => {
                         return Err(invalid_params(
                             "Thread does not belong to the specified project.",
@@ -183,7 +186,7 @@ pub(crate) async fn dispatch(
                 .store
                 .create_board(NewBoardRecord {
                     project_id: input.project_id,
-                    thread_id: input.thread_id,
+                    thread_id,
                     title: input.title,
                     source_kind: match input.source_kind {
                         Some(k) => k,
@@ -217,6 +220,14 @@ pub(crate) async fn dispatch(
             } else {
                 None
             };
+            // A client drawing the agent's spec for the first time finishes the agent's version; it is
+            // not a user edit.
+            let draws_agent_spec = pending_spec_update.is_some()
+                && input.scene_json.is_some()
+                && match state.store.get_board_summary(&input.board_id).await {
+                    Ok(board) => board.has_pending_spec,
+                    Err(err) => return Err(map_store_error(err)),
+                };
             let board = match state
                 .store
                 .update_board(UpdateBoardRecord {
@@ -226,7 +237,7 @@ pub(crate) async fn dispatch(
                     scene_json: input.scene_json,
                     pending_spec_json: pending_spec_update,
                     archived: input.archived,
-                    update_agent_baseline: false,
+                    update_agent_baseline: draws_agent_spec,
                 })
                 .await
             {
@@ -405,6 +416,9 @@ pub(crate) async fn dispatch(
                 Ok(detail) => detail,
                 Err(err) => return Err(map_store_error(err)),
             };
+            if crate::mcp::tools::board::is_undrawn_mermaid(detail.pending_spec_json.as_ref()) {
+                return Err(invalid_params("Open the board once before saving it to a file."));
+            }
             if let Err(err) = verify_export_cwd(state, &detail.board.project_id, &input.cwd).await {
                 return Err(err);
             }

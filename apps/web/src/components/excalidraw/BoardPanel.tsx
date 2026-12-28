@@ -39,7 +39,7 @@ import {
   SendIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { useMediaElementSrc } from "~/components/media/connectMedia";
@@ -54,15 +54,16 @@ import {
 } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
+import { readLocalApi } from "~/localApi";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { BoardLinkPopover, type BoardLinkThreadOption } from "./BoardLinkPopover";
-import type { ExcalidrawSurfaceHandle } from "./ExcalidrawSurface";
+import type { ExcalidrawSurfaceHandle, SurfaceViewport } from "./ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "./ExcalidrawSurfaceLazy";
-import type { SketchAttachResult } from "./excalidrawSketchBus";
+import type { SketchAttachHandler } from "./excalidrawSketchBus";
 import { openKingsCodeBoardLink } from "./kingscodeBoardLinks";
 
 export interface BoardStartThreadPayload {
@@ -82,10 +83,7 @@ export interface BoardPanelProps {
   readonly boardId: string | null;
   readonly cwd?: string | undefined;
   readonly projectThreads?: ReadonlyArray<BoardLinkThreadOption>;
-  readonly onAttachToComposer?: (
-    result: SketchAttachResult,
-    meta?: { readonly boardId: string; readonly sharedRevision: number; readonly isDiff?: boolean },
-  ) => void;
+  readonly onAttachToComposer?: SketchAttachHandler;
   readonly onStartThreadFromSelection?: (payload: BoardStartThreadPayload) => Promise<string | null> | void;
 }
 
@@ -109,6 +107,12 @@ function parseDroppedWorkspacePaths(raw: string): string[] {
   return results;
 }
 
+const AUTOSAVE_DELAY_MS = 1_600;
+
+type SaveResult =
+  | { readonly kind: "saved"; readonly board: BoardSummary }
+  | { readonly kind: "conflict" | "failed" };
+
 export function BoardPanel({
   environmentId,
   projectId,
@@ -129,7 +133,6 @@ export function BoardPanel({
   const createBoard = useAtomCommand(serverEnvironment.createBoard, { reportFailure: false });
   const updateBoard = useAtomCommand(serverEnvironment.updateBoard, { reportFailure: false });
   const setBoardPreview = useAtomCommand(serverEnvironment.setBoardPreview, { reportFailure: false });
-  const ackBoardShared = useAtomCommand(serverEnvironment.ackBoardShared, { reportFailure: false });
   const revertBaseline = useAtomCommand(serverEnvironment.revertBoardToAgentBaseline, {
     reportFailure: false,
   });
@@ -149,7 +152,7 @@ export function BoardPanel({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [boards, setBoards] = useState<ReadonlyArray<BoardSummary>>([]);
-  const [activeBoardId, setActiveBoardId] = useState<string | null>(requestedBoardId);
+  const activeBoardId = requestedBoardId;
   const [detail, setDetail] = useState<BoardDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -158,43 +161,57 @@ export function BoardPanel({
   const [selectedCount, setSelectedCount] = useState(0);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState("");
+  const renamingRef = useRef(false);
   const [narrowPreviewOnly, setNarrowPreviewOnly] = useState(false);
   const [previewRawUrl, setPreviewRawUrl] = useState<string | null>(null);
   const [canvasKey, setCanvasKey] = useState(0);
+  const [viewport, setViewport] = useState<SurfaceViewport | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [undrawable, setUndrawable] = useState(false);
   const dirtyRef = useRef(false);
+  /** Counts edits, so a save knows whether more were made while it ran. */
+  const editCountRef = useRef(0);
+  const conflictRef = useRef<number | null>(null);
+  const savePromiseRef = useRef<Promise<SaveResult> | null>(null);
+  /** The newest revision announced while a save was running. */
+  const announcedRevisionRef = useRef(0);
+  const deletedRef = useRef(false);
   const detailRef = useRef<BoardDetail | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const materializedRevRef = useRef<string | null>(null);
-  const mountedBoardRef = useRef<string | null>(null);
 
-  dirtyRef.current = dirty;
-  detailRef.current = detail;
+  const updateDetail = (next: BoardDetail | null) => {
+    detailRef.current = next;
+    setDetail(next);
+  };
+  const markDirty = (next: boolean) => {
+    dirtyRef.current = next;
+    if (next) editCountRef.current += 1;
+    setDirty(next);
+  };
+  const markConflict = (revision: number | null) => {
+    conflictRef.current = revision;
+    setConflictRevision(revision);
+  };
+  const surfaceId = `board:${requestedBoardId ?? "new"}`;
+  /** Shows another board in this tab. */
+  const showBoard = (board: BoardSummary) =>
+    useRightPanelStore.getState().openBoard(threadRef, {
+      boardId: board.id,
+      projectId: board.projectId,
+      title: board.title,
+      replaceSurfaceId: surfaceId,
+    });
 
   const previewImgSrc = useMediaElementSrc(previewRawUrl);
 
-  // Narrow/mobile viewport preview-first mode detection.
+  // A phone starts on the image; the canvas toolbar needs more room than that.
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let initialized = false;
-    const ro = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      if (!initialized) {
-        initialized = true;
-        if (entry.contentRect.width > 0 && entry.contentRect.width < 460) {
-          setNarrowPreviewOnly(true);
-        }
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (requestedBoardId && requestedBoardId !== activeBoardId) {
-      setActiveBoardId(requestedBoardId);
+    const width = containerRef.current?.clientWidth ?? 0;
+    if (width > 0 && width < 460 && window.matchMedia("(pointer: coarse)").matches) {
+      setNarrowPreviewOnly(true);
     }
-  }, [requestedBoardId, activeBoardId]);
+  }, []);
 
   const refreshBoardList = async (): Promise<ReadonlyArray<BoardSummary>> => {
     const res = await listBoards({
@@ -208,33 +225,60 @@ export function BoardPanel({
     return boards;
   };
 
-  const loadBoardDetail = async (id: string, forceReplace = false) => {
+  const refreshPreview = async (id: string) => {
+    if (!httpBaseUrl) return;
+    const res = await getPreviewUrl({ environmentId, input: { boardId: id } });
+    if (res._tag !== "Success") return;
+    const full = resolveAssetUrl(httpBaseUrl, res.value.relativeUrl);
+    if (full) setPreviewRawUrl(full);
+  };
+
+  /** Shows the server's version. Drops local edits unless `keepEdits`, which reports a conflict. */
+  const loadBoardDetail = async (id: string, keepEdits = false) => {
+    const editCount = editCountRef.current;
     setLoading(true);
     try {
       const res = await getBoard({
         environmentId,
         input: { boardId: id, includeBaseline: true },
       });
-      if (res._tag === "Success") {
-        setDetail(res.value.detail);
-        setDirty(false);
-        setConflictRevision(null);
-        mountedBoardRef.current = id;
-        if (forceReplace) {
-          setCanvasKey((k) => k + 1);
-        }
-        if (res.value.detail.board.hasPreview && httpBaseUrl) {
-          const urlRes = await getPreviewUrl({ environmentId, input: { boardId: id } });
-          if (urlRes._tag === "Success") {
-            const full = resolveAssetUrl(httpBaseUrl, urlRes.value.relativeUrl);
-            if (full) setPreviewRawUrl(full);
-          }
-        } else {
-          setPreviewRawUrl(null);
-        }
+      setLoadFailed(res._tag !== "Success");
+      if (res._tag !== "Success") return;
+      const next = res.value.detail;
+      if (keepEdits && editCountRef.current !== editCount) {
+        // Drawn on while the newer version was loading.
+        markConflict(next.board.revision);
+        return;
       }
+      const shown = detailRef.current;
+      const redraw =
+        shown === null || dirtyRef.current || shown.board.revision !== next.board.revision;
+      updateDetail(next);
+      markDirty(false);
+      markConflict(null);
+      if (redraw) {
+        setUndrawable(false);
+        setSelectedCount(0);
+        // An update from elsewhere must not move what the user is looking at.
+        setViewport(surfaceRef.current?.getViewport() ?? null);
+        setCanvasKey((k) => k + 1);
+      }
+      if (next.board.hasPreview) void refreshPreview(id);
     } finally {
       setLoading(false);
+    }
+  };
+
+  /** Reacts to a revision this panel did not make. */
+  const handleRemoteRevision = (id: string, revision: number) => {
+    if (revision <= (detailRef.current?.board.revision ?? 0)) return;
+    if (savePromiseRef.current !== null) {
+      // Probably this panel's own save; the save settles it.
+      announcedRevisionRef.current = Math.max(announcedRevisionRef.current, revision);
+    } else if (dirtyRef.current) {
+      markConflict(revision);
+    } else {
+      void loadBoardDetail(id, true);
     }
   };
 
@@ -244,12 +288,11 @@ export function BoardPanel({
     void (async () => {
       const list = await refreshBoardList();
       if (cancelled) return;
-      const targetId = activeBoardId ?? list[0]?.id ?? null;
-      if (targetId) {
-        if (targetId !== activeBoardId) setActiveBoardId(targetId);
-        await loadBoardDetail(targetId, true);
+      if (activeBoardId !== null) {
+        await loadBoardDetail(activeBoardId);
+      } else if (list[0]) {
+        showBoard(list[0]);
       } else {
-        setDetail(null);
         setLoading(false);
       }
     })();
@@ -264,42 +307,39 @@ export function BoardPanel({
     if (!liveEvent) return;
     if (liveEvent.kind === "resync") {
       void refreshBoardList();
-      if (activeBoardId && !dirtyRef.current) {
-        void loadBoardDetail(activeBoardId, true);
-      }
+      if (activeBoardId === null || detailRef.current === null) return;
+      void getBoard({ environmentId, input: { boardId: activeBoardId } }).then((res) => {
+        if (res._tag === "Success") {
+          handleRemoteRevision(activeBoardId, res.value.detail.board.revision);
+        }
+      });
       return;
     }
     if (liveEvent.kind === "deleted") {
       if (liveEvent.projectId !== projectId) return;
       void refreshBoardList();
       if (liveEvent.boardId === activeBoardId) {
-        setDetail(null);
-        setActiveBoardId(null);
+        deletedRef.current = true;
+        updateDetail(null);
       }
       return;
     }
     if (liveEvent.kind === "preview_updated") {
-      if (liveEvent.boardId === activeBoardId && httpBaseUrl) {
-        void getPreviewUrl({ environmentId, input: { boardId: liveEvent.boardId } }).then((res) => {
-          if (res._tag === "Success") {
-            const full = resolveAssetUrl(httpBaseUrl, res.value.relativeUrl);
-            if (full) setPreviewRawUrl(full);
-          }
-        });
+      if (liveEvent.boardId === activeBoardId) {
+        void refreshPreview(liveEvent.boardId);
+        // Only the latest event is kept, so this one may have replaced the update it followed.
+        handleRemoteRevision(liveEvent.boardId, liveEvent.previewRevision);
       }
       return;
     }
     if (liveEvent.board.projectId !== projectId) return;
     void refreshBoardList();
     if (liveEvent.board.id === activeBoardId) {
-      const currentRev = detailRef.current?.board.revision ?? 0;
-      if (liveEvent.board.revision > currentRev) {
-        if (dirtyRef.current) {
-          // Preserve local edits and surface a conflict choice.
-          setConflictRevision(liveEvent.board.revision);
-        } else {
-          void loadBoardDetail(liveEvent.board.id, true);
-        }
+      const shown = detailRef.current;
+      if (shown !== null && shown.board.revision === liveEvent.board.revision) {
+        updateDetail({ ...shown, board: liveEvent.board });
+      } else {
+        handleRemoteRevision(liveEvent.board.id, liveEvent.board.revision);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -322,53 +362,89 @@ export function BoardPanel({
     }
   };
 
-  const persistCurrentScene = async (options?: {
-    readonly clearPendingSpec?: boolean;
-    readonly sceneOverride?: ExcalidrawSceneFile;
-  }) => {
+  const saveScene = async (options: {
+    readonly drawsSpec?: boolean;
+    readonly overwriteRevision?: number;
+    /** Defaults to what the canvas shows now. */
+    readonly scene?: ExcalidrawSceneFile;
+  }): Promise<SaveResult> => {
     const current = detailRef.current;
-    const surface = surfaceRef.current;
-    if (!current || !surface || !canOperate) return null;
+    const sceneJson = options.scene ?? surfaceRef.current?.getSceneJson();
+    if (!current || !sceneJson || !canOperate || deletedRef.current) return { kind: "failed" };
+    const boardId = current.board.id;
+    const editCount = editCountRef.current;
     setSaving(true);
     try {
-      const sceneJson = options?.sceneOverride ?? surface.getSceneJson();
       const res = await updateBoard({
         environmentId,
         input: {
-          boardId: current.board.id,
-          expectedRevision: current.board.revision,
+          boardId,
+          expectedRevision: options.overwriteRevision ?? current.board.revision,
           sceneJson,
-          ...(options?.clearPendingSpec ? { clearPendingSpec: true } : {}),
+          ...(options.drawsSpec ? { clearPendingSpec: true } : {}),
         },
       });
       if (res._tag === "Success") {
-        const updatedBoard = res.value.board;
-        setDetail((prev) =>
-          prev
-            ? {
-                ...prev,
-                board: updatedBoard,
-                sceneJson,
-                ...(options?.clearPendingSpec ? { pendingSpecJson: null, pendingSpecRevision: 0 } : {}),
-              }
-            : prev,
-        );
-        setDirty(false);
-        setConflictRevision(null);
-        void uploadPreviewSnapshot(updatedBoard.id, updatedBoard.revision);
-        return updatedBoard;
+        const { board } = res.value;
+        const shown = detailRef.current ?? current;
+        updateDetail({
+          ...shown,
+          board,
+          sceneJson,
+          ...(options.drawsSpec
+            ? { pendingSpecJson: null, pendingSpecRevision: 0, agentBaselineJson: sceneJson }
+            : {}),
+        });
+        markConflict(null);
+        if (editCountRef.current === editCount) markDirty(false);
+        void uploadPreviewSnapshot(boardId, board.revision);
+        return { kind: "saved", board };
       }
-      // Conflict or error: reload metadata so user can resolve without losing work.
-      setConflictRevision(current.board.revision + 1);
+      const latest = await getBoard({ environmentId, input: { boardId } });
+      const latestRevision =
+        latest._tag === "Success" ? latest.value.detail.board.revision : current.board.revision;
+      if (latestRevision > current.board.revision) {
+        if (options.drawsSpec && editCountRef.current === editCount) {
+          // Another client drew the same spec first.
+          await loadBoardDetail(boardId);
+        } else {
+          markConflict(latestRevision);
+        }
+        return { kind: "conflict" };
+      }
       toastManager.add({
         type: "error",
         title: gt("Could not save board"),
-        description: gt("The board was modified elsewhere. Load latest or save again."),
+        description: gt("Your changes are still on the canvas. Try saving again."),
       });
-      return null;
+      return { kind: "failed" };
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Saves the canvas, one save at a time. */
+  const persistCurrentScene = async (
+    options: Parameters<typeof saveScene>[0] = {},
+  ): Promise<SaveResult> => {
+    while (savePromiseRef.current !== null) await savePromiseRef.current;
+    const save = saveScene(options);
+    savePromiseRef.current = save;
+    const result = await save;
+    savePromiseRef.current = null;
+    const announced = announcedRevisionRef.current;
+    announcedRevisionRef.current = 0;
+    const boardId = detailRef.current?.board.id;
+    if (boardId !== undefined && conflictRef.current === null) {
+      handleRemoteRevision(boardId, announced);
+    }
+    if (result.kind === "saved" && dirtyRef.current) scheduleAutoSave();
+    return result;
+  };
+
+  const handleKeepMine = () => {
+    const revision = conflictRef.current;
+    if (revision !== null) void persistCurrentScene({ overwriteRevision: revision });
   };
 
   // Auto-materialize agent pendingSpecJson (structured spec or Mermaid) on canvas ready.
@@ -378,10 +454,10 @@ export function BoardPanel({
     const key = `${current.board.id}:${current.pendingSpecRevision}`;
     if (materializedRevRef.current === key) return;
     materializedRevRef.current = key;
-    const materialized = handle.materializePendingSpec(current.pendingSpecJson);
-    if (materialized && canOperate) {
-      void persistCurrentScene({ clearPendingSpec: true, sceneOverride: materialized });
-    }
+    const scene = handle.materializePendingSpec(current.pendingSpecJson);
+    if (scene === null) setUndrawable(true);
+    // `surfaceRef` can still be empty here: the canvas reports ready while React attaches it.
+    else if (canOperate) void persistCurrentScene({ drawsSpec: true, scene });
   };
 
   const parsedInitialScene = useMemo(() => {
@@ -404,15 +480,17 @@ export function BoardPanel({
 
   const hasUnsentEdits =
     detail !== null &&
-    (dirty ||
-      (detail.board.agentBaselineRevision > 0 &&
-        detail.board.revision > detail.board.lastSharedRevision));
+    detail.board.agentBaselineRevision > 0 &&
+    detail.board.revision > detail.board.lastSharedRevision;
 
-  const agentDiff = useMemo(() => {
-    if (!parsedAgentBaseline || !hasUnsentEdits) return null;
-    const liveElements = surfaceRef.current?.getElements() ?? currentSceneElements;
-    return diffExcalidrawScenes(parsedAgentBaseline.elements, liveElements);
-  }, [parsedAgentBaseline, hasUnsentEdits, currentSceneElements, dirty]);
+  // Follows the saved scene, which autosave keeps close behind the canvas.
+  const agentDiff = useMemo(
+    () =>
+      parsedAgentBaseline && hasUnsentEdits
+        ? diffExcalidrawScenes(parsedAgentBaseline.elements, currentSceneElements)
+        : null,
+    [parsedAgentBaseline, hasUnsentEdits, currentSceneElements],
+  );
 
   const handleCreateNewBoard = async () => {
     if (!canOperate) return;
@@ -425,34 +503,39 @@ export function BoardPanel({
         sourceKind: "scratchpad",
       },
     });
-    if (res._tag === "Success") {
-      const board = res.value.board;
-      setActiveBoardId(board.id);
-      useRightPanelStore.getState().openBoard(threadRef, {
-        boardId: board.id,
-        projectId: board.projectId,
-        title: board.title,
-      });
-      await refreshBoardList();
-      await loadBoardDetail(board.id, true);
-    }
+    if (res._tag === "Success") showBoard(res.value.board);
+    else toastManager.add({ type: "error", title: gt("Could not create board") });
   };
 
+  const stopRenaming = () => {
+    renamingRef.current = false;
+    setRenaming(false);
+  };
   const handleRenameSubmit = async () => {
+    // Removing the field blurs it, which would submit a second time, or after Escape.
+    if (!renamingRef.current) return;
+    stopRenaming();
     const current = detailRef.current;
     const nextTitle = renameText.trim();
-    setRenaming(false);
-    if (!current || !nextTitle || nextTitle === current.board.title || !canOperate) return;
+    if (!current || !nextTitle || nextTitle === current.board.title || !canOperate) {
+      return;
+    }
+    if (dirtyRef.current && (await persistCurrentScene()).kind !== "saved") return;
+    while (savePromiseRef.current !== null) await savePromiseRef.current;
+    const latest = detailRef.current;
+    if (!latest) return;
     const res = await updateBoard({
       environmentId,
       input: {
-        boardId: current.board.id,
-        expectedRevision: current.board.revision,
+        boardId: latest.board.id,
+        expectedRevision: latest.board.revision,
         title: nextTitle,
       },
     });
-    if (res._tag === "Success") {
-      setDetail((prev) => (prev ? { ...prev, board: res.value.board } : prev));
+    if (res._tag !== "Success") {
+      toastManager.add({ type: "error", title: gt("Could not rename board") });
+    } else {
+      if (detailRef.current) updateDetail({ ...detailRef.current, board: res.value.board });
       useRightPanelStore
         .getState()
         .setBoardTitle(threadRef, `board:${current.board.id}`, res.value.board.title);
@@ -466,15 +549,17 @@ export function BoardPanel({
     if (!current || !surface || !onAttachToComposer) return;
     let latestBoard = current.board;
     if (dirtyRef.current && canOperate) {
-      const saved = await persistCurrentScene();
-      if (saved) latestBoard = saved;
+      const result = await persistCurrentScene();
+      if (result.kind !== "saved") return;
+      latestBoard = result.board;
     }
+    // Read before the export, so the text describes the same drawing as the image.
+    const scene = surface.getSceneJson();
     const pngBlob = await surface.exportPng();
     if (!pngBlob) {
       toastManager.add({ type: "info", title: gt("Board is empty") });
       return;
     }
-    const scene = surface.getSceneJson();
     const diff = parsedAgentBaseline
       ? diffExcalidrawScenes(parsedAgentBaseline.elements, scene.elements)
       : null;
@@ -493,32 +578,29 @@ export function BoardPanel({
         summary: summaryText,
         title: latestBoard.title,
       },
-      {
-        boardId: latestBoard.id,
-        sharedRevision: latestBoard.revision,
-        isDiff: Boolean(diff),
-      },
+      { boardId: latestBoard.id, sharedRevision: latestBoard.revision },
     );
-    if (canOperate) {
-      const ackRes = await ackBoardShared({
-        environmentId,
-        input: { boardId: latestBoard.id, sharedRevision: latestBoard.revision },
-      });
-      if (ackRes._tag === "Success") {
-        setDetail((prev) => (prev ? { ...prev, board: ackRes.value.board } : prev));
-      }
-    }
   };
 
   const handleRevertToBaseline = async () => {
     const current = detailRef.current;
     if (!current || !canOperate) return;
+    const confirmed = await readLocalApi()?.dialogs.confirm(
+      gt("Go back to the agent's version? Your changes to this board will be lost."),
+    );
+    if (!confirmed) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    while (savePromiseRef.current !== null) await savePromiseRef.current;
+    const latest = detailRef.current;
+    if (!latest) return;
     const res = await revertBaseline({
       environmentId,
-      input: { boardId: current.board.id, expectedRevision: current.board.revision },
+      input: { boardId: latest.board.id, expectedRevision: latest.board.revision },
     });
-    if (res._tag === "Success") {
-      await loadBoardDetail(current.board.id, true);
+    if (res._tag !== "Success") {
+      toastManager.add({ type: "error", title: gt("Could not go back to the agent's version") });
+    } else {
+      await loadBoardDetail(current.board.id);
       toastManager.add({
         type: "success",
         title: gt("Reverted board to agent's version"),
@@ -529,9 +611,7 @@ export function BoardPanel({
   const handleExportToRepo = async () => {
     const current = detailRef.current;
     if (!current || !cwd || !canWriteFiles) return;
-    if (dirtyRef.current && canOperate) {
-      await persistCurrentScene();
-    }
+    if (dirtyRef.current && canOperate && (await persistCurrentScene()).kind !== "saved") return;
     const slug =
       current.board.title
         .toLowerCase()
@@ -597,9 +677,9 @@ export function BoardPanel({
       ? surface.getSelectedElements()
       : surface.getElements();
     if (elements.length === 0) return;
+    const scene = surface.getSceneJson();
     const blob = await surface.exportPng({ selectedOnly });
     if (!blob) return;
-    const scene = surface.getSceneJson();
     const summary = summarizeExcalidrawScene(elements, {
       title: selectedOnly ? `${current.board.title} (selection)` : current.board.title,
     });
@@ -646,7 +726,7 @@ export function BoardPanel({
     });
     if (typeof createdThreadId === "string" && createdThreadId.length > 0) {
       surface.appendThreadBadge(createdThreadId, current.board.title, true);
-      setDirty(true);
+      markDirty(true);
       void persistCurrentScene();
     }
   };
@@ -654,16 +734,24 @@ export function BoardPanel({
   const handleDeleteCurrent = async () => {
     const current = detailRef.current;
     if (!current || !canOperate) return;
+    const confirmed = await readLocalApi()?.dialogs.confirm(
+      gt('Delete board "{title}"? This cannot be undone.', { title: current.board.title }),
+    );
+    if (!confirmed) return;
+    deletedRef.current = true;
     const res = await deleteBoard({
       environmentId,
       input: { boardId: current.board.id },
     });
     if (res._tag === "Success" && res.value.deleted) {
       const remaining = await refreshBoardList();
-      const next = remaining.find((b) => b.id !== current.board.id) ?? null;
-      setActiveBoardId(next?.id ?? null);
-      if (!next) setDetail(null);
+      const next = remaining.find((b) => b.id !== current.board.id);
+      if (next) showBoard(next);
+      else useRightPanelStore.getState().closeSurface(threadRef, surfaceId);
       toastManager.add({ type: "success", title: gt("Board deleted") });
+    } else {
+      deletedRef.current = false;
+      toastManager.add({ type: "error", title: gt("Could not delete board") });
     }
   };
 
@@ -671,17 +759,25 @@ export function BoardPanel({
     if (!canOperate) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      if (dirtyRef.current && conflictRevision === null) {
-        void persistCurrentScene();
-      }
-    }, 1_600);
+      if (dirtyRef.current && conflictRef.current === null) void persistCurrentScene();
+    }, AUTOSAVE_DELAY_MS);
   };
 
-  useEffect(() => {
-    return () => {
+  const flushRef = useRef(() => {});
+  useLayoutEffect(() => {
+    flushRef.current = () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      const scene = surfaceRef.current?.getSceneJson();
+      if (dirtyRef.current && conflictRef.current === null && scene) {
+        void persistCurrentScene({ scene });
+      }
     };
-  }, []);
+  });
+  // A layout cleanup still sees the canvas, so closing the panel keeps the last strokes.
+  useLayoutEffect(() => () => flushRef.current(), []);
+
+  // The canvas and its actions, as opposed to the phone preview image.
+  const canvasShown = detail !== null && !(narrowPreviewOnly && previewImgSrc);
 
   return (
     <div
@@ -698,11 +794,14 @@ export function BoardPanel({
         if (!raw || !surfaceRef.current || !canOperate) return;
         event.preventDefault();
         const paths = parseDroppedWorkspacePaths(raw);
-        for (const p of paths) {
-          surfaceRef.current.appendLinkedFileNode(p);
-        }
+        paths.forEach((path, index) => {
+          surfaceRef.current?.appendLinkedFileNode(path, {
+            clientX: event.clientX,
+            clientY: event.clientY + index * 90,
+          });
+        });
         if (paths.length > 0) {
-          setDirty(true);
+          markDirty(true);
           scheduleAutoSave();
         }
       }}
@@ -720,7 +819,7 @@ export function BoardPanel({
               onBlur={() => void handleRenameSubmit()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleRenameSubmit();
-                if (e.key === "Escape") setRenaming(false);
+                if (e.key === "Escape") stopRenaming();
               }}
             />
           ) : (
@@ -737,14 +836,7 @@ export function BoardPanel({
                 {boards.map((board) => (
                   <MenuItem
                     key={board.id}
-                    onClick={() => {
-                      setActiveBoardId(board.id);
-                      useRightPanelStore.getState().openBoard(threadRef, {
-                        boardId: board.id,
-                        projectId: board.projectId,
-                        title: board.title,
-                      });
-                    }}
+                    onClick={() => showBoard(board)}
                   >
                     <span className="min-w-0 flex-1 truncate">{board.title}</span>
                     {board.id === detail?.board.id ? (
@@ -763,6 +855,7 @@ export function BoardPanel({
                   <MenuItem
                     onClick={() => {
                       setRenameText(detail.board.title);
+                      renamingRef.current = true;
                       setRenaming(true);
                     }}
                   >
@@ -776,7 +869,7 @@ export function BoardPanel({
                     <T>Save to repo (.excalidraw)</T>
                   </MenuItem>
                 ) : null}
-                {detail ? (
+                {canvasShown ? (
                   <>
                     <MenuItem onClick={() => void handleCopyPng()}>
                       <CopyIcon className="size-3.5" />
@@ -809,7 +902,7 @@ export function BoardPanel({
         </div>
 
         <div className="flex items-center gap-1">
-          {detail && canOperate ? (
+          {canvasShown && canOperate ? (
             <>
               <Button
                 size="xs"
@@ -827,14 +920,14 @@ export function BoardPanel({
                 onApplyLink={(link) => {
                   const count = surfaceRef.current?.setSelectedElementsLink(link) ?? 0;
                   if (count > 0) {
-                    setDirty(true);
+                    markDirty(true);
                     scheduleAutoSave();
                   }
                 }}
               />
             </>
           ) : null}
-          {detail && selectedCount > 0 && onStartThreadFromSelection ? (
+          {canvasShown && selectedCount > 0 && onStartThreadFromSelection ? (
             <Button
               size="xs"
               variant="secondary"
@@ -847,7 +940,7 @@ export function BoardPanel({
               </span>
             </Button>
           ) : null}
-          {detail && onAttachToComposer ? (
+          {canvasShown && onAttachToComposer ? (
             <Button
               size="xs"
               variant="ghost"
@@ -860,7 +953,7 @@ export function BoardPanel({
               </span>
             </Button>
           ) : null}
-          {detail && narrowPreviewOnly ? (
+          {detail && !canvasShown ? (
             <Button size="xs" variant="secondary" onClick={() => setNarrowPreviewOnly(false)}>
               <PencilIcon className="size-3.5" />
               <T>Edit canvas</T>
@@ -879,14 +972,14 @@ export function BoardPanel({
             </T>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button size="xs" variant="ghost" onClick={() => setConflictRevision(null)}>
+            <Button size="xs" variant="ghost" onClick={handleKeepMine}>
               <T>Keep mine</T>
             </Button>
             <Button
               size="xs"
               variant="secondary"
               onClick={() => {
-                if (detail) void loadBoardDetail(detail.board.id, true);
+                if (detail) void loadBoardDetail(detail.board.id);
               }}
             >
               <T>Load latest</T>
@@ -895,16 +988,20 @@ export function BoardPanel({
         </div>
       ) : null}
 
+      {undrawable ? (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-700 text-xs dark:text-amber-300">
+          <AlertTriangleIcon className="size-3.5 shrink-0" />
+          <T>KingsCode can't draw this Mermaid diagram. Ask the agent to send it as a spec instead.</T>
+        </div>
+      ) : null}
+
       {/* Agent baseline diff & feedback loop bar */}
-      {detail && hasUnsentEdits && detail.board.agentBaselineRevision > 0 ? (
+      {agentDiff !== null && agentDiff.totalChanges > 0 ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-3 py-1.5 text-xs">
           <span className="text-foreground">
-            {agentDiff && agentDiff.totalChanges > 0 ? (
-              <T>
-                <Var>{agentDiff.totalChanges}</Var> changes since agent&apos;s version
-              </T>
-            ) : (
-              <T>Edits made since agent&apos;s version</T>
+            {gt(
+              "{count, plural, one {{count} change since agent's version} other {{count} changes since agent's version}}",
+              { count: agentDiff.totalChanges },
             )}
           </span>
           <div className="flex items-center gap-1.5">
@@ -914,7 +1011,7 @@ export function BoardPanel({
                 <T>Revert</T>
               </Button>
             ) : null}
-            {onAttachToComposer ? (
+            {canvasShown && onAttachToComposer ? (
               <Button size="xs" onClick={() => void handleSendEditsToAgent()}>
                 <SendIcon className="size-3" />
                 <T>Send edits to agent</T>
@@ -934,7 +1031,7 @@ export function BoardPanel({
           <FolderPlusIcon className="size-8 text-muted-foreground/60" />
           <div className="space-y-1">
             <p className="font-medium text-sm">
-              <T>No board selected</T>
+              {loadFailed ? <T>Could not load this board</T> : <T>No board selected</T>}
             </p>
             <p className="max-w-xs text-muted-foreground text-xs">
               <T>
@@ -950,7 +1047,7 @@ export function BoardPanel({
             </Button>
           ) : null}
         </div>
-      ) : narrowPreviewOnly && previewImgSrc ? (
+      ) : !canvasShown && previewImgSrc ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-4">
           <img
             src={previewImgSrc}
@@ -967,13 +1064,14 @@ export function BoardPanel({
           key={`${detail.board.id}:${canvasKey}`}
           ref={surfaceRef}
           initialScene={parsedInitialScene}
+          initialViewport={viewport}
           viewModeEnabled={!canOperate}
           onReady={(handle) => {
             maybeMaterializePendingSpec(handle);
           }}
           onSceneChange={() => {
             if (!canOperate) return;
-            setDirty(true);
+            markDirty(true);
             scheduleAutoSave();
           }}
           onSelectionChange={(els) => setSelectedCount(els.length)}

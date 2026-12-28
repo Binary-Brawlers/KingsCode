@@ -16,7 +16,7 @@ use kingscode_protocol::{
 use serde_json::{Value, json};
 
 use super::board_semantic::{
-    apply_patch_to_spec, diff_scenes_semantic, extract_scene_semantic,
+    apply_patch_to_scene, apply_patch_to_spec, diff_scenes_semantic, extract_scene_semantic,
     normalize_and_build_spec_scene, sanitize_raw_elements,
 };
 use super::{ToolContext, ToolImage, ToolResult, ToolSpec, optional_text, required_text};
@@ -24,6 +24,7 @@ use crate::board_rpc::publish_board_event;
 
 const MAX_MERMAID_CHARS: usize = 64_000;
 const MAX_PATH_CHARS: usize = 512;
+const MAX_LISTED_IDS: usize = 120;
 
 pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
@@ -42,7 +43,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "board_read",
-            description: "Read an Excalidraw board's semantic graph summary (shapes, labels, arrows, notes, kingscode:// links), any user edits since the agent's last baseline, and its rendered PNG preview when up to date.",
+            description: "Read an Excalidraw board: a summary (shapes, labels, arrows, notes, kingscode:// links), the element ids `board_update` patches take, any user edits since the agent's last baseline, and its rendered PNG preview when up to date.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -93,7 +94,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "board_update",
-            description: "Update an existing Excalidraw board in this project using semantic `patch` operations (addNodes, updateNodes, removeIds, addEdges, addNotes), a replacement `spec`, `mermaid`, `elements`, or `title`.",
+            description: "Update an existing Excalidraw board in this project using semantic `patch` operations (addNodes, updateNodes, removeIds, addEdges, addNotes), which keep everything else the user drew, or a full replacement `spec`, `mermaid`, `elements`, or `title`.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -101,13 +102,17 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                         "type": "string",
                         "maxLength": 128,
                     },
+                    "expectedRevision": {
+                        "type": "integer",
+                        "description": "Revision from board_read. Required to replace a diagram the user has edited since your version.",
+                    },
                     "title": {
                         "type": "string",
                         "maxLength": BOARD_MAX_TITLE_CHARS,
                     },
                     "patch": {
                         "type": "object",
-                        "description": "Semantic patch applied to a spec-backed board: { addNodes?, updateNodes?, removeIds?, addEdges?, addNotes? }.",
+                        "description": "Semantic patch, preferred for boards the user has seen: { addNodes?: [{ id, label, shape?, color?, link? }], updateNodes?: [{ id, label?, shape?, color?, link? }], removeIds?: [id], addEdges?: [{ from, to, label?, style? }], addNotes?: [{ text, near?, color? }] }. Ids come from board_read.",
                     },
                     "spec": {
                         "type": "object",
@@ -145,6 +150,16 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             }),
         },
     ]
+}
+
+/// KingsCode draws Mermaid when a client first opens the board; until then its scene is empty.
+pub(crate) const UNDRAWN_MERMAID: &str = "This Mermaid board has not been opened in KingsCode yet, so it has no shapes. Ask the user to open it, or send the diagram as `spec`.";
+
+pub(crate) fn is_undrawn_mermaid(pending_spec: Option<&Value>) -> bool {
+    pending_spec
+        .and_then(|spec| spec.get("kind"))
+        .and_then(Value::as_str)
+        == Some("mermaid")
 }
 
 async fn caller_thread(ctx: &ToolContext) -> Result<kingscode_protocol::Thread, String> {
@@ -258,6 +273,9 @@ pub(super) async fn board_read(ctx: &ToolContext, args: &Value) -> ToolResult {
         "lastSharedRevision": detail.board.last_shared_revision,
         "elementCount": semantic.element_count,
         "summary": semantic.text_summary,
+        "shapes": semantic.nodes.iter().take(MAX_LISTED_IDS).map(|(id, kind, label, _)| json!({ "id": id, "type": kind, "label": label })).collect::<Vec<_>>(),
+        "connections": semantic.edges.iter().take(MAX_LISTED_IDS).map(|(id, from, to, _)| json!({ "id": id, "from": from, "to": to })).collect::<Vec<_>>(),
+        "notes": semantic.notes.iter().take(MAX_LISTED_IDS).map(|(id, text)| json!({ "id": id, "text": text })).collect::<Vec<_>>(),
         "diffSinceAgentBaseline": diff_since_agent_baseline,
         "hasPendingSpec": detail.pending_spec_json.is_some(),
     });
@@ -414,34 +432,51 @@ pub(super) async fn board_update(ctx: &ToolContext, args: &Value) -> ToolResult 
         return ToolResult::Err("Access denied: board belongs to a different project.".to_string());
     }
 
+    let revision = existing.board.revision;
+    let expected = args.get("expectedRevision").and_then(Value::as_i64);
+    if let Some(expected) = expected
+        && expected != revision
+    {
+        return ToolResult::Err(format!(
+            "The board is now at revision {revision}, not {expected}. Read it again with board_read."
+        ));
+    }
+    let replaces_diagram = args.get("patch").is_none_or(Value::is_null)
+        && ["spec", "mermaid", "elements"]
+            .iter()
+            .any(|key| args.get(key).is_some_and(|v| !v.is_null()));
+    if replaces_diagram && expected.is_none() && revision > existing.board.agent_baseline_revision {
+        return ToolResult::Err(format!(
+            "The user changed this board since your version. Read it with board_read, then use `patch` to keep their edits, or pass `expectedRevision`: {revision} to replace them."
+        ));
+    }
+
     let (next_scene, next_pending_spec, element_count) =
         if let Some(patch) = args.get("patch").filter(|v| !v.is_null()) {
-            let base_spec = match existing.pending_spec_json.as_ref() {
-                Some(spec) if spec.get("kind").and_then(Value::as_str) == Some("diagram_spec") => {
-                    spec.clone()
+            let pending_kind = existing
+                .pending_spec_json
+                .as_ref()
+                .and_then(|spec| spec.get("kind"))
+                .and_then(Value::as_str);
+            match (existing.pending_spec_json.as_ref(), pending_kind) {
+                // Nobody has opened the board yet, so the spec is still the whole diagram.
+                (Some(spec), Some("diagram_spec")) => {
+                    let merged = match apply_patch_to_spec(spec, patch) {
+                        Ok(m) => m,
+                        Err(msg) => return ToolResult::Err(msg),
+                    };
+                    match normalize_and_build_spec_scene(&merged) {
+                        Ok((norm_spec, fallback_scene, count)) => {
+                            (Some(fallback_scene), Some(Some(norm_spec)), count)
+                        }
+                        Err(msg) => return ToolResult::Err(msg),
+                    }
                 }
-                _ => {
-                    // Build a minimal spec from existing semantic nodes so patches still work.
-                    let sem = extract_scene_semantic(&existing.scene_json, &existing.board.title);
-                    let nodes: Vec<Value> = sem
-                        .nodes
-                        .iter()
-                        .map(|(id, kind, label, link)| {
-                            json!({ "id": id, "label": label, "shape": kind, "link": link })
-                        })
-                        .collect();
-                    json!({ "layout": "TB", "nodes": nodes, "edges": [], "notes": [], "groups": [] })
-                }
-            };
-            let merged = match apply_patch_to_spec(&base_spec, patch) {
-                Ok(m) => m,
-                Err(msg) => return ToolResult::Err(msg),
-            };
-            match normalize_and_build_spec_scene(&merged) {
-                Ok((norm_spec, fallback_scene, count)) => {
-                    (Some(fallback_scene), Some(Some(norm_spec)), count)
-                }
-                Err(msg) => return ToolResult::Err(msg),
+                (Some(_), _) => return ToolResult::Err(UNDRAWN_MERMAID.to_string()),
+                (None, _) => match apply_patch_to_scene(&existing.scene_json, patch) {
+                    Ok((scene, count)) => (Some(scene), None, count),
+                    Err(msg) => return ToolResult::Err(msg),
+                },
             }
         } else if let Some(spec) = args.get("spec").filter(|v| !v.is_null()) {
             match normalize_and_build_spec_scene(spec) {
@@ -494,10 +529,12 @@ pub(super) async fn board_update(ctx: &ToolContext, args: &Value) -> ToolResult 
             board_id: existing.board.id.clone(),
             expected_revision: existing.board.revision,
             title,
+            // A rename alone must not adopt the user's edits as the agent's version.
+            update_agent_baseline: next_scene.is_some()
+                || revision == existing.board.agent_baseline_revision,
             scene_json: next_scene,
             pending_spec_json: next_pending_spec,
             archived: None,
-            update_agent_baseline: true,
         })
         .await
     {
@@ -561,6 +598,10 @@ pub(super) async fn board_export_file(ctx: &ToolContext, args: &Value) -> ToolRe
     };
     if detail.board.project_id != thread.project_id {
         return ToolResult::Err("Access denied: board belongs to a different project.".to_string());
+    }
+
+    if is_undrawn_mermaid(detail.pending_spec_json.as_ref()) {
+        return ToolResult::Err(UNDRAWN_MERMAID.to_string());
     }
 
     let cwd = match thread.worktree_path {
