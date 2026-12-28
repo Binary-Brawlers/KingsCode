@@ -510,6 +510,27 @@ import {
   ScheduledMessageSubscribeResult,
   ScheduledMessageUpdateInput,
 } from "./scheduledMessage.ts";
+import {
+  BoardAckSharedInput,
+  BoardCreateInput,
+  BoardDeleteInput,
+  BoardDeleteResult,
+  BoardExportFileInput,
+  BoardExportFileResult,
+  BoardGetInput,
+  BoardGetResult,
+  BoardListInput,
+  BoardListResult,
+  BoardMutationResult,
+  BoardPreviewUrlInput,
+  BoardPreviewUrlResult,
+  BoardRevertAgentBaselineInput,
+  BoardRpcError,
+  BoardSetPreviewInput,
+  BoardSubscribeInput,
+  BoardTopicEvent,
+  BoardUpdateInput,
+} from "./board.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -749,6 +770,17 @@ export const WS_METHODS = {
   scheduledMessagesCancel: "scheduledMessages.cancel",
   scheduledMessagesSendNow: "scheduledMessages.sendNow",
   scheduledMessagesDelete: "scheduledMessages.delete",
+  boardsList: "boards.list",
+  boardsGet: "boards.get",
+  boardsCreate: "boards.create",
+  boardsUpdate: "boards.update",
+  boardsSetPreview: "boards.setPreview",
+  boardsAckShared: "boards.ackShared",
+  boardsRevertToAgentBaseline: "boards.revertToAgentBaseline",
+  boardsDelete: "boards.delete",
+  boardsPreviewUrl: "boards.previewUrl",
+  boardsExportFile: "boards.exportFile",
+  boardsSubscribe: "boards.subscribe",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2763,6 +2795,73 @@ const WsScheduledMessagesDeleteRpc = Rpc.make(WS_METHODS.scheduledMessagesDelete
   error: Schema.Union([ScheduledMessageRpcError, EnvironmentAuthorizationError]),
 });
 
+const WsBoardsListRpc = Rpc.make(WS_METHODS.boardsList, {
+  payload: BoardListInput,
+  success: BoardListResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsGetRpc = Rpc.make(WS_METHODS.boardsGet, {
+  payload: BoardGetInput,
+  success: BoardGetResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsCreateRpc = Rpc.make(WS_METHODS.boardsCreate, {
+  payload: BoardCreateInput,
+  success: BoardMutationResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsUpdateRpc = Rpc.make(WS_METHODS.boardsUpdate, {
+  payload: BoardUpdateInput,
+  success: BoardMutationResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsSetPreviewRpc = Rpc.make(WS_METHODS.boardsSetPreview, {
+  payload: BoardSetPreviewInput,
+  success: BoardMutationResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsAckSharedRpc = Rpc.make(WS_METHODS.boardsAckShared, {
+  payload: BoardAckSharedInput,
+  success: BoardMutationResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsRevertToAgentBaselineRpc = Rpc.make(WS_METHODS.boardsRevertToAgentBaseline, {
+  payload: BoardRevertAgentBaselineInput,
+  success: BoardMutationResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsDeleteRpc = Rpc.make(WS_METHODS.boardsDelete, {
+  payload: BoardDeleteInput,
+  success: BoardDeleteResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsPreviewUrlRpc = Rpc.make(WS_METHODS.boardsPreviewUrl, {
+  payload: BoardPreviewUrlInput,
+  success: BoardPreviewUrlResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsExportFileRpc = Rpc.make(WS_METHODS.boardsExportFile, {
+  payload: BoardExportFileInput,
+  success: BoardExportFileResult,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardsSubscribeRpc = Rpc.make(WS_METHODS.boardsSubscribe, {
+  payload: BoardSubscribeInput,
+  success: BoardTopicEvent,
+  error: Schema.Union([BoardRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2918,6 +3017,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledMessagesCancelRpc,
   WsScheduledMessagesSendNowRpc,
   WsScheduledMessagesDeleteRpc,
+  WsBoardsListRpc,
+  WsBoardsGetRpc,
+  WsBoardsCreateRpc,
+  WsBoardsUpdateRpc,
+  WsBoardsSetPreviewRpc,
+  WsBoardsAckSharedRpc,
+  WsBoardsRevertToAgentBaselineRpc,
+  WsBoardsDeleteRpc,
+  WsBoardsPreviewUrlRpc,
+  WsBoardsExportFileRpc,
+  WsBoardsSubscribeRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

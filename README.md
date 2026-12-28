@@ -2,13 +2,15 @@
 
 **A fast, local desktop app for working with AI coding agents.** KingsCode runs agents such as Claude Code, Codex, Antigravity and OpenCode on your own machine through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com), and gives you a focused place to chat with them, review their tool calls, and approve or deny what they do.
 
+[Website](https://kingscode.dev) · [KingsCode Cloud](https://kingscode.dev/cloud) · [Live Stats](https://stats.kingscode.dev) · [Releases](https://github.com/Binary-Brawlers/KingsCode/releases)
+
 It pairs a Rust daemon with a Tauri v2 desktop shell.
 
 > **Status: early alpha.** KingsCode is under active development. Expect rough edges, and parts of the interface that are not wired to the daemon yet (see [What works today](#what-works-today)).
 
 ## Download
 
-Get the latest build from GitHub Releases:
+Download the latest build from [kingscode.dev](https://kingscode.dev/#download) or GitHub Releases:
 
 - **Stable:** [latest release](https://github.com/Binary-Brawlers/KingsCode/releases/latest)
 - **Beta:** [all releases](https://github.com/Binary-Brawlers/KingsCode/releases) (pick the newest `v…-beta.N` release, marked "Pre-release")

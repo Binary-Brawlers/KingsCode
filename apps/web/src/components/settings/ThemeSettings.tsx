@@ -52,7 +52,7 @@ import {
   type ThemeCardDefinition,
   type ThemeMode,
 } from "./ThemePreviewCircles";
-import { saveTextFileNative } from "../../bridge/tauriNative";
+import { saveTextFile } from "../../lib/saveTextFile";
 import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT } from "gt-react";
 
@@ -77,25 +77,6 @@ function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): Readon
     const shortLabel = words[index]?.slice(Math.max(0, prefixLength)).join(" ").trim();
     return shortLabel || theme.label;
   });
-}
-
-function downloadThemeFile(filename: string, contents: string): void {
-  // Tauri's webview ignores blob `<a download>`; use the native save dialog there.
-  void saveTextFileNative(filename, contents)
-    .then((saved) => {
-      if (saved === null) downloadThemeFileInBrowser(filename, contents);
-    })
-    .catch(() => undefined);
-}
-
-function downloadThemeFileInBrowser(filename: string, contents: string): void {
-  const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  // Delay revocation so browsers can open the download stream.
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 function ThemeVariantTooltip({ label, children }: { label: string; children: ReactElement }) {
@@ -854,7 +835,11 @@ export function ThemeLibrary({
           activeModesFor={pickedModesFor}
           key={collectionId}
           onDownload={(customTheme) =>
-            downloadThemeFile(`${customTheme.id}.json`, serializeThemeFile(customTheme))
+            void saveTextFile(
+              `${customTheme.id}.json`,
+              serializeThemeFile(customTheme),
+              "application/json",
+            ).catch(() => undefined)
           }
           onDuplicate={(customTheme) =>
             openThemeEditor({

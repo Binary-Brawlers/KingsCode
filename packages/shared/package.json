@@ -119,6 +119,14 @@
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
     },
+    "./boardRef": {
+      "types": "./src/boardRef.ts",
+      "import": "./src/boardRef.ts"
+    },
+    "./excalidraw": {
+      "types": "./src/excalidraw.ts",
+      "import": "./src/excalidraw.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"

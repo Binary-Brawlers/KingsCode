@@ -2,6 +2,8 @@ import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { LayoutDashboardIcon, PenToolIcon } from "lucide-react";
+import { openExcalidrawSketchDialog } from "./excalidraw/excalidrawSketchBus";
 import { threadPullRequestLinkMode } from "@kingscode/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@kingscode/shared/threadPullRequests";
 
@@ -1583,6 +1585,41 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "pull-requests");
       },
     });
+  }
+
+  if (previewPanelThreadRef !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:excalidraw-sketch",
+      searchTerms: ["excalidraw", "sketch", "draw", "diagram", "whiteboard", "wireframe"],
+      title: gt("Sketch in Excalidraw"),
+      icon: <PenToolIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openExcalidrawSketchDialog({ mode: "sketch" });
+      },
+    });
+    const supportsBoards =
+      environments.find(
+        (environment) => environment.environmentId === previewPanelThreadRef.environmentId,
+      )?.serverConfig?.environment.capabilities.boards === true;
+    if (supportsBoards && currentProjectId !== null) {
+      const targetThreadRef = previewPanelThreadRef;
+      const targetProjectId = currentProjectId;
+      actionItems.push({
+        kind: "action",
+        value: "action:excalidraw-board",
+        searchTerms: ["excalidraw", "board", "canvas", "diagram", "whiteboard", "architecture"],
+        title: gt("Open Excalidraw Board"),
+        icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().openBoard(targetThreadRef, {
+            boardId: "new",
+            projectId: targetProjectId,
+            title: gt("Board"),
+          });
+        },
+      });
+    }
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {

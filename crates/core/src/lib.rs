@@ -3,6 +3,7 @@
 pub mod auth_store;
 pub mod automation;
 pub mod blobs;
+pub mod boards;
 pub mod bots;
 pub mod bus;
 pub mod cloud_app_links;
@@ -31,6 +32,12 @@ pub use auth_store::{
 };
 pub use automation::{AutomationRecord, ScheduledTaskClaim, ScheduledTaskRecord};
 pub use blobs::{BLOB_SPILL_THRESHOLD_BYTES, BlobRecord, DEFAULT_UNBOUND_BLOB_MAX_AGE_MS};
+pub use boards::{
+    BOARD_MAX_PREVIEW_BYTES, BOARD_MAX_SCENE_BYTES, BOARD_MAX_SPEC_BYTES, BOARD_MAX_TITLE_CHARS,
+    BOARD_PREVIEW_BLOB_KIND, BOARD_PREVIEW_MIME_TYPE, BOARD_SCENE_BLOB_KIND,
+    BOARD_SCENE_MIME_TYPE, BoardPreviewBlobInfo, NewBoardRecord, UpdateBoardRecord,
+    default_empty_scene_json,
+};
 pub use bots::{
     BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewBotMessage, NewNotification,
 };

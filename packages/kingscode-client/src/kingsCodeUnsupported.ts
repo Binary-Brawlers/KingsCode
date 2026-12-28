@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import { KINGSCODE_PULL_REQUEST_METHODS } from "./kingsCodePullRequests.ts";
 import { AUTOMATION_RPC_METHODS } from "./kingsCodeAutomation.ts";
 import { SCHEDULED_MESSAGE_RPC_METHODS } from "./kingsCodeScheduledMessages.ts";
+import { BOARD_RPC_METHODS } from "./kingsCodeBoards.ts";
 
 /**
  * Methods `invokeRpcMethod` in `kingsCodeAdapter.ts` answers itself. The contract test compares
@@ -31,6 +32,7 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   ...KINGSCODE_PULL_REQUEST_METHODS,
   ...AUTOMATION_RPC_METHODS,
   ...SCHEDULED_MESSAGE_RPC_METHODS,
+  ...BOARD_RPC_METHODS,
   WS_METHODS.workspaceListFolders,
   WS_METHODS.workspaceScanFolders,
   WS_METHODS.serverRunStorageCleanup,
