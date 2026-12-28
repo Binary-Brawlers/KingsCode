@@ -290,6 +290,8 @@ pub(super) async fn board_read(ctx: &ToolContext, args: &Value) -> ToolResult {
     // Only attach cached PNG when it matches the current revision (never stale thumbnails).
     if detail.board.has_preview && detail.board.preview_revision == detail.board.revision
         && let Ok(Some(preview_info)) = ctx.state.store.get_board_preview_blob_info(&board_id).await
+        // The user may have saved again since the board was read.
+        && preview_info.preview_revision == detail.board.revision
         && let Ok((_, png_bytes)) = ctx
             .state
             .store

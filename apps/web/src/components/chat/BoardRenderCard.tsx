@@ -3,6 +3,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import type { BoardToolReference } from "@kingscode/shared/boardRef";
 import { T, Var } from "gt-react";
 import { ExternalLinkIcon, LayoutDashboardIcon } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
 import { useMediaElementSrc } from "~/components/media/connectMedia";
@@ -22,11 +24,19 @@ export function BoardRenderCard(props: {
   const getPreviewUrl = useAtomCommand(serverEnvironment.getBoardPreviewUrl, {
     reportFailure: false,
   });
+  const liveResult = useAtomValue(serverEnvironment.boardsLive({ environmentId, input: {} }));
+  const liveEvent = AsyncResult.isSuccess(liveResult) ? liveResult.value : null;
+  // Drawing the board uploads its preview, which can be long after this card appeared.
+  const newPreview =
+    liveEvent?.kind === "preview_updated" && liveEvent.boardId === board.boardId
+      ? liveEvent.previewRevision
+      : null;
   const [preview, setPreview] = useState<{ url: string; revision: number } | null>(null);
   const previewSrc = useMediaElementSrc(preview?.url ?? null);
 
   useEffect(() => {
     if (!httpBaseUrl) return;
+    if (newPreview === null && preview !== null) return;
     let cancelled = false;
     void getPreviewUrl({ environmentId, input: { boardId: board.boardId } }).then((res) => {
       if (cancelled || res._tag !== "Success") return;
@@ -37,7 +47,7 @@ export function BoardRenderCard(props: {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [environmentId, board.boardId, board.revision, httpBaseUrl]);
+  }, [environmentId, board.boardId, board.revision, httpBaseUrl, newPreview]);
 
   const handleOpenBoard = () => {
     if (!threadRef) return;

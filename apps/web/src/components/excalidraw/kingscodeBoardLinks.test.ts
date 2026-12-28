@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { parseKingsCodeBoardLink } from "@kingscode/shared/excalidraw";
 import { describe, expect, it } from "vite-plus/test";
 
+import { useComposerDraftStore, type DraftSessionState } from "~/composerDraftStore";
 import {
   migratePersistedRightPanelState,
   selectThreadRightPanelState,
@@ -30,6 +31,20 @@ describe("board surface & kingscode:// deep links", () => {
       true,
     );
     expect(state.surfaces.some((s) => s.kind === "thread" && s.threadId === "thr-child")).toBe(true);
+  });
+
+  it("opens the draft of a linked thread that was not sent yet", () => {
+    const environmentId = EnvironmentId.make("env-test");
+    const threadRef = scopeThreadRef(environmentId, ThreadId.make("thr-host"));
+    const draft = { environmentId, threadId: ThreadId.make("thr-draft") };
+    useComposerDraftStore.setState({
+      draftThreadsByThreadKey: { "draft-1": draft as DraftSessionState },
+    });
+    const opened: string[] = [];
+    const link = { kind: "thread", threadId: "thr-draft" } as const;
+    openKingsCodeBoardLink(link, { threadRef, onOpenDraft: (draftId) => opened.push(draftId) });
+    expect(opened).toEqual(["draft-1"]);
+    useComposerDraftStore.setState({ draftThreadsByThreadKey: {} });
   });
 
   it("opens issue and pull request links only with a project", () => {

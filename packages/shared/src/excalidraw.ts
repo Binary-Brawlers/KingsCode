@@ -325,7 +325,12 @@ export function validateExcalidrawScene(value: unknown): ParseSceneResult {
 }
 
 export function parseExcalidrawScene(text: string): ParseSceneResult {
-  if (text.length > EXCALIDRAW_MAX_SCENE_BYTES) {
+  // The length alone settles most files; only one near the limit needs encoding.
+  if (
+    text.length > EXCALIDRAW_MAX_SCENE_BYTES ||
+    (text.length * 3 > EXCALIDRAW_MAX_SCENE_BYTES &&
+      new TextEncoder().encode(text).byteLength > EXCALIDRAW_MAX_SCENE_BYTES)
+  ) {
     return {
       ok: false,
       error: "Excalidraw file exceeds the 2 MiB inline size limit.",
@@ -552,6 +557,7 @@ export interface ExcalidrawSceneDiff {
   readonly addedNodes: ReadonlyArray<string>;
   readonly removedNodes: ReadonlyArray<string>;
   readonly renamedNodes: ReadonlyArray<{ readonly before: string; readonly after: string }>;
+  readonly relinkedNodes: ReadonlyArray<string>;
   readonly addedEdges: ReadonlyArray<string>;
   readonly removedEdges: ReadonlyArray<string>;
   readonly addedNotes: ReadonlyArray<string>;
@@ -565,13 +571,58 @@ export interface ExcalidrawSceneDiff {
 }
 
 /** Connections keyed by what they join, so two shapes with the same label stay apart. */
-function describeEdges(edges: ReadonlyArray<SemanticBoardEdge>): Map<string, string> {
-  return new Map(
-    edges.map((edge) => [
-      JSON.stringify([edge.fromId, edge.toId, edge.label ?? ""]),
-      `${edge.fromLabel} -> ${edge.toLabel}${edge.label ? ` (${edge.label})` : ""}`,
-    ]),
-  );
+function describeEdges(edges: ReadonlyArray<SemanticBoardEdge>): Array<[string, string]> {
+  return edges.map((edge) => [
+    JSON.stringify([edge.fromId, edge.toId, edge.label ?? ""]),
+    `${edge.fromLabel} -> ${edge.toLabel}${edge.label ? ` (${edge.label})` : ""}`,
+  ]);
+}
+
+/** The texts of `items` with no partner in `other`. One of two equal arrows going away counts. */
+function onlyIn(
+  items: ReadonlyArray<readonly [string, string]>,
+  other: ReadonlyArray<readonly [string, string]>,
+): string[] {
+  const unmatched = new Map<string, number>();
+  for (const [key] of other) unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+  return items.flatMap(([key, text]) => {
+    const count = unmatched.get(key) ?? 0;
+    if (count === 0) return [text];
+    unmatched.set(key, count - 1);
+    return [];
+  });
+}
+
+const LOOK_KEYS = [
+  "type",
+  "strokeColor",
+  "backgroundColor",
+  "fillStyle",
+  "strokeWidth",
+  "strokeStyle",
+  "roughness",
+  "opacity",
+] as const;
+
+/** Whether anything still on the board was recolored, restyled, resized or nudged. */
+function looksChanged(
+  before: ReadonlyArray<ExcalidrawRawElement>,
+  after: ReadonlyArray<ExcalidrawRawElement>,
+): boolean {
+  const beforeById = new Map(before.map((el) => [el.id, el]));
+  return after.some((el) => {
+    const prev = beforeById.get(el.id);
+    if (!prev || el.isDeleted === true || prev.isDeleted === true) return false;
+    const now: Record<string, unknown> = { ...el };
+    const then: Record<string, unknown> = { ...prev };
+    // A style the earlier version never set is Excalidraw filling in its default.
+    if (LOOK_KEYS.some((key) => then[key] !== undefined && then[key] !== now[key])) return true;
+    // Excalidraw measures text and routes arrows again by itself.
+    if (el.type === "text" || el.type === "arrow" || el.type === "line") return false;
+    return (["x", "y", "width", "height"] as const).some(
+      (key) => Math.abs(Number(now[key] ?? 0) - Number(then[key] ?? 0)) >= 2,
+    );
+  });
 }
 
 function looseDrawingIds(elements: ReadonlyArray<ExcalidrawRawElement>): Set<string> {
@@ -602,6 +653,7 @@ export function diffExcalidrawScenes(
   const addedNodes: string[] = [];
   const removedNodes: string[] = [];
   const renamedNodes: Array<{ before: string; after: string }> = [];
+  const relinkedNodes: string[] = [];
   let movedNodeCount = 0;
 
   for (const [id, node] of afterNodesById) {
@@ -611,6 +663,9 @@ export function diffExcalidrawScenes(
     } else {
       if (prev.label !== node.label) {
         renamedNodes.push({ before: prev.label, after: node.label });
+      }
+      if ((prev.link ?? null) !== (node.link ?? null)) {
+        relinkedNodes.push(node.link ? `${node.label} [${node.link}]` : `${node.label} (removed)`);
       }
       if (Math.hypot(prev.x - node.x, prev.y - node.y) >= 24) {
         movedNodeCount += 1;
@@ -625,32 +680,33 @@ export function diffExcalidrawScenes(
 
   const beforeEdges = describeEdges(before.edges);
   const afterEdges = describeEdges(after.edges);
-  const addedEdges = [...afterEdges].filter(([key]) => !beforeEdges.has(key)).map(([, text]) => text);
-  const removedEdges = [...beforeEdges]
-    .filter(([key]) => !afterEdges.has(key))
-    .map(([, text]) => text);
+  const addedEdges = onlyIn(afterEdges, beforeEdges);
+  const removedEdges = onlyIn(beforeEdges, afterEdges);
 
-  const beforeNoteSet = new Set(before.standaloneTexts.map((n) => n.text));
-  const afterNoteSet = new Set(after.standaloneTexts.map((n) => n.text));
-  const addedNotes = [...afterNoteSet].filter((text) => !beforeNoteSet.has(text));
-  const removedNotes = [...beforeNoteSet].filter((text) => !afterNoteSet.has(text));
+  const beforeNotes = before.standaloneTexts.map((n) => [n.text, n.text] as const);
+  const afterNotes = after.standaloneTexts.map((n) => [n.text, n.text] as const);
+  const addedNotes = onlyIn(afterNotes, beforeNotes);
+  const removedNotes = onlyIn(beforeNotes, afterNotes);
 
   const beforeDrawings = looseDrawingIds(beforeElements);
   const afterDrawings = looseDrawingIds(afterElements);
   const addedDrawingCount = [...afterDrawings].filter((id) => !beforeDrawings.has(id)).length;
   const removedDrawingCount = [...beforeDrawings].filter((id) => !afterDrawings.has(id)).length;
 
-  const totalChanges =
+  const describedChanges =
     addedDrawingCount +
     removedDrawingCount +
     addedNodes.length +
     removedNodes.length +
     renamedNodes.length +
+    relinkedNodes.length +
     addedEdges.length +
     removedEdges.length +
     addedNotes.length +
     removedNotes.length +
     (movedNodeCount > 0 ? 1 : 0);
+  const totalChanges =
+    describedChanges > 0 ? describedChanges : looksChanged(beforeElements, afterElements) ? 1 : 0;
 
   const lines: string[] = [];
   if (addedNodes.length > 0) lines.push(`Added shapes: ${addedNodes.join(", ")}`);
@@ -660,6 +716,7 @@ export function diffExcalidrawScenes(
       `Renamed shapes: ${renamedNodes.map((r) => `"${r.before}" -> "${r.after}"`).join(", ")}`,
     );
   }
+  if (relinkedNodes.length > 0) lines.push(`Changed links: ${relinkedNodes.join("; ")}`);
   if (addedEdges.length > 0) lines.push(`Added connections: ${addedEdges.join("; ")}`);
   if (removedEdges.length > 0) lines.push(`Removed connections: ${removedEdges.join("; ")}`);
   if (addedNotes.length > 0) lines.push(`Added notes: ${addedNotes.map((n) => `"${n}"`).join(", ")}`);
@@ -681,6 +738,7 @@ export function diffExcalidrawScenes(
     addedNodes,
     removedNodes,
     renamedNodes,
+    relinkedNodes,
     addedEdges,
     removedEdges,
     addedNotes,
@@ -693,9 +751,15 @@ export function diffExcalidrawScenes(
   };
 }
 
+const MAX_BOARD_NODES = 200;
+const MAX_BOARD_EDGES = 400;
+const MAX_BOARD_NOTES = 100;
+/** Finding links scans the rest of the line at each one. */
+const MAX_MERMAID_LINE_CHARS = 4_000;
+
 /**
  * Zero-DOM Mermaid flowchart/graph & sequence diagram parser.
- * Rejects markup/config directives and converts safe Mermaid syntax into a `BoardDiagramSpec`.
+ * Rejects markup/config directives, and diagrams too large to draw whole, and converts safe Mermaid syntax into a `BoardDiagramSpec`.
  */
 export function parseMermaidToBoardSpec(source: string): BoardDiagramSpec | null {
   const trimmed = source.trim().replace(/<br\s*\/?>/gi, " ");
@@ -707,6 +771,7 @@ export function parseMermaidToBoardSpec(source: string): BoardDiagramSpec | null
     .map((line) => line.replace(/%%.*$/, "").trim())
     .filter((line) => line.length > 0);
   if (lines.length === 0) return null;
+  if (lines.some((line) => line.length > MAX_MERMAID_LINE_CHARS)) return null;
 
   const first = lines[0]!;
   if (/^sequenceDiagram\b/i.test(first)) {
@@ -763,7 +828,8 @@ function parseMermaidSequence(lines: ReadonlyArray<string>): BoardDiagramSpec | 
       notes.push({ text: noteMatch[2]!.trim(), near: noteMatch[1]! });
     }
   }
-  if (nodes.size === 0) return null;
+  if (nodes.size === 0 || nodes.size > MAX_BOARD_NODES) return null;
+  if (edges.length > MAX_BOARD_EDGES || notes.length > MAX_BOARD_NOTES) return null;
   return { layout: "LR", nodes: [...nodes.values()], edges, notes };
 }
 
@@ -891,6 +957,12 @@ function parseMermaidFlowchart(
       if (sides.some((side) => side.includes(null))) return null;
       const chain = sides as Array<Array<NonNullable<ReturnType<typeof parseMermaidNodeToken>>>>;
       for (const token of chain.flat()) registerNode(token);
+      // Counted first: `A & B & … --> C & D & …` multiplies.
+      const added = links.reduce(
+        (sum, _, position) => sum + chain[position]!.length * chain[position + 1]!.length,
+        0,
+      );
+      if (edges.length + added > MAX_BOARD_EDGES) return null;
       links.forEach((link, position) => {
         for (const from of chain[position]!) {
           for (const to of chain[position + 1]!) {
@@ -909,7 +981,7 @@ function parseMermaidFlowchart(
     if (standalone) registerNode(standalone);
   }
 
-  if (nodes.size === 0) return null;
+  if (nodes.size === 0 || nodes.size > MAX_BOARD_NODES) return null;
   return {
     layout,
     nodes: [...nodes.values()],
@@ -974,9 +1046,9 @@ export function boardSpecToExcalidrawSkeletons(
   spec: BoardDiagramSpec,
 ): ReadonlyArray<Record<string, unknown>> {
   const layout = spec.layout ?? "TB";
-  const nodes = spec.nodes.slice(0, 200);
-  const edges = (spec.edges ?? []).slice(0, 400);
-  const notes = (spec.notes ?? []).slice(0, 100);
+  const nodes = spec.nodes.slice(0, MAX_BOARD_NODES);
+  const edges = (spec.edges ?? []).slice(0, MAX_BOARD_EDGES);
+  const notes = (spec.notes ?? []).slice(0, MAX_BOARD_NOTES);
 
   const nodeIds = new Set(nodes.map((n) => n.id));
   const inDegree = new Map<string, number>();
@@ -1079,6 +1151,14 @@ export function boardSpecToExcalidrawSkeletons(
     return id;
   };
 
+  // Frame ids are made up here, so they give way to the ids the spec asks for.
+  const requestedIds = new Set([...edges, ...notes].map((item) => item.id));
+  const frameId = (groupId: string): string => {
+    let id = `frame_${groupId}`;
+    for (let n = 1; requestedIds.has(id); n += 1) id = `frame_${groupId}_${n}`;
+    return elementId(id, "frame");
+  };
+
   // Group frames (computed from bounding box of member nodes)
   for (const group of spec.groups ?? []) {
     const members = nodes.filter((n) => n.group === group.id);
@@ -1097,7 +1177,7 @@ export function boardSpecToExcalidrawSkeletons(
     }
     if (!Number.isFinite(minX)) continue;
     skeletons.push({
-      id: elementId(`frame_${group.id}`, "frame"),
+      id: frameId(group.id),
       type: "frame",
       name: group.label,
       x: minX - 32,

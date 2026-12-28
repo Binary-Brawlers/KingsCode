@@ -24,5 +24,6 @@ describe("placeSketchSummary", () => {
 
   it("keeps the user's rewrite of a summary and appends the new one", () => {
     expect(placeSketchSummary("Diagram: mine", after, before)).toBe(`Diagram: mine\n\n${after}`);
+    expect(placeSketchSummary(`${before}eta`, after, before)).toBe(`${before}eta\n\n${after}`);
   });
 });

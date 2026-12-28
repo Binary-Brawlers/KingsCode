@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { Atom } from "effect/reactivity";
 import type { ExcalidrawSceneFile } from "@kingscode/shared/excalidraw";
 import { readMediaPng } from "~/components/media/mediaContent";
@@ -42,6 +43,9 @@ export type SketchAttachHandler = (
   result: SketchAttachResult,
   board?: SketchBoardRevision,
 ) => boolean;
+
+/** The composer of the chat around a component; a side chat has its own. */
+export const SketchAttachContext = createContext<SketchAttachHandler | null>(null);
 
 export const sketchDialogAtom = Atom.make<SketchDialogRequest | null>(null).pipe(
   Atom.keepAlive,
@@ -118,7 +122,13 @@ export function placeSketchSummary(prompt: string, summary: string, replaced?: s
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .map((line) => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const previous = lines.length > 0 ? new RegExp(lines.join("\\s*\\n\\s*")) : null;
-  if (previous?.test(prompt)) return prompt.replace(previous, () => summary).trim();
+  // Whole lines only: text typed onto the end of the summary makes it the user's own.
+  const previous =
+    lines.length > 0
+      ? new RegExp(`(^|\\n)${lines.join("\\s*\\n\\s*")}(?=[^\\S\\n]*(?:\\n|$))`)
+      : null;
+  if (previous?.test(prompt)) {
+    return prompt.replace(previous, (_match, lead: string) => lead + summary).trim();
+  }
   return [prompt.trim(), summary].filter((part) => part.length > 0).join("\n\n");
 }

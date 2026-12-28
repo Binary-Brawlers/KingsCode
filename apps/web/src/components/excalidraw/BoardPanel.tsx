@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveAssetUrl } from "@kingscode/client-runtime/state/assets";
 import type {
@@ -60,6 +61,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { buildDraftThreadRouteParams } from "~/threadRoutes";
 import { BoardLinkPopover, type BoardLinkThreadOption } from "./BoardLinkPopover";
 import type { ExcalidrawSurfaceHandle, SurfaceViewport } from "./ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "./ExcalidrawSurfaceLazy";
@@ -124,6 +126,7 @@ export function BoardPanel({
   onStartThreadFromSelection,
 }: BoardPanelProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
@@ -168,6 +171,8 @@ export function BoardPanel({
   const [viewport, setViewport] = useState<SurfaceViewport | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [undrawable, setUndrawable] = useState(false);
+  /** The user asked for the server's version, so anything drawn meanwhile would be lost. */
+  const [replacing, setReplacing] = useState(false);
   const dirtyRef = useRef(false);
   /** Counts edits, so a save knows whether more were made while it ran. */
   const editCountRef = useRef(0);
@@ -179,6 +184,8 @@ export function BoardPanel({
   const detailRef = useRef<BoardDetail | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const materializedRevRef = useRef<string | null>(null);
+  /** The agent's diagram as drawn here, until the server has it. */
+  const unsavedSpecSceneRef = useRef<ExcalidrawSceneFile | null>(null);
 
   const updateDetail = (next: BoardDetail | null) => {
     detailRef.current = next;
@@ -186,7 +193,11 @@ export function BoardPanel({
   };
   const markDirty = (next: boolean) => {
     dirtyRef.current = next;
-    if (next) editCountRef.current += 1;
+    if (next) {
+      editCountRef.current += 1;
+      // A preview image that arrives late must not take the place of a canvas in use.
+      setNarrowPreviewOnly(false);
+    }
     setDirty(next);
   };
   const markConflict = (revision: number | null) => {
@@ -237,6 +248,7 @@ export function BoardPanel({
   const loadBoardDetail = async (id: string, keepEdits = false) => {
     const editCount = editCountRef.current;
     setLoading(true);
+    if (!keepEdits) setReplacing(true);
     try {
       const res = await getBoard({
         environmentId,
@@ -245,6 +257,9 @@ export function BoardPanel({
       setLoadFailed(res._tag !== "Success");
       if (res._tag !== "Success") return;
       const next = res.value.detail;
+      const current = detailRef.current?.board;
+      // Two loads can finish out of order.
+      if (current?.id === id && next.board.revision < current.revision) return;
       if (keepEdits && editCountRef.current !== editCount) {
         // Drawn on while the newer version was loading.
         markConflict(next.board.revision);
@@ -257,6 +272,8 @@ export function BoardPanel({
       markDirty(false);
       markConflict(null);
       if (redraw) {
+        materializedRevRef.current = null;
+        unsavedSpecSceneRef.current = null;
         setUndrawable(false);
         setSelectedCount(0);
         // An update from elsewhere must not move what the user is looking at.
@@ -266,6 +283,7 @@ export function BoardPanel({
       if (next.board.hasPreview) void refreshPreview(id);
     } finally {
       setLoading(false);
+      if (!keepEdits) setReplacing(false);
     }
   };
 
@@ -280,6 +298,14 @@ export function BoardPanel({
     } else {
       void loadBoardDetail(id, true);
     }
+  };
+
+  /** Only the latest event is kept, so the list also stands in for the ones it replaced. */
+  const syncFromBoardList = async () => {
+    const list = await refreshBoardList();
+    const shownId = detailRef.current?.board.id;
+    const listed = list.find((board) => board.id === shownId);
+    if (listed) handleRemoteRevision(listed.id, listed.revision);
   };
 
   // Initial load of project boards & active board.
@@ -316,8 +342,8 @@ export function BoardPanel({
       return;
     }
     if (liveEvent.kind === "deleted") {
+      void syncFromBoardList();
       if (liveEvent.projectId !== projectId) return;
-      void refreshBoardList();
       if (liveEvent.boardId === activeBoardId) {
         deletedRef.current = true;
         updateDetail(null);
@@ -329,11 +355,13 @@ export function BoardPanel({
         void refreshPreview(liveEvent.boardId);
         // Only the latest event is kept, so this one may have replaced the update it followed.
         handleRemoteRevision(liveEvent.boardId, liveEvent.previewRevision);
+      } else {
+        void syncFromBoardList();
       }
       return;
     }
+    void syncFromBoardList();
     if (liveEvent.board.projectId !== projectId) return;
-    void refreshBoardList();
     if (liveEvent.board.id === activeBoardId) {
       const shown = detailRef.current;
       if (shown !== null && shown.board.revision === liveEvent.board.revision) {
@@ -381,7 +409,11 @@ export function BoardPanel({
           boardId,
           expectedRevision: options.overwriteRevision ?? current.board.revision,
           sceneJson,
-          ...(options.drawsSpec ? { clearPendingSpec: true } : {}),
+          // Keeping these shapes over an agent's undrawn diagram also drops that diagram, or the
+          // next open would draw it over them.
+          ...(options.drawsSpec || options.overwriteRevision !== undefined
+            ? { clearPendingSpec: true }
+            : {}),
         },
       });
       if (res._tag === "Success") {
@@ -391,20 +423,28 @@ export function BoardPanel({
           ...shown,
           board,
           sceneJson,
+          ...(options.overwriteRevision !== undefined
+            ? { pendingSpecJson: null, pendingSpecRevision: 0 }
+            : {}),
           ...(options.drawsSpec
             ? { pendingSpecJson: null, pendingSpecRevision: 0, agentBaselineJson: sceneJson }
             : {}),
         });
         markConflict(null);
-        if (editCountRef.current === editCount) markDirty(false);
-        void uploadPreviewSnapshot(boardId, board.revision);
+        if (options.drawsSpec || options.overwriteRevision !== undefined) {
+          unsavedSpecSceneRef.current = null;
+        }
+        // The agent's drawing goes first and leaves the user's edits unsaved.
+        if (!options.drawsSpec && editCountRef.current === editCount) markDirty(false);
+        // The preview is taken from the canvas, so it has to still show what was saved.
+        if (!dirtyRef.current) void uploadPreviewSnapshot(boardId, board.revision);
         return { kind: "saved", board };
       }
       const latest = await getBoard({ environmentId, input: { boardId } });
       const latestRevision =
         latest._tag === "Success" ? latest.value.detail.board.revision : current.board.revision;
       if (latestRevision > current.board.revision) {
-        if (options.drawsSpec && editCountRef.current === editCount) {
+        if (options.drawsSpec && !dirtyRef.current) {
           // Another client drew the same spec first.
           await loadBoardDetail(boardId);
         } else {
@@ -428,7 +468,15 @@ export function BoardPanel({
     options: Parameters<typeof saveScene>[0] = {},
   ): Promise<SaveResult> => {
     while (savePromiseRef.current !== null) await savePromiseRef.current;
-    const save = saveScene(options);
+    const save = (async () => {
+      const specScene = unsavedSpecSceneRef.current;
+      if (specScene && !options.drawsSpec && options.overwriteRevision === undefined) {
+        // Still marked undrawn on the server, it would be drawn over these edits on the next open.
+        const drawn = await saveScene({ drawsSpec: true, scene: specScene });
+        if (drawn.kind !== "saved") return drawn;
+      }
+      return saveScene(options);
+    })();
     savePromiseRef.current = save;
     const result = await save;
     savePromiseRef.current = null;
@@ -455,9 +503,13 @@ export function BoardPanel({
     if (materializedRevRef.current === key) return;
     materializedRevRef.current = key;
     const scene = handle.materializePendingSpec(current.pendingSpecJson);
-    if (scene === null) setUndrawable(true);
-    // `surfaceRef` can still be empty here: the canvas reports ready while React attaches it.
-    else if (canOperate) void persistCurrentScene({ drawsSpec: true, scene });
+    if (scene === null) {
+      setUndrawable(true);
+    } else if (canOperate) {
+      unsavedSpecSceneRef.current = scene;
+      // `surfaceRef` can still be empty here: the canvas reports ready while React attaches it.
+      void persistCurrentScene({ drawsSpec: true, scene });
+    }
   };
 
   const parsedInitialScene = useMemo(() => {
@@ -547,12 +599,11 @@ export function BoardPanel({
     const current = detailRef.current;
     const surface = surfaceRef.current;
     if (!current || !surface || !onAttachToComposer) return;
-    let latestBoard = current.board;
-    if (dirtyRef.current && canOperate) {
-      const result = await persistCurrentScene();
-      if (result.kind !== "saved") return;
-      latestBoard = result.board;
+    // Edits made while a save runs belong to the next revision.
+    while (dirtyRef.current && canOperate) {
+      if ((await persistCurrentScene()).kind !== "saved") return;
     }
+    const latestBoard = detailRef.current?.board ?? current.board;
     // Read before the export, so the text describes the same drawing as the image.
     const scene = surface.getSceneJson();
     const pngBlob = await surface.exportPng();
@@ -782,6 +833,7 @@ export function BoardPanel({
   return (
     <div
       ref={containerRef}
+      inert={replacing}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes(COMPOSER_MENTION_DRAG_TYPE)) {
@@ -1079,6 +1131,11 @@ export function BoardPanel({
             openKingsCodeBoardLink(link, {
               threadRef,
               projectId,
+              onOpenDraft: (draftId) =>
+                void navigate({
+                  to: "/draft/$draftId",
+                  params: buildDraftThreadRouteParams(draftId),
+                }),
             })
           }
         />

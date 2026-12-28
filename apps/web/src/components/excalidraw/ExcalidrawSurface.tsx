@@ -1,6 +1,7 @@
 import "@excalidraw/excalidraw/index.css";
 
 import {
+  CaptureUpdateAction,
   convertToExcalidrawElements,
   Excalidraw,
   exportToBlob,
@@ -313,7 +314,7 @@ export default function ExcalidrawSurface({
         return el;
       });
       if (updatedCount > 0) {
-        api.updateScene({ elements: nextElements });
+        api.updateScene({ elements: nextElements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
       }
       return updatedCount;
     },
@@ -344,7 +345,7 @@ export default function ExcalidrawSurface({
       const added = convertToExcalidrawElements([
         skeleton,
       ] as unknown as NonNullable<Parameters<typeof convertToExcalidrawElements>[0]>);
-      api.updateScene({ elements: [...existing, ...added] });
+      api.updateScene({ elements: [...existing, ...added], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
     },
     appendThreadBadge: (threadId, label, nearSelected = true) => {
       const api = apiRef.current;
@@ -375,7 +376,7 @@ export default function ExcalidrawSurface({
           customData: { linkedThreadId: threadId },
         },
       ] as unknown as NonNullable<Parameters<typeof convertToExcalidrawElements>[0]>);
-      api.updateScene({ elements: [...existing, ...added] });
+      api.updateScene({ elements: [...existing, ...added], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
     },
     loadBackgroundImage: ({ dataUrl, mimeType, width, height }) => {
       const api = apiRef.current;

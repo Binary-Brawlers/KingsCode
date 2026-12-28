@@ -21,7 +21,7 @@ import {
 } from "@kingscode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
-import { useRef, useState, type ReactElement } from "react";
+import { useContext, useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
@@ -37,6 +37,7 @@ import { downloadMedia, readMediaPng } from "./mediaContent";
 import {
   loadImageForExcalidrawAnnotation,
   openExcalidrawSketchDialog,
+  SketchAttachContext,
 } from "../excalidraw/excalidrawSketchBus";
 
 export interface MediaActionSource {
@@ -133,6 +134,7 @@ export function MediaActions({
   showTooltip?: boolean;
 }) {
   const { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const attachSketch = useContext(SketchAttachContext);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -248,6 +250,7 @@ export function MediaActions({
           mode: "annotate",
           title: m(msg("Annotate {name}"), { name: mediaFileName(source) }),
           backgroundImage,
+          ...(attachSketch ? { onAttach: attachSketch } : {}),
         });
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({

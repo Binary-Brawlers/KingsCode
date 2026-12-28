@@ -634,6 +634,47 @@ fn element_id(element: &Value) -> Option<&str> {
     element.get("id").and_then(Value::as_str)
 }
 
+/// `{owner}_label`, numbered when the scene already uses it.
+fn free_label_id(owner: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let base = format!("{owner}_label");
+    let mut id = base.clone();
+    let mut n: usize = 1;
+    while is_taken(&id) {
+        id = format!("{base}_{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Adds the elements made for one shape or arrow, moving their label off an id already in use:
+/// removing one of two elements with the same id would remove both.
+fn push_with_label(
+    elements: &mut Vec<Value>,
+    owner: &str,
+    added: impl IntoIterator<Item = Value>,
+    reserved: &BTreeSet<String>,
+) {
+    let default_id = format!("{owner}_label");
+    let label_id = free_label_id(owner, |id| {
+        reserved.contains(id) || elements.iter().any(|el| element_id(el) == Some(id))
+    });
+    for mut element in added {
+        if label_id != default_id
+            && let Some(obj) = element.as_object_mut()
+        {
+            if obj.get("containerId").is_some() {
+                obj.insert("id".to_string(), json!(label_id));
+            } else {
+                obj.insert(
+                    "boundElements".to_string(),
+                    json!([{ "id": label_id, "type": "text" }]),
+                );
+            }
+        }
+        elements.push(element);
+    }
+}
+
 fn bump_version(element: &mut Map<String, Value>) {
     let version = match element.get("version").and_then(Value::as_i64) {
         Some(v) => v.saturating_add(1),
@@ -678,6 +719,11 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
     let text = |item: &Value, key: &str| item.get(key).and_then(Value::as_str).map(str::to_string);
     let horizontal = normalized_spec.get("layout").and_then(Value::as_str) == Some("LR");
 
+    let reserved: BTreeSet<String> = ["nodes", "notes", "edges"]
+        .into_iter()
+        .flat_map(list)
+        .filter_map(|item| text(&item, "id"))
+        .collect();
     let mut elements = Vec::new();
     let mut rects: BTreeMap<String, Rect> = BTreeMap::new();
     for (idx, node) in list("nodes").iter().enumerate() {
@@ -696,7 +742,7 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
             Some(v) => v,
             None => "rectangle".to_string(),
         };
-        elements.extend(shape_elements(
+        let added = shape_elements(
             &id,
             &shape,
             rect,
@@ -704,7 +750,8 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
             text(node, "color").as_deref(),
             text(node, "link").as_deref(),
             false,
-        ));
+        );
+        push_with_label(&mut elements, &id, added, &reserved);
     }
     for (idx, note) in list("notes").iter().enumerate() {
         let (Some(id), Some(label)) = (text(note, "id"), text(note, "text")) else {
@@ -715,7 +762,8 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
             None => "yellow".to_string(),
         };
         let rect = (80.0 + (idx as f64) * 260.0, -60.0, SHAPE_WIDTH, SHAPE_HEIGHT);
-        elements.extend(shape_elements(&id, "rectangle", rect, &label, Some(&color), None, true));
+        let added = shape_elements(&id, "rectangle", rect, &label, Some(&color), None, true);
+        push_with_label(&mut elements, &id, added, &reserved);
     }
     for edge in &list("edges") {
         let (Some(id), Some(from), Some(to)) =
@@ -730,13 +778,14 @@ fn build_minimal_fallback_scene(normalized_spec: &Value) -> Value {
             Some(v) => v,
             None => "solid".to_string(),
         };
-        elements.extend(arrow_elements(
+        let added = arrow_elements(
             &id,
             (&from, from_rect),
             (&to, to_rect),
             text(edge, "label").as_deref(),
             &style,
-        ));
+        );
+        push_with_label(&mut elements, &id, added, &reserved);
         add_bound_element(&mut elements, &from, &id, "arrow");
         add_bound_element(&mut elements, &to, &id, "arrow");
     }
@@ -865,8 +914,13 @@ pub fn apply_patch_to_scene(scene: &Value, patch: &Value) -> Result<(Value, usiz
             }
         }
         if let (Some(label), Some(rect)) = (label.as_ref(), missing_label_rect) {
-            elements.push(label_element(&id, rect, label, 18));
-            add_bound_element(&mut elements, &id, &format!("{id}_label"), "text");
+            let label_id = free_label_id(&id, |taken| has_id(&elements, taken));
+            let mut element = label_element(&id, rect, label, 18);
+            if let Some(obj) = element.as_object_mut() {
+                obj.insert("id".to_string(), json!(label_id));
+            }
+            elements.push(element);
+            add_bound_element(&mut elements, &id, &label_id, "text");
         }
         for element in &mut elements {
             if element_id(element) != Some(&id) {
@@ -972,7 +1026,7 @@ pub fn apply_patch_to_scene(scene: &Value, patch: &Value) -> Result<(Value, usiz
                 .get("link")
                 .and_then(Value::as_str)
                 .and_then(sanitize_board_link);
-            elements.extend(shape_elements(
+            let added = shape_elements(
                 &id,
                 shape,
                 rect,
@@ -980,7 +1034,8 @@ pub fn apply_patch_to_scene(scene: &Value, patch: &Value) -> Result<(Value, usiz
                 color.as_deref(),
                 link.as_deref(),
                 note,
-            ));
+            );
+            push_with_label(&mut elements, &id, added, &BTreeSet::new());
         }
     }
 
@@ -1012,13 +1067,14 @@ pub fn apply_patch_to_scene(scene: &Value, patch: &Value) -> Result<(Value, usiz
             _ => "solid",
         };
         let label = text(&edge, "label").map(|raw| clean_text(&raw));
-        elements.extend(arrow_elements(
+        let added = arrow_elements(
             &id,
             (&from, from_rect),
             (&to, to_rect),
             label.as_deref(),
             style,
-        ));
+        );
+        push_with_label(&mut elements, &id, added, &BTreeSet::new());
         add_bound_element(&mut elements, &from, &id, "arrow");
         add_bound_element(&mut elements, &to, &id, "arrow");
     }
@@ -1235,42 +1291,64 @@ pub fn extract_scene_semantic(scene_json: &Value, title: &str) -> SemanticSummar
     }
 }
 
+/// The texts of `items` with no partner in `other`. Repeats count: one of two equal arrows
+/// going away is a change.
+fn only_in<K: Ord>(items: &[(K, String)], other: &[(K, String)]) -> Vec<String> {
+    let mut unmatched: BTreeMap<&K, usize> = BTreeMap::new();
+    for (key, _) in other {
+        let count = unmatched.entry(key).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+    let mut found = Vec::new();
+    for (key, text) in items {
+        match unmatched.get_mut(key) {
+            Some(count) if *count > 0 => *count = count.saturating_sub(1),
+            _ => found.push(text.clone()),
+        }
+    }
+    found
+}
+
 pub fn diff_scenes_semantic(before_scene: &Value, after_scene: &Value, title: &str) -> Value {
     let before = extract_scene_semantic(before_scene, title);
     let after = extract_scene_semantic(after_scene, title);
 
-    let before_map: BTreeMap<&str, &str> = before
-        .nodes
-        .iter()
-        .map(|(id, _, label, _)| (id.as_str(), label.as_str()))
-        .collect();
-    let after_map: BTreeMap<&str, &str> = after
-        .nodes
-        .iter()
-        .map(|(id, _, label, _)| (id.as_str(), label.as_str()))
-        .collect();
+    let by_id = |scene: &SemanticSummary| -> BTreeMap<String, (String, Option<String>)> {
+        scene
+            .nodes
+            .iter()
+            .map(|(id, _, label, link)| (id.clone(), (label.clone(), link.clone())))
+            .collect()
+    };
+    let before_map = by_id(&before);
+    let after_map = by_id(&after);
 
     let mut added_nodes = Vec::new();
     let mut removed_nodes = Vec::new();
     let mut renamed_nodes = Vec::new();
+    let mut relinked_nodes = Vec::new();
 
-    for (id, label) in &after_map {
+    for (id, (label, link)) in &after_map {
         match before_map.get(id) {
-            None => added_nodes.push((*label).to_string()),
-            Some(prev) if prev != label => {
-                renamed_nodes.push(json!({ "before": *prev, "after": *label }));
+            None => added_nodes.push(label.clone()),
+            Some((prev_label, prev_link)) => {
+                if prev_label != label {
+                    renamed_nodes.push(json!({ "before": prev_label, "after": label }));
+                }
+                if prev_link != link {
+                    relinked_nodes.push(json!({ "label": label, "link": link }));
+                }
             }
-            _ => {}
         }
     }
-    for (id, prev) in &before_map {
+    for (id, (prev, _)) in &before_map {
         if !after_map.contains_key(id) {
-            removed_nodes.push((*prev).to_string());
+            removed_nodes.push(prev.clone());
         }
     }
 
     // Compared by the shapes they join: two shapes can have the same label.
-    let describe = |scene: &SemanticSummary| -> BTreeMap<(String, String, String), String> {
+    let describe = |scene: &SemanticSummary| -> Vec<((String, String, String), String)> {
         scene
             .edges
             .iter()
@@ -1286,33 +1364,22 @@ pub fn diff_scenes_semantic(before_scene: &Value, after_scene: &Value, title: &s
     };
     let before_edges = describe(&before);
     let after_edges = describe(&after);
-    let only_in = |edges: &BTreeMap<(String, String, String), String>,
-                   other: &BTreeMap<(String, String, String), String>|
-     -> Vec<String> {
-        edges
-            .iter()
-            .filter(|(key, _)| !other.contains_key(*key))
-            .map(|(_, text)| text.clone())
-            .collect()
-    };
     let added_edges = only_in(&after_edges, &before_edges);
     let removed_edges = only_in(&before_edges, &after_edges);
 
-    let before_notes: BTreeSet<&str> = before.notes.iter().map(|(_, text)| text.as_str()).collect();
-    let after_notes: BTreeSet<&str> = after.notes.iter().map(|(_, text)| text.as_str()).collect();
-    let added_notes: Vec<String> = after_notes
-        .difference(&before_notes)
-        .map(|s| (*s).to_string())
-        .collect();
-    let removed_notes: Vec<String> = before_notes
-        .difference(&after_notes)
-        .map(|s| (*s).to_string())
-        .collect();
+    let note_texts = |scene: &SemanticSummary| -> Vec<(String, String)> {
+        scene.notes.iter().map(|(_, text)| (text.clone(), text.clone())).collect()
+    };
+    let before_notes = note_texts(&before);
+    let after_notes = note_texts(&after);
+    let added_notes = only_in(&after_notes, &before_notes);
+    let removed_notes = only_in(&before_notes, &after_notes);
 
     json!({
         "addedNodes": added_nodes,
         "removedNodes": removed_nodes,
         "renamedNodes": renamed_nodes,
+        "relinkedNodes": relinked_nodes,
         "addedEdges": added_edges,
         "removedEdges": removed_edges,
         "addedNotes": added_notes,
@@ -1510,6 +1577,50 @@ mod tests {
         let diff = diff_scenes_semantic(&scene("a"), &scene("b"), "T");
         for key in ["addedEdges", "removedEdges"] {
             assert_eq!(diff.get(key).and_then(Value::as_array).map(Vec::len), Some(1));
+        }
+    }
+
+    #[test]
+    fn a_new_label_never_takes_an_id_the_board_already_uses() {
+        let scene = json!({ "elements": [
+            { "id": "cache_label", "type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10 }
+        ] });
+        let patched = |scene: &Value, patch: Value| match apply_patch_to_scene(scene, &patch) {
+            Ok((next, _)) => next,
+            Err(err) => panic!("patch: {err}"),
+        };
+        let added = patched(&scene, json!({ "addNodes": [{ "id": "cache", "label": "Cache" }] }));
+        let summary = extract_scene_semantic(&added, "T").text_summary;
+        assert!(summary.contains("Cache"), "{summary}");
+        let removed = patched(&added, json!({ "removeIds": ["cache"] }));
+        assert_eq!(removed.get("elements"), scene.get("elements"));
+    }
+
+    #[test]
+    fn the_diff_counts_repeats_and_link_changes() {
+        let arrow = |id: &str| {
+            json!({ "id": id, "type": "arrow", "startBinding": { "elementId": "a" },
+                "endBinding": { "elementId": "b" } })
+        };
+        let note = |id: &str| json!({ "id": id, "type": "text", "text": "Check" });
+        let shape = |path: &str| {
+            json!({ "id": "a", "type": "rectangle", "link": format!("kingscode://file/{path}") })
+        };
+        let other = json!({ "id": "b", "type": "rectangle" });
+        let before = json!({ "elements": [
+            shape("src/a.ts"), other, arrow("e1"), arrow("e2"), note("n1"), note("n2")
+        ] });
+        let after = json!({ "elements": [shape("src/b.ts"), other, arrow("e1"), note("n1")] });
+        let diff = diff_scenes_semantic(&before, &after, "T");
+        for (key, expected) in [
+            ("removedEdges", 1),
+            ("removedNotes", 1),
+            ("relinkedNodes", 1),
+            ("addedEdges", 0),
+            ("addedNotes", 0),
+        ] {
+            let found = diff.get(key).and_then(Value::as_array).map(Vec::len);
+            assert_eq!(found, Some(expected), "{key}: {diff}");
         }
     }
 }

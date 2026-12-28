@@ -82,7 +82,9 @@ describe("deriveMessagesTimelineRows", () => {
   it.each([
     ["html-render", "reply-run", true],
     ["mcp-app", "reply-run", true],
+    ["board-render", "reply-run", true],
     ["html-render", "other-run", false],
+    ["board-render", "other-run", false],
     ["html-render", null, false],
     [null, null, false],
   ] as const)("suppresses the empty fallback for %s in %s: %s", (kind, renderRun, expected) => {
@@ -102,6 +104,14 @@ describe("deriveMessagesTimelineRows", () => {
               htmlRender: { attachmentId: "preview", title: "Preview", height: 420 },
             },
           ]
+        : kind === "board-render"
+          ? [
+              {
+                ...renderBase,
+                kind,
+                board: { boardId: "brd_1", title: "Flow", revision: 1, elementCount: 3 },
+              },
+            ]
         : kind === "mcp-app"
           ? [
               {

@@ -327,6 +327,7 @@ import {
   placeSketchSummary,
   readRememberedSketch,
   rememberSketch,
+  SketchAttachContext,
   type SketchAttachHandler,
 } from "./excalidraw/excalidrawSketchBus";
 import type { BoardStartThreadPayload } from "./excalidraw/BoardPanel";
@@ -4756,7 +4757,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <SketchAttachContext value={handleAttachSketchToComposerStable}>{content}</SketchAttachContext>
     </FileMetadataThreadProvider>
   );
 }

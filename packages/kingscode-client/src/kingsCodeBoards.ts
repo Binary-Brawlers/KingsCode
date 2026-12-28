@@ -15,7 +15,7 @@ import {
   type BoardTopicEvent,
 } from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 
 import { DaemonRpcError } from "./daemonClient.ts";
 import { daemonTopicStream, type AutomationDaemonClient } from "./kingsCodeAutomation.ts";
@@ -79,7 +79,7 @@ export function invokeBoardRpc(
       mapSnapshot: () => ({ kind: "resync" }),
       mapUpdate: (raw) => raw as BoardTopicEvent,
       fullSnapshotUpdates: false,
-    });
+    }).pipe(Stream.mapError((cause) => toBoardRpcError(method, cause)));
   }
   return Effect.tryPromise({
     try: () => client.request(method, payload ?? {}),

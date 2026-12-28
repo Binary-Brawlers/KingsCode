@@ -186,6 +186,64 @@ describe("excalidraw shared utilities", () => {
     expect(diff.removedEdges).toHaveLength(1);
   });
 
+  it("counts restyling, link edits and one of two equal arrows going away", () => {
+    const box = { id: "a", type: "rectangle", x: 0, y: 0, width: 100, height: 60 };
+    const other = { ...box, id: "b", x: 300 };
+    const arrow = (id: string) => ({
+      id,
+      type: "arrow",
+      x: 0,
+      y: 0,
+      startBinding: { elementId: "a" },
+      endBinding: { elementId: "b" },
+    });
+    const changes = (after: object[], before: object[] = [box, other, arrow("e1"), arrow("e2")]) =>
+      diffExcalidrawScenes(before as never, after as never);
+    const arrows = [arrow("e1"), arrow("e2")];
+    // Excalidraw fills in defaults and rounds sizes when it opens a scene.
+    expect(changes([{ ...box, opacity: 100, width: 100.4 }, other, ...arrows]).totalChanges).toBe(0);
+    const recolored = changes(
+      [{ ...box, backgroundColor: "#fff" }],
+      [{ ...box, backgroundColor: "#000" }],
+    );
+    expect(recolored).toMatchObject({ totalChanges: 1, summary: "Minor visual/style edits." });
+    expect(changes([box, other, arrow("e1")]).removedEdges).toHaveLength(1);
+    const linked = (path: string) => [{ ...box, link: `kingscode://file/${path}` }];
+    expect(changes(linked("src/b.ts"), linked("src/a.ts"))).toMatchObject({
+      totalChanges: 1,
+      relinkedNodes: ["[rectangle] [kingscode://file/src/b.ts]"],
+    });
+  });
+
+  it("refuses Mermaid diagrams it cannot draw whole", () => {
+    const nodes = (count: number) =>
+      `graph TD\n${Array.from({ length: count }, (_, n) => `N${n}`).join("\n")}`;
+    expect(parseMermaidToBoardSpec(nodes(200))?.nodes).toHaveLength(200);
+    expect(parseMermaidToBoardSpec(nodes(201))).toBeNull();
+    const many = Array.from({ length: 30 }, () => "A").join(" & ");
+    expect(parseMermaidToBoardSpec(`graph TD\n${many} --> ${many}`)).toBeNull();
+  });
+
+  it("measures the scene limit in bytes", () => {
+    const scene = (text: string) =>
+      JSON.stringify({ elements: [{ id: "t", type: "text", x: 0, y: 0, text }] });
+    expect(parseExcalidrawScene(scene("a".repeat(750_000))).ok).toBe(true);
+    expect(parseExcalidrawScene(scene("界".repeat(750_000))).ok).toBe(false);
+  });
+
+  it("keeps an id the spec asked for over a generated frame id", () => {
+    const skeletons = boardSpecToExcalidrawSkeletons({
+      nodes: [
+        { id: "a", label: "A", group: "g" },
+        { id: "b", label: "B" },
+      ],
+      edges: [{ id: "frame_g", from: "a", to: "b" }],
+      groups: [{ id: "g", label: "G" }],
+    });
+    expect(skeletons.find((el) => el.type === "arrow")?.id).toBe("frame_g");
+    expect(new Set(skeletons.map((el) => el.id)).size).toBe(skeletons.length);
+  });
+
   it("never gives two drawn elements the same id", () => {
     const ids = boardSpecToExcalidrawSkeletons({
       nodes: [

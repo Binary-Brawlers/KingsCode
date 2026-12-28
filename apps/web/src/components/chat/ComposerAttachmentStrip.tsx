@@ -431,7 +431,9 @@ export function ComposerAttachmentMediaRow({
                     variant="media-close"
                     size="icon-xs"
                     className="opacity-0 transition-opacity group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-                    onClick={() => setMarkupImage(ready)}
+                    onClick={() => {
+                      if (!onEditSketch(image.id)) setMarkupImage(ready);
+                    }}
                     aria-label={gt("Annotate {name}", { name: image.name })}
                   >
                     <PencilIcon />
@@ -789,7 +791,9 @@ export function ComposerRestingImagePreviews({
               variant="media-close"
               size="icon-micro"
               className="absolute right-0 bottom-0 rounded-tl-md rounded-br-md opacity-0 transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-              onClick={() => setMarkupImage(image)}
+              onClick={() => {
+                if (!onEditSketch(image.id)) setMarkupImage(image);
+              }}
               aria-label={gt("Annotate {name}", { name: image.name })}
             >
               <PencilIcon />

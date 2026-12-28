@@ -537,10 +537,12 @@ export function AttachmentFilePreview(props: {
         <FileSurfaceNotice>
           {props.sizeBytes > 0
             ? gt(
-                "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
-                { size: props.sizeBytes.toLocaleString() },
+                "Preview limited to the first {limit} MB of a {size} byte file. Save the file to read it in full.",
+                { limit: maxTextBytes / 1_048_576, size: props.sizeBytes.toLocaleString() },
               )
-            : gt("Preview limited to the first 1 MB. Save the file to read it in full.")}
+            : gt("Preview limited to the first {limit} MB. Save the file to read it in full.", {
+                limit: maxTextBytes / 1_048_576,
+              })}
         </FileSurfaceNotice>
       ) : null}
       {body}

@@ -4,6 +4,7 @@
 //! `ServerFrame::TopicEvent { topic: "boards", .. }` after commit. Preview URLs are minted via
 //! `boards.previewUrl` under `orchestration:read` so read-only clients can load thumbnails.
 
+use std::pin::Pin;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -113,7 +114,22 @@ async fn verify_export_cwd(
     ))
 }
 
-pub(crate) async fn dispatch(
+/// Runs a `boards.*` request.
+///
+/// Boxed here, outside an async function: these futures are large, and the app's dispatcher would
+/// hold room for them on the stack of every request. Windows overflows it otherwise.
+pub(crate) fn dispatch<'a>(
+    state: &'a Arc<DaemonState>,
+    method: &'a str,
+    params: Value,
+    reply_tx: &'a mpsc::WeakSender<WsOutbound>,
+    req_seq: u64,
+    subs: &'a ConnectionSubscriptions,
+) -> Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send + 'a>> {
+    Box::pin(run(state, method, params, reply_tx, req_seq, subs))
+}
+
+async fn run(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
