@@ -92,7 +92,9 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  deriveMessagesTimelineRows,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 import {
@@ -767,7 +769,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+  const rowsInput: MessagesTimelineRowsInput = {
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
@@ -786,7 +788,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
-  });
+  };
+  const rawRows = useIncrementalTimelineRows(
+    `${listIdentityKey}\0${workspaceRoot ?? ""}`,
+    rowsInput,
+  );
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
@@ -1137,6 +1143,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
     };
   };
 
+  const openThreadMedia = useStableCallback((key: string) => {
+    if (!citationThreadRef) return;
+    // Collapsed turns still belong to the thread's gallery.
+    const gallery = buildThreadMediaGallery(
+      deriveMessagesTimelineRows({ ...rowsInput, ignoreFolds: true }),
+      {
+        threadRef: citationThreadRef,
+        workspaceRoot,
+        fallbackName: gt("image", { $context: "fallback name of an image without alt text" }),
+      },
+    );
+    const index = gallery.findIndex((entry) => entry.key === key);
+    if (index < 0) return;
+    onImageExpand({ images: gallery.map((entry) => entry.item), index });
+  });
+
   // Built from props after the last hook so the compiler can memoize the row context; a map
   // made before a hook would rebuild it, and re-render every row, on each streamed update.
   const pendingApprovalsByRequestId = new Map(
@@ -1144,18 +1166,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
-  const onOpenThreadMedia = citationThreadRef
-    ? (key: string) => {
-        const gallery = buildThreadMediaGallery(rows, {
-          threadRef: citationThreadRef,
-          workspaceRoot,
-          fallbackName: gt("image", { $context: "fallback name of an image without alt text" }),
-        });
-        const index = gallery.findIndex((entry) => entry.key === key);
-        if (index < 0) return;
-        onImageExpand({ images: gallery.map((entry) => entry.item), index });
-      }
-    : undefined;
+  const onOpenThreadMedia = citationThreadRef ? openThreadMedia : undefined;
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,

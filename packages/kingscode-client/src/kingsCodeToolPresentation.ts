@@ -263,7 +263,8 @@ function textField(input: Record<string, unknown> | undefined, keys: readonly st
 }
 
 function normalizePathForPrefixMatch(path: string): string {
-  const slashes = path.replaceAll("\\", "/").replace(/\/+$/u, "");
+  // A root keeps its separator: `/` and `C:/` are whole paths, not trailing slashes.
+  const slashes = path.replaceAll("\\", "/").replace(/(?<=[^/])(?<!^[A-Za-z]:)\/+$/u, "");
   return /^[A-Za-z]:\//u.test(slashes)
     ? slashes.charAt(0).toLowerCase() + slashes.slice(1)
     : slashes;
@@ -289,9 +290,8 @@ export function viewedImagePathFromRead(
   }
   const normalizedRoot = normalizePathForPrefixMatch(workspaceRoot);
   const normalizedPath = normalizePathForPrefixMatch(path);
-  return normalizedRoot.length > 0 && normalizedPath.startsWith(`${normalizedRoot}/`)
-    ? path
-    : undefined;
+  const rootPrefix = normalizedRoot.endsWith("/") ? normalizedRoot : `${normalizedRoot}/`;
+  return normalizedRoot.length > 0 && normalizedPath.startsWith(rootPrefix) ? path : undefined;
 }
 
 /**

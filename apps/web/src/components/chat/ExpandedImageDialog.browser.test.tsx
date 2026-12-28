@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -10,7 +10,7 @@ const PIXEL =
 
 describe("ExpandedImageDialog", () => {
   it("shows filmstrip thumbnails, captions, and jumps straight to clicked frames", async () => {
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [
@@ -24,17 +24,20 @@ describe("ExpandedImageDialog", () => {
       />,
       { router: false },
     );
-    await expect.element(screen.getByText("1 of 3")).toBeVisible();
-    await expect.element(screen.getByText(/Read frame-1\.png/)).toBeVisible();
-    const filmstrip = screen.container.querySelector("[data-expanded-image-filmstrip]");
+    await expect.element(page.getByText("1 of 3")).toBeVisible();
+    await expect.element(page.getByText(/Read frame-1\.png/)).toBeVisible();
+    const filmstrip = document.querySelector("[data-expanded-image-filmstrip]");
     expect(filmstrip).not.toBeNull();
     expect(filmstrip?.querySelectorAll("button")).toHaveLength(3);
 
-    await userEvent.click(screen.getByRole("button", { name: "frame-2.png (2 of 3)" }));
-    await expect.element(screen.getByText("2 of 3")).toBeVisible();
-    await expect.element(screen.getByText(/Motion pass/)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "frame-2.png (2 of 3)" }));
+    await expect.element(page.getByText("2 of 3")).toBeVisible();
+    await expect.element(page.getByText(/Motion pass/)).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "frame-2.png (2 of 3)" }).element().getAttribute("aria-current"),
+      page
+        .getByRole("button", { name: "frame-2.png (2 of 3)" })
+        .element()
+        .getAttribute("aria-current"),
     ).toBe("true");
   });
 });

@@ -27,6 +27,9 @@ const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: usize = 50 * 1024 * 1024;
 /// Blob kind recorded for media sent by `send_to_user`.
 const SENT_MEDIA_BLOB_KIND: &str = "sent_media";
+/// Largest result with media, in bytes of JSON. Clients keep at most 8 KiB of a result
+/// (`MAX_METADATA_BYTES` in `packages/shared/src/toolOutput.ts`) and drop the media beyond that.
+const MAX_MEDIA_RESULT_BYTES: usize = 7_500;
 
 pub(super) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
@@ -126,7 +129,9 @@ fn parse_media_requests(args: &Value) -> Result<Vec<MediaRequest>, String> {
             return Err(format!("`media[{index}].path` must not be empty"));
         }
         if path.contains(['\r', '\n']) {
-            return Err(format!("`media[{index}].path` contains invalid newline characters"));
+            return Err(format!(
+                "`media[{index}].path` contains invalid newline characters"
+            ));
         }
         if path.chars().count() > MAX_PATH_CHARS {
             return Err(format!(
@@ -207,7 +212,11 @@ fn detect_media_from_magic(bytes: &[u8], path: &Path) -> Option<DetectedMedia> {
             || bytes.get(8..12) == Some(b"qt  ");
         Some(DetectedMedia {
             kind: "video",
-            mime_type: if is_mov { "video/quicktime" } else { "video/mp4" },
+            mime_type: if is_mov {
+                "video/quicktime"
+            } else {
+                "video/mp4"
+            },
             max_bytes: MAX_VIDEO_BYTES,
         })
     } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
@@ -221,7 +230,11 @@ fn detect_media_from_magic(bytes: &[u8], path: &Path) -> Option<DetectedMedia> {
     }
 }
 
-async fn resolve_thread_cwd(store: &CoreStore, thread_id: &str, project_id: &str) -> Option<PathBuf> {
+async fn resolve_thread_cwd(
+    store: &CoreStore,
+    thread_id: &str,
+    project_id: &str,
+) -> Option<PathBuf> {
     if let Ok(thread) = store.get_thread(thread_id).await
         && let Some(worktree) = thread.worktree_path
         && !worktree.trim().is_empty()
@@ -255,31 +268,64 @@ async fn send_to_user_with_store(
     }
 
     let cwd = resolve_thread_cwd(store, thread_id, project_id).await;
+    let mut sent_media = Vec::with_capacity(requests.len());
+    let result =
+        match store_media(store, thread_id, cwd.as_deref(), requests, &mut sent_media).await {
+            Ok(()) => media_result(&message, &mut sent_media),
+            Err(err) => Err(err),
+        };
+    match result {
+        Ok(result) => ToolResult::Ok(result),
+        Err(err) => {
+            // The user sees none of a refused call, so none of its files may stay behind.
+            for blob_id in sent_media
+                .iter()
+                .filter_map(|entry| entry.get("attachmentId").and_then(Value::as_str))
+            {
+                if let Err(err) = store.delete_thread_blob(thread_id, blob_id).await {
+                    warn!(thread_id = %thread_id, error = %err, "failed to remove unsent send_to_user media");
+                }
+            }
+            ToolResult::Err(err)
+        }
+    }
+}
+
+/// Snapshots each file into the thread, adding an entry to `sent_media` for every one stored,
+/// including those stored before an error.
+async fn store_media(
+    store: &CoreStore,
+    thread_id: &str,
+    cwd: Option<&Path>,
+    requests: Vec<MediaRequest>,
+    sent_media: &mut Vec<Value>,
+) -> Result<(), String> {
     let max_any_bytes = match u64::try_from(MAX_VIDEO_BYTES) {
         Ok(limit) => limit,
         Err(_) => u64::MAX,
     };
-    let mut sent_media = Vec::with_capacity(requests.len());
-
     for request in requests {
-        let resolved = resolve_media_path(&request.path, cwd.as_deref());
+        let resolved = resolve_media_path(&request.path, cwd);
         let meta = match tokio::fs::metadata(&resolved).await {
             Ok(meta) => meta,
             Err(err) => {
-                return ToolResult::Err(format!(
+                return Err(format!(
                     "Could not read media file '{}': {err}",
                     request.path
                 ));
             }
         };
         if !meta.is_file() {
-            return ToolResult::Err(format!("Media path '{}' is not a regular file", request.path));
+            return Err(format!(
+                "Media path '{}' is not a regular file",
+                request.path
+            ));
         }
         if meta.len() == 0 {
-            return ToolResult::Err(format!("Media file '{}' is empty", request.path));
+            return Err(format!("Media file '{}' is empty", request.path));
         }
         if meta.len() > max_any_bytes {
-            return ToolResult::Err(format!(
+            return Err(format!(
                 "Media file '{}' exceeds the 50 MiB limit",
                 request.path
             ));
@@ -287,21 +333,21 @@ async fn send_to_user_with_store(
         let bytes = match tokio::fs::read(&resolved).await {
             Ok(bytes) => bytes,
             Err(err) => {
-                return ToolResult::Err(format!(
+                return Err(format!(
                     "Could not read media file '{}': {err}",
                     request.path
                 ));
             }
         };
         let Some(detected) = detect_media_from_magic(&bytes, &resolved) else {
-            return ToolResult::Err(format!(
+            return Err(format!(
                 "Media file '{}' is not a supported raster image (PNG, JPEG, GIF, WebP) or video (MP4, WebM, MOV)",
                 request.path
             ));
         };
         if bytes.len() > detected.max_bytes {
             let limit_mb = detected.max_bytes / (1024 * 1024);
-            return ToolResult::Err(format!(
+            return Err(format!(
                 "Media file '{}' exceeds the {limit_mb} MiB {} limit",
                 request.path, detected.kind
             ));
@@ -318,7 +364,7 @@ async fn send_to_user_with_store(
             Ok(record) => record,
             Err(err) => {
                 warn!(thread_id = %thread_id, path = %resolved.display(), error = %err, "failed to store send_to_user media blob");
-                return ToolResult::Err(format!(
+                return Err(format!(
                     "KingsCode could not store media file '{}'",
                     request.path
                 ));
@@ -338,12 +384,27 @@ async fn send_to_user_with_store(
         }
         sent_media.push(entry);
     }
+    Ok(())
+}
 
-    ToolResult::Ok(json!({
-        "sentMessage": message,
-        "sentMedia": sent_media,
-        "delivered": true,
-    }))
+/// The tool result, without source paths and then captions when it would not fit the client.
+fn media_result(message: &str, sent_media: &mut [Value]) -> Result<Value, String> {
+    for dropped in [None, Some("sourcePath"), Some("caption")] {
+        if let Some(field) = dropped {
+            for entry in sent_media.iter_mut().filter_map(Value::as_object_mut) {
+                entry.remove(field);
+            }
+        }
+        let result = json!({
+            "sentMessage": message,
+            "sentMedia": &*sent_media,
+            "delivered": true,
+        });
+        if result.to_string().len() <= MAX_MEDIA_RESULT_BYTES {
+            return Ok(result);
+        }
+    }
+    Err("The message is too long to send together with this media. Shorten it or send the media in a separate call.".to_string())
 }
 
 pub(super) async fn send_to_user(ctx: &ToolContext, args: &Value) -> ToolResult {
@@ -363,7 +424,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::tempdir;
 
-    use super::{MAX_MEDIA_ITEMS, send_to_user_with_store};
+    use super::{MAX_MEDIA_ITEMS, MAX_MEDIA_RESULT_BYTES, send_to_user_with_store};
     use crate::mcp::tools::ToolResult;
 
     fn ok_or_panic<T, E: std::fmt::Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -373,7 +434,14 @@ mod tests {
         }
     }
 
-    async fn setup() -> (tempfile::TempDir, tempfile::TempDir, CoreDb, CoreStore, String, String) {
+    async fn setup() -> (
+        tempfile::TempDir,
+        tempfile::TempDir,
+        CoreDb,
+        CoreStore,
+        String,
+        String,
+    ) {
         let data_dir = ok_or_panic(tempdir(), "data tempdir");
         let proj_dir = ok_or_panic(tempdir(), "proj tempdir");
         let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
@@ -408,6 +476,7 @@ mod tests {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     "opencode",
                 )
@@ -439,8 +508,13 @@ mod tests {
     async fn text_only_send_to_user_keeps_exact_legacy_shape() {
         let (_data_dir, _proj_dir, db, store, thread_id, project_id) = setup().await;
         let out = expect_ok(
-            send_to_user_with_store(&store, &thread_id, &project_id, &json!({ "message": "Hello" }))
-                .await,
+            send_to_user_with_store(
+                &store,
+                &thread_id,
+                &project_id,
+                &json!({ "message": "Hello" }),
+            )
+            .await,
         );
         assert_eq!(out, json!({ "sentMessage": "Hello", "delivered": true }));
         db.close().await;
@@ -451,7 +525,10 @@ mod tests {
         let (_data_dir, proj_dir, db, store, thread_id, project_id) = setup().await;
         let ext_dir = ok_or_panic(tempdir(), "ext tempdir");
         let png = proj_dir.path().join("shot.png");
-        ok_or_panic(std::fs::write(&png, b"\x89PNG\r\n\x1a\npng-data"), "write png");
+        ok_or_panic(
+            std::fs::write(&png, b"\x89PNG\r\n\x1a\npng-data"),
+            "write png",
+        );
         let webm = ext_dir.path().join("preview.webm");
         ok_or_panic(
             std::fs::write(&webm, [0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02]),
@@ -488,20 +565,77 @@ mod tests {
             panic!("expected 3 media entries");
         };
         assert_eq!(first.get("kind").and_then(Value::as_str), Some("image"));
-        assert_eq!(first.get("mimeType").and_then(Value::as_str), Some("image/png"));
+        assert_eq!(
+            first.get("mimeType").and_then(Value::as_str),
+            Some("image/png")
+        );
         assert_eq!(first.get("name").and_then(Value::as_str), Some("shot.png"));
         assert!(first.get("caption").is_none());
         assert_eq!(second.get("kind").and_then(Value::as_str), Some("video"));
-        assert_eq!(second.get("mimeType").and_then(Value::as_str), Some("video/webm"));
-        assert_eq!(second.get("caption").and_then(Value::as_str), Some("Motion pass"));
+        assert_eq!(
+            second.get("mimeType").and_then(Value::as_str),
+            Some("video/webm")
+        );
+        assert_eq!(
+            second.get("caption").and_then(Value::as_str),
+            Some("Motion pass")
+        );
         assert_eq!(third.get("kind").and_then(Value::as_str), Some("video"));
-        assert_eq!(third.get("mimeType").and_then(Value::as_str), Some("video/mp4"));
+        assert_eq!(
+            third.get("mimeType").and_then(Value::as_str),
+            Some("video/mp4")
+        );
 
         let Some(blob_id) = first.get("attachmentId").and_then(Value::as_str) else {
             panic!("expected attachmentId");
         };
         let (_, bytes) = ok_or_panic(store.read_blob_bytes(blob_id).await, "read blob");
         assert_eq!(bytes, b"\x89PNG\r\n\x1a\npng-data");
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn refused_media_leaves_no_files_and_long_results_drop_optional_fields() {
+        let (data_dir, proj_dir, db, store, thread_id, project_id) = setup().await;
+        ok_or_panic(
+            std::fs::write(proj_dir.path().join("a.png"), b"\x89PNG\r\n\x1a\na"),
+            "write png",
+        );
+        let stored_files =
+            || match std::fs::read_dir(data_dir.path().join("blobs").join(&thread_id)) {
+                Ok(entries) => entries.count(),
+                Err(_) => 0,
+            };
+        let send = async |message: String, media: Value| {
+            send_to_user_with_store(
+                &store,
+                &thread_id,
+                &project_id,
+                &json!({ "message": message, "media": media }),
+            )
+            .await
+        };
+
+        expect_err(send("x".to_string(), json!(["a.png", "missing.png"])).await);
+        assert_eq!(stored_files(), 0);
+        // 4,000 three-byte characters leave no room for any media.
+        expect_err(send("\u{3042}".repeat(4_000), json!(["a.png"])).await);
+        assert_eq!(stored_files(), 0);
+
+        let captioned = json!({ "path": "a.png", "caption": "c".repeat(300) });
+        let sent =
+            expect_ok(send("m".repeat(4_000), json!(vec![captioned; MAX_MEDIA_ITEMS])).await);
+        assert!(sent.to_string().len() <= MAX_MEDIA_RESULT_BYTES);
+        let Some(media) = sent.get("sentMedia").and_then(Value::as_array) else {
+            panic!("expected sentMedia array");
+        };
+        assert_eq!(media.len(), MAX_MEDIA_ITEMS);
+        assert!(
+            media
+                .iter()
+                .all(|entry| entry.get("attachmentId").is_some())
+        );
+        assert_eq!(stored_files(), MAX_MEDIA_ITEMS);
         db.close().await;
     }
 

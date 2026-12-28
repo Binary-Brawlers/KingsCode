@@ -81,7 +81,14 @@ export const WorkGroupThumbnailStrip = memo(function WorkGroupThumbnailStrip({
   };
 
   if (items.length === 0) return null;
-  const firstKey = items[0]!.key;
+  // Pending or unresolvable items are not in the gallery, so the button opens the first that is.
+  const firstKey = (
+    items.find(
+      (item) =>
+        item.kind === "tool-output-image" ||
+        (!item.pending && resolveViewedImageAsset(item.path, { threadId, workspaceRoot }) !== null),
+    ) ?? items[0]!
+  ).key;
 
   return (
     <div
@@ -102,7 +109,8 @@ export const WorkGroupThumbnailStrip = memo(function WorkGroupThumbnailStrip({
       ) : null}
       {slots.map((slot, index) => {
         const resourceIndex = resourceIndexBySlot[index];
-        const baseUrl = resourceIndex === null || resourceIndex === undefined ? null : urls[resourceIndex];
+        const baseUrl =
+          resourceIndex === null || resourceIndex === undefined ? null : urls[resourceIndex];
         const src = baseUrl ? baseUrl + slot.srcFragment : null;
         return (
           <button

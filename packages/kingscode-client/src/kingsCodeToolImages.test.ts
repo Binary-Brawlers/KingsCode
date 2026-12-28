@@ -403,6 +403,8 @@ describe("tool output image helpers", () => {
         "C:\\Users\\alice\\repo",
       ),
     ).toBe("c:\\Users\\alice\\repo\\frames\\shot.png");
+    expect(viewedImagePathFromRead("read", { path: "/tmp/a.png" }, "/")).toBe("/tmp/a.png");
+    expect(viewedImagePathFromRead("read", { path: "c:\\a.png" }, "C:\\")).toBe("c:\\a.png");
   });
 
   it("preserves label and sourcePath in toolOutputWithImages and keeps KingsCode MCP tool names", () => {

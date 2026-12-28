@@ -2441,7 +2441,10 @@ describe("deriveMessagesTimelineRows", () => {
         sourceItemId: item.id,
         item,
       }));
-    const viewedImages = (settled: boolean, expandedRunIds?: ReadonlySet<RunId>) => {
+    const viewedImages = (
+      settled: boolean,
+      folds: { expandedRunIds?: ReadonlySet<RunId>; ignoreFolds?: boolean } = {},
+    ) => {
       const rows = deriveMessagesTimelineRows({
         timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
           visibleTurnItems: items(settled),
@@ -2456,12 +2459,14 @@ describe("deriveMessagesTimelineRows", () => {
         runningRunId: settled ? null : runId,
         isWorking: !settled,
         activeTurnStartedAt: settled ? null : DateTime.formatIso(at(0)),
-        ...(expandedRunIds === undefined ? {} : { expandedRunIds }),
+        ...folds,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
       });
       return rows.flatMap((row) =>
-        (row.kind === "work-live" || row.kind === "work-toggle") && row.media && row.media.length > 0
+        (row.kind === "work-live" || row.kind === "work-toggle") &&
+        row.media &&
+        row.media.length > 0
           ? [
               {
                 kind: row.kind,
@@ -2478,7 +2483,11 @@ describe("deriveMessagesTimelineRows", () => {
     expect(viewedImages(false)).toEqual([{ kind: "work-live", paths }]);
     // A settled turn's fold keeps hiding its work, images included, until it is opened.
     expect(viewedImages(true)).toEqual([]);
-    expect(viewedImages(true, new Set([runId]))).toEqual([{ kind: "work-toggle", paths }]);
+    expect(viewedImages(true, { expandedRunIds: new Set([runId]) })).toEqual([
+      { kind: "work-toggle", paths },
+    ]);
+    // The thread's gallery still reaches into the closed fold.
+    expect(viewedImages(true, { ignoreFolds: true })).toEqual([{ kind: "work-toggle", paths }]);
   });
 
   it("attaches tool-output-image blobs inline on work rows and media on sent-message rows", () => {

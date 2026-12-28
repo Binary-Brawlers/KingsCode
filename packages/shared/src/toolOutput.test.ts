@@ -106,6 +106,16 @@ describe("sentMediaFromToolItem", () => {
     expect(sentMediaFromToolItem({ toolName: "other_tool", output: payload })).toBeUndefined();
   });
 
+  it("counts name length in characters, as the daemon does", () => {
+    const media = {
+      attachmentId: "blob-emoji",
+      kind: "image" as const,
+      mimeType: "image/png",
+      name: `${"\u{1F3AC}".repeat(18)}${"a".repeat(178)}.png`,
+    };
+    expect(compactDynamicToolOutput({ sentMedia: [media] })).toEqual({ sentMedia: [media] });
+  });
+
   it("trims sourcePath first and drops sentMedia if compact metadata still exceeds 8 KiB", () => {
     const withLongPaths = Array.from({ length: 5 }, (_, index) => ({
       attachmentId: `blob-${index}`,

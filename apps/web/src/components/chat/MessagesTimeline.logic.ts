@@ -71,10 +71,7 @@ import {
 import type { ThreadRunSummary } from "@kingscode/client-runtime/state/shell";
 import type { ToolCallVisibility } from "@kingscode/contracts/settings";
 import { resolveKingsCodeMcpToolDefinition } from "@kingscode/shared/kingsCodeMcpToolPresentation";
-import {
-  compactDynamicToolOutput,
-  type SentMediaReference,
-} from "@kingscode/shared/toolOutput";
+import { compactDynamicToolOutput, type SentMediaReference } from "@kingscode/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@kingscode/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@kingscode/shared/mcpApp";
 import { formatDuration } from "@kingscode/shared/orchestrationTimingCopy";
@@ -218,7 +215,8 @@ export function workEntryDisplayLabel(
 export function threadReadTargetId(entry: Pick<WorkLogEntry, "structuredPayload">) {
   const item = entry.structuredPayload;
   if (item?.type !== "dynamic_tool") return null;
-  if (resolveKingsCodeMcpToolDefinition(item.toolName)?.summaryAction !== "thread-read") return null;
+  if (resolveKingsCodeMcpToolDefinition(item.toolName)?.summaryAction !== "thread-read")
+    return null;
   const input = item.input;
   const threadId =
     input !== null && typeof input === "object" && "threadId" in input ? input.threadId : null;
@@ -1640,6 +1638,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    /** Derive the rows inside collapsed turns and attempts too, such as for the media gallery. */
+    ignoreFolds?: boolean;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1709,7 +1709,7 @@ export function deriveMessagesTimelineRows(
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
-    if (!input.expandedRunIds?.has(fold.runId)) {
+    if (!input.ignoreFolds && !input.expandedRunIds?.has(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedEntryIds.add(entryId);
       }
@@ -1720,7 +1720,7 @@ export function deriveMessagesTimelineRows(
   }
   const collapsedSupersededEntryIds = new Set<string>();
   for (const fold of supersededFoldsByAnchorEntryId.values()) {
-    if (!input.expandedAttemptIds?.has(fold.attemptId)) {
+    if (!input.ignoreFolds && !input.expandedAttemptIds?.has(fold.attemptId)) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedSupersededEntryIds.add(entryId);
       }
@@ -2076,6 +2076,7 @@ export function deriveMessagesTimelineRows(
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
+          ...optionalWorkGroupMedia([timelineEntry.entry]),
         });
         continue;
       }

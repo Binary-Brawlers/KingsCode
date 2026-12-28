@@ -446,7 +446,11 @@ async fn read_file(args: &Value, ctx: &ToolContext) -> ToolOutcome {
             obj.insert("label".to_string(), json!(name));
         }
         return ToolOutcome::ok_with_images(
-            format!("Image file: {} ({mime}, {} bytes)", path.display(), bytes.len()),
+            format!(
+                "Image file: {} ({mime}, {} bytes)",
+                path.display(),
+                bytes.len()
+            ),
             vec![block],
         );
     }

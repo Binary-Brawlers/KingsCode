@@ -155,7 +155,9 @@ function boundedId(value: unknown): string | undefined {
 function boundedString(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (trimmed === "" || trimmed.length > maxLength) return undefined;
+  if (trimmed === "") return undefined;
+  // The daemon limits these by Unicode scalar values, which UTF-16 units can outnumber.
+  if (trimmed.length > maxLength && Array.from(trimmed).length > maxLength) return undefined;
   return trimmed;
 }
 

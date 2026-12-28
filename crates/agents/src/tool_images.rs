@@ -293,7 +293,10 @@ fn file_uri_to_path(raw: &str) -> Option<String> {
     }
     // Strip the leading slash before a Windows drive letter (`file:///C:/foo` -> `C:/foo`).
     let normalized = if let Some(after_slash) = trimmed.strip_prefix('/')
-        && let (Some(first), Some(second)) = (after_slash.as_bytes().first(), after_slash.as_bytes().get(1))
+        && let (Some(first), Some(second)) = (
+            after_slash.as_bytes().first(),
+            after_slash.as_bytes().get(1),
+        )
         && first.is_ascii_alphabetic()
         && *second == b':'
     {
@@ -874,6 +877,7 @@ mod tests {
                         start_from_origin: None,
                         initial_message: None,
                         worktree_submodules: None,
+                        group: None,
                     },
                     "claude",
                 )

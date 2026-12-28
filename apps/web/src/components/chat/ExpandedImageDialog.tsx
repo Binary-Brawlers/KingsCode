@@ -11,11 +11,13 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
+import { AttachmentImage } from "../media/AttachmentImage";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -166,10 +168,13 @@ const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
 }) {
   const gt = useGT();
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
   const asset = item.actionsSource?.asset;
+  // Each URL is a request, so a long gallery only asks for tiles that were scrolled to.
+  const needsAssetUrl = seen && item.src === null && item.type !== "video";
   const assetUrl = useAssetUrlState(
-    item.src === null && item.type !== "video" ? (asset?.environmentId ?? null) : null,
-    item.src === null && item.type !== "video" ? (asset?.resource ?? null) : null,
+    needsAssetUrl ? (asset?.environmentId ?? null) : null,
+    needsAssetUrl ? (asset?.resource ?? null) : null,
   );
   const src =
     item.src !== null
@@ -184,9 +189,17 @@ const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
     }
   }, [active]);
 
+  const attachButton = (button: HTMLButtonElement | null) => {
+    buttonRef.current = button;
+    if (button === null || seen) return undefined;
+    return observeIntersection(button, (entry) => {
+      if (entry.isIntersecting) setSeen(true);
+    });
+  };
+
   return (
     <button
-      ref={buttonRef}
+      ref={attachButton}
       type="button"
       aria-label={gt("{name} ({index} of {total})", {
         name: item.name,
@@ -197,7 +210,9 @@ const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
       onClick={onSelect}
       className={cn(
         "relative h-10 w-12 shrink-0 cursor-pointer overflow-hidden rounded border bg-white/10 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
-        active ? "opacity-100 ring-2 ring-white border-white/80" : "border-white/20 opacity-60 hover:opacity-90",
+        active
+          ? "opacity-100 ring-2 ring-white border-white/80"
+          : "border-white/20 opacity-60 hover:opacity-90",
       )}
     >
       {item.type === "video" ? (
@@ -205,7 +220,9 @@ const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
           <PlayIcon className="size-4 fill-current" aria-hidden="true" />
         </span>
       ) : src ? (
-        <img
+        <AttachmentImage
+          name={item.name}
+          mimeType={itemMimeType(item)}
           src={src}
           alt=""
           className="size-full object-cover"
@@ -377,7 +394,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               />
             )}
             <div className="mt-2 flex max-w-[var(--media-width)] flex-wrap items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10">
-              <span className="truncate font-medium text-white/95" aria-live="polite" aria-atomic="true">
+              <span
+                className="truncate font-medium text-white/95"
+                aria-live="polite"
+                aria-atomic="true"
+              >
                 {item.name}
               </span>
               {item.caption ? (
