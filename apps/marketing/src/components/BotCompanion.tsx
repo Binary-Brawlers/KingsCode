@@ -428,7 +428,7 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       const level = Math.abs(ride - Math.round(ride)) < 0.14 && ride > -0.2;
       // It starts to work once it has arrived where the story wants it.
       const near = (spot: { x: number }) => Math.abs(spot.x - x) < 24;
-      const resting = [stand.resting && near(spots[0]), settled, near(builder), level, steadyAt(moored), restingAt(train.soft), near(platform.bot)];
+      const resting = [stand.resting && near(spots[0]), settled, near(builder), level, held !== undefined || steadyAt(moored), restingAt(train.soft), near(platform.bot)];
       const stop = on.findIndex((share) => share > 0.5);
       const siteState = stop < 0 ? "no" : on[stop] > 0.9 && resting[stop] ? "working" : "walking";
       if (siteState !== lastSite) setOnSite(lastSite = siteState);
@@ -454,6 +454,8 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
     // Keeping a bridge calls the bot over to it.
     const choices = new MutationObserver(schedule);
     choices.observe(isles.stage, { attributeFilter: ["data-kept"] });
+    // Stopping or restarting the harbour moves the ship at once, and the bot with it.
+    choices.observe(harbour.stage, { attributeFilter: ["data-held"] });
     window.addEventListener("pointermove", track, { passive: true });
     document.addEventListener("pointerleave", release);
     window.addEventListener("blur", release);
