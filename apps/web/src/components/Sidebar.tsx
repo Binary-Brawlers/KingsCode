@@ -43,10 +43,7 @@ import {
   placePinnedGroups,
   threadGroups,
 } from "@kingscode/client-runtime/state/thread-groups";
-import {
-  activeThreadSortKey,
-  sortSettledThreads,
-} from "@kingscode/client-runtime/state/thread-sort";
+import { activeThreadSortKey, sortSettledThreads } from "@kingscode/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
