@@ -11,7 +11,7 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
-use kingscode_core::NewQueuedMessage;
+use kingscode_core::queue::NewQueuedMessage;
 use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle};
 use kingscode_protocol::{
