@@ -179,6 +179,24 @@ fn path_basename(raw: &str) -> String {
     segment.chars().take(200).collect()
 }
 
+/// Whether an ISO media file is a still picture: HEIC, HEIF and AVIF share the `ftyp` box with
+/// MP4 and MOV and differ only in the brand after it.
+fn is_still_image_brand(brand: &[u8]) -> bool {
+    matches!(
+        brand,
+        b"heic"
+            | b"heix"
+            | b"heim"
+            | b"heis"
+            | b"hevc"
+            | b"hevx"
+            | b"mif1"
+            | b"msf1"
+            | b"avif"
+            | b"avis"
+    )
+}
+
 fn detect_media_from_magic(bytes: &[u8], path: &Path) -> Option<DetectedMedia> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(DetectedMedia {
@@ -204,12 +222,17 @@ fn detect_media_from_magic(bytes: &[u8], path: &Path) -> Option<DetectedMedia> {
             mime_type: "image/webp",
             max_bytes: MAX_IMAGE_BYTES,
         })
-    } else if bytes.get(4..8) == Some(b"ftyp") && bytes.len() >= 12 {
+    } else if bytes.get(4..8) == Some(b"ftyp")
+        && let Some(brand) = bytes.get(8..12)
+    {
+        if is_still_image_brand(brand) {
+            return None;
+        }
         let is_mov = path
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mov"))
-            || bytes.get(8..12) == Some(b"qt  ");
+            || brand == b"qt  ";
         Some(DetectedMedia {
             kind: "video",
             mime_type: if is_mov {
@@ -666,6 +689,27 @@ mod tests {
             .await,
         );
         assert!(svg_err.contains("bad.svg"));
+
+        // Pictures in the same container as MP4 would show up as a video that never plays.
+        for (name, brand) in [("photo.heic", b"heic"), ("photo.avif", b"avif")] {
+            let mut bytes = b"\x00\x00\x00\x18ftyp".to_vec();
+            bytes.extend_from_slice(brand);
+            bytes.extend_from_slice(b"\x00\x00\x00\x00");
+            ok_or_panic(
+                std::fs::write(proj_dir.path().join(name), bytes),
+                "write picture",
+            );
+            let err = expect_err(
+                send_to_user_with_store(
+                    &store,
+                    &thread_id,
+                    &project_id,
+                    &json!({ "message": "x", "media": [name] }),
+                )
+                .await,
+            );
+            assert!(err.contains("not a supported"), "{err}");
+        }
 
         let too_many: Vec<String> = (0..=MAX_MEDIA_ITEMS).map(|i| format!("a{i}.png")).collect();
         let limit_err = expect_err(
