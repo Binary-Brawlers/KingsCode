@@ -1599,6 +1599,51 @@ async fn a_full_access_link_adds_a_folder_and_starts_work_in_it() {
         .success();
     b.completed_turns(string(&launched, "/threadId"), 1).await;
 
+    // A thread launched in a lower mode can be raised later, up to the limit it was launched with.
+    let link = some(
+        ok(
+            a.handle.state().store.get_peer_link(&b_id).await,
+            "load link",
+        ),
+        "link to B",
+    );
+    let direct = async |limit: &str, name: &str, arguments: Value| {
+        let params = json!({"name": name, "arguments": arguments});
+        let request = b
+            .mcp(&client, &link.bearer_token, "tools/call", params)
+            .header("KingsCode-Mode-Limit", limit);
+        json_body(ok(request.send().await, "call B directly")).await
+    };
+    let is_error = |reply: &Value| reply.pointer("/result/isError").cloned();
+    let supervised = direct(
+        "full-access",
+        "thread_launch",
+        json!({
+            "projectId": string(&added, "/projectId"), "prompt": "hello", "agentId": "opencode",
+            "worktree": false, "permissionMode": "approval-required",
+        }),
+    )
+    .await;
+    assert_eq!(is_error(&supervised), Some(json!(false)), "{supervised}");
+    let text = string(&supervised, "/result/content/0/text");
+    let supervised: Value = ok(serde_json::from_str(text), "parse launch");
+    assert_eq!(string(&supervised, "/permissionMode"), "approval-required");
+    let thread_id = string(&supervised, "/threadId");
+    let send = json!({"threadId": thread_id, "message": "hello"});
+    // It runs Supervised, so a Supervised caller on the same link may message it.
+    let sent = direct("approval-required", "thread_send", send.clone()).await;
+    assert_eq!(is_error(&sent), Some(json!(false)), "{sent}");
+    let raise = json!({"threadId": thread_id, "permissionMode": "full-access"});
+    let refused = direct("auto", "thread_set_permission", raise.clone()).await;
+    assert_eq!(is_error(&refused), Some(json!(true)), "{refused}");
+    let raised = direct("full-access", "thread_set_permission", raise).await;
+    assert_eq!(is_error(&raised), Some(json!(false)), "{raised}");
+    let refused = direct("approval-required", "thread_send", send.clone()).await;
+    assert_eq!(is_error(&refused), Some(json!(true)), "{refused}");
+    let sent = direct("full-access", "thread_send", send).await;
+    assert_eq!(is_error(&sent), Some(json!(false)), "{sent}");
+    b.completed_turns(thread_id, 3).await;
+
     let _ = ws.socket.close(None).await;
     a.handle.shutdown().await;
     b.handle.shutdown().await;

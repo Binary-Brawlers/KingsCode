@@ -654,6 +654,8 @@ async fn launch_thread(
     if !workspace_allowed(principal, args.workspace) {
         return ToolResult::Err(WORKTREE_REQUIRED.to_string());
     }
+    // The thread starts in the requested mode, but the caller may raise it up to its own limit.
+    let limit = mode;
     let mode = match args.permission_mode {
         Some(requested) if runtime_mode_rank(requested) > runtime_mode_rank(mode) => {
             return ToolResult::Err(MODE_ABOVE_GRANT.to_string());
@@ -716,7 +718,7 @@ async fn launch_thread(
     };
     let origin = PeerThreadOrigin {
         client_id: principal.client_id.clone(),
-        runtime_ceiling: mode,
+        runtime_ceiling: limit,
         worktree_only: principal.grant.workspace == PeerWorkspace::WorktreeOnly,
     };
     let thread = match crate::ws::create_peer_thread_internal(state, create, origin).await {
@@ -755,35 +757,25 @@ async fn send_thread(
     if thread.archived {
         return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
     }
-    // A thread this credential started keeps the rules it was started under. Any other thread in
-    // an allowed project may be messaged when it runs with no more permission than the caller
-    // may use, so a message never borrows permission the grant does not give.
-    match state.store.get_peer_thread_origin(&thread.id).await {
-        Ok(Some(origin)) if origin.client_id == principal.client_id => {
-            if !workspace_allowed(principal, thread.workspace_mode) {
-                return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
-            }
-            if runtime_mode_rank(origin.runtime_ceiling) > runtime_mode_rank(mode)
-                || runtime_mode_rank(thread.runtime_mode)
-                    > runtime_mode_rank(origin.runtime_ceiling)
-            {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
-        Ok(Some(origin)) => {
-            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode)
-                || runtime_mode_rank(thread.runtime_mode)
-                    > runtime_mode_rank(origin.runtime_ceiling)
-            {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
-        Ok(None) => {
-            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode) {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
+    // Any thread in an allowed project may be messaged when it runs with no more permission than
+    // the caller may use, so a message never borrows permission the grant does not give. A thread
+    // a link started also stays within the limit it was started with.
+    let origin = match state.store.get_peer_thread_origin(&thread.id).await {
+        Ok(origin) => origin,
         Err(_) => return ToolResult::Err(OTHER_CREDENTIAL.to_string()),
+    };
+    if origin
+        .as_ref()
+        .is_some_and(|origin| origin.client_id == principal.client_id)
+        && !workspace_allowed(principal, thread.workspace_mode)
+    {
+        return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
+    }
+    let rank = runtime_mode_rank(thread.runtime_mode);
+    if rank > runtime_mode_rank(mode)
+        || origin.is_some_and(|origin| rank > runtime_mode_rank(origin.runtime_ceiling))
+    {
+        return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
     }
     state.computer_use.note_untrusted_message(&thread.id);
     match state

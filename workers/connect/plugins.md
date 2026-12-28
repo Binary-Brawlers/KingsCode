@@ -49,7 +49,7 @@ Try asking the assistant to list your machines, summarize a thread and its subag
 
 ### Machines and permission modes
 
-- `machine_list` returns each shared machine with a stable `machineId`, name, OS, `online` or `offline` status, last seen time and its shared projects, plus the permission modes and which of them this connection may use. `project_list` lists a project once with every machine it is on.
+- `machine_list` returns each shared machine with a stable `machineId`, name, OS, `online` or `offline` status, last seen time and its shared projects, plus the permission modes, which of them this connection may use and the highest one each machine's link allows (`maxPermissionMode`). `project_list` lists a project once with every machine it is on.
 - `thread_list` and `thread_read` cover every shared machine. Threads report `state` (`running`, `waiting_for_input`, `done`, `stopped`, `failed` or `idle`) and any open permission request or question. `thread_read` also returns `pendingRequests` and the thread's `subagents`.
 - `thread_launch` takes an optional `machineId`. A `projectId` from another machine is matched by project name. Without `machineId` the thread runs on the machine that has the project. The answer names the machine used, or explains that it is offline or lacks the project.
 - `thread_launch` takes an optional `permissionMode` (`approval-required`, shown as Supervised, `auto-accept-edits`, `auto` or `full-access`). Without it the thread uses the user's own default permission mode on that machine and project. The answer includes `permissionMode` and `permissionModeSource`.
