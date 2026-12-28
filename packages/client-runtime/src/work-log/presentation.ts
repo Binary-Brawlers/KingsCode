@@ -23,6 +23,7 @@ import { isWorkspaceImagePreviewPath } from "@kingscode/shared/mediaPreview";
 import { formatTokens } from "@kingscode/shared/usageFormat";
 import { classifyToolActivity } from "@kingscode/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@kingscode/shared/toolOutput";
+import { turnItemOutputImageEntries } from "./itemDetail.ts";
 
 import {
   summarizeKingsCodeToolCalls,
@@ -529,6 +530,101 @@ export function workEntriesViewedImages(
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+}
+
+export type WorkGroupMediaItem =
+  | {
+      readonly kind: "tool-output-image";
+      readonly key: string;
+      readonly resource: Extract<AssetResource, { readonly _tag: "tool-output-image" }>;
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sourcePath?: string;
+      readonly entryId: string;
+      readonly entryLabel: string;
+    }
+  | {
+      readonly kind: "viewed-image";
+      readonly key: string;
+      readonly path: string;
+      readonly pending: boolean;
+      readonly entryId: string;
+      readonly entryLabel: string;
+    };
+
+function mediaPathBasename(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const last = trimmed.split(/[\\/]/u).at(-1)?.trim();
+  return last || undefined;
+}
+
+function normalizeMediaPathKey(path: string): string {
+  const slashes = path.trim().replaceAll("\\", "/");
+  return /^[A-Za-z]:\//u.test(slashes)
+    ? slashes.charAt(0).toLowerCase() + slashes.slice(1)
+    : slashes;
+}
+
+/**
+ * Unifies blob-backed `tool-output-image` results and workspace `viewedImagePath` reads across a
+ * work group, preserving chronological order and avoiding double-counting when one entry has both.
+ */
+export function workEntriesGroupMedia(
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+): WorkGroupMediaItem[] {
+  const result: WorkGroupMediaItem[] = [];
+  const viewedIndexByKey = new Map<string, number>();
+
+  for (const entry of entries) {
+    if (entry.toolLifecycleStatus === "failed") continue;
+    const viewedPath = viewedImagePathOf(entry);
+    const outputImages = entry.structuredPayload
+      ? turnItemOutputImageEntries(entry.structuredPayload)
+      : [];
+    if (outputImages.length > 0) {
+      outputImages.forEach((image, index) => {
+        const name =
+          image.label ??
+          mediaPathBasename(image.sourcePath) ??
+          mediaPathBasename(viewedPath ?? undefined) ??
+          entry.label;
+        result.push({
+          kind: "tool-output-image",
+          key: `blob:${entry.id}:${index}`,
+          resource: image.resource,
+          name,
+          mimeType: image.mimeType,
+          ...(image.sourcePath === undefined ? {} : { sourcePath: image.sourcePath }),
+          entryId: entry.id,
+          entryLabel: entry.label,
+        });
+      });
+      continue;
+    }
+    if (viewedPath === null) continue;
+    const pending = entry.toolLifecycleStatus === "inProgress";
+    const normKey = normalizeMediaPathKey(viewedPath);
+    const existingIndex = viewedIndexByKey.get(normKey);
+    if (existingIndex !== undefined) {
+      const existing = result[existingIndex];
+      if (existing?.kind === "viewed-image") {
+        result[existingIndex] = { ...existing, pending: existing.pending && pending };
+      }
+      continue;
+    }
+    viewedIndexByKey.set(normKey, result.length);
+    result.push({
+      kind: "viewed-image",
+      key: `path:${viewedPath}`,
+      path: viewedPath,
+      pending,
+      entryId: entry.id,
+      entryLabel: entry.label,
+    });
+  }
+  return result;
 }
 
 export interface ViewedImageAsset {

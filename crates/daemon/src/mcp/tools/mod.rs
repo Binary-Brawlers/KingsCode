@@ -140,7 +140,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
 pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResult> {
     Some(match name {
         "request_secret" => secrets::request_secret(ctx, &args).await,
-        "send_to_user" => user::send_to_user(&args),
+        "send_to_user" => user::send_to_user(ctx, &args).await,
         "html_render" => html_render::html_render(ctx, &args).await,
         "preview_status" => preview::preview_status(ctx, &args).await,
         "preview_open" => preview::preview_open(ctx, &args).await,

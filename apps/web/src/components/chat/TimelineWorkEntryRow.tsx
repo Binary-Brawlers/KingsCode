@@ -18,6 +18,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntriesGroupMedia,
   workEntryViewedImagePath,
 } from "@kingscode/client-runtime/work-log/presentation";
 import { kingsCodeToolResultIndicatesFailure } from "@kingscode/client-runtime/kingsCodeToolSummary";
@@ -38,6 +39,7 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
+import { WorkGroupThumbnailStrip } from "./WorkGroupThumbnailStrip";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -496,6 +498,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : skill
         ? (skill.args ?? null)
         : undefined;
+  const singleEntryMedia =
+    !expanded && !groupView && threadRef && ctx.onOpenThreadMedia
+      ? workEntriesGroupMedia([workEntry])
+      : [];
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -671,6 +677,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+            />
+          ) : null}
+          {singleEntryMedia.length > 0 && threadRef && ctx.onOpenThreadMedia ? (
+            <WorkGroupThumbnailStrip
+              items={singleEntryMedia}
+              environmentId={threadRef.environmentId}
+              threadId={threadRef.threadId}
+              workspaceRoot={workspaceRoot}
+              onSelectItem={ctx.onOpenThreadMedia}
             />
           ) : null}
           {createdThread ? (

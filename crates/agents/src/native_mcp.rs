@@ -81,12 +81,12 @@ pub struct ToolPresentation {
     pub needs_approval: bool,
 }
 
-/// Text and a screenshot returned by a KingsCode tool.
+/// Text and images returned by a KingsCode tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallOutput {
     pub text: String,
     pub is_error: bool,
-    pub screenshot: Option<Value>,
+    pub images: Vec<Value>,
 }
 
 /// A live MCP session for one native agent session. Dropping it revokes the token.
@@ -259,14 +259,14 @@ impl KingsCodeTools {
             return ToolCallOutput {
                 text: format!("Unknown tool '{model_name}'."),
                 is_error: true,
-                screenshot: None,
+                images: Vec::new(),
             };
         };
         let params = json!({ "name": name, "arguments": args });
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => {
-                return ToolCallOutput { text: "Cancelled by the user.".to_string(), is_error: true, screenshot: None };
+                return ToolCallOutput { text: "Cancelled by the user.".to_string(), is_error: true, images: Vec::new() };
             }
             result = self.request("tools/call", params) => result,
         };
@@ -275,7 +275,7 @@ impl KingsCodeTools {
             Err(err) => ToolCallOutput {
                 text: format!("The KingsCode tool '{name}' failed: {err}"),
                 is_error: true,
-                screenshot: None,
+                images: Vec::new(),
             },
         }
     }
@@ -443,20 +443,34 @@ fn call_output(result: &Value) -> ToolCallOutput {
     } else {
         text
     };
+    let images = match result.get("content").and_then(Value::as_array) {
+        Some(blocks) => blocks
+            .iter()
+            .filter(|block| {
+                if block.get("type").and_then(Value::as_str) != Some("image")
+                    || !block.get("data").is_some_and(Value::is_string)
+                {
+                    return false;
+                }
+                let mime = block
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .map(|m| match m.split(';').next() {
+                        Some(base) => base.trim().to_ascii_lowercase(),
+                        None => m.trim().to_ascii_lowercase(),
+                    });
+                matches!(
+                    mime.as_deref(),
+                    Some("image/png" | "image/jpeg" | "image/gif" | "image/webp")
+                )
+            })
+            .take(crate::tool_images::MAX_TOOL_OUTPUT_IMAGES)
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
     ToolCallOutput {
-        screenshot: result
-            .get("content")
-            .and_then(Value::as_array)
-            .and_then(|blocks| {
-                blocks
-                    .iter()
-                    .find(|block| {
-                        block.get("type").and_then(Value::as_str) == Some("image")
-                            && block.get("mimeType").and_then(Value::as_str) == Some("image/png")
-                            && block.get("data").is_some_and(Value::is_string)
-                    })
-                    .cloned()
-            }),
+        images,
         text: truncate_middle(text, MAX_OUTPUT_BYTES),
         is_error,
     }
@@ -572,10 +586,13 @@ mod tests {
 
     #[test]
     fn screenshots_are_kept_separate_from_text() {
-        let image = json!({"type":"image","mimeType":"image/png","data":"YWJj"});
-        let output = call_output(&json!({"content":[{"type":"text","text":"elements"},image]}));
+        let png = json!({"type":"image","mimeType":"image/png","data":"YWJj"});
+        let jpeg = json!({"type":"image","mimeType":"IMAGE/JPEG","data":"ZGVm"});
+        let svg = json!({"type":"image","mimeType":"image/svg+xml","data":"PHN2Zz4="});
+        let output =
+            call_output(&json!({"content":[{"type":"text","text":"elements"},png,jpeg,svg]}));
         assert_eq!(output.text, "elements");
-        assert_eq!(output.screenshot, Some(image));
+        assert_eq!(output.images, vec![png, jpeg]);
     }
 
     #[test]
@@ -589,7 +606,7 @@ mod tests {
             ToolCallOutput {
                 text: "a\nb".to_string(),
                 is_error: true,
-                screenshot: None,
+                images: Vec::new(),
             }
         );
         assert_eq!(call_output(&json!({})).text, "(no output)");

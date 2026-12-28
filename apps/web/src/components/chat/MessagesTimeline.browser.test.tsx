@@ -2200,6 +2200,112 @@ describe("MessagesTimeline attachments", () => {
       }),
     );
   });
+
+  it("renders inline +N thumbnails on collapsed work-toggle rows and opens the lightbox without expanding", async () => {
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    const shot = (n: number) =>
+      work(`shot-${n}`, {
+        label: `Capture frame ${n}`,
+        toolTitle: "preview_snapshot",
+        tone: "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "completed",
+        structuredPayload: {
+          id: `shot-${n}` as never,
+          threadId: ThreadId.make("thread-1"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: n,
+          status: "completed",
+          title: "preview_snapshot",
+          startedAt: DateTime.makeUnsafe(CREATED_AT),
+          completedAt: DateTime.makeUnsafe(CREATED_AT),
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          type: "dynamic_tool",
+          toolName: "preview_snapshot",
+          input: {},
+          output: [{ type: "image", mimeType: "image/png", label: `frame-${n}.png` }],
+        },
+      });
+    await using screen = await renderTimeline([shot(1), shot(2), shot(3), shot(4), shot(5)], {
+      onImageExpand,
+      workspaceRoot: "/repo",
+    });
+
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-timeline-row-kind="work-toggle"] button',
+    );
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    const strip = screen.container.querySelector("[data-work-group-thumbnails]");
+    expect(strip).not.toBeNull();
+    expect(strip?.textContent).toContain("+2");
+    const thumbButtons = strip?.querySelectorAll("button") ?? [];
+    // +2 overflow button + latest 3 thumbnails.
+    expect(thumbButtons).toHaveLength(4);
+    await click(thumbButtons[3]!);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 4,
+        images: [1, 2, 3, 4, 5].map((n) => expect.objectContaining({ name: `frame-${n}.png` })),
+      }),
+    );
+  });
+
+  it("renders sent_to_user media inline and opens it in the thread gallery", async () => {
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "sent-1",
+          kind: "sent-message",
+          createdAt: CREATED_AT,
+          runId: null,
+          text: "Progress frame",
+          media: [
+            {
+              attachmentId: "blob-sent",
+              kind: "image",
+              mimeType: "image/png",
+              name: "render.png",
+              caption: "Lighting pass",
+            },
+          ],
+        },
+      ],
+      { onImageExpand, workspaceRoot: "/repo" },
+    );
+    const img = await vi.waitFor(() => {
+      const found = screen.container.querySelector<HTMLImageElement>(
+        '[data-sent-media-gallery] img[alt="Lighting pass"]',
+      );
+      expect(found).toBeTruthy();
+      expect(found?.className).not.toContain("invisible");
+      return found!;
+    });
+    expect(screen.text()).toContain("Lighting pass");
+    await click(img);
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 0,
+        images: [expect.objectContaining({ name: "render.png", caption: "Lighting pass" })],
+      }),
+    );
+  });
 });
 
 describe("MessagesTimeline thread find", () => {

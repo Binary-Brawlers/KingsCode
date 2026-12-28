@@ -90,6 +90,8 @@ async fn tool_output_images_replay_fork_survive_gc_and_die_with_their_thread() {
         blob_id: blob.id.clone(),
         mime_type: "image/png".to_string(),
         byte_size: PNG_BYTES.len() as u64,
+        label: Some("screenshot.png".to_string()),
+        source_path: Some("/repo/screenshot.png".to_string()),
     };
     for event in [
         DurableEvent::ToolCallStarted {
@@ -217,4 +219,155 @@ fn tool_events_stored_before_images_existed_still_deserialize() {
         DurableEvent::ToolCallUpdated { images, .. } => assert!(images.is_empty()),
         other => panic!("unexpected event: {other:?}"),
     }
+    let old_ref = r#"{"blobId":"b1","mimeType":"image/png","byteSize":10}"#;
+    let parsed_ref: ToolOutputImageRef = ok_or_panic(serde_json::from_str(old_ref), "old ref");
+    assert_eq!(parsed_ref.label, None);
+    assert_eq!(parsed_ref.source_path, None);
+}
+
+#[tokio::test]
+async fn sent_media_blobs_are_copied_on_fork_and_deleted_with_their_thread() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let proj_dir = ok_or_panic(tempfile::tempdir(), "proj tempdir");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: None,
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let source = ok_or_panic(
+        store
+            .create_thread(
+                ThreadCreateParams {
+                    id: Some("sent-media-source".to_string()),
+                    project_id: project.id.clone(),
+                    title: None,
+                    provider: None,
+                    provider_agent_id: None,
+                    model: None,
+                    workspace_mode: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: None,
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                    group: None,
+                },
+                "opencode",
+            )
+            .await,
+        "create_thread",
+    );
+    let turn = ok_or_panic(store.create_turn(&source.id, None).await, "create_turn");
+    let blob = ok_or_panic(
+        store
+            .store_blob(Some(&source.id), "sent_media", "image/png", PNG_BYTES)
+            .await,
+        "store sent media blob",
+    );
+    let output_json = serde_json::json!({
+        "sentMessage": "Progress render",
+        "sentMedia": [{
+            "attachmentId": blob.id,
+            "kind": "image",
+            "mimeType": "image/png",
+            "name": "render.png",
+        }],
+        "delivered": true,
+    })
+    .to_string();
+    for event in [
+        DurableEvent::ToolCallStarted {
+            thread_id: source.id.clone(),
+            turn_id: turn.id.clone(),
+            call_id: "send-1".to_string(),
+            title: "mcp__kingscode__send_to_user".to_string(),
+            tool_kind: "other".to_string(),
+            raw_input: serde_json::json!({}),
+            parent_call_id: None,
+        },
+        DurableEvent::ToolCallFinished {
+            thread_id: source.id.clone(),
+            turn_id: turn.id.clone(),
+            call_id: "send-1".to_string(),
+            status: "completed".to_string(),
+            output: Some(output_json),
+            raw_output: None,
+            images: Vec::new(),
+        },
+    ] {
+        ok_or_panic(
+            store
+                .append_durable_event(&source.id, Some(&turn.id), event)
+                .await,
+            "append",
+        );
+    }
+    ok_or_panic(
+        store
+            .finish_turn(&turn.id, TurnStatus::Completed, None, None, None)
+            .await,
+        "finish_turn",
+    );
+
+    let forked = ok_or_panic(
+        store
+            .fork_thread(ForkThreadRequest {
+                source_thread_id: source.id.clone(),
+                target_thread_id: Some("sent-media-fork".to_string()),
+                up_to_turn_id: Some(turn.id.clone()),
+                up_to_turn_index: None,
+                title: None,
+                side_chat: false,
+                auto_group: false,
+            })
+            .await,
+        "fork_thread",
+    );
+    let fork_output = ok_or_panic(
+        store.read_tool_output(&forked.thread.id, "send-1").await,
+        "read_tool_output",
+    );
+    let fork_output_str = match fork_output.output.as_deref() {
+        Some(text) => text,
+        None => "{}",
+    };
+    let parsed: serde_json::Value = ok_or_panic(
+        serde_json::from_str(fork_output_str),
+        "parse fork output",
+    );
+    let Some(fork_blob_id) = parsed
+        .pointer("/sentMedia/0/attachmentId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+    else {
+        panic!("expected copied sentMedia attachmentId");
+    };
+    assert!(!fork_blob_id.is_empty());
+    assert_ne!(fork_blob_id, blob.id);
+
+    assert!(ok_or_panic(
+        store.delete_thread(&source.id).await,
+        "delete source"
+    ));
+    assert!(store.get_blob(&blob.id).await.is_err());
+    let (_, fork_bytes) = ok_or_panic(store.read_blob_bytes(&fork_blob_id).await, "fork bytes");
+    assert_eq!(fork_bytes, PNG_BYTES);
+    assert!(ok_or_panic(
+        store.delete_thread(&forked.thread.id).await,
+        "delete fork"
+    ));
+    assert!(store.get_blob(&fork_blob_id).await.is_err());
+
+    db.close().await;
 }

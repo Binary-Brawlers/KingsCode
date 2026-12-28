@@ -2441,7 +2441,10 @@ describe("deriveMessagesTimelineRows", () => {
         sourceItemId: item.id,
         item,
       }));
-    const viewedImages = (settled: boolean, expandedRunIds?: ReadonlySet<RunId>) => {
+    const viewedImages = (
+      settled: boolean,
+      folds: { expandedRunIds?: ReadonlySet<RunId>; ignoreFolds?: boolean } = {},
+    ) => {
       const rows = deriveMessagesTimelineRows({
         timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
           visibleTurnItems: items(settled),
@@ -2456,22 +2459,128 @@ describe("deriveMessagesTimelineRows", () => {
         runningRunId: settled ? null : runId,
         isWorking: !settled,
         activeTurnStartedAt: settled ? null : DateTime.formatIso(at(0)),
-        ...(expandedRunIds === undefined ? {} : { expandedRunIds }),
+        ...folds,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
       });
-      return rows.flatMap((row, index) =>
-        row.kind === "viewed-images"
-          ? [{ after: rows[index - 1]?.kind, paths: row.images.map(({ path }) => path) }]
+      return rows.flatMap((row) =>
+        (row.kind === "work-live" || row.kind === "work-toggle") &&
+        row.media &&
+        row.media.length > 0
+          ? [
+              {
+                kind: row.kind,
+                paths: row.media.flatMap((item) =>
+                  item.kind === "viewed-image" ? [item.path] : [],
+                ),
+              },
+            ]
           : [],
       );
     };
     const paths = ["/repo/docs/sidebar.png", "/repo/docs/topbar.png"];
 
-    expect(viewedImages(false)).toEqual([{ after: "work-live", paths }]);
+    expect(viewedImages(false)).toEqual([{ kind: "work-live", paths }]);
     // A settled turn's fold keeps hiding its work, images included, until it is opened.
     expect(viewedImages(true)).toEqual([]);
-    expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work-toggle", paths }]);
+    expect(viewedImages(true, { expandedRunIds: new Set([runId]) })).toEqual([
+      { kind: "work-toggle", paths },
+    ]);
+    // The thread's gallery still reaches into the closed fold.
+    expect(viewedImages(true, { ignoreFolds: true })).toEqual([{ kind: "work-toggle", paths }]);
+  });
+
+  it("attaches tool-output-image blobs inline on work rows and media on sent-message rows", () => {
+    const threadId = ThreadId.make("media-thread");
+    const runId = RunId.make("media-run");
+    const at = (second: number) =>
+      DateTime.makeUnsafe(new Date(Date.UTC(2026, 10, 4, 12, 0, second)).toISOString());
+    const base = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      startedAt: at(ordinal),
+      completedAt: at(ordinal + 1),
+      updatedAt: at(ordinal + 1),
+    });
+    const projected = [
+      {
+        ...base("shot-1", 0),
+        type: "dynamic_tool" as const,
+        toolName: "preview_snapshot",
+        title: "preview_snapshot",
+        input: {},
+        output: [{ type: "image", mimeType: "image/png", label: "home.png" }],
+      },
+      {
+        ...base("send-1", 1),
+        type: "dynamic_tool" as const,
+        toolName: "mcp__kingscode__send_to_user",
+        title: "mcp__kingscode__send_to_user",
+        input: { message: "Check this out" },
+        output: JSON.stringify({
+          sentMessage: "Check this out",
+          sentMedia: [
+            {
+              attachmentId: "blob-sent-1",
+              kind: "image",
+              mimeType: "image/png",
+              name: "render.png",
+              caption: "Pass 1",
+            },
+          ],
+          delivered: true,
+        }),
+      },
+    ].map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    }));
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: projected,
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      },
+      runningRunId: runId,
+      isWorking: true,
+      activeTurnStartedAt: DateTime.formatIso(at(0)),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const workRow = rows.find((row) => row.kind === "work");
+    expect(workRow?.kind === "work" ? workRow.media : undefined).toEqual([
+      expect.objectContaining({
+        kind: "tool-output-image",
+        name: "home.png",
+        mimeType: "image/png",
+      }),
+    ]);
+    const sentRow = rows.find((row) => row.kind === "sent-message");
+    expect(sentRow?.kind === "sent-message" ? sentRow.media : undefined).toEqual([
+      {
+        attachmentId: "blob-sent-1",
+        kind: "image",
+        mimeType: "image/png",
+        name: "render.png",
+        caption: "Pass 1",
+      },
+    ]);
   });
 
   it("keeps imported V1 turns folded once the thread's first V2 run starts", () => {

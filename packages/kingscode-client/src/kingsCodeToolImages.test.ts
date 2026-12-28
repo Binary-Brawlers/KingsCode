@@ -396,6 +396,48 @@ describe("tool output image helpers", () => {
     expect(viewedImagePathFromRead("read", { file_path: `${WORKSPACE}/a.png` }, undefined)).toBe(
       undefined,
     );
+    expect(
+      viewedImagePathFromRead(
+        "read",
+        { Path: "c:\\Users\\alice\\repo\\frames\\shot.png" },
+        "C:\\Users\\alice\\repo",
+      ),
+    ).toBe("c:\\Users\\alice\\repo\\frames\\shot.png");
+    expect(viewedImagePathFromRead("read", { path: "/tmp/a.png" }, "/")).toBe("/tmp/a.png");
+    expect(viewedImagePathFromRead("read", { path: "c:\\a.png" }, "C:\\")).toBe("c:\\a.png");
+  });
+
+  it("preserves label and sourcePath in toolOutputWithImages and keeps KingsCode MCP tool names", () => {
+    expect(
+      toolOutputWithImages("ok", [
+        {
+          blobId: "b1",
+          mimeType: "image/png",
+          byteSize: 42,
+          label: "shot.png",
+          sourcePath: "/repo/shot.png",
+        },
+      ]),
+    ).toEqual([
+      { type: "text", text: "ok" },
+      { type: "image", mimeType: "image/png", label: "shot.png", sourcePath: "/repo/shot.png" },
+    ]);
+    const events = toolCall({
+      callId: "kc-preview",
+      title: "Tool: kingscode/preview_snapshot",
+      toolKind: "other",
+      rawInput: { pixelsRequired: true },
+      output: "Captured preview",
+      images: [{ blobId: "b2", mimeType: "image/png", byteSize: 99, label: "preview.png" }],
+    });
+    const item = itemById(events, "item-tool-kc-preview");
+    expect(item?.type).toBe("dynamic_tool");
+    if (item?.type !== "dynamic_tool") return;
+    expect(item.toolName).toBe("kingscode/preview_snapshot");
+    expect(item.output).toEqual([
+      { type: "text", text: "Captured preview" },
+      { type: "image", mimeType: "image/png", label: "preview.png" },
+    ]);
   });
 });
 

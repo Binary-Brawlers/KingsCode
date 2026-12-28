@@ -6,6 +6,7 @@ import {
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
+  type WorkGroupMediaItem,
 } from "@kingscode/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@kingscode/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -31,6 +32,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard, WorktreeSetupHeader } from "./WorktreeSetupCard";
+import { WorkGroupThumbnailStrip } from "./WorkGroupThumbnailStrip";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@kingscode/contracts/settings";
 import {
@@ -479,16 +481,36 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     />
   );
   const { groupId } = row;
+  const mediaStrip =
+    row.media && row.media.length > 0 && ctx.threadRef && ctx.onOpenThreadMedia ? (
+      <WorkGroupThumbnailStrip
+        items={row.media}
+        environmentId={ctx.threadRef.environmentId}
+        threadId={ctx.threadRef.threadId}
+        workspaceRoot={ctx.workspaceRoot}
+        onSelectItem={ctx.onOpenThreadMedia}
+      />
+    ) : null;
   if (groupId === undefined) return activity;
-  return (
+  const toggleButton = (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className={cn(
+        "group/live-work flex min-h-6 cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        mediaStrip ? "min-w-0 flex-1" : "w-full max-w-full",
+      )}
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
       {activity}
     </button>
+  );
+  if (!mediaStrip) return toggleButton;
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {toggleButton}
+      {mediaStrip}
+    </div>
   );
 }
 
@@ -637,11 +659,23 @@ export function LiveWorkEntryTimelineRow({
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
-  return (
+  const mediaStrip =
+    row.media && row.media.length > 0 && ctx.threadRef && ctx.onOpenThreadMedia ? (
+      <WorkGroupThumbnailStrip
+        items={row.media}
+        environmentId={ctx.threadRef.environmentId}
+        threadId={ctx.threadRef.threadId}
+        workspaceRoot={ctx.workspaceRoot}
+        onSelectItem={ctx.onOpenThreadMedia}
+      />
+    ) : null;
+
+  const toggleButton = (
     <button
       type="button"
       className={cn(
-        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        "group/live-work flex cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        mediaStrip ? "min-w-0 flex-1" : "w-full max-w-full",
         thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
       )}
       aria-label={
@@ -717,6 +751,13 @@ export function LiveWorkEntryTimelineRow({
       />
     </button>
   );
+  if (!mediaStrip) return toggleButton;
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {toggleButton}
+      {mediaStrip}
+    </div>
+  );
 }
 
 export function WorkGroupToggleTimelineRow({
@@ -734,6 +775,7 @@ export function WorkGroupToggleTimelineRow({
       expanded={row.expanded}
       createdAt={row.createdAt}
       timestampFormat={ctx.timestampFormat}
+      media={row.media}
       onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     />
   );
@@ -747,9 +789,21 @@ function WorkGroupHeader(props: {
   expanded: boolean;
   createdAt: string;
   timestampFormat: TimestampFormat;
+  media?: ReadonlyArray<WorkGroupMediaItem> | undefined;
   onToggle: () => void;
 }) {
   const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const mediaStrip =
+    props.media && props.media.length > 0 && ctx.threadRef && ctx.onOpenThreadMedia ? (
+      <WorkGroupThumbnailStrip
+        items={props.media}
+        environmentId={ctx.threadRef.environmentId}
+        threadId={ctx.threadRef.threadId}
+        workspaceRoot={ctx.workspaceRoot}
+        onSelectItem={ctx.onOpenThreadMedia}
+      />
+    ) : undefined;
   return (
     <WorkLogButton
       aria-label={
@@ -769,6 +823,7 @@ function WorkGroupHeader(props: {
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }
+      outsideTrailing={mediaStrip}
     />
   );
 }
