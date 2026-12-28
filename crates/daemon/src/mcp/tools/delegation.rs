@@ -18,7 +18,10 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
+use super::{
+    ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text,
+    resolve_enabled_agent_id,
+};
 use crate::DaemonState;
 use crate::ws::{self, ConnectionSubscriptions};
 
@@ -356,40 +359,6 @@ fn parse_interaction_mode(
     Ok(parsed)
 }
 
-fn resolve_agent_id(
-    requested: Option<&str>,
-    parent: &Thread,
-    settings: &kingscode_protocol::AppSettings,
-) -> Result<String, String> {
-    let Some(raw) = requested else {
-        return Ok(parent.provider_agent_id.clone());
-    };
-    if let Some(exact) = settings
-        .acp_agents
-        .iter()
-        .find(|agent| agent.enabled && agent.id == raw)
-    {
-        return Ok(exact.id.clone());
-    }
-    // Accept common KingsCode driver aliases (claudeAgent, codex, antigravity, opencode).
-    let normalized = raw.to_ascii_lowercase();
-    let alias_id = match normalized.as_str() {
-        "claudeagent" | "claude" | "claude-code" => "claude-code",
-        "codex" | "codex-acp" => "codex-acp",
-        "antigravity" | "antigravity-acp" | "agy" => "antigravity-acp",
-        "opencode" => "opencode",
-        _ => raw,
-    };
-    if let Some(matched) = settings
-        .acp_agents
-        .iter()
-        .find(|agent| agent.enabled && agent.id == alias_id)
-    {
-        return Ok(matched.id.clone());
-    }
-    Err(format!("`{raw}` is not an enabled agent"))
-}
-
 pub(super) async fn delegate_task(ctx: &ToolContext, args: &Value) -> ToolResult {
     let task = match required_text(args, "task", MAX_TASK_CHARS) {
         Ok(t) => t,
@@ -450,9 +419,12 @@ pub(super) async fn delegate_task(ctx: &ToolContext, args: &Value) -> ToolResult
         Ok(s) => s,
         Err(err) => return ToolResult::Err(format!("Could not read settings: {err}")),
     };
-    let agent_id = match resolve_agent_id(target.agent_id.as_deref(), &parent, &settings) {
-        Ok(id) => id,
-        Err(msg) => return ToolResult::Err(msg),
+    let agent_id = match target.agent_id.as_deref() {
+        Some(requested) => match resolve_enabled_agent_id(&settings, requested) {
+            Some(id) => id.to_string(),
+            None => return ToolResult::Err(format!("`{requested}` is not an enabled agent")),
+        },
+        None => parent.provider_agent_id.clone(),
     };
     let runtime_mode = match cap_runtime_mode(parent.runtime_mode, requested_runtime.as_deref()) {
         Ok(m) => m,
@@ -928,8 +900,46 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::resolve_enabled_agent_id;
     use super::{cap_runtime_mode, parse_interaction_mode};
-    use kingscode_protocol::{InteractionMode, RuntimeMode};
+    use kingscode_protocol::{AppSettings, InteractionMode, RuntimeMode};
+
+    #[test]
+    fn resolve_agent_aliases_and_prefer_exact_enabled_ids() {
+        let mut settings = AppSettings::default();
+        for (alias, id) in [
+            ("codex", "codex-acp"),
+            ("claudeAgent", "claude-code"),
+            ("agy", "antigravity-acp"),
+            ("OpenCode", "opencode"),
+        ] {
+            assert_eq!(resolve_enabled_agent_id(&settings, alias), Some(id));
+        }
+        let Some(codex) = settings
+            .acp_agents
+            .iter_mut()
+            .find(|agent| agent.id == "codex-acp")
+        else {
+            panic!("Codex is missing from the default agents");
+        };
+        let mut custom = codex.clone();
+        custom.id = "codex".to_string();
+        settings.acp_agents.push(custom);
+        assert_eq!(resolve_enabled_agent_id(&settings, "codex"), Some("codex"));
+    }
+
+    #[test]
+    fn refuse_disabled_and_unknown_agents() {
+        let mut settings = AppSettings::default();
+        for agent in &mut settings.acp_agents {
+            if agent.id == "codex-acp" {
+                agent.enabled = false;
+            }
+        }
+        for requested in ["codex", "codex-acp", "no-such-agent"] {
+            assert_eq!(resolve_enabled_agent_id(&settings, requested), None);
+        }
+    }
 
     #[test]
     fn runtime_mode_defaults_to_parent() {

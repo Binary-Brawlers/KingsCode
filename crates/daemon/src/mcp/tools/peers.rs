@@ -19,6 +19,7 @@ use super::threads::{
 };
 use super::{
     ToolContext, ToolResult, ToolSpec, model_choice, optional_text, projects, required_text,
+    resolve_enabled_agent_id,
 };
 use crate::DaemonState;
 use crate::auth_scope::AuthScope;
@@ -45,7 +46,8 @@ const OTHER_CREDENTIAL: &str = "This peer credential did not create the thread."
 const MODE_ABOVE_GRANT: &str = "That permission mode is above what this connection may use. Pick a mode listed as allowed by machine_list, or ask the user to grant more access.";
 const MODE_ABOVE_ORIGIN: &str =
     "That permission mode is above the limit this thread was started with.";
-const AGENT_NOT_ENABLED: &str = "The requested agent is not enabled.";
+/// A refusal starts with this; the machine adds which agent and which ones are enabled.
+pub(crate) const AGENT_NOT_ENABLED: &str = "The requested agent is not enabled.";
 const INVALID_PERMISSION_MODE: &str = "`permissionMode` must be one of \"approval-required\", \"auto-accept-edits\", \"auto\" or \"full-access\".";
 
 /// Refusals a machine may answer a write with that a calling daemon repeats word for word. Any
@@ -665,17 +667,30 @@ async fn launch_thread(
             return ToolResult::Err("Could not read the environment's agent settings.".to_string());
         }
     };
-    let agent_id = args
+    let requested = args
         .agent_id
         .as_ref()
         .map_or(settings.default_agent_id.as_str(), String::as_str);
-    if !settings
-        .acp_agents
-        .iter()
-        .any(|agent| agent.enabled && agent.id == agent_id)
-    {
-        return ToolResult::Err(AGENT_NOT_ENABLED.to_string());
-    }
+    let agent_id = if args.agent_id.is_some() {
+        resolve_enabled_agent_id(&settings, requested)
+    } else {
+        settings
+            .acp_agents
+            .iter()
+            .any(|agent| agent.enabled && agent.id == requested)
+            .then_some(requested)
+    };
+    let Some(agent_id) = agent_id else {
+        let enabled_agent_ids: Vec<_> = settings
+            .acp_agents
+            .iter()
+            .filter(|agent| agent.enabled)
+            .map(|agent| agent.id.as_str())
+            .collect();
+        return ToolResult::Err(format!(
+            "{AGENT_NOT_ENABLED} Requested: `{requested}`. Enabled agent IDs: {enabled_agent_ids:?}."
+        ));
+    };
     let selection =
         match model_choice::check(state, &settings, agent_id, args.model.as_deref(), &[]).await {
             Ok(selection) => selection,

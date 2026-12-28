@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::DaemonState;
 use crate::auth::{AuthContext, iso_utc_from_ms};
 use crate::connect::computers;
-use crate::mcp::tools::peers::THREAD_REFUSALS;
+use crate::mcp::tools::peers::{AGENT_NOT_ENABLED, THREAD_REFUSALS};
 use crate::mcp::tools::projects::{PEER_NOT_ALLOWED, PEER_REFUSALS};
 use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace};
 use crate::peer_identity::{generate_challenge, verify_proof};
@@ -1005,7 +1005,7 @@ async fn call_mcp_tool(
         }
         (Some(true), Some(text))
             if tool != "project_add"
-                && let Some(known) = THREAD_REFUSALS.iter().find(|known| **known == text) =>
+                && let Some(known) = known_thread_refusal(text) =>
         {
             Err(failure("rejected", known))
         }
@@ -1176,6 +1176,17 @@ pub(crate) async fn find_peer_thread(
         ));
     }
     Err(format!("{message} {ASK}"))
+}
+
+/// The refusal this build knows that `text` reports. The enabled agents a machine lists after its
+/// agent refusal are dropped, because only text this build wrote is ever repeated.
+fn known_thread_refusal(text: &str) -> Option<&'static str> {
+    THREAD_REFUSALS
+        .iter()
+        .find(|known| {
+            **known == text || (**known == AGENT_NOT_ENABLED && text.starts_with(AGENT_NOT_ENABLED))
+        })
+        .copied()
 }
 
 fn is_mcp_reply(reply: &Value) -> bool {
