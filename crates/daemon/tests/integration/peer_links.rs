@@ -11,6 +11,7 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
+use kingscode_core::NewQueuedMessage;
 use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle};
 use kingscode_protocol::{
@@ -1636,6 +1637,27 @@ async fn a_full_access_link_adds_a_folder_and_starts_work_in_it() {
     let raise = json!({"threadId": thread_id, "permissionMode": "full-access"});
     let refused = direct("auto", "thread_set_permission", raise.clone()).await;
     assert_eq!(is_error(&refused), Some(json!(true)), "{refused}");
+    // A message still waiting would run in the higher mode, whoever sent it.
+    b.completed_turns(thread_id, 2).await;
+    let store = &b.handle.state().store;
+    let waiting = NewQueuedMessage {
+        text: "waiting".into(),
+        attachments: Vec::new(),
+        message_id: None,
+        model: None,
+        config_values: Vec::new(),
+        provider_text: None,
+        context_json: None,
+        provider_agent_id: None,
+        scheduled_delivery_id: None,
+        can_operate_computer: false,
+    };
+    let waiting = store.enqueue_message(thread_id, waiting, false).await;
+    let waiting = ok(waiting, "queue message").id;
+    let refused = direct("full-access", "thread_set_permission", raise.clone()).await;
+    assert!(refused.to_string().contains("are waiting"), "{refused}");
+    let removed = store.remove_queued_message(thread_id, &waiting).await;
+    assert!(ok(removed, "remove message"));
     let raised = direct("full-access", "thread_set_permission", raise).await;
     assert_eq!(is_error(&raised), Some(json!(false)), "{raised}");
     let refused = direct("approval-required", "thread_send", send.clone()).await;

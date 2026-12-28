@@ -46,6 +46,7 @@ const OTHER_CREDENTIAL: &str = "This peer credential did not create the thread."
 const MODE_ABOVE_GRANT: &str = "That permission mode is above what this connection may use. Pick a mode listed as allowed by machine_list, or ask the user to grant more access.";
 const MODE_ABOVE_ORIGIN: &str =
     "That permission mode is above the limit this thread was started with.";
+const MODE_QUEUE_WAITING: &str = "Messages are waiting in this thread, and a higher permission mode would apply to them too. Raise it once they have run.";
 /// A refusal starts with this; the machine adds which agent and which ones are enabled.
 pub(crate) const AGENT_NOT_ENABLED: &str = "The requested agent is not enabled.";
 const INVALID_PERMISSION_MODE: &str = "`permissionMode` must be one of \"approval-required\", \"auto-accept-edits\", \"auto\" or \"full-access\".";
@@ -61,6 +62,7 @@ pub(crate) const THREAD_REFUSALS: &[&str] = &[
     OTHER_CREDENTIAL,
     MODE_ABOVE_GRANT,
     MODE_ABOVE_ORIGIN,
+    MODE_QUEUE_WAITING,
     AGENT_NOT_ENABLED,
     INVALID_PERMISSION_MODE,
     "This peer link is read-only.",
@@ -326,6 +328,12 @@ async fn interrupt_thread(
     }
 }
 
+/// Held while a link's message is checked against the thread's mode and queued, and while a link
+/// changes that mode, so neither acts on what the other is about to change.
+fn mode_lock_key(thread_id: &str) -> String {
+    format!("peer-thread-mode:{thread_id}")
+}
+
 async fn set_thread_permission(
     state: &Arc<DaemonState>,
     principal: &PeerPrincipal,
@@ -333,6 +341,7 @@ async fn set_thread_permission(
     requested: RuntimeMode,
     mode: RuntimeMode,
 ) -> ToolResult {
+    let _guard = state.request_locks.lock(&mode_lock_key(thread_id)).await;
     let thread = match require_peer_thread(state, principal, thread_id).await {
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
@@ -349,6 +358,15 @@ async fn set_thread_permission(
         }
         Ok(_) => {}
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+    }
+    // A waiting message runs in the mode the thread has by then, which may be more than whoever
+    // sent it may use. That includes the first prompt while a worktree is being set up.
+    if runtime_mode_rank(requested) > runtime_mode_rank(thread.runtime_mode) {
+        match state.store.list_queued_messages(&thread.id).await {
+            Ok(waiting) if waiting.is_empty() => {}
+            Ok(_) => return ToolResult::Err(MODE_QUEUE_WAITING.to_string()),
+            Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+        }
     }
     let params = json!({"threadId": thread.id, "runtimeMode": requested});
     match super::threads::rpc(state, "thread.set_runtime_mode", params).await {
@@ -750,6 +768,7 @@ async fn send_thread(
     message: String,
     mode: RuntimeMode,
 ) -> ToolResult {
+    let _guard = state.request_locks.lock(&mode_lock_key(thread_id)).await;
     let thread = match require_peer_thread(state, principal, thread_id).await {
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
