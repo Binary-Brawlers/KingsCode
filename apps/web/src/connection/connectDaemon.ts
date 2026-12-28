@@ -44,11 +44,20 @@ export type ConnectDaemonRequest =
       readonly action: "mcp-invite";
       readonly label: string;
       readonly projectIds: readonly string[];
-      readonly access: "read-only" | "approval-required";
+      /** Projects on the owner's other machines, reached through this one. */
+      readonly machines?: ReadonlyArray<ConnectMachineShare>;
+      /** The highest permission mode threads started or steered through the connection may use. */
+      readonly access: "read-only" | "approval-required" | "full-access";
     }
   | { readonly action: "mcp-revoke"; readonly deviceId: string }
   | { readonly action: "invite"; readonly label: string }
   | { readonly action: "approve" | "revoke" | "remove"; readonly deviceId: string };
+
+const ConnectMachineShare = Schema.Struct({
+  environmentId: Schema.String,
+  projectIds: Schema.Array(Schema.String),
+});
+export type ConnectMachineShare = typeof ConnectMachineShare.Type;
 
 const ConnectDevice = Schema.Struct({
   deviceId: Schema.String,
@@ -93,6 +102,7 @@ const McpClient = Schema.Struct({
   label: Schema.String,
   access: Schema.String,
   projectIds: Schema.Array(Schema.String),
+  machines: Schema.optionalKey(Schema.Array(ConnectMachineShare)),
   expiresAt: Schema.Number,
 });
 
@@ -151,9 +161,48 @@ export interface ConnectDaemonResult {
   readonly secret: string | null;
 }
 
+const ShareableProject = Schema.Struct({ id: Schema.String, name: Schema.String });
+const ShareableMachine = Schema.Struct({
+  environmentId: Schema.String,
+  label: Schema.String,
+  online: Schema.Boolean,
+  projects: Schema.Array(ShareableProject),
+});
+export type ShareableMachine = typeof ShareableMachine.Type;
+const decodeShareable = Schema.decodeUnknownOption(
+  Schema.Struct({ machines: Schema.optionalKey(Schema.Array(ShareableMachine)) }),
+);
+
 /** Only the desktop app holds the launch token this API needs. */
 export function canManageConnectHost(): boolean {
   return getKingsCodeDaemonBootstrap() !== null;
+}
+
+/**
+ * The owner's other linked machines and their projects, which an assistant connection can be
+ * given through this computer. Empty when the daemon cannot say.
+ */
+export async function requestShareableMachines(): Promise<ReadonlyArray<ShareableMachine>> {
+  const bootstrap = getKingsCodeDaemonBootstrap();
+  if (bootstrap === null) return [];
+  try {
+    const response = await fetch(`${bootstrap.httpUrl.replace(/\/+$/, "")}/api/connect`, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${bootstrap.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "mcp-projects" }),
+    });
+    if (!response.ok) return [];
+    const decoded = decodeShareable(await response.json().catch(() => null));
+    return Option.isSome(decoded) ? (decoded.value.machines ?? []) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Errors carry the HTTP status only: a request or response body can hold secrets. */

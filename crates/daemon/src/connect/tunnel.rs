@@ -1176,6 +1176,7 @@ mod tests {
             label: "Test".into(),
             routes: vec![],
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
             cloud: false,
             denied: vec![],
             grants: HashMap::new(),
@@ -1227,7 +1228,8 @@ mod tests {
                 .pointer("/body/result/tools")
                 .and_then(Value::as_array),
         );
-        assert_eq!(tools.len(), 3);
+        // machine_list, project_list, thread_list and thread_read.
+        assert_eq!(tools.len(), 4);
         assert!(tools.iter().all(
             |t| t.pointer("/annotations/readOnlyHint") == Some(&json!(true))
                 && t.get("title").and_then(Value::as_str).is_some()
@@ -1397,6 +1399,7 @@ mod tests {
             label: "Test".into(),
             routes: vec!["https://direct.example".into()],
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
             cloud: false,
             denied: vec![],
             grants: HashMap::from([(approved.clone(), "client-1".into())]),

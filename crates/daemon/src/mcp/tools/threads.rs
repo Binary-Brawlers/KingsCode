@@ -12,7 +12,9 @@
 
 use std::sync::Arc;
 
-use kingscode_protocol::{Thread, ThreadGroup, ThreadOrganizeAction, ThreadStatus};
+use kingscode_protocol::{
+    PendingRequestKind, Thread, ThreadGroup, ThreadOrganizeAction, ThreadStatus, TurnStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -242,14 +244,46 @@ fn status_name(status: ThreadStatus) -> &'static str {
     }
 }
 
+/// A plain-language state for outside agents: `running`, `waiting_for_input` (a permission or a
+/// question is open), `done`, `stopped` (interrupted), `failed`, or `idle` (no turn yet).
+pub(super) fn activity_state(thread: &Thread) -> &'static str {
+    if thread.pending_request_kind.is_some() || thread.status == ThreadStatus::WaitingApproval {
+        return "waiting_for_input";
+    }
+    match thread.status {
+        ThreadStatus::Running | ThreadStatus::SetupRunning => return "running",
+        ThreadStatus::Error | ThreadStatus::SetupFailed | ThreadStatus::WorktreeMissing => {
+            return "failed";
+        }
+        ThreadStatus::Idle | ThreadStatus::WaitingApproval => {}
+    }
+    match thread.latest_turn_status {
+        Some(TurnStatus::Running) => "running",
+        Some(TurnStatus::Failed) => "failed",
+        Some(TurnStatus::Interrupted) => "stopped",
+        Some(TurnStatus::Completed | TurnStatus::Superseded) => "done",
+        None => "idle",
+    }
+}
+
+fn pending_kind_name(kind: PendingRequestKind) -> &'static str {
+    match kind {
+        PendingRequestKind::Permission => "permission",
+        PendingRequestKind::UserInput => "question",
+    }
+}
+
 fn thread_summary(thread: &Thread, current_thread_id: Option<&str>, include_group: bool) -> Value {
     let mut summary = json!({
         "threadId": thread.id,
         "projectId": thread.project_id,
         "title": thread.title,
         "status": status_name(thread.status),
+        "state": activity_state(thread),
+        "pendingRequest": thread.pending_request_kind.map(pending_kind_name),
         "agentId": thread.provider_agent_id,
         "model": thread.model,
+        "permissionMode": thread.runtime_mode,
         "archived": thread.archived,
         "updatedAtMs": thread.updated_at_ms,
     });
@@ -269,7 +303,7 @@ fn thread_summary(thread: &Thread, current_thread_id: Option<&str>, include_grou
     summary
 }
 
-fn truncated(text: &str, max_chars: usize) -> String {
+pub(super) fn truncated(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
@@ -443,6 +477,65 @@ pub(super) async fn read_thread_messages(
         "messages": messages,
         "nextBeforeSeq": next_before_seq,
     }))
+}
+
+/// What a thread is waiting on and the subagents it delegated, for `thread_read` callers outside
+/// this machine. Only children in `visible_project_ids` are listed (all when `None`). Texts are
+/// cut short and remain untrusted agent output.
+pub(super) async fn thread_activity(
+    state: &DaemonState,
+    thread: &Thread,
+    visible_project_ids: Option<&[String]>,
+) -> Value {
+    const MAX_ACTIVITY_TEXT_CHARS: usize = 1_000;
+    let mut pending = Vec::new();
+    if let Ok(approvals) = state.store.list_pending_approvals(Some(&thread.id)).await {
+        for approval in approvals {
+            pending.push(json!({
+                "kind": "permission",
+                "toolName": approval.tool_name,
+                "summary": truncated(&approval.summary, MAX_ACTIVITY_TEXT_CHARS),
+                "createdAtMs": approval.created_at_ms,
+            }));
+        }
+    }
+    if let Ok(inputs) = state.store.list_pending_user_inputs(Some(&thread.id)).await {
+        for input in inputs {
+            pending.push(json!({
+                "kind": "question",
+                "message": truncated(&input.message, MAX_ACTIVITY_TEXT_CHARS),
+                "createdAtMs": input.created_at_ms,
+            }));
+        }
+    }
+    let children = match state.store.list_subagent_children(&thread.id).await {
+        Ok(children) => children,
+        Err(_) => Vec::new(),
+    };
+    let subagents: Vec<Value> = children
+        .iter()
+        .filter(|child| {
+            visible_project_ids.is_none_or(|ids| ids.iter().any(|id| id == &child.project_id))
+        })
+        .map(|child| {
+            let meta = child.subagent.as_deref();
+            json!({
+                "threadId": child.id,
+                "projectId": child.project_id,
+                "title": child.title,
+                "state": activity_state(child),
+                "pendingRequest": child.pending_request_kind.map(pending_kind_name),
+                "agentId": child.provider_agent_id,
+                "role": meta.and_then(|meta| meta.role.as_deref()),
+                "task": meta.map(|meta| truncated(&meta.prompt, MAX_ACTIVITY_TEXT_CHARS)),
+                "resultSummary": meta
+                    .and_then(|meta| meta.result_summary.as_deref())
+                    .map(|text| truncated(text, MAX_ACTIVITY_TEXT_CHARS)),
+                "updatedAtMs": child.updated_at_ms,
+            })
+        })
+        .collect();
+    json!({"pendingRequests": pending, "subagents": subagents})
 }
 
 pub(super) async fn thread_launch(ctx: &ToolContext, args: &Value) -> ToolResult {

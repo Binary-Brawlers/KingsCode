@@ -144,6 +144,20 @@ impl<'de> Deserialize<'de> for PeerGrant {
     }
 }
 
+/// Projects on another of the owner's machines that an assistant connection may use through this
+/// machine. Only the connection's own machine stores and checks it; the machine reached sees an
+/// ordinary call from this machine's link and enforces that link's grant as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineShare {
+    pub environment_id: String,
+    pub project_ids: Vec<String>,
+}
+
+/// Stands in for "no project on this machine" in a connection grant that only shares projects on
+/// other machines, because a grant's project list may not be empty. No project has this id.
+pub(crate) const NO_LOCAL_PROJECT: &str = "kingscode:no-local-project";
+
 /// Authenticated inbound peer. This identity is deliberately separate from generic auth contexts.
 #[derive(Debug, Clone)]
 pub struct PeerPrincipal {

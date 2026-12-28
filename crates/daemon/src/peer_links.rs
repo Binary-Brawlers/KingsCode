@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::DaemonState;
 use crate::auth::{AuthContext, iso_utc_from_ms};
 use crate::connect::computers;
+use crate::mcp::tools::peers::{AGENT_NOT_ENABLED, THREAD_REFUSALS};
 use crate::mcp::tools::projects::{PEER_NOT_ALLOWED, PEER_REFUSALS};
 use crate::peer_access::{PeerAccess, PeerGrant, PeerWorkspace};
 use crate::peer_identity::{generate_challenge, verify_proof};
@@ -887,7 +888,12 @@ pub(crate) async fn call_peer_mcp(
 ) -> Result<Value, PeerLinkFailure> {
     match tool {
         "project_list" | "thread_list" | "thread_read" if mode_limit.is_none() => {}
-        "thread_launch" | "thread_send" | "thread_group" | "project_add"
+        "thread_launch"
+        | "thread_send"
+        | "thread_group"
+        | "project_add"
+        | "thread_interrupt"
+        | "thread_set_permission"
             if mode_limit.is_some() => {}
         _ => return Err(failure("rejected", "This peer tool call is not permitted.")),
     }
@@ -900,7 +906,7 @@ pub(crate) async fn call_peer_mcp(
             Ok(grant) if grant.access == PeerAccess::ReadOnly => {
                 return Err(failure(
                     "read_only",
-                    "This link is read-only. To start work there, use peer_link_request with the environmentId and request the minimum write access needed. Only the link that started a thread can message it.",
+                    "This link is read-only. To start work there, use peer_link_request with the environmentId and request the minimum write access needed.",
                 ));
             }
             Err(err) => return Err(err),
@@ -997,6 +1003,12 @@ async fn call_mcp_tool(
                 ),
             })
         }
+        (Some(true), Some(text))
+            if tool != "project_add"
+                && let Some(known) = known_thread_refusal(text) =>
+        {
+            Err(failure("rejected", known))
+        }
         (Some(true), Some(text)) => {
             // Only forward a validated thread ID from the partial-launch failure.
             let mut err = failure(
@@ -1016,6 +1028,11 @@ async fn call_mcp_tool(
             "unsupported",
             "KingsCode on that machine is too old to add projects from here. Ask the user to update it, or to add the folder there.",
         )),
+        _ if reply.get("error").is_some()
+            && matches!(tool, "thread_interrupt" | "thread_set_permission") =>
+        {
+            Err(OUTDATED)
+        }
         _ if reply.get("error").is_some() => Err(REJECTED),
         _ => Err(INVALID_RESPONSE),
     }
@@ -1159,6 +1176,17 @@ pub(crate) async fn find_peer_thread(
         ));
     }
     Err(format!("{message} {ASK}"))
+}
+
+/// The refusal this build knows that `text` reports. The enabled agents a machine lists after its
+/// agent refusal are dropped, because only text this build wrote is ever repeated.
+fn known_thread_refusal(text: &str) -> Option<&'static str> {
+    THREAD_REFUSALS
+        .iter()
+        .find(|known| {
+            **known == text || (**known == AGENT_NOT_ENABLED && text.starts_with(AGENT_NOT_ENABLED))
+        })
+        .copied()
 }
 
 fn is_mcp_reply(reply: &Value) -> bool {

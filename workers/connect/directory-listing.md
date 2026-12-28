@@ -31,11 +31,14 @@ You choose which projects to share and confirm with a one-time code. Access is r
 
 | Tool | Title | Kind |
 | --- | --- | --- |
+| `machine_list` | List machines | Read only |
 | `project_list` | List shared projects | Read only |
 | `thread_list` | List threads | Read only |
 | `thread_read` | Read a thread | Read only |
 | `thread_launch` | Start a coding agent | Write |
 | `thread_send` | Message a coding agent | Write |
+| `thread_interrupt` | Stop a coding agent | Write |
+| `thread_set_permission` | Change a thread's permission mode | Write |
 
 ## Data handling
 

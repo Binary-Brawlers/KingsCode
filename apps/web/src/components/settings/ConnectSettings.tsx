@@ -32,6 +32,8 @@ import {
   type ConnectPairingRequest,
   parseConnectHostForm,
   requestConnectDaemon,
+  requestShareableMachines,
+  type ShareableMachine,
 } from "~/connection/connectDaemon";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { QRCodeSvg } from "../ui/qr-code";
@@ -1113,16 +1115,47 @@ export function PluginAccess({
   const local = getKingsCodeLocalEnvironmentId();
   const projects = useProjects().filter((project) => project.environmentId === local);
   const [selected, setSelected] = useState<string[]>([]);
+  // Other machines this computer is linked to, loaded when the panel opens.
+  const [machines, setMachines] = useState<ReadonlyArray<ShareableMachine>>([]);
+  const [selectedRemote, setSelectedRemote] = useState<Record<string, string[]>>({});
   // Radio values double as the saved name. "other" asks for one.
   const apps = ["Claude", "Grok", "ChatGPT", "other"];
   const [app, setApp] = useState("Claude");
   const [customName, setCustomName] = useState("");
   const label = app === "other" ? customName.trim() : app;
-  const [operate, setOperate] = useState(false);
+  const [access, setAccess] = useState<"read-only" | "approval-required" | "full-access">(
+    "read-only",
+  );
   const [code, setCode] = useState<string | null>(null);
   const projectIds = projects
     .filter((project) => selected.includes(project.id))
     .map((project) => project.id);
+  const machineShares = machines
+    .map((machine) => ({
+      environmentId: machine.environmentId,
+      projectIds: machine.projects
+        .filter((project) => selectedRemote[machine.environmentId]?.includes(project.id))
+        .map((project) => project.id),
+    }))
+    .filter((share) => share.projectIds.length > 0);
+  const sharedCount =
+    projectIds.length + machineShares.reduce((count, share) => count + share.projectIds.length, 0);
+  const tooMany =
+    projectIds.length > 64 || machineShares.some((share) => share.projectIds.length > 64);
+  const toggleRemote = (environmentId: string, projectId: string, checked: boolean) =>
+    setSelectedRemote((current) => {
+      const chosen = current[environmentId] ?? [];
+      return {
+        ...current,
+        [environmentId]: checked
+          ? [...chosen, projectId]
+          : chosen.filter((id) => id !== projectId),
+      };
+    });
+  const projectTitle = (id: string) =>
+    projects.find((project) => project.id === id)?.title ??
+    machines.flatMap((machine) => machine.projects).find((project) => project.id === id)?.name ??
+    id;
   const url = origin + "/mcp";
   const config = JSON.stringify({ mcpServers: { kingscode: { type: "http", url } } }, null, 2);
   useEffect(() => {
@@ -1137,8 +1170,9 @@ export function PluginAccess({
     const result = await send({
       action: "mcp-invite",
       label,
-      access: operate ? "approval-required" : "read-only",
+      access,
       projectIds,
+      machines: machineShares,
     });
     if (current === attempt.current) setCode(result?.mcpCode ?? null);
   };
@@ -1146,7 +1180,10 @@ export function PluginAccess({
     <details
       className="px-3 py-3 text-xs sm:px-4"
       onToggle={(event) => {
-        if (event.currentTarget.open) return;
+        if (event.currentTarget.open) {
+          void requestShareableMachines().then(setMachines);
+          return;
+        }
         attempt.current += 1;
         setCode(null);
       }}
@@ -1188,8 +1225,13 @@ export function PluginAccess({
           <p className="font-medium">
             <T>Select projects to share</T>
           </p>
-          <div className="max-h-40 space-y-1 overflow-y-auto">
-            {projects.length === 0 ? (
+          <div className="max-h-60 space-y-1 overflow-y-auto">
+            {machines.length > 0 ? (
+              <p className="text-muted-foreground">
+                <T>This computer</T>
+              </p>
+            ) : null}
+            {projects.length === 0 && machines.length === 0 ? (
               <p>
                 <T>Add a local project first.</T>
               </p>
@@ -1211,17 +1253,58 @@ export function PluginAccess({
                 </label>
               ))
             )}
+            {machines.map((machine) => (
+              <div key={machine.environmentId} className="space-y-1 pt-1">
+                <p className="text-muted-foreground">
+                  {machine.online
+                    ? machine.label
+                    : gt("{machine} (offline, its projects can't be listed)", {
+                        machine: machine.label,
+                      })}
+                </p>
+                {machine.projects.map((project) => (
+                  <label className="block" key={project.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedRemote[machine.environmentId]?.includes(project.id) ?? false}
+                      onChange={(event) =>
+                        toggleRemote(machine.environmentId, project.id, event.target.checked)
+                      }
+                    />{" "}
+                    {project.name}
+                  </label>
+                ))}
+              </div>
+            ))}
           </div>
-          <label className="block">
-            <input
-              type="checkbox"
-              checked={operate}
-              onChange={(event) => setOperate(event.target.checked)}
-            />{" "}
-            <T>
-              Let it start coding agents. They work in separate worktrees and ask for your approval.
-            </T>
-          </label>
+          <p className="font-medium">
+            <T>What may it do?</T>
+          </p>
+          {(
+            [
+              ["read-only", gt("Read threads only")],
+              [
+                "approval-required",
+                gt("Start and steer agents in separate worktrees that ask before acting"),
+              ],
+              [
+                "full-access",
+                gt(
+                  "Start and steer agents with up to full access. Without a choice, agents use your default permission mode.",
+                ),
+              ],
+            ] as const
+          ).map(([value, text]) => (
+            <label className="block" key={value}>
+              <input
+                type="radio"
+                name="plugin-access"
+                checked={access === value}
+                onChange={() => setAccess(value)}
+              />{" "}
+              {text}
+            </label>
+          ))}
         </fieldset>
         {code === null ? (
           <Button
@@ -1231,8 +1314,8 @@ export function PluginAccess({
               busy ||
               !status.reachable ||
               !label ||
-              projectIds.length === 0 ||
-              projectIds.length > 64
+              sharedCount === 0 ||
+              tooMany
             }
             onClick={() => void create()}
           >
@@ -1272,9 +1355,16 @@ export function PluginAccess({
             key={client.id}
             title={client.label}
             detail={[
-              client.access === "read-only" ? gt("Read only") : gt("Can start agents"),
-              client.projectIds
-                .map((id) => projects.find((project) => project.id === id)?.title ?? id)
+              client.access === "read-only"
+                ? gt("Read only")
+                : client.access === "full-access"
+                  ? gt("Can start agents, up to full access")
+                  : gt("Can start agents"),
+              [
+                ...client.projectIds,
+                ...(client.machines ?? []).flatMap((share) => share.projectIds),
+              ]
+                .map(projectTitle)
                 .join(", "),
               gt("Expires {date}", { date: new Date(client.expiresAt).toLocaleDateString() }),
             ].join(" · ")}

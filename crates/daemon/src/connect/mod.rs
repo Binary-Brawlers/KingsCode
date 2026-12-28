@@ -73,6 +73,10 @@ struct Config {
     grants: HashMap<String, String>,
     #[serde(default)]
     mcp_clients: Vec<String>,
+    /// Assistant connection (client id) -> projects on the account's other machines it may use
+    /// through this one. A connection with no entry reaches only this machine.
+    #[serde(default)]
+    mcp_machines: HashMap<String, Vec<crate::peer_access::MachineShare>>,
     /// Joined by signing in with KingsCode Cloud. A device then only gets its key once a computer
     /// on the account accepted it, so holding the key is enough for all the others.
     #[serde(default)]
@@ -442,6 +446,7 @@ async fn join_with_cloud(
         routes: Vec::new(),
         grants: HashMap::new(),
         mcp_clients: Vec::new(),
+        mcp_machines: HashMap::new(),
         cloud: true,
         denied: Vec::new(),
     };
@@ -599,6 +604,8 @@ pub(super) struct Input {
     device_id: String,
     access: String,
     project_ids: Vec<String>,
+    /// Projects on other machines to share with an assistant, for `mcp-invite`.
+    machines: Vec<crate::peer_access::MachineShare>,
     /// The code the owner compared, or a sign-in code.
     code: String,
     attempt_id: String,
@@ -667,7 +674,8 @@ pub(super) async fn manage(
                     .iter()
                     .map(|p| json!({"id":p.id,"name":p.name}))
                     .collect();
-                Ok(Json(json!({ "projects": projects })))
+                let machines = mcp::shareable_projects(&state).await;
+                Ok(Json(json!({ "projects": projects, "machines": machines })))
             }
             Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
         };
@@ -722,6 +730,7 @@ pub(super) async fn manage(
                 routes: input.routes.clone(),
                 grants: HashMap::new(),
                 mcp_clients: Vec::new(),
+                mcp_machines: HashMap::new(),
                 cloud: false,
                 denied: Vec::new(),
             }
@@ -754,6 +763,7 @@ pub(super) async fn manage(
                         routes: Vec::new(),
                         grants: HashMap::new(),
                         mcp_clients: Vec::new(),
+                        mcp_machines: HashMap::new(),
                         cloud: true,
                         denied: Vec::new(),
                     })
@@ -867,6 +877,7 @@ pub(super) async fn manage(
             return Err(internal);
         }
         cfg.mcp_clients.retain(|id| id != &device);
+        cfg.mcp_machines.remove(&device);
     }
     let directory = cfg.devices().await;
     out.insert("reachable".into(), json!(directory.is_some()));
@@ -1029,6 +1040,7 @@ mod tests {
                 (laptop.clone(), "laptop-session".into()),
             ]),
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
             cloud: false,
             denied: vec![],
         };
@@ -1136,6 +1148,7 @@ mod tests {
             routes: vec![],
             grants: HashMap::new(),
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
             cloud: false,
             denied: vec![],
         };
