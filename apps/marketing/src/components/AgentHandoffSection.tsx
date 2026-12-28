@@ -6,6 +6,7 @@ import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
 import { ACP_SPEC_URL, AGENT_PROVIDERS } from "@/lib/kingscode-data";
+import { useNear } from "@/lib/near";
 import { companionAt, dawnAt, journeyAt, lanternAt, litAt, nameAt, readView, ridgeAt, TOWERS, towers, travelledAt, turnAt, wordsAt } from "@/lib/ridge";
 import { CopyCommand } from "./CopyCommand";
 import { CHEVRON, CLIP, Glyph } from "./WorkflowSection";
@@ -208,7 +209,7 @@ export function AgentHandoffSection() {
   const [still, setStill] = useState(0);
   const [index, setIndex] = useState(0);
   const [seen, setSeen] = useState(false);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [beat, setBeat] = useState(0);
 
   useEffect(() => {

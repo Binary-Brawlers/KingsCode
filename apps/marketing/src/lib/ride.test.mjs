@@ -27,7 +27,7 @@ test("the train pulls away gently and then keeps one steady speed", () => {
 
 test("nothing outside passes faster than the page scrolls", () => {
   for (const { height, cell } of views) {
-    const range = height * 1.98;
+    const range = height * 2.48;
     steps(100, (from, to) => {
       const passed = passedAt(rideAt(to), cell).bank - passedAt(rideAt(from), cell).bank;
       assert.ok(passed <= (range / 100) * 1.02, `the bank races at ${from} on ${height}`);
@@ -67,7 +67,7 @@ test("the bot glides, and keeps clear of the phone and the castle", () => {
       const bot = riderAt(to, view);
       assert.ok(bot.x > view.left && bot.x + 25 * view.cell < view.phone, `bot at ${to} on ${view.width}`);
       assert.ok(bot.y > 25 * view.cell && bot.y < view.height - 60 * view.cell);
-      assert.ok(Math.hypot(bot.x - last.x, bot.y - last.y) < view.height * 0.035, `bot darts at ${to}`);
+      assert.ok(Math.hypot(bot.x - last.x, bot.y - last.y) < view.height * 0.044, `bot darts at ${to}`);
       last = bot;
     });
     const { own } = castlesAt(rideAt(progressOf(1)), view);

@@ -6,6 +6,7 @@ import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
 import { GATE, leavingAt, liftAt, litAt, openAt, progressOf, readKeep, rideAt, riderAt, sceneAt, stopAt, wordsAt } from "@/lib/keep";
 import { GITHUB_REPO_URL } from "@/lib/kingscode-data";
+import { useNear } from "@/lib/near";
 import { GitHubMark } from "./KingsCodeMark";
 import type { BotAct } from "./KingsBot";
 
@@ -146,7 +147,7 @@ export function ArchitectureSection() {
   const [still, setStill] = useState(0);
   const [stop, setStop] = useState(0);
   const [seen, setSeen] = useState(false);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [beat, setBeat] = useState(0);
 
   useEffect(() => {

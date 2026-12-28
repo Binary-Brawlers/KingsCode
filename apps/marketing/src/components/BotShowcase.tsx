@@ -193,7 +193,7 @@ export function BotShowcase() {
       setVisited((last) => last || distance < 1.4);
       setOnStreet(distance < 0.5);
       // On phones the bot also visits the sections that follow.
-      const place = [".build", ".ridge", ".keep", ".ride", ".eve"].find((name) => {
+      const place = [".build", ".ridge", ".isles", ".keep", ".harbour", ".ride", ".eve"].find((name) => {
         const box = document.querySelector(`${name}-stage`)?.getBoundingClientRect();
         return !!box && box.top < window.innerHeight * 0.5 && box.bottom > window.innerHeight * 0.45;
       });

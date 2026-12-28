@@ -3,9 +3,8 @@
 import { useEffect } from "react";
 import { smoothWheel } from "@/lib/smooth-wheel";
 
-const REVEAL_SELECTOR = [
-  "main .block-section .intro",
-].join(", ");
+// The plain parts between the scenes. The scenes move with the scroll themselves.
+const REVEAL_SELECTOR = [".ridge-why p", ".build-more h3", ".build-more li", ".desk"].join(", ");
 
 /**
  * Progressive-enhancement scroll reveal controller. Uses a single shared

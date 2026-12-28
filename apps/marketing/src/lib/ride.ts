@@ -2,8 +2,8 @@
 // on the table. The world slides by as the page scrolls; the phone stays put.
 // Distances are in art squares, and heights are counted up from the bottom.
 
-/** The station, answering from your seat, and another computer. */
-export const MOMENTS = 3;
+/** The station, answering from your seat, another computer, and asking from Claude. */
+export const MOMENTS = 4;
 const LAST = MOMENTS - 1;
 
 const clamp = (value: number, from = 0, to = 1) => Math.max(from, Math.min(to, value));
@@ -38,7 +38,7 @@ export const restingAt = (progress: number) => {
 /** How far the phone has read the code on the sign, before the train leaves. */
 export const scanAt = (progress: number) => clamp((placeAt(progress) + 0.5) / 0.34);
 
-/** Which phone screen shows: 0 the camera, 1 to 3 the moments; it fades in between. */
+/** Which phone screen shows: 0 the camera, then one for each moment; it fades in between. */
 export function screenAt(progress: number) {
   const place = placeAt(progress);
   if (place < 0.2) return ease(clamp((place + 0.14) / 0.12));
@@ -95,8 +95,8 @@ export function castlesAt(ride: number, view: RideView) {
 /** The middle of the bot: it sees you off, then takes its place outside the window. */
 export function riderAt(progress: number, view: RideView) {
   const { cell, left, phone, height, width } = view;
-  const joining = ease(clamp((progress - 0.13) / 0.39));
-  const after = ease(clamp((progress - 0.5) / 0.5));
+  const joining = ease(clamp((progress - 0.06) / 0.32));
+  const after = ease(clamp((progress - 0.39) / 0.61));
   // Small screens: in the open air beside the phone, below the words.
   if (width < 1024) {
     const slim = phone < 160;

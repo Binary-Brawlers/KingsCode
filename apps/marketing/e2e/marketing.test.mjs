@@ -46,6 +46,11 @@ for (const width of [320, 390, 1440]) {
     await page.route(rig, (route) => route.abort());
     await page.goto("http://localhost/");
     await page.getByText("See what’s new in 1.3.0-beta.1").waitFor();
+    // Every scene fetches its pictures soon after the page, not only once you reach it,
+    // so a page left open keeps them when the connection drops.
+    for (const id of ["agents", "compare", "architecture", "computer-use", "anywhere"]) {
+      await page.locator(`#${id}[data-near="true"]`).waitFor({ state: "attached" });
+    }
     const button = (name) => page.getByRole("button", { name, exact: true });
     // The header keeps off the text while you read, and waits at the start of the page.
     const revealNav = async () => {
@@ -132,10 +137,10 @@ for (const width of [320, 390, 1440]) {
     await step(4);
     assert.equal(await stone(4, "Approve commands").getAttribute("aria-current"), "step");
     assert.equal(await session.locator(".build-stones [data-state='done']").count(), 3);
-    await session.getByRole("button", { name: "Decline", exact: true }).click();
+    await session.locator(".build-window").getByRole("button", { name: "Decline", exact: true }).click();
     await session.getByText("Declined. Send a message").waitFor();
-    await session.getByRole("button", { name: "Reset", exact: true }).click();
-    await session.getByRole("button", { name: "Approve", exact: true }).click();
+    await session.locator(".build-window").getByRole("button", { name: "Reset", exact: true }).click();
+    await session.locator(".build-window").getByRole("button", { name: "Approve", exact: true }).click();
     await session.getByText("24 passed, 0 failed").waitFor();
     await stone(5, "Test in a browser").click();
     await session.locator(".kc-url", { hasText: "localhost:5173/invoices" }).waitFor();
@@ -147,6 +152,14 @@ for (const width of [320, 390, 1440]) {
     await session.getByText("Merged into main").waitFor();
     assert.equal(await session.locator(".build-stones [data-state='done']").count(), 7);
     await session.getByRole("heading", { name: "Keep secrets private" }).waitFor();
+    await session.getByRole("heading", { name: "Send later" }).waitFor();
+    // KingsBot on the desktop can be answered too.
+    const desk = session.locator(".desk-card");
+    await desk.getByRole("button", { name: "Decline" }).click();
+    await desk.getByText("Declined", { exact: true }).waitFor();
+    await desk.getByRole("button", { name: "Reset" }).click();
+    await desk.getByRole("button", { name: "Approve" }).click();
+    await desk.getByText("Approved", { exact: true }).waitFor();
     await checkWidth();
     // The five lanterns show how far the conversation has travelled along the ridge.
     const ridge = page.locator("#agents");
@@ -164,6 +177,18 @@ for (const width of [320, 390, 1440]) {
     await agent(5, "Fixes what the review found");
     await checkWidth();
 
+    // Three models, three bridges: keep one, and the other two are archived.
+    const compare = page.locator("#compare");
+    await compare.getByText("6m 40s", { exact: true }).waitFor();
+    await compare.getByRole("button", { name: "Keep GPT Sol 6.2" }).click();
+    await compare.getByText("You kept GPT Sol 6.2.").waitFor();
+    assert.equal(await compare.locator(".isle[data-away='true']").count(), 2);
+    assert.equal(await compare.getByText("Archived", { exact: true }).count(), 2);
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes("Choose again"));
+    await compare.getByRole("button", { name: "Choose again" }).click();
+    assert.equal(await compare.locator(".isle[data-away='true']").count(), 0);
+    await checkWidth();
+
     // Five windows and a gate show how far down the castle you are.
     const castle = page.locator("#architecture");
     const room = async (name, words) => {
@@ -175,7 +200,24 @@ for (const width of [320, 390, 1440]) {
     await room("Step 4 of 6", "one local folder");
     await castle.getByRole("button", { name: "Step 6: What leaves your computer" }).click();
     await room("Step 6 of 6", "Usage reports are sent only if you turn them on");
-    // The train's three tickets are its buttons.
+    // In the harbour, the flags are the buttons, and Stop really stops the agent.
+    const harbour = page.locator("#computer-use");
+    const flag = async (name, words) => {
+      await harbour.getByRole("button", { name, exact: true }).click();
+      await harbour.locator(".harbour-words[data-on='true']", { hasText: words }).waitFor();
+      assert.equal(await harbour.getByRole("button", { name, exact: true }).getAttribute("aria-current"), "step");
+    };
+    await flag("Click and type", "your mouse and keyboard");
+    assert.equal(await harbour.locator(".sail-typed").textContent(), "river-walk.pdf");
+    await harbour.getByRole("button", { name: "Stop", exact: true }).click();
+    await harbour.getByText("Claude Code has stopped").waitFor();
+    await harbour.getByRole("button", { name: "Start again" }).click();
+    await harbour.getByText("Claude Code is using Fieldnotes").waitFor();
+    await flag("Stop it at any time", "press Escape twice");
+    await flag("See the screen", "turn on computer use in Settings");
+    assert.equal(await harbour.locator(".sail-typed").textContent(), "");
+    await checkWidth();
+    // The train's four tickets are its buttons.
     const train = page.locator("#anywhere");
     const ticket = async (name, words) => {
       await train.getByRole("button", { name }).click();
@@ -184,6 +226,8 @@ for (const width of [320, 390, 1440]) {
     };
     await ticket("Approve requests", "needs to stay on");
     await ticket("Switch between computers", "through Tailscale");
+    await ticket("Ask from Claude", "check how one is going");
+    assert.equal(await train.locator(".ride-phone[data-light]").count(), 1);
     await ticket("Scan to connect", "your phone’s browser");
     await checkWidth();
     await checkWidth();
@@ -252,7 +296,15 @@ for (const width of [320, 390, 1440]) {
     const visitRide = (index) => page.evaluate((index) => {
       const track = document.querySelector(".ride-track");
       const range = track.offsetHeight - innerHeight;
-      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 3, behavior: "instant" });
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + range * (index + 0.5) / 4, behavior: "instant" });
+    }, index);
+    const visitCompare = (share) => page.evaluate((share) => {
+      const track = document.querySelector(".isles-track");
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + (track.offsetHeight - innerHeight) * share, behavior: "instant" });
+    }, share);
+    const visitHarbour = (index) => page.evaluate((index) => {
+      const track = document.querySelector(".harbour-track");
+      window.scrollTo({ top: track.getBoundingClientRect().top + scrollY + (track.offsetHeight - innerHeight) * (index + 0.5) / 3, behavior: "instant" });
     }, index);
     const visitMoment = (index) => page.evaluate((index) => {
       const street = document.querySelector(".street");
@@ -273,9 +325,13 @@ for (const width of [320, 390, 1440]) {
       await visitAgent(2);
       await agent(3, "Tries it in a browser");
       await page.locator(".ridge-bot canvas").waitFor({ state: "attached" });
+      await visitCompare(0.4);
+      await page.locator(".isles-bot canvas").waitFor({ state: "attached" });
       await visitRoom(2);
       await room("Step 3 of 6", "with your own logins");
       await page.locator(".keep-bot canvas").waitFor({ state: "attached" });
+      await visitHarbour(1);
+      await page.locator(".harbour-bot canvas").waitFor({ state: "attached" });
       await visitRide(1);
       await train.locator(".ride-words[data-on='true']", { hasText: "Tap to approve or decline" }).waitFor();
       await page.locator(".ride-bot canvas").waitFor({ state: "attached" });
@@ -343,6 +399,14 @@ for (const width of [320, 390, 1440]) {
       assert.equal(await shortcut.count(), 0);
     }
 
+    // The plain parts between the scenes arrive once, and nothing stays hidden.
+    const extras = page.locator(".build-more li, .desk, .ridge-why p");
+    assert.equal(await page.locator('.build-more li[data-revealed="false"]').count(), 6);
+    for (const extra of await extras.all()) await extra.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" })).then(() => page.waitForTimeout(60));
+    await page.waitForFunction(() => [...document.querySelectorAll(".build-more li, .desk, .ridge-why p")].every((el) => getComputedStyle(el).opacity === "1"));
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(400);
+
     // A mouse wheel coasts, but still travels exactly as far as it was turned.
     await page.mouse.move(720, 450);
     const before = await page.evaluate(() => window.scrollY);
@@ -389,12 +453,34 @@ for (const width of [320, 390, 1440]) {
       await agent(index + 1, "");
       await pose(act);
     }
+    // It leads the builders until all three are done, and celebrates the bridge you keep.
+    await visitCompare(0.3);
+    await pose("Conducting");
+    assert.equal(await compare.getByRole("button", { name: "Keep Opus 5.6" }).isDisabled(), true);
+    await visitCompare(0.95);
+    await pose("Asking");
+    await compare.getByRole("button", { name: "Keep Opus 5.6" }).click();
+    await pose("Celebrating");
+    await page.waitForFunction(() => {
+      const bot = document.querySelector(".bot-companion").getBoundingClientRect(), isle = document.querySelector(".isle").getBoundingClientRect();
+      return bot.x + bot.width / 2 > isle.left && bot.x + bot.width / 2 < isle.right;
+    });
     // Then down through the castle in its lift, and out to the gate.
     for (const [index, act] of [[1, "Reading"], [2, "Conducting"], [5, "Saluting"]]) {
       await visitRoom(index);
       await room(`Step ${index + 1} of 6`, "");
       await pose(act);
     }
+    // Beside the sail in the harbour, until you stop the agent.
+    await visitHarbour(0);
+    await pose("Searching");
+    await visitHarbour(1);
+    await pose("Directing");
+    await harbour.getByRole("button", { name: "Stop", exact: true }).click();
+    await pose("Saluting");
+    await harbour.getByRole("button", { name: "Start again" }).click();
+    await visitHarbour(2.3);
+    await harbour.getByText("Claude Code has stopped").waitFor();
     // Along beside the train, and Approve presses itself in passing.
     await visitRide(0);
     await pose("Saluting");

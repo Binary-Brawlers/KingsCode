@@ -5,6 +5,8 @@ import { useSiteAct } from "@/lib/bot-act";
 import { botAt, steps } from "@/lib/build";
 import { createRotation, dockPath, ease, flightAxis, mix } from "@/lib/companion";
 import { layoutAt, momentAt, readEvening, type EveningView } from "@/lib/evening";
+import { deckhandAt, readHarbour, restingAt as steadyAt, type HarbourView } from "@/lib/harbour";
+import { builderAt, readIsles, type IslesView } from "@/lib/isles";
 import { readKeep, rideAt, riderAt, type KeepView } from "@/lib/keep";
 import { readRide, restingAt, riderAt as flyerAt, type RideView } from "@/lib/ride";
 import { companionAt, journeyAt, readView, type View } from "@/lib/ridge";
@@ -15,10 +17,20 @@ import { KingsBot, reactions, type Reaction, type BotState, type BotRenderStatus
 const stops = [
   ["workflows", "Building", 0.55],
   ["agents", "Handoff", 0.55],
+  ["compare", "Building", 0.55],
   ["architecture", "Thinking", 0.55],
+  ["computer-use", "Curious", 0.55],
   ["anywhere", "Handoff", 0.55],
   ["download", "Shipping", 0.55],
 ] as const;
+
+/** The pinned stories the bot takes part in, in the order of their stops. */
+const pinned = ["build", "ridge", "isles", "keep", "harbour", "ride"] as const;
+function storyOf(name: (typeof pinned)[number]) {
+  const track = document.querySelector<HTMLElement>(`.${name}-track`)!;
+  // `soft` follows the progress a little behind; `offset` is how far the stage is from being pinned.
+  return { track, stage: track.querySelector<HTMLElement>(`.${name}-stage`)!, top: 0, range: 1, bot: 150, soft: -1, offset: 0 };
+}
 
 /** The street moment the bot is working on, and whether it has reached the workshop. */
 export type Place = { moment: number; landed: boolean } | null;
@@ -102,15 +114,9 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
     const app = document.querySelector<HTMLElement>(".window")!;
     const street = document.querySelector<HTMLElement>(".street")!;
     const streetStage = street.querySelector<HTMLElement>(".street-stage")!;
-    const site = document.querySelector<HTMLElement>(".build-track")!;
-    const siteStage = site.querySelector<HTMLElement>(".build-stage")!;
-    const ridge = document.querySelector<HTMLElement>(".ridge-track")!;
-    const ridgeStage = ridge.querySelector<HTMLElement>(".ridge-stage")!;
-    const keep = document.querySelector<HTMLElement>(".keep-track")!;
-    const keepStage = keep.querySelector<HTMLElement>(".keep-stage")!;
+    const stories = pinned.map(storyOf);
+    const [site, ridge, isles, keep, harbour, train] = stories;
     const download = document.getElementById("download")!;
-    const train = document.querySelector<HTMLElement>(".ride-track")!;
-    const trainStage = train.querySelector<HTMLElement>(".ride-stage")!;
     const evening = download.querySelector<HTMLElement>(".eve-track")!;
     const eveningStage = evening.querySelector<HTMLElement>(".eve-stage")!;
     let frame = 0;
@@ -143,19 +149,10 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
     let stageX = 0;
     let stageY = 0;
     let stageSize = 0;
-    let trainTop = 0;
-    let trainRange = 1;
-    let trainView: RideView | undefined;
-    let trainBot = 150;
-    let softTrain = -1;
-    let previousTrain = 0;
-    let previousTrainOffset = 0;
     let eveningTop = 0;
     let eveningRange = 1;
     let eveningView: EveningView | undefined;
     let eveningBot = 150;
-    let previousEvening = 0;
-    let previousEveningOffset = 0;
     let baseSize = 0;
     let stopsY: number[] = [];
     let streetTop = 0;
@@ -165,30 +162,18 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
     let previousStreet = 0;
     // The bot drifts after the scroll, slower than the scenery, so it glides.
     let softStreet = -1;
-    let softSite = -1;
     let drifting = false;
     let botSize = 150;
-    let siteTop = 0;
-    let siteRange = 0;
     let siteCell = 2;
-    let siteBot = 150;
-    let previousSite = 0;
-    let previousSiteOffset = 0;
     let lastSite = "no";
-    let ridgeTop = 0;
-    let ridgeRange = 1;
     let ridgeView: View | undefined;
-    let ridgeBot = 150;
-    let softRidge = -1;
-    let previousRidge = 0;
-    let previousRidgeOffset = 0;
-    let keepTop = 0;
-    let keepRange = 1;
+    let islesView: IslesView | undefined;
     let keepView: KeepView | undefined;
-    let keepBot = 150;
-    let softKeep = -1;
-    let previousKeep = 0;
-    let previousKeepOffset = 0;
+    let harbourView: HarbourView | undefined;
+    let trainView: RideView | undefined;
+    // How much the bot belonged to each stop, and how far that stop was from resting, a frame ago.
+    let previousOn: number[] = [];
+    let previousOffsets: number[] = [];
     let lastPlace = "";
     let moving = false;
     let awayFromHero = false;
@@ -209,10 +194,6 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       stageX = bounds.left + bounds.width / 2;
       stageY = bounds.top + scroll + bounds.height / 2;
       stageSize = bounds.width;
-      trainTop = train.getBoundingClientRect().top + scroll;
-      trainRange = Math.max(1, train.offsetHeight - trainStage.offsetHeight);
-      trainView = readRide(trainStage);
-      trainBot = parseFloat(getComputedStyle(trainStage).getPropertyValue("--bot")) || 150;
       eveningTop = evening.getBoundingClientRect().top + scroll;
       eveningRange = Math.max(1, evening.offsetHeight - eveningStage.offsetHeight);
       eveningView = readEvening(eveningStage);
@@ -223,19 +204,17 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       const scale = getComputedStyle(streetStage);
       cell = parseFloat(scale.getPropertyValue("--c")) || 2;
       botSize = parseFloat(scale.getPropertyValue("--bot")) || 150;
-      siteTop = site.getBoundingClientRect().top + scroll;
-      siteRange = Math.max(1, site.offsetHeight - siteStage.offsetHeight);
-      const siteScale = getComputedStyle(siteStage);
-      siteCell = parseFloat(siteScale.getPropertyValue("--c")) || 2;
-      siteBot = parseFloat(siteScale.getPropertyValue("--bot")) || 150;
-      ridgeTop = ridge.getBoundingClientRect().top + scroll;
-      ridgeRange = Math.max(1, ridge.offsetHeight - ridgeStage.offsetHeight);
-      ridgeView = readView(ridgeStage);
-      ridgeBot = parseFloat(getComputedStyle(ridgeStage).getPropertyValue("--bot")) || 150;
-      keepTop = keep.getBoundingClientRect().top + scroll;
-      keepRange = Math.max(1, keep.offsetHeight - keepStage.offsetHeight);
-      keepView = readKeep(keepStage);
-      keepBot = parseFloat(getComputedStyle(keepStage).getPropertyValue("--bot")) || 150;
+      for (const story of stories) {
+        story.top = story.track.getBoundingClientRect().top + scroll;
+        story.range = Math.max(1, story.track.offsetHeight - story.stage.offsetHeight);
+        story.bot = parseFloat(getComputedStyle(story.stage).getPropertyValue("--bot")) || 150;
+      }
+      siteCell = parseFloat(getComputedStyle(site.stage).getPropertyValue("--c")) || 2;
+      ridgeView = readView(ridge.stage);
+      islesView = readIsles(isles.stage);
+      keepView = readKeep(keep.stage);
+      harbourView = readHarbour(harbour.stage);
+      trainView = readRide(train.stage);
       stopsY = sections.map(({ element }) => element.getBoundingClientRect().top + scroll + 22);
       schedule();
     }
@@ -281,23 +260,23 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
         return Math.abs(target - next) < 0.0003 ? target : next;
       };
       const streetNow = Math.max(0, Math.min(1, (scroll - streetTop) / streetRange));
-      const siteNow = Math.max(0, Math.min(1, (scroll - siteTop) / siteRange));
       softStreet = drift(softStreet, streetNow);
-      softSite = drift(softSite, siteNow);
-      const ridgeNow = Math.max(0, Math.min(1, (scroll - ridgeTop) / ridgeRange));
-      softRidge = drift(softRidge, ridgeNow);
-      const keepNow = Math.max(0, Math.min(1, (scroll - keepTop) / keepRange));
-      softKeep = drift(softKeep, keepNow);
-      const trainNow = Math.max(0, Math.min(1, (scroll - trainTop) / trainRange));
-      softTrain = drift(softTrain, trainNow);
-      drifting = softStreet !== streetNow || softSite !== siteNow ||
-        softRidge !== ridgeNow || softKeep !== keepNow || softTrain !== trainNow;
+      drifting = softStreet !== streetNow;
+      for (const story of stories) {
+        const now = Math.max(0, Math.min(1, (scroll - story.top) / story.range));
+        story.soft = drift(story.soft, now);
+        story.offset = scroll < story.top ? story.top - scroll : Math.min(0, story.top + story.range - scroll);
+        if (story.soft !== now) drifting = true;
+      }
       const day = dayAt(softStreet);
       const target = Math.round(day);
       const offset = scroll < streetTop
         ? streetTop - scroll
         : Math.min(0, streetTop + streetRange - scroll);
-      const leaving = ease((height * 0.9 - (stopsY[0] - scroll)) / (height * 0.72));
+      // How far it has come to each stop, and how much it belongs to that one alone.
+      const entered = stopsY.map((stop) => ease((height * 0.9 - (stop - scroll)) / (height * 0.72)));
+      const on = entered.map((come, i) => (playing ? come * (1 - (entered[i + 1] ?? 0)) : 0));
+      const leaving = entered[0];
       const onStreet = playing ? route.departure * (1 - leaving) : 0;
       const spotX = width / 2 +
         (between(day, (moment) => moments[moment].spot) + streetShift(day, width, cell)) * cell;
@@ -313,57 +292,40 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       }
       let rest = 0.55;
       // On to the building site, where it stands on the grass beside the tower.
-      const built = softSite * steps.length;
-      const stand = botAt(built);
-      const siteOffset = scroll < siteTop ? siteTop - scroll : Math.min(0, siteTop + siteRange - scroll);
+      const stand = botAt(site.soft * steps.length);
       const siteX = width / 2 + stand.spot * siteCell;
-      const siteY = height + siteOffset - siteCell * 24 - siteBot * 0.43;
-      const ahead = sections.length > 1
-        ? ease((height * 0.9 - (stopsY[1] - scroll)) / (height * 0.72))
-        : 0;
-      const atSite = playing ? leaving * (1 - ahead) : 0;
       // Then along the ridge, beside the lantern that carries the conversation.
-      const beyond = sections.length > 2
-        ? ease((height * 0.9 - (stopsY[2] - scroll)) / (height * 0.72))
-        : 0;
-      const onRidge = playing ? ahead * (1 - beyond) : 0;
-      const ridgeOffset = scroll < ridgeTop ? ridgeTop - scroll : Math.min(0, ridgeTop + ridgeRange - scroll);
-      const journey = journeyAt(softRidge);
-      const guide = companionAt(journey, ridgeView!, ridgeBot);
-      const ridgeY = guide.y + ridgeOffset;
+      const journey = journeyAt(ridge.soft);
+      const guide = companionAt(journey, ridgeView!, ridge.bot);
+      // Beside the headline while the bridges are built, then over the one you keep.
+      const { kept } = isles.stage.dataset;
+      const builder = builderAt(islesView!, kept === undefined ? undefined : Number(kept), isles.bot);
       // And down through the castle in its lift.
-      const past = sections.length > 3
-        ? ease((height * 0.9 - (stopsY[3] - scroll)) / (height * 0.72))
-        : 0;
-      const onKeep = playing ? beyond * (1 - past) : 0;
-      const keepOffset = scroll < keepTop ? keepTop - scroll : Math.min(0, keepTop + keepRange - scroll);
-      const ride = rideAt(softKeep);
+      const ride = rideAt(keep.soft);
       const rider = riderAt(ride, keepView!);
-      const keepY = rider.y + keepOffset;
+      // Beside the sail in the harbour, and alongside the train, carrying messages home.
+      const { held } = harbour.stage.dataset;
+      const moored = held === undefined ? harbour.soft : Number(held);
+      const deckhand = deckhandAt(moored, harbourView!, harbour.bot);
+      const flyer = flyerAt(train.soft, trainView!);
       // Last, onto the landing platform, which rides up with the footer.
-      const last = sections.length > 4
-        ? ease((height * 0.9 - (stopsY[4] - scroll)) / (height * 0.72))
-        : 0;
-      const onEvening = playing ? last : 0;
-      // Alongside the train before that, carrying messages home.
-      const onTrain = playing ? past * (1 - last) : 0;
-      const trainOffset = scroll < trainTop ? trainTop - scroll : Math.min(0, trainTop + trainRange - scroll);
-      const flyer = flyerAt(softTrain, trainView!);
       const into = scroll - eveningTop;
       const platform = layoutAt(momentAt(into / eveningRange, 0, true), eveningRange - into, eveningView!);
-      const eveningOffset = Math.max(0, -into) + platform.ground - platform.rest;
+      const spots = [{ x: siteX, y: height - siteCell * 24 - site.bot * 0.43 }, guide, builder, rider, deckhand, flyer, platform.bot];
+      const offsets = [...stories.map(({ offset }) => offset), Math.max(0, -into) + platform.ground - platform.rest];
+      const sizes = [...stories.map(({ bot }) => bot), eveningBot];
 
       // Cross in the whitespace between chapters, tracing an arc above the next title.
       for (let i = 0; i < sections.length; i++) {
         const gapY = stopsY[i] - scroll;
-        const progress = ease((height * 0.9 - gapY) / (height * 0.72));
+        const progress = entered[i];
         if (!progress) break;
         const arc = Math.sin(progress * Math.PI);
-        x = mix(x, i === 0 ? siteX : i === 1 ? guide.x : i === 2 ? rider.x : i === 3 ? flyer.x : platform.bot.x, progress);
-        y = mix(y, i === 0 ? siteY : i === 1 ? ridgeY : i === 2 ? keepY : i === 3 ? flyer.y + trainOffset : platform.bot.y + eveningOffset, progress);
+        x = mix(x, spots[i].x, progress);
+        y = mix(y, spots[i].y + offsets[i], progress);
         // The building site begins where the street ends, so there is no gap to arc through.
         if (i) y = mix(y, gapY - 20 * arc, arc);
-        diameter = mix(diameter, i === 0 ? siteBot : i === 1 ? ridgeBot : i === 2 ? keepBot : i === 3 ? trainBot : eveningBot, progress);
+        diameter = mix(diameter, sizes[i], progress);
         diameter += arc * size * 0.14;
         rest = mix(rest, sections[i].rest, progress);
         if (progress >= 0.5) pose = sections[i].pose;
@@ -387,18 +349,14 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       bot.style.setProperty("--floor", floor + "px");
       bot.style.setProperty("--peek-size", heroSize * floor / gap + "px");
       // Unhurried beside the street and the tower, brisker between sections.
-      const pace = mix(Math.min(1650, width * 1.25), Math.max(520, width * 0.5), Math.max(onStreet, atSite, onRidge, onKeep, onTrain, onEvening));
+      const pace = mix(Math.min(1650, width * 1.25), Math.max(520, width * 0.5), Math.max(onStreet, ...on));
       const nextX = horizontal(x, dt, pace, instant);
       // Carry the docked bot with its stage during ordinary scrolling. The
       // spring handles local flight and any excess from a large scroll jump.
       const scrollStep = Math.max(-height * 0.04, Math.min(height * 0.04, scroll - previousScroll));
-      const slide = Math.max(-height * 0.04, Math.min(height * 0.04, offset - previousOffset));
-      const stageShift = -scrollStep * Math.min(previousLock, lock) + slide * Math.min(previousStreet, onStreet) +
-        Math.max(-height * 0.04, Math.min(height * 0.04, siteOffset - previousSiteOffset)) * Math.min(previousSite, atSite) +
-        Math.max(-height * 0.04, Math.min(height * 0.04, ridgeOffset - previousRidgeOffset)) * Math.min(previousRidge, onRidge) +
-        Math.max(-height * 0.04, Math.min(height * 0.04, keepOffset - previousKeepOffset)) * Math.min(previousKeep, onKeep) +
-        Math.max(-height * 0.04, Math.min(height * 0.04, trainOffset - previousTrainOffset)) * Math.min(previousTrain, onTrain) +
-        Math.max(-height * 0.04, Math.min(height * 0.04, eveningOffset - previousEveningOffset)) * Math.min(previousEvening, onEvening);
+      const step = (now: number, before = now) => Math.max(-height * 0.04, Math.min(height * 0.04, now - before));
+      const stageShift = -scrollStep * Math.min(previousLock, lock) + step(offset, previousOffset) * Math.min(previousStreet, onStreet) +
+        offsets.reduce((sum, now, i) => sum + step(now, previousOffsets[i]) * Math.min(previousOn[i] ?? 0, on[i]), 0);
       const nextY = vertical(y, dt, height * 1.35, instant, stageShift);
       const nextSize = resize(diameter, dt, Math.max(420, stageSize * 1.9), instant);
       const arrived = Math.hypot(nextX - x, nextY - y, nextSize - diameter) < 2;
@@ -429,18 +387,10 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       previousLock = lock;
       previousOffset = offset;
       previousStreet = onStreet;
-      previousSite = atSite;
-      previousSiteOffset = siteOffset;
-      previousRidge = onRidge;
-      previousRidgeOffset = ridgeOffset;
-      previousKeep = onKeep;
-      previousKeepOffset = keepOffset;
-      previousTrain = onTrain;
-      previousTrainOffset = trainOffset;
-      previousEvening = onEvening;
-      previousEveningOffset = eveningOffset;
+      previousOn = on;
+      previousOffsets = offsets;
       lastX = x;
-      const tilt = (bank + 5 * (1 - 2 * x / width)) * (1 - lock) * (1 - Math.max(onStreet, atSite, onRidge, onKeep, onTrain, onEvening) * 0.6);
+      const tilt = (bank + 5 * (1 - 2 * x / width)) * (1 - lock) * (1 - Math.max(onStreet, ...on) * 0.6);
       const scale = diameter / baseSize;
       moving = playing && (settling || Math.abs(bank) > 0.05);
       // Hit-testing every frame forces synchronous browser layout. Keep the
@@ -473,10 +423,14 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       bot.style.setProperty("--bank", playing ? `${tilt}deg` : "0deg");
       bot.style.setProperty("--inverse", String(1 / scale));
       stage.style.setProperty("--arrival", String(lock));
-      const inDemo = lock > (wasDocked ? 0.7 : 0.85) || onStreet > 0.5 || atSite > 0.5 || onRidge > 0.5 || onKeep > 0.5 || onTrain > 0.5 || onEvening > 0.5;
+      const inDemo = lock > (wasDocked ? 0.7 : 0.85) || onStreet > 0.5 || on.some((share) => share > 0.5);
       const settled = Math.abs(journey - Math.round(journey)) < 0.14;
       const level = Math.abs(ride - Math.round(ride)) < 0.14 && ride > -0.2;
-      const siteState = onEvening > 0.5 ? (onEvening > 0.9 && Math.abs(platform.bot.x - x) < 24 ? "working" : "walking") : onTrain > 0.5 ? (onTrain > 0.9 && restingAt(softTrain) ? "working" : "walking") : onKeep > 0.5 ? (level && onKeep > 0.9 ? "working" : "walking") : onRidge > 0.5 ? (settled && onRidge > 0.9 ? "working" : "walking") : atSite <= 0.5 ? "no" : stand.resting && atSite > 0.9 && Math.abs(siteX - x) < 24 ? "working" : "walking";
+      // It starts to work once it has arrived where the story wants it.
+      const near = (spot: { x: number }) => Math.abs(spot.x - x) < 24;
+      const resting = [stand.resting && near(spots[0]), settled, near(builder), level, held !== undefined || steadyAt(moored), restingAt(train.soft), near(platform.bot)];
+      const stop = on.findIndex((share) => share > 0.5);
+      const siteState = stop < 0 ? "no" : on[stop] > 0.9 && resting[stop] ? "working" : "walking";
       if (siteState !== lastSite) setOnSite(lastSite = siteState);
       if (inDemo !== wasDocked) setDocked(inDemo);
       if (pose !== lastPose) setScene(pose);
@@ -493,10 +447,15 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       schedule();
     }
     const observer = new ResizeObserver(measure);
-    for (const element of [hero, stage, street, site, ridge, keep, train, evening, ...sections.map(s => s.element), document.body]) {
+    for (const element of [hero, stage, street, ...stories.map(({ track }) => track), evening, ...sections.map(s => s.element), document.body]) {
       observer.observe(element);
     }
     measure();
+    // Keeping a bridge calls the bot over to it.
+    const choices = new MutationObserver(schedule);
+    choices.observe(isles.stage, { attributeFilter: ["data-kept"] });
+    // Stopping or restarting the harbour moves the ship at once, and the bot with it.
+    choices.observe(harbour.stage, { attributeFilter: ["data-held"] });
     window.addEventListener("pointermove", track, { passive: true });
     document.addEventListener("pointerleave", release);
     window.addEventListener("blur", release);
@@ -505,6 +464,7 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      choices.disconnect();
       window.removeEventListener("pointermove", track);
       document.removeEventListener("pointerleave", release);
       window.removeEventListener("blur", release);

@@ -178,7 +178,7 @@
   --body: clamp(16px, 1.18vw, 20px);
   --small: 15px;
 }
-:is(.court-title, .street-night h3, .build-copy h2, .ridge-copy h2, .keep-copy h2, .ride-copy h2, .download-copy h2, .cloud h2) {
+:is(.court-title, .street-night h3, .build-copy h2, .ridge-copy h2, .keep-copy h2, .ride-copy h2, .isles-copy h2, .harbour-copy h2, .download-copy h2, .cloud h2) {
   font-size: var(--heading);
   font-weight: 500;
   line-height: 1.03;
@@ -192,7 +192,7 @@
   letter-spacing: -0.035em;
   text-wrap: balance;
 }
-:is(.street-job, .build-step, .ridge-words, .keep .keep-words, .ride .ride-words, .tile) h3 {
+:is(.street-job, .build-step, .ridge-words, .keep .keep-words, .ride .ride-words, .harbour .harbour-words, .tile) h3 {
   font-size: var(--title);
   font-weight: 500;
   line-height: 1.2;
@@ -206,7 +206,7 @@
   color: var(--text-secondary);
   line-height: 1.5;
 }
-:is(.street-copy p:not(.street-time), .build .build-step p, .build .build-more p, .ridge .ridge-words p, .keep .keep-words p, .ride .ride-words p, .tile p, .cloud-moment p, .notice p) {
+:is(.street-copy p:not(.street-time), .build .build-step p, .build .build-more p, .ridge .ridge-words p, .keep .keep-words p, .ride .ride-words p, .harbour .harbour-words p, .tile p, .cloud-moment p, .notice p) {
   font-size: var(--body);
   line-height: 1.5;
   text-wrap: balance;
