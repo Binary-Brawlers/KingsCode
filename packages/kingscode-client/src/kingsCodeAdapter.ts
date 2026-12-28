@@ -2767,9 +2767,9 @@ export function mapSystemToServerConfig(
       ...(environmentOverride?.capabilities?.scheduledMessages
         ? { scheduledMessages: environmentOverride.capabilities.scheduledMessages }
         : {}),
-      ...(environmentOverride?.capabilities?.boards !== undefined
+      ...(environmentOverride?.capabilities?.boards
         ? { boards: environmentOverride.capabilities.boards }
-        : { boards: true }),
+        : {}),
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,

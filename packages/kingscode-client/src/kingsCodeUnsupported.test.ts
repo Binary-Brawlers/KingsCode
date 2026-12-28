@@ -20,6 +20,7 @@ import {
 import { KINGSCODE_PULL_REQUEST_METHODS } from "./kingsCodePullRequests.ts";
 import { AUTOMATION_RPC_METHODS } from "./kingsCodeAutomation.ts";
 import { SCHEDULED_MESSAGE_RPC_METHODS } from "./kingsCodeScheduledMessages.ts";
+import { BOARD_RPC_METHODS } from "./kingsCodeBoards.ts";
 
 const METHOD_NAMESPACES = { WS_METHODS, ORCHESTRATION_V2_WS_METHODS };
 const ALL_METHODS: ReadonlyArray<string> = Object.values(METHOD_NAMESPACES).flatMap((methods) =>
@@ -82,6 +83,7 @@ describe("KingsCode RPC classification", () => {
         ...KINGSCODE_PULL_REQUEST_METHODS,
         ...AUTOMATION_RPC_METHODS,
         ...SCHEDULED_MESSAGE_RPC_METHODS,
+        ...BOARD_RPC_METHODS,
       ].toSorted(),
     ).toEqual([...WIRED_RPC_METHODS].toSorted());
   });
