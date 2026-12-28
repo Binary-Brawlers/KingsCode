@@ -11,6 +11,7 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
+use kingscode_core::queue::NewQueuedMessage;
 use kingscode_daemon::mcp::respond_cloud;
 use kingscode_daemon::{DaemonConfig, DaemonHandle};
 use kingscode_protocol::{
@@ -1598,6 +1599,72 @@ async fn a_full_access_link_adds_a_folder_and_starts_work_in_it() {
         .await
         .success();
     b.completed_turns(string(&launched, "/threadId"), 1).await;
+
+    // A thread launched in a lower mode can be raised later, up to the limit it was launched with.
+    let link = some(
+        ok(
+            a.handle.state().store.get_peer_link(&b_id).await,
+            "load link",
+        ),
+        "link to B",
+    );
+    let direct = async |limit: &str, name: &str, arguments: Value| {
+        let params = json!({"name": name, "arguments": arguments});
+        let request = b
+            .mcp(&client, &link.bearer_token, "tools/call", params)
+            .header("KingsCode-Mode-Limit", limit);
+        json_body(ok(request.send().await, "call B directly")).await
+    };
+    let is_error = |reply: &Value| reply.pointer("/result/isError").cloned();
+    let supervised = direct(
+        "full-access",
+        "thread_launch",
+        json!({
+            "projectId": string(&added, "/projectId"), "prompt": "hello", "agentId": "opencode",
+            "worktree": false, "permissionMode": "approval-required",
+        }),
+    )
+    .await;
+    assert_eq!(is_error(&supervised), Some(json!(false)), "{supervised}");
+    let text = string(&supervised, "/result/content/0/text");
+    let supervised: Value = ok(serde_json::from_str(text), "parse launch");
+    assert_eq!(string(&supervised, "/permissionMode"), "approval-required");
+    let thread_id = string(&supervised, "/threadId");
+    let send = json!({"threadId": thread_id, "message": "hello"});
+    // It runs Supervised, so a Supervised caller on the same link may message it.
+    let sent = direct("approval-required", "thread_send", send.clone()).await;
+    assert_eq!(is_error(&sent), Some(json!(false)), "{sent}");
+    let raise = json!({"threadId": thread_id, "permissionMode": "full-access"});
+    let refused = direct("auto", "thread_set_permission", raise.clone()).await;
+    assert_eq!(is_error(&refused), Some(json!(true)), "{refused}");
+    // A message still waiting would run in the higher mode, whoever sent it.
+    b.completed_turns(thread_id, 2).await;
+    let store = &b.handle.state().store;
+    let waiting = NewQueuedMessage {
+        text: "waiting".into(),
+        attachments: Vec::new(),
+        message_id: None,
+        model: None,
+        config_values: Vec::new(),
+        provider_text: None,
+        context_json: None,
+        provider_agent_id: None,
+        scheduled_delivery_id: None,
+        can_operate_computer: false,
+    };
+    let waiting = store.enqueue_message(thread_id, waiting, false).await;
+    let waiting = ok(waiting, "queue message").id;
+    let refused = direct("full-access", "thread_set_permission", raise.clone()).await;
+    assert!(refused.to_string().contains("are waiting"), "{refused}");
+    let removed = store.remove_queued_message(thread_id, &waiting).await;
+    assert!(ok(removed, "remove message"));
+    let raised = direct("full-access", "thread_set_permission", raise).await;
+    assert_eq!(is_error(&raised), Some(json!(false)), "{raised}");
+    let refused = direct("approval-required", "thread_send", send.clone()).await;
+    assert_eq!(is_error(&refused), Some(json!(true)), "{refused}");
+    let sent = direct("full-access", "thread_send", send).await;
+    assert_eq!(is_error(&sent), Some(json!(false)), "{sent}");
+    b.completed_turns(thread_id, 3).await;
 
     let _ = ws.socket.close(None).await;
     a.handle.shutdown().await;

@@ -32,7 +32,7 @@ use crate::DaemonState;
 use crate::auth_scope::AuthScope;
 use crate::background::UiSettingsView;
 use crate::peer_access::{
-    MachineShare, PeerAccess, PeerPrincipal, PeerWorkspace, require_peer_project,
+    MachineShare, PeerAccess, PeerGrant, PeerPrincipal, PeerWorkspace, require_peer_project,
 };
 use crate::peer_links::{PEER_THREAD_NOT_FOUND, call_peer_mcp, mode_literal};
 
@@ -90,6 +90,9 @@ struct Machine {
     projects: Vec<(String, String)>,
     /// Project ID to the mode a new thread there gets when none is picked, when known.
     default_modes: Map<String, Value>,
+    /// The highest mode the link to this machine allows. `None` for the hub, which has no link,
+    /// and for a link that only reads.
+    link_max: Option<RuntimeMode>,
 }
 
 impl Machine {
@@ -139,12 +142,25 @@ fn ceiling(principal: &PeerPrincipal) -> Option<RuntimeMode> {
     if !principal.has(AuthScope::OrchestrationOperate) {
         return None;
     }
-    match principal.grant.access {
+    access_mode(principal.grant.access)
+}
+
+/// The highest mode `access` lets threads run with; `None` when it only reads.
+fn access_mode(access: PeerAccess) -> Option<RuntimeMode> {
+    match access {
         PeerAccess::ReadOnly => None,
         PeerAccess::ApprovalRequired => Some(RuntimeMode::ApprovalRequired),
         PeerAccess::AutoAcceptEdits => Some(RuntimeMode::AutoAcceptEdits),
         PeerAccess::Auto => Some(RuntimeMode::Auto),
         PeerAccess::FullAccess => Some(RuntimeMode::FullAccess),
+    }
+}
+
+fn lower_mode(a: RuntimeMode, b: RuntimeMode) -> RuntimeMode {
+    if runtime_mode_rank(a) < runtime_mode_rank(b) {
+        a
+    } else {
+        b
     }
 }
 
@@ -169,7 +185,7 @@ pub(in crate::mcp) fn specs(principal: &PeerPrincipal) -> Vec<Value> {
     let mut specs = vec![
         ToolSpec {
             name: "machine_list",
-            description: "List the user's machines this connection can use: machineId (stable), name, OS, status (online or offline), when it was last seen, and its shared projects. Also lists the permission modes, which of them this connection may pick, and each project's default mode. Call it first when the user mentions a machine.",
+            description: "List the user's machines this connection can use: machineId (stable), name, OS, status (online or offline), when it was last seen, and its shared projects. Also lists the permission modes, which of them this connection may pick, the highest one each machine allows (maxPermissionMode), and each project's default mode. Call it first when the user mentions a machine.",
             input_schema: json!({"type": "object", "properties": {}}),
         },
         ToolSpec {
@@ -343,6 +359,7 @@ async fn hub_machine(conn: &Connector<'_>) -> Machine {
         last_seen_at_ms: Some(crate::now_ms()),
         projects,
         default_modes,
+        link_max: None,
     }
 }
 
@@ -371,6 +388,9 @@ async fn remote_machine(
         last_seen_at_ms: link.and_then(|link| link.last_reached_at_ms),
         projects: Vec::new(),
         default_modes: Map::new(),
+        link_max: link
+            .and_then(|link| PeerGrant::from_stored(&link.access_json))
+            .and_then(|grant| access_mode(grant.access)),
     };
     let Some(link) = link else {
         machine.problem = Some(
@@ -486,6 +506,7 @@ fn mode_list(conn: &Connector<'_>) -> Vec<Value> {
 }
 
 async fn machine_list(conn: &Connector<'_>) -> ToolResult {
+    let connection_max = ceiling(conn.principal);
     let machines: Vec<Value> = catalog(conn)
         .await
         .into_iter()
@@ -501,6 +522,13 @@ async fn machine_list(conn: &Connector<'_>) -> ToolResult {
                     })
                 })
                 .collect();
+            let max = if machine.is_hub {
+                connection_max
+            } else {
+                connection_max
+                    .zip(machine.link_max)
+                    .map(|(connection, link)| lower_mode(connection, link))
+            };
             json!({
                 "machineId": machine.id,
                 "name": machine.name,
@@ -511,6 +539,7 @@ async fn machine_list(conn: &Connector<'_>) -> ToolResult {
                 "problem": machine.problem,
                 "lastSeenAtMs": machine.last_seen_at_ms,
                 "isSignInMachine": machine.is_hub,
+                "maxPermissionMode": max.map(mode_literal),
                 "projects": projects,
             })
         })
@@ -518,7 +547,7 @@ async fn machine_list(conn: &Connector<'_>) -> ToolResult {
     ToolResult::Ok(json!({
         "machines": machines,
         "permissionModes": mode_list(conn),
-        "maxPermissionMode": ceiling(conn.principal).map(mode_literal),
+        "maxPermissionMode": connection_max.map(mode_literal),
     }))
 }
 
@@ -994,6 +1023,62 @@ struct Target {
     project_id: String,
     /// The mode a thread there gets when none is picked, when the machine says.
     default_mode: Option<RuntimeMode>,
+    /// The highest mode the link to the machine allows.
+    link_max: Option<RuntimeMode>,
+}
+
+/// The mode a launch asks for, and the limit sent with it.
+#[derive(Debug, PartialEq, Eq)]
+struct LaunchMode {
+    mode: RuntimeMode,
+    limit: RuntimeMode,
+    source: &'static str,
+    note: Option<String>,
+}
+
+/// Picks the mode for a launch: the requested one, else the machine's default for the project,
+/// never above what the connection and the link to the machine allow.
+fn launch_mode(
+    requested: Option<RuntimeMode>,
+    default: Option<RuntimeMode>,
+    connection_max: RuntimeMode,
+    link_max: Option<RuntimeMode>,
+) -> Result<LaunchMode, String> {
+    let max = match link_max {
+        Some(link) => lower_mode(link, connection_max),
+        None => connection_max,
+    };
+    let (mode, source, note) = match (requested, default) {
+        (Some(mode), _) if runtime_mode_rank(mode) > runtime_mode_rank(max) => {
+            return Err(format!(
+                "The link to that machine allows at most {}. Pick that or a lower mode, or ask the user to give the link more access.",
+                mode_literal(max)
+            ));
+        }
+        (Some(mode), _) => (mode, "requested", None),
+        (None, Some(default)) if runtime_mode_rank(default) > runtime_mode_rank(max) => (
+            max,
+            "default-capped",
+            Some(format!(
+                "The user's default permission mode there is {}, but this connection may use at most {} there, so the thread uses {}.",
+                mode_literal(default),
+                mode_literal(max),
+                mode_literal(max)
+            )),
+        ),
+        (None, Some(default)) => (default, "default", None),
+        // An older machine does not report its default; it runs at this connection's maximum.
+        (None, None) => (max, "connection-maximum", Some("That machine did not report its default permission mode, so the thread uses this connection's maximum.".to_string())),
+    };
+    // A machine too old to report its default ignores `permissionMode` too and runs the thread
+    // at the limit, so there the limit has to be the mode itself.
+    let limit = if default.is_some() { max } else { mode };
+    Ok(LaunchMode {
+        mode,
+        limit,
+        source,
+        note,
+    })
 }
 
 fn parse_mode_value(value: Option<&Value>) -> Option<RuntimeMode> {
@@ -1020,6 +1105,7 @@ async fn launch_target(
             is_hub: true,
             project_id: project.id,
             default_mode: Some(settings.default_runtime_mode(project_id)),
+            link_max: None,
         });
     }
     if let Some(id) = machine_id
@@ -1102,6 +1188,7 @@ async fn launch_target(
         machine_name: target.name.clone(),
         is_hub: target.is_hub,
         default_mode: parse_mode_value(target.default_modes.get(&resolved)),
+        link_max: target.link_max,
         project_id: resolved,
     })
 }
@@ -1145,21 +1232,16 @@ async fn thread_launch(conn: &Connector<'_>, args: &Value) -> ToolResult {
         Ok(target) => target,
         Err(message) => return ToolResult::Err(message),
     };
-    let (mode, source, note) = match (requested, target.default_mode) {
-        (Some(mode), _) => (mode, "requested", None),
-        (None, Some(default)) if runtime_mode_rank(default) > runtime_mode_rank(max) => (
-            max,
-            "default-capped",
-            Some(format!(
-                "The user's default permission mode there is {}, but this connection may use at most {}, so the thread uses {}.",
-                mode_literal(default),
-                mode_literal(max),
-                mode_literal(max)
-            )),
-        ),
-        (None, Some(default)) => (default, "default", None),
-        // An older machine does not report its default; it runs at this connection's maximum.
-        (None, None) => (max, "connection-maximum", Some("That machine did not report its default permission mode, so the thread uses this connection's maximum.".to_string())),
+    let LaunchMode {
+        mode,
+        limit,
+        source,
+        note,
+    } = match launch_mode(requested, target.default_mode, max, target.link_max) {
+        Ok(picked) => picked,
+        Err(message) => {
+            return ToolResult::Err(format!("{} (machine: {})", message, target.machine_name));
+        }
     };
     let mut wire = Map::new();
     for key in ["title", "agentId", "model", "baseRef"] {
@@ -1177,7 +1259,7 @@ async fn thread_launch(conn: &Connector<'_>, args: &Value) -> ToolResult {
         target.is_hub,
         "thread_launch",
         Value::Object(wire),
-        max,
+        limit,
     )
     .await;
     let mut value = match launched {
@@ -1188,7 +1270,7 @@ async fn thread_launch(conn: &Connector<'_>, args: &Value) -> ToolResult {
     };
     if let Some(fields) = value.as_object_mut() {
         fields.insert("projectId".to_string(), json!(target.project_id));
-        // A machine without permission modes for links ignores the request and uses the limit.
+        // An older machine does not name the mode; `launch_mode` made its limit the mode.
         fields
             .entry("permissionMode")
             .or_insert(json!(mode_literal(mode)));
@@ -1203,7 +1285,6 @@ async fn thread_launch(conn: &Connector<'_>, args: &Value) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::peer_access::PeerGrant;
 
     fn principal(access: PeerAccess) -> PeerPrincipal {
         PeerPrincipal {
@@ -1242,6 +1323,31 @@ mod tests {
             ["machine_list", "project_list", "thread_list", "thread_read"]
         );
         assert!(names(PeerAccess::FullAccess).contains(&"thread_set_permission".to_string()));
+    }
+
+    #[test]
+    fn a_launch_never_runs_above_the_mode_it_reports() {
+        use RuntimeMode::{ApprovalRequired, Auto, FullAccess};
+        let pick = |requested, default, link| {
+            launch_mode(requested, default, FullAccess, link)
+                .map(|picked| (picked.mode, picked.limit, picked.source))
+        };
+        // The machine knows permission modes, so the limit only says how far it may go later.
+        assert_eq!(
+            pick(Some(ApprovalRequired), Some(FullAccess), Some(FullAccess)),
+            Ok((ApprovalRequired, FullAccess, "requested"))
+        );
+        // An older one reports no default and runs the thread at the limit.
+        assert_eq!(
+            pick(Some(ApprovalRequired), None, Some(FullAccess)),
+            Ok((ApprovalRequired, ApprovalRequired, "requested"))
+        );
+        // A link can allow less than the connection.
+        assert_eq!(
+            pick(None, Some(FullAccess), Some(Auto)),
+            Ok((Auto, Auto, "default-capped"))
+        );
+        assert!(pick(Some(FullAccess), Some(FullAccess), Some(Auto)).is_err());
     }
 
     #[test]
