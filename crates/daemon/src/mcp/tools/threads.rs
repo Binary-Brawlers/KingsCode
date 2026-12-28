@@ -17,7 +17,10 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::delegation::runtime_mode_rank;
-use super::{ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text};
+use super::{
+    ToolContext, ToolResult, ToolSpec, model_choice, optional_text, required_text,
+    resolve_enabled_agent_id,
+};
 use crate::DaemonState;
 use crate::background::UiSettingsView;
 use crate::spawn_group;
@@ -85,15 +88,15 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "thread_launch",
-            description: "Start a new thread with a prompt in this project, or in another one with projectId (see project_list), optionally on another agent or model. It never has more permissions than this thread. Without worktree it works in the project folder alongside other threads there; set worktree to true to keep its changes apart.",
+            description: "Start a new thread with a prompt and optional project, agent, model, and worktree settings. The new thread inherits this thread's permissions.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "prompt": { "type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "The first message of the new thread." },
-                    "projectId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "A project from project_list. Defaults to this thread's project." },
+                    "projectId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "Project ID. Defaults to this thread's project." },
                     "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
-                    "agentId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "Which agent runs it (for example \"claude-code\", \"codex\", \"opencode\"). Defaults to the app's default agent." },
-                    "model": { "type": "string", "maxLength": MAX_MODEL_CHARS, "description": "A `models[].id` the agent offers, from `orchestrator_capabilities`." },
+                    "agentId": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "An enabled agent ID (such as \"codex-acp\") or a built-in alias (such as \"codex\"). Defaults to the app's default agent." },
+                    "model": { "type": "string", "maxLength": MAX_MODEL_CHARS, "description": "A model ID offered by the selected agent." },
                     "options": model_choice::options_schema(),
                     "worktree": { "type": "boolean", "description": "Run it in its own git worktree. Default false." },
                     "baseRef": { "type": "string", "maxLength": MAX_REF_CHARS, "description": "Git ref a worktree starts from (with worktree: true)." },
@@ -484,17 +487,15 @@ pub(super) async fn thread_launch(ctx: &ToolContext, args: &Value) -> ToolResult
         Ok(settings) => settings,
         Err(err) => return ToolResult::Err(format!("Could not read settings: {err}")),
     };
-    if let Some(agent_id) = &agent_id {
-        let known = settings
-            .acp_agents
-            .iter()
-            .any(|agent| agent.enabled && agent.id == *agent_id);
-        if !known {
-            return ToolResult::Err(format!("`{agent_id}` is not an enabled agent"));
-        }
-    }
+    let agent_id = match agent_id.as_deref() {
+        Some(requested) => match resolve_enabled_agent_id(&settings, requested) {
+            Some(id) => Some(id),
+            None => return ToolResult::Err(format!("`{requested}` is not an enabled agent")),
+        },
+        None => None,
+    };
     // Without `agentId`, `thread.create` uses the app's default agent.
-    let target_agent = match agent_id.as_deref() {
+    let target_agent = match agent_id {
         Some(agent_id) => agent_id,
         None => settings.default_agent_id.as_str(),
     };
