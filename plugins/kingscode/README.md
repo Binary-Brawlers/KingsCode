@@ -1,6 +1,6 @@
 # KingsCode
 
-Connect Claude to coding agents running on a KingsCode machine. The plugin can summarize progress across selected projects, identify blocked work and review what agents reported. With agent access, it can also start new work in a separate Git worktree and send follow-ups to threads this connection created.
+Connect Claude to coding agents running on your KingsCode machines. The plugin can list your machines, summarize progress across selected projects and machines, identify blocked work and review what agents and their subagents reported. With agent access, it can also start new work in a separate Git worktree on a chosen machine, send follow-ups to threads in shared projects, stop a running thread and change a thread's permission mode.
 
 ## Setup
 

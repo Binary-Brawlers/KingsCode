@@ -718,10 +718,12 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         [
             "project_list",
             "thread_group",
+            "thread_interrupt",
             "thread_launch",
             "thread_list",
             "thread_read",
-            "thread_send"
+            "thread_send",
+            "thread_set_permission"
         ]
     );
     assert!(matches!(

@@ -696,6 +696,7 @@ pub(super) mod tests {
             label: "Studio".into(),
             routes: vec![],
             mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
             cloud: true,
             denied: vec![],
             grants: HashMap::new(),

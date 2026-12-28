@@ -15,7 +15,7 @@ use super::threads::{
     DEFAULT_LIST_LIMIT, DEFAULT_READ_LIMIT, MAX_ID_CHARS, MAX_LIST_LIMIT, MAX_MODEL_CHARS,
     MAX_PROMPT_CHARS, MAX_REF_CHARS, MAX_TITLE_CHARS, apply_thread_group_action, before_seq_arg,
     bool_arg, cross_project_caller, limit_arg, list_project_threads, parse_thread_group_args,
-    read_thread_messages, thread_id_arg,
+    read_thread_messages, thread_activity, thread_id_arg,
 };
 use super::{
     ToolContext, ToolResult, ToolSpec, model_choice, optional_text, projects, required_text,
@@ -37,6 +37,57 @@ const PROJECT_MISSING: &str = "The project does not exist or is outside this pee
 const THREAD_MISSING: &str = PEER_THREAD_NOT_FOUND;
 const BOT_CHAT: &str = "A bot's chat cannot use other machines.";
 const MODE_HEADER_REQUIRED: &str = "A valid KingsCode-Mode-Limit is required for peer mutations.";
+const WORKTREE_REQUIRED: &str = "This peer link requires a worktree.";
+const ARCHIVED_OR_WORKSPACE: &str =
+    "The peer link cannot send to this archived thread or workspace.";
+const MODE_EXCEEDS_LIMIT: &str = "This thread's approval policy exceeds the caller's mode limit.";
+const OTHER_CREDENTIAL: &str = "This peer credential did not create the thread.";
+const MODE_ABOVE_GRANT: &str = "That permission mode is above what this connection may use. Pick a mode listed as allowed by machine_list, or ask the user to grant more access.";
+const MODE_ABOVE_ORIGIN: &str =
+    "That permission mode is above the limit this thread was started with.";
+const AGENT_NOT_ENABLED: &str = "The requested agent is not enabled.";
+const INVALID_PERMISSION_MODE: &str = "`permissionMode` must be one of \"approval-required\", \"auto-accept-edits\", \"auto\" or \"full-access\".";
+
+/// Refusals a machine may answer a write with that a calling daemon repeats word for word. Any
+/// other text from a machine is replaced by a generic message, so a machine cannot make up text.
+pub(crate) const THREAD_REFUSALS: &[&str] = &[
+    PROJECT_MISSING,
+    THREAD_MISSING,
+    WORKTREE_REQUIRED,
+    ARCHIVED_OR_WORKSPACE,
+    MODE_EXCEEDS_LIMIT,
+    OTHER_CREDENTIAL,
+    MODE_ABOVE_GRANT,
+    MODE_ABOVE_ORIGIN,
+    AGENT_NOT_ENABLED,
+    INVALID_PERMISSION_MODE,
+    "This peer link is read-only.",
+];
+
+/// Parses a permission mode literal (`approval-required`, `auto-accept-edits`, `auto`,
+/// `full-access`).
+pub(crate) fn parse_permission_mode(raw: &str) -> Option<RuntimeMode> {
+    [
+        RuntimeMode::ApprovalRequired,
+        RuntimeMode::AutoAcceptEdits,
+        RuntimeMode::Auto,
+        RuntimeMode::FullAccess,
+    ]
+    .into_iter()
+    .find(|mode| mode_literal(*mode) == raw)
+}
+
+/// The optional `permissionMode` argument.
+pub(super) fn permission_mode_arg(args: &Value) -> Result<Option<RuntimeMode>, String> {
+    match optional_text(args, "permissionMode", 32) {
+        Ok(Some(raw)) => match parse_permission_mode(&raw) {
+            Some(mode) => Ok(Some(mode)),
+            None => Err(INVALID_PERMISSION_MODE.to_string()),
+        },
+        Ok(None) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
 
 #[derive(Clone, Copy)]
 enum ThreadTool {
@@ -79,7 +130,7 @@ impl ThreadTool {
             ),
             (Self::Send, false) => (
                 "thread_send",
-                "Send or queue a message to a thread created by this peer credential.",
+                "Send or queue a message to a thread in an allowed project. A thread with a higher permission mode than this link may use cannot be messaged.",
             ),
             (Self::Group, false) => (
                 "thread_group",
@@ -99,7 +150,7 @@ impl ThreadTool {
             ),
             (Self::Send, true) => (
                 "peer_thread_send",
-                "Send or queue a message to a linked thread created with this link.",
+                "Send or queue a message to a thread in a linked environment's allowed project. A thread with a higher permission mode than this thread cannot be messaged.",
             ),
             (Self::Group, true) => (
                 "peer_thread_group",
@@ -222,7 +273,90 @@ pub(in crate::mcp) fn inbound_specs(principal: &PeerPrincipal, groups_enabled: b
         description: "List only the projects that this peer link can access.",
         input_schema: json!({"type": "object", "properties": {}}),
     });
+    if principal.has(AuthScope::OrchestrationOperate) {
+        specs.extend(control_specs());
+    }
     specs.iter().map(ToolSpec::to_json).collect()
+}
+
+/// Tools that steer an existing thread in an allowed project.
+pub(super) fn control_specs() -> [ToolSpec; 2] {
+    [
+        ToolSpec {
+            name: "thread_interrupt",
+            description: "Stop the running turn of a thread in an allowed project. Queued messages stay queued.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {"threadId": {"type": "string", "maxLength": MAX_ID_CHARS}},
+                "required": ["threadId"],
+            }),
+        },
+        ToolSpec {
+            name: "thread_set_permission",
+            description: "Change the permission mode of a thread in an allowed project. The mode cannot exceed what this link may use.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "threadId": {"type": "string", "maxLength": MAX_ID_CHARS},
+                    "permissionMode": {"enum": ["approval-required", "auto-accept-edits", "auto", "full-access"]},
+                },
+                "required": ["threadId", "permissionMode"],
+            }),
+        },
+    ]
+}
+
+async fn interrupt_thread(
+    state: &Arc<DaemonState>,
+    principal: &PeerPrincipal,
+    thread_id: &str,
+) -> ToolResult {
+    let thread = match require_peer_thread(state, principal, thread_id).await {
+        Ok(thread) => thread,
+        Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+    };
+    match super::threads::rpc(state, "turn.interrupt", json!({"threadId": thread.id})).await {
+        Ok(result) => ToolResult::Ok(json!({
+            "threadId": thread.id,
+            "interrupted": result.get("interrupted").and_then(Value::as_bool).is_some_and(|flag| flag),
+        })),
+        Err(_) => ToolResult::Err("Could not interrupt the thread.".to_string()),
+    }
+}
+
+async fn set_thread_permission(
+    state: &Arc<DaemonState>,
+    principal: &PeerPrincipal,
+    thread_id: &str,
+    requested: RuntimeMode,
+    mode: RuntimeMode,
+) -> ToolResult {
+    let thread = match require_peer_thread(state, principal, thread_id).await {
+        Ok(thread) => thread,
+        Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+    };
+    if runtime_mode_rank(requested) > runtime_mode_rank(mode) {
+        return ToolResult::Err(MODE_ABOVE_GRANT.to_string());
+    }
+    // A thread another link started never goes above the limit it was started with.
+    match state.store.get_peer_thread_origin(&thread.id).await {
+        Ok(Some(origin))
+            if runtime_mode_rank(requested) > runtime_mode_rank(origin.runtime_ceiling) =>
+        {
+            return ToolResult::Err(MODE_ABOVE_ORIGIN.to_string());
+        }
+        Ok(_) => {}
+        Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+    }
+    let params = json!({"threadId": thread.id, "runtimeMode": requested});
+    match super::threads::rpc(state, "thread.set_runtime_mode", params).await {
+        Ok(_) => ToolResult::Ok(json!({
+            "threadId": thread.id,
+            "permissionMode": mode_literal(requested),
+            "previousPermissionMode": mode_literal(thread.runtime_mode),
+        })),
+        Err(_) => ToolResult::Err("Could not change the thread's permission mode.".to_string()),
+    }
 }
 
 struct ListArgs {
@@ -245,6 +379,8 @@ struct LaunchArgs {
     model: Option<String>,
     workspace: WorkspaceMode,
     base_ref: Option<String>,
+    /// The mode the caller picked. Without one a launch keeps the caller's limit, as before.
+    permission_mode: Option<RuntimeMode>,
 }
 
 enum ThreadArgs {
@@ -294,7 +430,12 @@ fn launch_args(args: &Value) -> Result<ThreadArgs, String> {
     if base_ref.is_some() && !worktree {
         return Err("`baseRef` requires a worktree.".to_string());
     }
+    let permission_mode = match permission_mode_arg(args) {
+        Ok(mode) => mode,
+        Err(err) => return Err(err),
+    };
     Ok(ThreadArgs::Launch(LaunchArgs {
+        permission_mode,
         project_id,
         prompt,
         title,
@@ -381,6 +522,7 @@ impl ThreadArgs {
                 "projectId": args.project_id, "prompt": args.prompt, "title": args.title,
                 "agentId": args.agent_id, "model": args.model,
                 "worktree": args.workspace == WorkspaceMode::Worktree, "baseRef": args.base_ref,
+                "permissionMode": args.permission_mode.map(mode_literal),
             }),
             Self::Send { thread_id, message } => json!({"threadId": thread_id, "message": message}),
             Self::Group {
@@ -433,25 +575,41 @@ pub(in crate::mcp) fn parse_mode_header(headers: &axum::http::HeaderMap) -> Opti
     if values.next().is_some() {
         return None;
     }
-    [
-        RuntimeMode::ApprovalRequired,
-        RuntimeMode::AutoAcceptEdits,
-        RuntimeMode::Auto,
-        RuntimeMode::FullAccess,
-    ]
-    .into_iter()
-    .find(|mode| mode_literal(*mode) == raw)
+    parse_permission_mode(raw)
 }
 
-async fn project_list(state: &DaemonState, principal: &PeerPrincipal) -> ToolResult {
+pub(super) async fn project_list(state: &DaemonState, principal: &PeerPrincipal) -> ToolResult {
     match state.store.list_projects().await {
         Ok(projects) => {
             let projects: Vec<_> = projects
                 .into_iter()
                 .filter(|project| require_peer_project(principal, &project.id).is_ok())
+                .collect();
+            let settings = UiSettingsView::load(&state.store).await;
+            let default_modes: serde_json::Map<String, Value> = projects
+                .iter()
+                .map(|project| {
+                    (
+                        project.id.clone(),
+                        json!(mode_literal(settings.default_runtime_mode(&project.id))),
+                    )
+                })
+                .collect();
+            let projects: Vec<_> = projects
+                .into_iter()
                 .map(|project| json!({"projectId": project.id, "name": project.name}))
                 .collect();
-            ToolResult::Ok(json!({"projects": projects}))
+            // Callers that know only `projects` ignore `machine`.
+            ToolResult::Ok(json!({
+                "projects": projects,
+                "machine": {
+                    "name": state.environment_label,
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                    "kind": state.machine_kind,
+                    "defaultPermissionModes": default_modes,
+                },
+            }))
         }
         Err(_) => ToolResult::Err("Could not list projects.".to_string()),
     }
@@ -492,8 +650,15 @@ async fn launch_thread(
         return ToolResult::Err(PROJECT_MISSING.to_string());
     }
     if !workspace_allowed(principal, args.workspace) {
-        return ToolResult::Err("This peer link requires a worktree.".to_string());
+        return ToolResult::Err(WORKTREE_REQUIRED.to_string());
     }
+    let mode = match args.permission_mode {
+        Some(requested) if runtime_mode_rank(requested) > runtime_mode_rank(mode) => {
+            return ToolResult::Err(MODE_ABOVE_GRANT.to_string());
+        }
+        Some(requested) => requested,
+        None => mode,
+    };
     let settings = match state.store.get_settings().await {
         Ok(settings) => settings,
         Err(_) => {
@@ -509,7 +674,7 @@ async fn launch_thread(
         .iter()
         .any(|agent| agent.enabled && agent.id == agent_id)
     {
-        return ToolResult::Err("The requested agent is not enabled.".to_string());
+        return ToolResult::Err(AGENT_NOT_ENABLED.to_string());
     }
     let selection =
         match model_choice::check(state, &settings, agent_id, args.model.as_deref(), &[]).await {
@@ -551,7 +716,9 @@ async fn launch_thread(
         .queue_message(&thread.id, prompt_message(args.prompt))
         .await
     {
-        Ok(_) => ToolResult::Ok(json!({"threadId": thread.id, "started": true})),
+        Ok(_) => ToolResult::Ok(json!({
+            "threadId": thread.id, "started": true, "permissionMode": mode_literal(mode),
+        })),
         Err(_) => ToolResult::Err(format!(
             "Created thread {} but could not start its first turn.",
             thread.id
@@ -570,21 +737,38 @@ async fn send_thread(
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
     };
-    if thread.archived || !workspace_allowed(principal, thread.workspace_mode) {
-        return ToolResult::Err(
-            "The peer link cannot send to this archived thread or workspace.".to_string(),
-        );
+    if thread.archived {
+        return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
     }
-    let origin = match state.store.get_peer_thread_origin(&thread.id).await {
-        Ok(Some(origin)) if origin.client_id == principal.client_id => origin,
-        _ => return ToolResult::Err("This peer credential did not create the thread.".to_string()),
-    };
-    if runtime_mode_rank(origin.runtime_ceiling) > runtime_mode_rank(mode)
-        || runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(origin.runtime_ceiling)
-    {
-        return ToolResult::Err(
-            "This thread's approval policy exceeds the caller's mode limit.".to_string(),
-        );
+    // A thread this credential started keeps the rules it was started under. Any other thread in
+    // an allowed project may be messaged when it runs with no more permission than the caller
+    // may use, so a message never borrows permission the grant does not give.
+    match state.store.get_peer_thread_origin(&thread.id).await {
+        Ok(Some(origin)) if origin.client_id == principal.client_id => {
+            if !workspace_allowed(principal, thread.workspace_mode) {
+                return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
+            }
+            if runtime_mode_rank(origin.runtime_ceiling) > runtime_mode_rank(mode)
+                || runtime_mode_rank(thread.runtime_mode)
+                    > runtime_mode_rank(origin.runtime_ceiling)
+            {
+                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
+            }
+        }
+        Ok(Some(origin)) => {
+            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode)
+                || runtime_mode_rank(thread.runtime_mode)
+                    > runtime_mode_rank(origin.runtime_ceiling)
+            {
+                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
+            }
+        }
+        Ok(None) => {
+            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode) {
+                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
+            }
+        }
+        Err(_) => return ToolResult::Err(OTHER_CREDENTIAL.to_string()),
     }
     state.computer_use.note_untrusted_message(&thread.id);
     match state
@@ -618,6 +802,29 @@ pub(in crate::mcp) async fn inbound_call(
             return Some(ToolResult::Err(projects::PEER_NOT_ALLOWED.to_string()));
         }
         return Some(projects::add_for_peer(state, args).await);
+    }
+    if matches!(name, "thread_interrupt" | "thread_set_permission") {
+        if !principal.has(AuthScope::OrchestrationOperate) {
+            return None;
+        }
+        let mode = match peer_mode(principal.grant.access, mode_limit) {
+            Ok(mode) => mode,
+            Err(message) => return Some(ToolResult::Err(message.to_string())),
+        };
+        let thread_id = match thread_id_arg(args) {
+            Ok(id) => id,
+            Err(message) => return Some(ToolResult::Err(message)),
+        };
+        if name == "thread_interrupt" {
+            return Some(interrupt_thread(state, principal, &thread_id).await);
+        }
+        return Some(match permission_mode_arg(args) {
+            Ok(Some(requested)) => {
+                set_thread_permission(state, principal, &thread_id, requested, mode).await
+            }
+            Ok(None) => ToolResult::Err("`permissionMode` is required".to_string()),
+            Err(message) => ToolResult::Err(message),
+        });
     }
     let tool = if let Some(tool) = ThreadTool::resolve(name) {
         tool
@@ -661,9 +868,16 @@ pub(in crate::mcp) async fn inbound_call(
         ThreadArgs::Read(args) => {
             match require_peer_thread(state, principal, &args.thread_id).await {
                 Ok(thread) => {
-                    let result =
+                    let mut result =
                         read_thread_messages(state, &thread, None, args.before_seq, args.limit)
                             .await;
+                    if let ToolResult::Ok(Value::Object(fields)) = &mut result
+                        && let Value::Object(activity) =
+                            thread_activity(state, &thread, principal.grant.project_ids.as_deref())
+                                .await
+                    {
+                        fields.extend(activity);
+                    }
                     match recheck_peer_thread(state, principal, &thread).await {
                         Ok(()) => result,
                         Err(_) => ToolResult::Err(THREAD_MISSING.to_string()),

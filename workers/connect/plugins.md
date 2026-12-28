@@ -1,6 +1,6 @@
 # KingsCode agent plugins
 
-Use one Connect server to share selected projects with Claude Duet, Grok Bot, ChatGPT or another client that supports remote MCP over Streamable HTTP and OAuth with PKCE. Each sign-in reaches one machine. That machine must be online. The settings label helps you identify a grant and does not verify the client. Always check the destination shown during sign-in.
+Use one Connect server to share selected projects with Claude Duet, Grok Bot, ChatGPT or another client that supports remote MCP over Streamable HTTP and OAuth with PKCE. Each sign-in reaches one machine, which must be online. Through it the assistant can also use projects on your other machines that it is linked to, such as the other computers on your Connect account, if you share them in the same code. The settings label helps you identify a grant and does not verify the client. Always check the destination shown during sign-in.
 
 ## Use the hosted server
 
@@ -43,9 +43,18 @@ Copy the MCP URL from KingsCode. Use a separate code for each installation.
 | [ChatGPT and Codex](https://developers.openai.com/api/docs/guides/custom-mcp-server) | Add a custom MCP server in ChatGPT Plugins, choose OAuth, create a plugin and install it. [Dots](https://learn.chatgpt.com/docs/dots/computers-and-apps) can use supported account plugins. Check whether the installed plugin appears for your dot. |
 | Other MCP clients | Choose **Other** and name it. Under **KingsCode isn't in your assistant's store?**, copy the address, or the JSON for clients that accept the `mcpServers` configuration format. |
 
-Check the callback and server address before entering a code. Select one to 64 local projects. Start with read-only access. Generate the code and paste it only into the Connect authorization page. It can be redeemed once within five minutes. Never enter a device link, an account secret or an agent token. A code grants whoever redeems it the access you selected.
+Check the callback and server address before entering a code. Select up to 64 projects on this computer and on each of your other linked machines. Start with read-only access. Generate the code and paste it only into the Connect authorization page. It can be redeemed once within five minutes. Never enter a device link, an account secret or an agent token. A code grants whoever redeems it the access you selected.
 
-Try asking the assistant to list shared projects, summarize a thread and identify unresolved questions. Read-only grants expose `project_list`, `thread_list` and `thread_read`. With agent access, `thread_launch` starts work in a Git worktree with approval-required permissions. `thread_send` only accepts follow-ups to threads created by this grant. A worktree separates changes but is not a security sandbox. Agent runs may incur provider charges. If a write times out, inspect the thread list before retrying.
+Try asking the assistant to list your machines, summarize a thread and its subagents and identify unresolved questions. Read-only grants expose `machine_list`, `project_list`, `thread_list` and `thread_read`. With agent access, `thread_launch` starts work in a Git worktree, `thread_send` messages any thread in a shared project, `thread_interrupt` stops a running turn and `thread_set_permission` changes a thread's permission mode. A worktree separates changes but is not a security sandbox. Agent runs may incur provider charges. If a write times out, inspect the thread list before retrying.
+
+### Machines and permission modes
+
+- `machine_list` returns each shared machine with a stable `machineId`, name, OS, `online` or `offline` status, last seen time and its shared projects, plus the permission modes and which of them this connection may use. `project_list` lists a project once with every machine it is on.
+- `thread_list` and `thread_read` cover every shared machine. Threads report `state` (`running`, `waiting_for_input`, `done`, `stopped`, `failed` or `idle`) and any open permission request or question. `thread_read` also returns `pendingRequests` and the thread's `subagents`.
+- `thread_launch` takes an optional `machineId`. A `projectId` from another machine is matched by project name. Without `machineId` the thread runs on the machine that has the project. The answer names the machine used, or explains that it is offline or lacks the project.
+- `thread_launch` takes an optional `permissionMode` (`approval-required`, shown as Supervised, `auto-accept-edits`, `auto` or `full-access`). Without it the thread uses the user's own default permission mode on that machine and project. The answer includes `permissionMode` and `permissionModeSource`.
+- The access chosen for the code is the highest mode the connection may use for launching, messaging or switching threads: read only, Supervised, or up to full access. Codes created before this change keep the Supervised limit. A thread running above the limit cannot be messaged.
+- The machine you sign in to checks the machine and project list on every call. Other machines are reached only through that machine's own links, which carry the connection's limit, so a connection never reaches a machine or project you did not share.
 
 Use **Revoke** to stop a connection, including one whose sign-in you abandoned. Grants expire after 90 days. Revocation blocks further calls, but existing work continues and previously shared messages may remain in the assistant’s history. Disconnect in the assistant too.
 

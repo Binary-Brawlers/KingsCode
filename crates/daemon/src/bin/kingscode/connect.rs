@@ -380,47 +380,111 @@ async fn assistant_code(client: &DaemonHttpClient) -> Result<String, String> {
         Ok(value) => value,
         Err(err) => return Err(err.message().to_string()),
     };
+    // Each choice is keyed "<machine>\n<project id>", with an empty machine for this computer,
+    // because project IDs are only unique on their own machine.
     let mut projects = Vec::new();
-    if let Some(rows) = reply.get("projects").and_then(Value::as_array) {
-        for row in rows {
+    let mut add_rows = |machine: &str, label: Option<&str>, rows: Option<&Vec<Value>>| {
+        for row in rows.into_iter().flatten() {
             if let (Some(id), Some(name)) = (
                 row.get("id").and_then(Value::as_str),
                 row.get("name").and_then(Value::as_str),
             ) {
-                projects.push((id.to_string(), name.to_string()));
+                let shown = match label {
+                    Some(label) => format!("{name} (on {label})"),
+                    None => name.to_string(),
+                };
+                projects.push((format!("{machine}\n{id}"), shown));
             }
         }
+    };
+    add_rows("", None, reply.get("projects").and_then(Value::as_array));
+    let mut offline = Vec::new();
+    for machine in reply
+        .get("machines")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (Some(id), Some(label)) = (
+            machine.get("environmentId").and_then(Value::as_str),
+            machine.get("label").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if machine.get("online").and_then(Value::as_bool) != Some(true) {
+            offline.push(label.to_string());
+        }
+        add_rows(
+            id,
+            Some(label),
+            machine.get("projects").and_then(Value::as_array),
+        );
     }
     if projects.is_empty() {
         return Err("Add a project to KingsCode on this computer first.".to_string());
     }
-    eprintln!("Projects on this computer:");
+    eprintln!("Projects on this computer and your other machines:");
     for (index, (_, name)) in projects.iter().enumerate() {
         eprintln!("  {}. {name}", index + 1);
     }
-    let ids = loop {
+    if !offline.is_empty() {
+        eprintln!("Offline, so not listed: {}", offline.join(", "));
+    }
+    let keys = loop {
         match prompt_line("Share which ones? (for example 1 or 1,3 or all): ") {
             Ok(answer) => match chosen_projects(&answer, &projects) {
-                Some(ids) => break ids,
+                Some(keys) => break keys,
                 None => eprintln!("Enter numbers from the list."),
             },
             Err(err) => return Err(err),
         }
     };
+    let mut ids = Vec::new();
+    let mut machines: Vec<(String, Vec<String>)> = Vec::new();
+    for key in keys {
+        let Some((machine, id)) = key.split_once('\n') else {
+            continue;
+        };
+        if machine.is_empty() {
+            ids.push(id.to_string());
+        } else if let Some((_, shared)) = machines.iter_mut().find(|(known, _)| known == machine) {
+            shared.push(id.to_string());
+        } else {
+            machines.push((machine.to_string(), vec![id.to_string()]));
+        }
+    }
+    let machines: Vec<Value> = machines
+        .into_iter()
+        .map(|(environment_id, project_ids)| {
+            json!({"environmentId": environment_id, "projectIds": project_ids})
+        })
+        .collect();
     let name = match prompt_line("Which assistant is this for? [Claude]: ") {
         Ok(name) if name.is_empty() => "Claude".to_string(),
         Ok(name) => name,
         Err(err) => return Err(err),
     };
-    let agents = match prompt_line("Let it start coding agents, with your approval? [y/N]: ") {
-        Ok(answer) => matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"),
-        Err(err) => return Err(err),
+    eprintln!("What may it do?");
+    eprintln!("  1. Read threads only");
+    eprintln!("  2. Start and steer agents that ask before commands and file changes (Supervised)");
+    eprintln!("  3. Start and steer agents with up to full access");
+    let access = loop {
+        match prompt_line("Choose 1, 2 or 3 [1]: ") {
+            Ok(answer) => match answer.trim() {
+                "" | "1" => break "read-only",
+                "2" => break "approval-required",
+                "3" => break "full-access",
+                _ => eprintln!("Enter 1, 2 or 3."),
+            },
+            Err(err) => return Err(err),
+        }
     };
     let request = json!({
         "action": "mcp-invite",
         "label": name,
         "projectIds": ids,
-        "access": if agents { "approval-required" } else { "read-only" },
+        "machines": machines,
+        "access": access,
     });
     match client.post_json("/api/connect", Some(&request)).await {
         Ok(value) => match value.get("mcpCode").and_then(Value::as_str) {
