@@ -2,4 +2,8 @@
 import type { BotKnowledgeEntry } from "./BotKnowledgeEntry";
 import type { BotSkill } from "./BotSkill";
 
-export type BotSkillImportToBotResult = { skill: BotSkill, importedCompanions: Array<BotKnowledgeEntry>, };
+export type BotSkillImportToBotResult = { skill: BotSkill, importedCompanions: Array<BotKnowledgeEntry>, 
+/**
+ * What the import left out, one plain sentence each; empty when everything was imported.
+ */
+warnings: Array<string>, };

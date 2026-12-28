@@ -8,7 +8,7 @@ use kingscode_core::{
     NewNotification,
 };
 use kingscode_protocol::{
-    BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
+    Bot, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
     BotItemQuestion, BotItemStatus, BotMessageKind, BotNotificationTone, BotRunStatus, BotTools,
     NotificationAction, NotificationLevel, NotificationSourceKind, Project, ProjectAddParams,
     RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
@@ -1573,4 +1573,99 @@ async fn bot_messages_and_collab_lineage_persist_and_filter() {
         "count status checks",
     );
     assert_eq!(checks, 1);
+}
+
+#[tokio::test]
+async fn bot_message_history_keeps_pairs_rate_limits_and_chats() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let home_root = ok_or_panic(tempfile::tempdir(), "home root");
+    let store = CoreStore::new(ok_or_panic(
+        CoreDb::open(data_dir.path()).await,
+        "CoreDb::open",
+    ));
+    let sender = ok_or_panic(
+        store.create_bot(new_bot("Sender", home_root.path())).await,
+        "create sender",
+    );
+    let peer = ok_or_panic(
+        store.create_bot(new_bot("Peer", home_root.path())).await,
+        "create peer",
+    );
+    let noisy = ok_or_panic(
+        store.create_bot(new_bot("Noisy", home_root.path())).await,
+        "create noisy",
+    );
+    let send = |from: &Bot, to: &Bot, kind: BotMessageKind, run: Option<String>| NewBotMessage {
+        from_bot_id: from.id.clone(),
+        to_bot_id: to.id.clone(),
+        kind,
+        subject: None,
+        body: "hello".to_string(),
+        from_thread_id: None,
+        to_thread_id: None,
+        to_run_id: run,
+        depth: 1,
+    };
+
+    let run = ok_or_panic(
+        store
+            .begin_bot_run_with_collab(&peer.id, None, Some("woken"), Some(&sender.id), 1)
+            .await,
+        "begin run",
+    );
+    let before_chat = ok_or_panic(
+        store
+            .record_bot_message(send(&sender, &peer, BotMessageKind::Message, None))
+            .await,
+        "message recorded before the run's chat",
+    );
+    ok_or_panic(
+        store
+            .set_bot_message_run(&before_chat.id, &run.id, None)
+            .await,
+        "link the run",
+    );
+    ok_or_panic(
+        store.set_bot_run_thread(&run.id, "chat-1").await,
+        "open the run's chat",
+    );
+    let after_chat = ok_or_panic(
+        store
+            .record_bot_message(send(&sender, &peer, BotMessageKind::Message, None))
+            .await,
+        "message linked after the run's chat",
+    );
+    ok_or_panic(
+        store
+            .set_bot_message_run(&after_chat.id, &run.id, None)
+            .await,
+        "link the run again",
+    );
+
+    // More than the kept history, all within the rate-limit window.
+    for _ in 0..510 {
+        ok_or_panic(
+            store
+                .record_bot_message(send(&noisy, &peer, BotMessageKind::StatusCheck, None))
+                .await,
+            "status check",
+        );
+    }
+
+    let sent = ok_or_panic(
+        store.count_bot_messages_from_since(&sender.id, 0).await,
+        "count the sender's messages",
+    );
+    assert_eq!(sent, 2, "another bot's checks must not reset the count");
+
+    let pair = ok_or_panic(
+        store
+            .list_bot_messages_between(&peer.id, &sender.id, 6)
+            .await,
+        "messages between the two",
+    );
+    assert_eq!(pair.len(), 2, "{pair:?}");
+    for message in &pair {
+        assert_eq!(message.to_thread_id.as_deref(), Some("chat-1"), "{message:?}");
+    }
 }

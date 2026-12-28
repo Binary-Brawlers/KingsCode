@@ -99,6 +99,57 @@ export type StageRequest =
     }
   | { readonly type: "voice-agent"; readonly botId: string; readonly action: PetVoiceAction };
 
+/**
+ * Splits agents into the ones on stage and the ones in the dock. At most
+ * {@link MAX_STAGE_VISIBLE_AGENTS} fit; `shownFirst` are the ones the user asked to see, newest
+ * first, so they take a place from the others.
+ */
+export function splitStageAgents<T extends { readonly id: string }>(
+  agents: ReadonlyArray<T>,
+  options: {
+    readonly zenMode: boolean;
+    readonly hiddenIds: ReadonlySet<string>;
+    readonly shownFirst: ReadonlyArray<string>;
+  },
+): { readonly visible: ReadonlyArray<T>; readonly hidden: ReadonlyArray<T> } {
+  const rank = (agent: T) => {
+    const index = options.shownFirst.indexOf(agent.id);
+    return index === -1 ? options.shownFirst.length : index;
+  };
+  const chosen = new Set(
+    options.zenMode
+      ? []
+      : agents
+          .filter((agent) => !options.hiddenIds.has(agent.id))
+          .toSorted((a, b) => rank(a) - rank(b))
+          .slice(0, MAX_STAGE_VISIBLE_AGENTS)
+          .map((agent) => agent.id),
+  );
+  return {
+    visible: agents.filter((agent) => chosen.has(agent.id)),
+    hidden: agents.filter((agent) => !chosen.has(agent.id)),
+  };
+}
+
+/** Space kept between an agent's open panel and the edge of the stage. */
+const STAGE_PANEL_EDGE = 8;
+
+/**
+ * Where an agent's controls go: `left` relative to the agent, so they stay inside the stage's
+ * sides, and whether they open above it because the space below is too short.
+ */
+export function placeStagePanel(
+  pos: StagePosition,
+  viewport: StageViewport,
+  panel: { readonly width: number; readonly height: number; readonly top: number },
+): { readonly left: number; readonly above: boolean } {
+  const centered = pos.x + (STAGE_AGENT_WIDTH - panel.width) / 2;
+  const maxLeft = Math.max(STAGE_PANEL_EDGE, viewport.width - panel.width - STAGE_PANEL_EDGE);
+  const left = Math.min(maxLeft, Math.max(STAGE_PANEL_EDGE, centered));
+  const below = viewport.height - (pos.y + panel.top);
+  return { left: left - pos.x, above: below < panel.height && pos.y > below };
+}
+
 export function clampStagePosition(pos: StagePosition, viewport: StageViewport): StagePosition {
   const maxX = Math.max(STAGE_MARGIN, viewport.width - STAGE_AGENT_WIDTH - STAGE_MARGIN);
   const maxY = Math.max(

@@ -1253,18 +1253,15 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
         Ok(items) => items,
         Err(_) => Vec::new(),
     };
-    let all_peer_messages = match ctx.state.store.list_bot_messages(Some(&peer.id), 20).await {
+    let recent_messages = match ctx
+        .state
+        .store
+        .list_bot_messages_between(&caller.id, &peer.id, 6)
+        .await
+    {
         Ok(messages) => messages,
         Err(_) => Vec::new(),
     };
-    let recent_messages: Vec<_> = all_peer_messages
-        .into_iter()
-        .filter(|msg| {
-            (msg.from_bot_id == caller.id && msg.to_bot_id == peer.id)
-                || (msg.from_bot_id == peer.id && msg.to_bot_id == caller.id)
-        })
-        .take(6)
-        .collect();
 
     let status = if peer.paused {
         "paused"
@@ -1274,7 +1271,10 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
         "idle"
     };
 
-    // Record a lightweight status_check event for live UI awareness, throttled per pair.
+    // Record a lightweight status_check event for live UI awareness, throttled per pair. The lock
+    // keeps two checks at once from both finding the pair unchecked.
+    let check_key = format!("bot-status-check:{}:{}", caller.id, peer.id);
+    let check_guard = ctx.state.request_locks.lock(&check_key).await;
     let since_ms = now_ms() - STATUS_CHECK_RECORD_COOLDOWN_MS;
     let recent_checks = match ctx
         .state
@@ -1286,14 +1286,13 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
         Err(_) => 0,
     };
     if recent_checks == 0 {
-        let depth = ctx
-            .state
-            .store
-            .active_bot_run_for_thread(&ctx.session.thread_id)
-            .await
-            .ok()
-            .flatten()
-            .map_or(0, |run| run.collab_depth);
+        let depth =
+            match crate::bot_runner::collab_depth_of_thread(&ctx.state, &ctx.session.thread_id)
+                .await
+            {
+                Ok(depth) => depth,
+                Err(_) => 0,
+            };
         if ctx
             .state
             .store
@@ -1316,6 +1315,7 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
                 .publish(HubEvent::BotMessagesChanged);
         }
     }
+    drop(check_guard);
 
     ToolResult::Ok(json!({
         "id": peer.id,
@@ -1401,14 +1401,11 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         return ToolResult::Err(format!("{} is paused and cannot be woken.", peer.name));
     }
 
-    let caller_depth = ctx
-        .state
-        .store
-        .active_bot_run_for_thread(&ctx.session.thread_id)
-        .await
-        .ok()
-        .flatten()
-        .map_or(0, |run| run.collab_depth);
+    let caller_depth =
+        match crate::bot_runner::collab_depth_of_thread(&ctx.state, &ctx.session.thread_id).await {
+            Ok(depth) => depth,
+            Err(err) => return ToolResult::Err(format!("Could not check the hop limit: {err}")),
+        };
     let next_depth = caller_depth + 1;
     if wake && next_depth > MAX_COLLAB_DEPTH {
         return ToolResult::Err(format!(
@@ -1416,6 +1413,9 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         ));
     }
 
+    // Held from the count to the insert, so messages sent at once cannot all pass the limit.
+    let send_key = format!("bot-peer-send:{}", caller.id);
+    let send_guard = ctx.state.request_locks.lock(&send_key).await;
     let since_ms = now_ms() - PEER_MESSAGE_WINDOW_MS;
     let sent_count = match ctx
         .state
@@ -1424,7 +1424,7 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         .await
     {
         Ok(count) => count,
-        Err(_) => 0,
+        Err(err) => return ToolResult::Err(format!("Could not check the message limit: {err}")),
     };
     if sent_count >= MAX_PEER_MESSAGES_PER_WINDOW {
         return ToolResult::Err(format!(
@@ -1451,6 +1451,7 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         Ok(msg) => msg,
         Err(err) => return ToolResult::Err(format!("Could not record message: {err}")),
     };
+    drop(send_guard);
 
     let mut woke_run_id: Option<String> = None;
     let mut wake_error: Option<String> = None;

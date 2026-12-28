@@ -66,7 +66,10 @@ export function BotSkillsSection({
   const [catalog, setCatalog] = useState<ReadonlyArray<BotDiscoverableSkill> | null>(null);
   const [catalogFilter, setCatalogFilter] = useState("");
   const [urlInput, setUrlInput] = useState("");
-  const [urlPreview, setUrlPreview] = useState<BotSkillImportPreview | null>(null);
+  const [urlPreview, setUrlPreview] = useState<{
+    readonly url: string;
+    readonly data: BotSkillImportPreview;
+  } | null>(null);
   const [appendToSoul, setAppendToSoul] = useState(false);
 
   const MAX_GUIDE_BYTES = 64 * 1024;
@@ -115,6 +118,7 @@ export function BotSkillsSection({
             })
           : gt("Installed {name}", { name: friendlyGuideTitle(result.skill.name) }),
       );
+      if (result.warnings.length > 0) setError(result.warnings.join(" · "));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -129,8 +133,8 @@ export function BotSkillsSection({
     setError(null);
     setUrlPreview(null);
     try {
-      const preview = await previewBotSkillImport({ sourceUrl: trimmed });
-      setUrlPreview(preview);
+      const data = await previewBotSkillImport({ sourceUrl: trimmed });
+      setUrlPreview({ url: trimmed, data });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -139,30 +143,61 @@ export function BotSkillsSection({
 
   const importFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || busy) return;
+    setBusy(true);
     setError(null);
     setFeedback(null);
+    const problems: string[] = [];
+    const importedFrom = new Map<string, string>();
     for (const file of Array.from(files)) {
       if (!/\.(md|markdown|txt)$/i.test(file.name)) {
-        setError(gt("Only Markdown (.md) or text (.txt) guides can be imported."));
+        problems.push(
+          gt("{name}: only Markdown (.md) or text (.txt) guides can be imported.", {
+            name: file.name,
+          }),
+        );
         continue;
       }
       if (file.size > MAX_GUIDE_BYTES) {
-        setError(gt("{name} is larger than 64 KB.", { name: file.name }));
+        problems.push(gt("{name} is larger than 64 KB.", { name: file.name }));
         continue;
       }
-      const stem = file.name.replace(/\.(md|markdown|txt)$/i, "");
-      const targetName = normalizeSkillFileName(stem);
+      const targetName = normalizeSkillFileName(file.name.replace(/\.(md|markdown|txt)$/i, ""));
       if (!isValidSkillFileName(targetName)) {
-        setError(gt("Could not use file name {name}.", { name: file.name }));
+        problems.push(gt("Could not use file name {name}.", { name: file.name }));
+        continue;
+      }
+      const sameName = importedFrom.get(targetName);
+      if (sameName !== undefined) {
+        problems.push(
+          gt("{name} would replace {other}, which has the same guide name.", {
+            name: file.name,
+            other: sameName,
+          }),
+        );
         continue;
       }
       try {
-        const content = await file.text();
-        await save(targetName, content, false);
+        const written = await writeBotSkill(bot.id, targetName, await file.text());
+        importedFrom.set(targetName, file.name);
+        setSkills((current) =>
+          [...(current ?? []).filter((skill) => skill.name !== written.name), written].sort((a, b) =>
+            a.name.localeCompare(b.name),
+          ),
+        );
+        forgetDraft(targetName);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        problems.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     }
+    if (importedFrom.size > 0) {
+      setFeedback(
+        importedFrom.size === 1
+          ? gt("Imported 1 guide")
+          : gt("Imported {count} guides", { count: importedFrom.size }),
+      );
+    }
+    if (problems.length > 0) setError(problems.join(" · "));
+    setBusy(false);
   };
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes guides on bot snapshots and after local mutations
@@ -361,7 +396,12 @@ export function BotSkillsSection({
                   {gt("From URL")}
                 </Button>
               </div>
-              <Button size="icon-xs" variant="ghost" onClick={() => setImporterOpen(false)}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Close skill importer")}
+                onClick={() => setImporterOpen(false)}
+              >
                 <XIcon className="size-3.5" />
               </Button>
             </div>
@@ -377,6 +417,7 @@ export function BotSkillsSection({
               <div className="space-y-2">
                 <Input
                   value={catalogFilter}
+                  aria-label={gt("Filter installed skills")}
                   placeholder={gt("Filter installed skills…")}
                   className="h-8 text-xs"
                   onChange={(event) => setCatalogFilter(event.target.value)}
@@ -429,9 +470,14 @@ export function BotSkillsSection({
                 <form className="flex gap-2" onSubmit={(event) => void loadUrlPreview(event)}>
                   <Input
                     value={urlInput}
+                    aria-label={gt("Skill URL")}
+                    disabled={busy}
                     placeholder="https://github.com/owner/repo/blob/main/skills/ux/SKILL.md"
                     className="h-8 flex-1 text-xs"
-                    onChange={(event) => setUrlInput(event.target.value)}
+                    onChange={(event) => {
+                      setUrlInput(event.target.value);
+                      setUrlPreview(null);
+                    }}
                   />
                   <Button size="xs" type="submit" disabled={busy || !urlInput.trim()}>
                     {gt("Preview")}
@@ -440,18 +486,18 @@ export function BotSkillsSection({
                 {urlPreview && (
                   <div className="flex items-start justify-between gap-3 rounded-lg border bg-card p-2.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="text-xs font-medium">{urlPreview.suggestedName}</p>
+                      <p className="text-xs font-medium">{urlPreview.data.suggestedName}</p>
                       <p className="line-clamp-2 text-2xs text-muted-foreground">
-                        {urlPreview.suggestedPurpose}
+                        {urlPreview.data.suggestedPurpose}
                       </p>
                       <code className="block text-2xs text-muted-foreground">
-                        skills/{urlPreview.skillFileName}
+                        skills/{urlPreview.data.skillFileName}
                       </code>
                     </div>
                     <Button
                       size="xs"
                       disabled={busy}
-                      onClick={() => void installSkill({ sourceUrl: urlInput.trim() })}
+                      onClick={() => void installSkill({ sourceUrl: urlPreview.url })}
                     >
                       {gt("Install")}
                     </Button>

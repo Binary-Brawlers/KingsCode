@@ -281,12 +281,15 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     PET_SHOWN.store(false, Ordering::SeqCst);
     clear_stage_hit_state();
 
-    let work_area = stage_work_area(&app).unwrap_or(WorkArea {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    });
+    let work_area = match stage_work_area(&app) {
+        Some(area) => area,
+        None => WorkArea {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        },
+    };
 
     let builder = WebviewWindowBuilder::new(
         &app,

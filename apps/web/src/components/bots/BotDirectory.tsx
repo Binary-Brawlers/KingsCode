@@ -77,7 +77,7 @@ import {
 import {
   activePeerLinks,
   clampStagePosition,
-  MAX_STAGE_VISIBLE_AGENTS,
+  splitStageAgents,
   type StageAgent,
   type StagePeerActivity,
   type StagePosition,
@@ -164,7 +164,10 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
   const saved = desktop ? decodePetTarget(savedPet) : null;
   const missing =
-    saved?.kind === "bot" && snapshot.loaded && !snapshot.bots.some((b) => b.id === saved.botId);
+    saved?.kind === "bot" &&
+    snapshot.loaded &&
+    snapshot.error === null &&
+    !snapshot.bots.some((b) => b.id === saved.botId);
   const petTarget = missing ? null : saved;
   const pet =
     petTarget?.kind === "bot"
@@ -182,15 +185,16 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
     if (desktop && saved?.kind === "bot") migrateLegacyPet();
   }, [desktop, saved?.kind]);
 
-  // Prune deleted bots from pinnedBotIds once the directory has loaded.
+  // Prune deleted bots from pinnedBotIds once the directory has loaded. A failed load has no
+  // bots either, and must not forget every pin.
   const pruneDeletedPins = useEffectEvent(() => {
     const validIds = new Set(snapshot.bots.map((b) => b.id));
     const filtered = pinnedBotIds.filter((id) => validIds.has(id));
     if (filtered.length !== pinnedBotIds.length) setPinnedBotIds(filtered);
   });
   useEffect(() => {
-    if (snapshot.loaded && pinnedBotIds.length > 0) pruneDeletedPins();
-  }, [snapshot.loaded, snapshot.bots, pinnedBotIds.length]);
+    if (snapshot.loaded && snapshot.error === null && pinnedBotIds.length > 0) pruneDeletedPins();
+  }, [snapshot.loaded, snapshot.error, snapshot.bots, pinnedBotIds.length]);
 
   function selectPet(next: PetTarget | null) {
     setSavedPet(next);
@@ -554,6 +558,9 @@ interface WatchedHandlers {
   readonly approve: (approvalId: PetApprovalAnswer["approvalId"], decision: PetApprovalAnswer["decision"]) => Promise<void>;
 }
 
+/** How long an agent celebrates a finished run on the stage. */
+const CELEBRATION_MS = 6_000;
+
 /** Coordinates the shared transparent desktop stage window and all active/pinned agents. */
 function StagePublisher({
   target,
@@ -594,6 +601,9 @@ function StagePublisher({
   const [watchedAgent, setWatchedAgent] = useState<StageAgent | null>(null);
   const watchedHandlersRef = useRef<WatchedHandlers | null>(null);
   const seenRunIdsRef = useRef<Map<string, string>>(new Map());
+  /** Agents the user asked to show, newest first; they are placed before the others. */
+  const [shownFirst, setShownFirst] = useState<ReadonlyArray<string>>([]);
+  const [, refreshStage] = useReducer((count: number) => count + 1, 0);
   const [publisherId] = useState(() => randomUUID());
   const [channelKey] = useState(() => {
     const name = "kingscode.petChannel";
@@ -635,8 +645,8 @@ function StagePublisher({
       const needsYou = comp.mood === "needs-you";
       const finishedMs = latestRun?.finishedAt ? Date.parse(latestRun.finishedAt) : 0;
       const celebrating =
-        latestRun?.status === "done" && finishedMs > 0 && nowMs - finishedMs < 6_000;
-      const shouldSurface = pinned || (autoFloat && (working || celebrating));
+        latestRun?.status === "done" && finishedMs > 0 && nowMs - finishedMs < CELEBRATION_MS;
+      const shouldSurface = pinned || (autoFloat && (working || needsYou || celebrating));
       if (!shouldSurface) continue;
       const questionItem = summary.items.find((item) => item.status === "needs_you") ?? null;
       result.push({
@@ -676,6 +686,21 @@ function StagePublisher({
     watchedAgent,
   ]);
 
+  // Nothing else renders this at the moment a celebration ends, so an agent that is only here to
+  // celebrate would stay.
+  const celebrationEndsMs = candidateAgents.reduce<number | null>((earliest, agent) => {
+    if (!agent.celebrating) return earliest;
+    const finishedAt = summaries.get(agent.id)?.runs[0]?.finishedAt;
+    if (!finishedAt) return earliest;
+    const ends = Date.parse(finishedAt) + CELEBRATION_MS;
+    return earliest === null ? ends : Math.min(earliest, ends);
+  }, null);
+  useEffect(() => {
+    if (celebrationEndsMs === null) return;
+    const timer = window.setTimeout(refreshStage, Math.max(0, celebrationEndsMs - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [celebrationEndsMs]);
+
   // Auto-unhide an agent when a brand-new run starts on it.
   const unhideOnNewRun = useEffectEvent(() => {
     let toUnhide: string[] = [];
@@ -699,18 +724,10 @@ function StagePublisher({
     unhideOnNewRun();
   }, [candidateAgents]);
 
-  const { visibleAgents, hiddenAgents } = useMemo(() => {
-    const visible: StageAgent[] = [];
-    const hidden: StageAgent[] = [];
-    for (const agent of candidateAgents) {
-      if (zenMode || hiddenAgentIds.has(agent.id) || visible.length >= MAX_STAGE_VISIBLE_AGENTS) {
-        hidden.push(agent);
-      } else {
-        visible.push(agent);
-      }
-    }
-    return { visibleAgents: visible, hiddenAgents: hidden };
-  }, [candidateAgents, zenMode, hiddenAgentIds]);
+  const { visible: visibleAgents, hidden: hiddenAgents } = useMemo(
+    () => splitStageAgents(candidateAgents, { zenMode, hiddenIds: hiddenAgentIds, shownFirst }),
+    [candidateAgents, zenMode, hiddenAgentIds, shownFirst],
+  );
 
   const peerActivities = useMemo((): ReadonlyArray<StagePeerActivity> => {
     return botMessages.map((msg) => ({
@@ -758,6 +775,7 @@ function StagePublisher({
           return;
         }
         setHiddenAgentIds((prev) => new Set([...prev, raw.id]));
+        setShownFirst((prev) => prev.filter((id) => id !== raw.id));
         return;
       }
       if (raw.type === "show-agent") {
@@ -766,11 +784,13 @@ function StagePublisher({
           next.delete(raw.id);
           return next;
         });
+        setShownFirst((prev) => [raw.id, ...prev.filter((id) => id !== raw.id)]);
         setZenMode(false);
         return;
       }
       if (raw.type === "show-all") {
         setHiddenAgentIds(new Set());
+        setShownFirst([]);
         setZenMode(false);
         return;
       }

@@ -6,8 +6,11 @@ import {
   computePeerGazeVector,
   isStageRequest,
   isStageSnapshot,
+  MAX_STAGE_VISIBLE_AGENTS,
   PEER_LINK_DURATION_MS,
+  placeStagePanel,
   snapStagePosition,
+  splitStageAgents,
   STAGE_AGENT_HEIGHT,
   STAGE_AGENT_WIDTH,
   STAGE_DOCK_RESERVE_Y,
@@ -45,6 +48,45 @@ describe("stage positioning", () => {
 
     const edge = snapStagePosition({ x: STAGE_MARGIN + 6, y: STAGE_MARGIN + 5 }, [], VIEWPORT);
     expect(edge).toEqual({ x: STAGE_MARGIN, y: STAGE_MARGIN });
+  });
+});
+
+describe("panel placement", () => {
+  const panel = { width: 240, height: 236, top: 128 };
+
+  it("opens above an agent on the bottom shelf and below one near the top", () => {
+    const shelf = computeDefaultStagePosition(0, VIEWPORT, []);
+    expect(placeStagePanel(shelf, VIEWPORT, panel).above).toBe(true);
+    expect(placeStagePanel({ x: 400, y: STAGE_MARGIN }, VIEWPORT, panel).above).toBe(false);
+  });
+
+  it("stays inside the sides of the stage", () => {
+    for (const x of [STAGE_MARGIN, 600, VIEWPORT.width - STAGE_AGENT_WIDTH - STAGE_MARGIN]) {
+      const left = x + placeStagePanel({ x, y: 300 }, VIEWPORT, panel).left;
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + panel.width).toBeLessThanOrEqual(VIEWPORT.width);
+    }
+  });
+});
+
+describe("agents on stage", () => {
+  const agents = Array.from({ length: MAX_STAGE_VISIBLE_AGENTS + 1 }, (_, i) => ({ id: `a${i}` }));
+  const overflow = `a${MAX_STAGE_VISIBLE_AGENTS}`;
+  const none = { zenMode: false, hiddenIds: new Set<string>(), shownFirst: [] };
+  const ids = (list: ReadonlyArray<{ id: string }>) => list.map((agent) => agent.id);
+
+  it("gives an agent the user shows a place on a full stage", () => {
+    expect(ids(splitStageAgents(agents, none).hidden)).toEqual([overflow]);
+    const shown = splitStageAgents(agents, { ...none, shownFirst: [overflow] });
+    expect(ids(shown.visible)).toContain(overflow);
+    expect(shown.visible).toHaveLength(MAX_STAGE_VISIBLE_AGENTS);
+    expect(shown.hidden).toHaveLength(1);
+  });
+
+  it("keeps hidden agents and zen mode off the stage", () => {
+    const hidden = splitStageAgents(agents, { ...none, hiddenIds: new Set(["a0"]) });
+    expect(ids(hidden.hidden)).toEqual(["a0"]);
+    expect(splitStageAgents(agents, { ...none, zenMode: true }).visible).toEqual([]);
   });
 });
 

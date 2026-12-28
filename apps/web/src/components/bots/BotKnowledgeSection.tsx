@@ -108,46 +108,39 @@ export function BotKnowledgeSection({
     };
   }, [bot.id, bots, busy, loadAttempt]);
 
-  // Lazily fetch inline previews for image cards.
-  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- loads image thumbnails from daemon for entries missing a cached preview
+  // Lazily fetch inline previews for image cards. Each one is a full image, so a read that is
+  // under way is left to finish rather than started again when another arrives.
+  const previewReadsRef = useRef(new Set<string>());
+  const mountedRef = useRef(true);
   useEffect(() => {
-    if (!entries) return;
-    const imageEntries = entries.filter((entry) => entry.kind === "image" && !previews.has(entry.id));
-    if (imageEntries.length === 0) return;
-    let active = true;
-    for (const entry of imageEntries) {
-      void readBotKnowledgePreview(bot.id, entry.id)
-        .then((result) => {
-          if (!active) return;
-          setPreviews((current) => {
-            if (current.has(entry.id)) return current;
-            const next = new Map(current);
-            if (result.dataBase64 && result.mimeType) {
-              next.set(entry.id, {
-                dataUrl: `data:${result.mimeType};base64,${result.dataBase64}`,
-              });
-            } else if (result.textPreview) {
-              next.set(entry.id, { text: result.textPreview });
-            } else {
-              next.set(entry.id, {});
-            }
-            return next;
-          });
-        })
-        .catch(() => {
-          if (!active) return;
-          setPreviews((current) => {
-            if (current.has(entry.id)) return current;
-            const next = new Map(current);
-            next.set(entry.id, {});
-            return next;
-          });
-        });
-    }
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, [bot.id, entries, previews]);
+  }, []);
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- loads image thumbnails from daemon for entries not read yet
+  useEffect(() => {
+    for (const entry of entries ?? []) {
+      if (entry.kind !== "image" || previewReadsRef.current.has(entry.id)) continue;
+      previewReadsRef.current.add(entry.id);
+      const keep = (preview: { dataUrl?: string; text?: string }) => {
+        if (mountedRef.current) {
+          setPreviews((current) => new Map(current).set(entry.id, preview));
+        }
+      };
+      readBotKnowledgePreview(bot.id, entry.id)
+        .then((result) =>
+          keep(
+            result.dataBase64 && result.mimeType
+              ? { dataUrl: `data:${result.mimeType};base64,${result.dataBase64}` }
+              : result.textPreview
+                ? { text: result.textPreview }
+                : {},
+          ),
+        )
+        .catch(() => keep({}));
+    }
+  }, [bot.id, entries]);
 
   const uploadFiles = async (fileList: FileList | null, forceKind?: "image" | "file") => {
     if (!fileList || fileList.length === 0 || busy) return;
@@ -479,12 +472,18 @@ export function BotKnowledgeSection({
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium">{gt("Add reference link")}</span>
-              <Button size="icon-xs" variant="ghost" onClick={() => setAddMode("none")}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Close link form")}
+                onClick={() => setAddMode("none")}
+              >
                 <XIcon className="size-3.5" />
               </Button>
             </div>
             <Input
               value={linkUrl}
+              aria-label={gt("Link URL")}
               placeholder="https://docs.example.com/design-system"
               disabled={busy}
               autoFocus
@@ -493,12 +492,14 @@ export function BotKnowledgeSection({
             <div className="grid gap-2 sm:grid-cols-2">
               <Input
                 value={linkTitle}
+                aria-label={gt("Title (optional)")}
                 placeholder={gt("Title (optional)")}
                 disabled={busy}
                 onChange={(event) => setLinkTitle(event.target.value)}
               />
               <Input
                 value={linkNote}
+                aria-label={gt("Why it matters (optional)")}
                 placeholder={gt("Why it matters (optional)")}
                 disabled={busy}
                 onChange={(event) => setLinkNote(event.target.value)}
@@ -527,7 +528,12 @@ export function BotKnowledgeSection({
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium">{gt("Mount live workspace folder")}</span>
-              <Button size="icon-xs" variant="ghost" onClick={() => setAddMode("none")}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Close folder form")}
+                onClick={() => setAddMode("none")}
+              >
                 <XIcon className="size-3.5" />
               </Button>
             </div>
@@ -538,6 +544,7 @@ export function BotKnowledgeSection({
             </p>
             <Input
               value={folderPath}
+              aria-label={gt("Folder path")}
               placeholder={gt("e.g. C:\\projects\\design-system or /docs/interviews")}
               disabled={busy}
               autoFocus
@@ -546,12 +553,14 @@ export function BotKnowledgeSection({
             <div className="grid gap-2 sm:grid-cols-2">
               <Input
                 value={folderTitle}
+                aria-label={gt("Label (optional)")}
                 placeholder={gt("Label (optional)")}
                 disabled={busy}
                 onChange={(event) => setFolderTitle(event.target.value)}
               />
               <Input
                 value={folderNote}
+                aria-label={gt("What to look for here (optional)")}
                 placeholder={gt("What to look for here (optional)")}
                 disabled={busy}
                 onChange={(event) => setFolderNote(event.target.value)}
@@ -608,11 +617,15 @@ export function BotKnowledgeSection({
                         <div className="space-y-1.5">
                           <Input
                             value={editTitle}
+                            aria-label={gt("Title for {name}", { name: entry.title })}
+                            disabled={busy}
                             onChange={(e) => setEditTitle(e.target.value)}
                             className="h-7 text-xs"
                           />
                           <select
                             value={editTag}
+                            aria-label={gt("Tag for {name}", { name: entry.title })}
+                            disabled={busy}
                             onChange={(e) => setEditTag(e.target.value)}
                             className="w-full rounded-md border bg-background px-1.5 py-1 text-2xs"
                           >
@@ -625,6 +638,8 @@ export function BotKnowledgeSection({
                           </select>
                           <Textarea
                             value={editNote}
+                            aria-label={gt("Note for {name}", { name: entry.title })}
+                            disabled={busy}
                             rows={2}
                             placeholder={gt("Caption / how to use this image")}
                             onChange={(e) => setEditNote(e.target.value)}
@@ -634,6 +649,7 @@ export function BotKnowledgeSection({
                             <Button
                               size="xs"
                               variant="ghost"
+                              disabled={busy}
                               onClick={() => setEditingId(null)}
                             >
                               {gt("Cancel")}
@@ -656,6 +672,7 @@ export function BotKnowledgeSection({
                                 size="icon-xs"
                                 variant="ghost"
                                 aria-label={gt("Edit {name}", { name: entry.title })}
+                                disabled={busy}
                                 onClick={() => startEdit(entry)}
                               >
                                 <PencilIcon className="size-3" />
@@ -715,17 +732,26 @@ export function BotKnowledgeSection({
                       <div className="space-y-2">
                         <Input
                           value={editTitle}
+                          aria-label={gt("Title for {name}", { name: entry.title })}
+                          disabled={busy}
                           onChange={(e) => setEditTitle(e.target.value)}
                           className="h-8 text-xs"
                         />
                         <Input
                           value={editNote}
+                          aria-label={gt("Note for {name}", { name: entry.title })}
+                          disabled={busy}
                           placeholder={gt("Note / instructions for reading this file")}
                           onChange={(e) => setEditNote(e.target.value)}
                           className="h-8 text-xs"
                         />
                         <div className="flex justify-end gap-1.5">
-                          <Button size="xs" variant="ghost" onClick={() => setEditingId(null)}>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setEditingId(null)}
+                          >
                             {gt("Cancel")}
                           </Button>
                           <Button size="xs" disabled={busy} onClick={() => void saveEdit(entry.id)}>
@@ -763,6 +789,7 @@ export function BotKnowledgeSection({
                             size="icon-xs"
                             variant="ghost"
                             aria-label={gt("Edit {name}", { name: entry.title })}
+                                disabled={busy}
                             onClick={() => startEdit(entry)}
                           >
                             <PencilIcon className="size-3" />

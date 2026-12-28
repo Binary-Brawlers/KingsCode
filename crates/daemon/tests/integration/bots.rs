@@ -1888,7 +1888,7 @@ async fn bot_collaboration_tools_and_guardrails() {
         .store
         .take_thread_pending_preamble(&researcher_thread)
         .await;
-    let preamble_text = ok_or_panic(preamble, "take preamble").unwrap_or_default();
+    let preamble_text = some_or_panic(ok_or_panic(preamble, "take preamble"), "a preamble");
     assert!(
         preamble_text.contains("## Guides (skills/)") && preamble_text.contains("research-playbook.md"),
         "expected starter guide in preamble, got: {preamble_text}"
@@ -2202,6 +2202,21 @@ async fn bot_knowledge_pack_round_trip_and_preamble() {
     assert!(preamble.contains("https://example.com/guidelines"), "{preamble}");
     assert!(preamble.contains("Token Folder"), "{preamble}");
 
+    // The chat that was already open is told about them too, not only new ones.
+    let home_thread = bot_home_thread_id(&mut ws, &bot_id).await;
+    let home_preamble = some_or_panic(
+        ok_or_panic(
+            handle
+                .state()
+                .store
+                .take_thread_pending_preamble(&home_thread)
+                .await,
+            "take the home chat's preamble",
+        ),
+        "the home chat's preamble",
+    );
+    assert!(home_preamble.contains("Token Folder"), "{home_preamble}");
+
     // Deleting entries removes managed copies but never touches live mounted folder contents.
     for entry_id in [&file_id, &img_id, &link_id, &folder_id] {
         call_ok(
@@ -2278,6 +2293,38 @@ async fn bot_skill_preview_and_import_with_companions() {
         entries.iter().any(|entry| str_field(entry, "title", "k").contains("rubric.md")),
         "expected companion rubric in knowledge list: {entries:?}"
     );
+
+    let no_warnings = some_or_panic(imported.get("warnings").and_then(Value::as_array), "warnings");
+    assert!(no_warnings.is_empty(), "{no_warnings:?}");
+
+    // A full knowledge pack still installs the guide, and says what was left out.
+    for index in entries.len()..64 {
+        call_ok(
+            &mut ws,
+            "bots.knowledge.addLink",
+            json!({ "id": bot_id, "url": format!("https://example.com/{index}"), "snapshot": false }),
+        )
+        .await;
+    }
+    let partial = call_ok(
+        &mut ws,
+        "bots.skills.importToBot",
+        json!({ "id": bot_id, "sourcePath": skill_dir.to_string_lossy() }),
+    )
+    .await;
+    let warnings = some_or_panic(partial.get("warnings").and_then(Value::as_array), "warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+    // A file too big to be a skill is refused before it is parsed.
+    let huge = skill_root.path().join("huge.md");
+    ok_or_panic(std::fs::write(&huge, "a".repeat(300 * 1024)), "write a huge file");
+    let refused = call(
+        &mut ws,
+        "bots.skills.previewImport",
+        json!({ "sourcePath": huge.to_string_lossy() }),
+    )
+    .await;
+    assert!(refused.is_err(), "a 300 KB skill should be refused");
 
     let templates = call_ok(&mut ws, "bots.templates", Value::Null).await;
     let tpl_items = some_or_panic(
@@ -2398,4 +2445,38 @@ async fn bot_run_now_and_peer_wake_support_temporary_model_override() {
         None,
         "peer saved default model must stay unchanged"
     );
+}
+
+#[tokio::test]
+async fn knowledge_added_at_once_is_all_kept() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+
+    let mut adds = Vec::new();
+    for client in 0..6 {
+        let mut ws = connect(&handle).await;
+        let bot_id = bot_id.clone();
+        adds.push(tokio::spawn(async move {
+            for index in 0..4 {
+                call_ok(
+                    &mut ws,
+                    "bots.knowledge.addLink",
+                    json!({
+                        "id": bot_id,
+                        "url": format!("https://example.com/{client}/{index}"),
+                        "snapshot": false,
+                    }),
+                )
+                .await;
+            }
+        }));
+    }
+    for add in adds {
+        ok_or_panic(add.await, "add links");
+    }
+
+    let listed = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(listed.get("entries").and_then(Value::as_array), "entries");
+    assert_eq!(entries.len(), 24);
 }

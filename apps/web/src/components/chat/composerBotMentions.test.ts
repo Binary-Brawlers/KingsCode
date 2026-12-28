@@ -115,6 +115,25 @@ describe("extractSummonedBots", () => {
     expect(result.summoned).toEqual([]);
   });
 
+  it("leaves file names that start like a handle alone", () => {
+    const prompt = "@ui-designer.ts fix this";
+    expect(extractSummonedBots(prompt, [designer])).toEqual({
+      summoned: [],
+      cleanedPrompt: prompt,
+    });
+    expect(extractSummonedBots("fix this, @ui-designer.", [designer]).summoned).toEqual([designer]);
+  });
+
+  it("keeps line breaks and indentation in the task", () => {
+    const task = "review this:\n\n```py\ndef f():\n    return  1\n```\n\nand explain";
+    expect(extractSummonedBots(`@ui-designer ${task}`, [designer]).cleanedPrompt).toBe(task);
+    expect(extractSummonedBots(`@ui-designer\n${task}`, [designer]).cleanedPrompt).toBe(task);
+    expect(extractSummonedBots(`${task} @ui-designer`, [designer]).cleanedPrompt).toBe(task);
+    expect(extractSummonedBots("ask @ui-designer, please\n  now", [designer]).cleanedPrompt).toBe(
+      "ask, please\n  now",
+    );
+  });
+
   it("strips inline provider/model tags when extracting summoned bots", () => {
     const result = extractSummonedBots(
       "@senior-product-designer[claude-code:claude-opus-4-5] and @ui-designer(codex:gpt-5) review onboarding",

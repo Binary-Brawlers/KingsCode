@@ -849,6 +849,9 @@ pub struct BotSkillImportToBotInput {
 pub struct BotSkillImportToBotResult {
     pub skill: BotSkill,
     pub imported_companions: Vec<BotKnowledgeEntry>,
+    /// What the import left out, one plain sentence each; empty when everything was imported.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

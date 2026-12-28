@@ -1174,20 +1174,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const { bots: directoryBots, autoFloat: stageAutoFloat } = useBotDirectory();
+  const {
+    bots: directoryBots,
+    autoFloat: stageAutoFloat,
+    environmentId: botEnvironmentId,
+  } = useBotDirectory();
   const { entries: botModelEntries } = useBotModelChoices();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
   const [manualSummonOverrides, setManualSummonOverrides] = useState<
     ReadonlyMap<string, ModelSelection | null>
   >(() => new Map());
-  const [summoningAgents, setSummoningAgents] = useState(false);
-  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } =
-    KINGSCODE_SUPPORTS.bots && !isLiteralPendingAnswer
-      ? extractSummonedBots(prompt, directoryBots)
-      : { summoned: [], cleanedPrompt: "" };
-  const summonKey = rawSummonedBots.map((bot) => bot.id).join(",");
+  /** Drafts whose agents are being summoned; the ref also stops a second send in the same tick. */
+  const summoningDraftsRef = useRef(new Set<string>());
+  const [summoningDraft, setSummoningDraft] = useState<string | null>(null);
+  // An answer goes to the question that asked for it, an edit back into the queue, and an agent
+  // can only be given the project and chat of its own server.
+  const canSummonAgents =
+    KINGSCODE_SUPPORTS.bots &&
+    activePendingProgress === null &&
+    !isEditingQueuedMessage &&
+    botEnvironmentId !== null &&
+    environmentId === botEnvironmentId;
+  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } = canSummonAgents
+    ? extractSummonedBots(prompt, directoryBots)
+    : { summoned: [], cleanedPrompt: "" };
+  const summonKey =
+    rawSummonedBots.length === 0
+      ? ""
+      : `${composerDraftTargetKey}:${rawSummonedBots.map((bot) => bot.id).join(",")}`;
   const summonedBots =
     summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
+  // Dismissing or picking a model is about one message, so both end when its handles are gone.
+  if (canSummonAgents && summonKey.length === 0) {
+    if (dismissedSummonKey !== null) setDismissedSummonKey(null);
+    if (manualSummonOverrides.size > 0) setManualSummonOverrides(new Map());
+  }
   const promptModelOverrides =
     summonedBots.length > 0
       ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
@@ -2411,6 +2432,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
+  /** Replaces a summoned draft, unless it was edited since; it may no longer be the one shown. */
+  const settleSummonedDraft = (
+    target: typeof composerDraftTarget,
+    targetKey: string,
+    submitted: string,
+    remaining: string,
+  ) => {
+    if (composerMountedRef.current && composerDraftTargetKey === targetKey) {
+      if (promptRef.current !== submitted) return;
+      const replaced = applyPromptReplacement(0, submitted.length, remaining, {
+        expectedText: submitted,
+      });
+      if (replaced) resetComposerTrigger(null);
+      return;
+    }
+    const drafts = useComposerDraftStore.getState();
+    if (drafts.getComposerDraft(target)?.prompt === submitted) drafts.setPrompt(target, remaining);
+  };
+  const settleSummonedDraftStable = useStableCallback(settleSummonedDraft);
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
@@ -2523,10 +2563,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    if (canSummonAgents && summoningDraftsRef.current.has(composerDraftTargetKey)) {
+      event?.preventDefault();
+      return false;
+    }
     // On-demand @<slug> Agent summons wake specialists with the current project context
     // without disturbing the active thread's Tiptap mentions or turn queue.
-    if (summonedBots.length > 0 && !summoningAgents) {
+    if (summonedBots.length > 0) {
       event?.preventDefault();
+      if (
+        messageHasPreparingImages ||
+        composerImages.length > 0 ||
+        composerFiles.length > 0 ||
+        composerTerminalContexts.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0
+      ) {
+        toastManager.add({
+          type: "info",
+          title: gt("Agents can't be sent attachments yet"),
+          description: gt(
+            "Remove what is attached to summon them, or choose Dismiss to send this as a normal message.",
+          ),
+        });
+        return false;
+      }
       const rawPrompt = promptRef.current;
       const { summoned, cleanedPrompt } = extractSummonedBots(rawPrompt, directoryBots);
       if (summoned.length > 0) {
@@ -2537,20 +2600,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           summoned,
           botModelEntries,
         );
-        setSummoningAgents(true);
-        void Promise.allSettled(
-          summoned.map((bot) => {
-            const manualHit = manualSummonOverrides.has(bot.id);
+        const submittedTarget = composerDraftTarget;
+        const submittedTargetKey = composerDraftTargetKey;
+        const chosenByBot = new Map(
+          summoned.map((bot): [string, ModelSelection | null] => {
             const detected = freshPromptOverrides.get(bot.id);
-            const chosen = manualHit
-              ? (manualSummonOverrides.get(bot.id) ?? null)
-              : detected
+            if (manualSummonOverrides.has(bot.id)) {
+              return [bot.id, manualSummonOverrides.get(bot.id) ?? null];
+            }
+            return [
+              bot.id,
+              detected
                 ? createModelSelection(
                     detected.instanceId as ProviderInstanceId,
                     detected.model,
                     null,
                   )
-                : null;
+                : null,
+            ];
+          }),
+        );
+        summoningDraftsRef.current.add(submittedTargetKey);
+        setSummoningDraft(submittedTargetKey);
+        void Promise.allSettled(
+          summoned.map((bot) => {
+            const chosen = chosenByBot.get(bot.id) ?? null;
             return runBotNow(bot.id, {
               prompt: taskPrompt,
               ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
@@ -2560,22 +2634,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             });
           }),
         ).then((results) => {
-          setSummoningAgents(false);
-          const okCount = results.filter((result) => result.status === "fulfilled").length;
+          summoningDraftsRef.current.delete(submittedTargetKey);
+          setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
+          const started = summoned.filter((_, index) => results[index]?.status === "fulfilled");
+          const failed = summoned.filter((_, index) => results[index]?.status === "rejected");
           const firstErr = results.find((result) => result.status === "rejected");
-          if (okCount > 0) {
-            applyPromptReplacement(0, promptRef.current.length, "", {
-              expectedText: promptRef.current,
-            });
-            setDismissedSummonKey(null);
-            setManualSummonOverrides(new Map());
-            resetComposerTrigger(null);
+          if (started.length > 0) {
+            // The agents that did not start stay in the draft with the task, ready to send again.
+            const remaining =
+              failed.length === 0
+                ? ""
+                : `${failed.map((bot) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
+            settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
+            if (failed.length > 0) {
+              setManualSummonOverrides(
+                new Map(failed.map((bot) => [bot.id, chosenByBot.get(bot.id) ?? null])),
+              );
+            }
             toastManager.add({
               type: "success",
               title:
-                summoned.length === 1
-                  ? gt("Summoned {name}", { name: summoned[0]!.name })
-                  : gt("Summoned {count} agents", { count: okCount }),
+                started.length === 1
+                  ? gt("Summoned {name}", { name: started[0]!.name })
+                  : gt("Summoned {count} agents", { count: started.length }),
               description: stageAutoFloat
                 ? gt("They are floating onto your desktop stage.")
                 : gt("Working in the background. Enable Desktop stage to watch live."),
@@ -2584,7 +2665,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           if (firstErr && firstErr.status === "rejected") {
             toastManager.add({
               type: "error",
-              title: gt("Could not summon an agent"),
+              title:
+                failed.length === 1
+                  ? gt("Could not summon {name}", { name: failed[0]!.name })
+                  : gt("Could not summon {count} agents", { count: failed.length }),
               description:
                 firstErr.reason instanceof Error
                   ? firstErr.reason.message
@@ -4101,11 +4185,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 >
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium">
-                      {summonedBots.length === 1
-                        ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
-                        : gt("Send to summon {count} specialists", {
-                            count: summonedBots.length,
-                          })}
+                      {summoningDraft === composerDraftTargetKey
+                        ? gt("Summoning…")
+                        : summonedBots.length === 1
+                          ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
+                          : gt("Send to summon {count} specialists", {
+                              count: summonedBots.length,
+                            })}
                       {summonCleanedPrompt.length === 0 ? (
                         <span className="font-normal text-muted-foreground">
                           {` — ${gt("add a task")}`}

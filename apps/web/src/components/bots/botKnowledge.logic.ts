@@ -3,7 +3,8 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
-export const MAX_KNOWLEDGE_FILE_BYTES = 10 * 1024 * 1024;
+/** Matches the daemon: an upload travels base64-encoded in one message of at most 4 MiB. */
+export const MAX_KNOWLEDGE_FILE_BYTES = 3_000_000;
 
 export const IMAGE_TAGS = [
   "reference",
@@ -59,11 +60,11 @@ export function formatByteSize(bytes: number | undefined): string | null {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Returns an error message when a file exceeds the 10 MB upload cap, or null when valid. */
+/** Returns an error message when a file exceeds the 3 MB upload cap, or null when valid. */
 export function validateKnowledgeFileSize(size: number): string | null {
   if (size <= 0) return "File is empty.";
   if (size > MAX_KNOWLEDGE_FILE_BYTES) {
-    return "File exceeds the 10 MB knowledge upload limit.";
+    return "File exceeds the 3 MB knowledge upload limit.";
   }
   return null;
 }

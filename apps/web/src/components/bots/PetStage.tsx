@@ -54,9 +54,11 @@ import {
 } from "./botPet.logic";
 import {
   activePeerLinks,
+  clampStagePosition,
   computeDefaultStagePosition,
   computePeerGazeVector,
   isStageSnapshot,
+  placeStagePanel,
   snapStagePosition,
   STAGE_AGENT_WIDTH,
   type StageAgent,
@@ -171,6 +173,7 @@ export function PetStage() {
 // Shared Transparent Multi-Agent Stage
 // =================================================================================================
 
+/** Tells the desktop shell which parts of the stage take clicks; the rest falls through. */
 function useStageHitRects(rootRef: React.RefObject<HTMLElement | null>, dragging: boolean, revision: string) {
   const push = useEffectEvent(() => {
     if (!isTauriRuntime()) return;
@@ -189,6 +192,7 @@ function useStageHitRects(rootRef: React.RefObject<HTMLElement | null>, dragging
 
   useEffect(() => {
     let raf = 0;
+    let unobserve = () => {};
     const schedule = () => {
       if (raf) return;
       raf = window.requestAnimationFrame(() => {
@@ -196,13 +200,28 @@ function useStageHitRects(rootRef: React.RefObject<HTMLElement | null>, dragging
         push();
       });
     };
-    schedule();
     const root = rootRef.current;
-    const mo = root ? new MutationObserver(schedule) : null;
+    // A panel can also grow without any element changing, as a message being typed does.
+    const watchSizes = () => {
+      unobserve();
+      unobserve = root
+        ? observeResize([...root.querySelectorAll("[data-stage-hit='true']")], schedule)
+        : () => {};
+    };
+    watchSizes();
+    schedule();
+    const mo = root
+      ? new MutationObserver((records) => {
+          if (records.some((record) => record.type === "childList" || record.attributeName !== "style"))
+            watchSizes();
+          schedule();
+        })
+      : null;
     mo?.observe(root!, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "data-stage-hit"] });
     window.addEventListener("resize", schedule);
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
+      unobserve();
       mo?.disconnect();
       window.removeEventListener("resize", schedule);
     };
@@ -237,7 +256,11 @@ function MultiAgentStage({
   } | null>(null);
   const [dockOpen, setDockOpen] = useState(false);
   const [dockTab, setDockTab] = useState<"agents" | "huddles">("agents");
-  const [voiceTargetId, setVoiceTargetId] = useState<string | null>(null);
+  /** Who the voice note is for, and the last transcript from before it started. */
+  const [voiceTarget, setVoiceTarget] = useState<{
+    readonly agentId: string;
+    readonly afterTranscriptId: number;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reminder, setReminder] = useState(0);
 
@@ -273,7 +296,10 @@ function MultiAgentStage({
     const occupied: StagePosition[] = [];
     snapshot.agents.forEach((agent, index) => {
       const override = localPositions[agent.id] ?? snapshot.positions[agent.id];
-      const pos = override ?? computeDefaultStagePosition(index, viewport, occupied);
+      // A place saved on a larger screen may be off this one.
+      const pos = override
+        ? clampStagePosition(override, viewport)
+        : computeDefaultStagePosition(index, viewport, occupied);
       map.set(agent.id, pos);
       occupied.push(pos);
     });
@@ -284,6 +310,12 @@ function MultiAgentStage({
     () => new Set(snapshot.agents.map((agent) => agent.id)),
     [snapshot.agents],
   );
+  // An agent that leaves while it is dragged never lets go, and the stage takes every click on the
+  // screen for as long as something is dragged.
+  if (draggingId !== null && !visibleIds.has(draggingId)) {
+    setDraggingId(null);
+    setLocalPositions({});
+  }
   const links = useMemo(
     () => activePeerLinks(snapshot.peerActivities, visibleIds, nowMs),
     [snapshot.peerActivities, visibleIds, nowMs],
@@ -431,8 +463,14 @@ function MultiAgentStage({
             dragging={draggingId === agent.id}
             panel={panel}
             gazeTarget={gazeByAgent.get(agent.id) ?? null}
-            voice={voiceTargetId === agent.id ? voice : NO_VOICE}
-            transcript={voiceTargetId === agent.id ? transcript : null}
+            voice={voiceTarget?.agentId === agent.id ? voice : NO_VOICE}
+            transcript={
+              voiceTarget?.agentId === agent.id &&
+              transcript !== null &&
+              transcript.id > voiceTarget.afterTranscriptId
+                ? transcript
+                : null
+            }
             lastResult={lastResult}
             reminder={agent.needsYou ? reminder : 0}
             onHoverChange={(next) => setHoveredId(next ? agent.id : null)}
@@ -449,7 +487,7 @@ function MultiAgentStage({
               setOpenPanel(nextPanel ? { agentId: agent.id, panel: nextPanel } : null)
             }
             onStartVoice={() => {
-              setVoiceTargetId(agent.id);
+              setVoiceTarget({ agentId: agent.id, afterTranscriptId: transcript?.id ?? 0 });
               onSend({ type: "voice", action: "start" });
             }}
             onSend={onSend}
@@ -620,6 +658,13 @@ function MultiAgentStage({
   );
 }
 
+const STAGE_AVATAR_HEIGHT = 128;
+const STAGE_PANEL_WIDTH = 240;
+/** Room for every action button at once. */
+const STAGE_ACTIONS_WIDTH = 224;
+/** The tallest an agent's panel gets. */
+const STAGE_PANEL_HEIGHT = 236;
+
 function StageAgentNode({
   agent,
   pos,
@@ -667,9 +712,11 @@ function StageAgentNode({
   const [problem, setProblem] = useState<string | null>(null);
   const [readApproval, setReadApproval] = useState<string | null>(null);
   const [answeredApproval, setAnsweredApproval] = useState<string | null>(null);
-  const pendingRef = useRef<{ requestId: string; kind: "send" | "approval" | "answer" } | null>(
-    null,
-  );
+  const pendingRef = useRef<{
+    requestId: string;
+    kind: "send" | "approval" | "answer";
+    approvalId?: string;
+  } | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -733,18 +780,19 @@ function StageAgentNode({
     if (!lastResult || lastResult.id === lastResultIdRef.current) return;
     if (!pendingRef.current || pendingRef.current.requestId !== lastResult.requestId) return;
     lastResultIdRef.current = lastResult.id;
-    const { kind } = pendingRef.current;
+    const { kind, approvalId } = pendingRef.current;
     pendingRef.current = null;
     setBusy(false);
     if (lastResult.error === null) {
-      if (kind === "approval" && approval) setAnsweredApproval(approval.requestId);
+      // Another request may be waiting by now, so this names the one that was answered.
+      if (kind === "approval" && approvalId) setAnsweredApproval(approvalId);
       setDraft("");
       setProblem(null);
       onOpenPanel(null);
     } else {
       setProblem(lastResult.error);
     }
-  }, [lastResult, approval, onOpenPanel]);
+  }, [lastResult, onOpenPanel]);
 
   useEffect(() => {
     const resetDrag = () => {
@@ -799,6 +847,18 @@ function StageAgentNode({
   };
 
   const showStatusPill = agent.working || agent.needsYou || hovered || dragging;
+  const panelOpen =
+    !talking &&
+    ((panel === "approval" && !!approval?.details) ||
+      (panel === "question" && !!question) ||
+      panel === "compose");
+  const controlsWidth = panelOpen ? STAGE_PANEL_WIDTH : STAGE_ACTIONS_WIDTH;
+  const placement = placeStagePanel(pos, viewport, {
+    width: controlsWidth,
+    height: STAGE_PANEL_HEIGHT,
+    top: STAGE_AVATAR_HEIGHT,
+  });
+  const actionsShown = hovered || agent.needsYou;
 
   return (
     <div
@@ -860,9 +920,15 @@ function StageAgentNode({
       )}
 
       {/* Action bar or open panel */}
-      <div className="mt-1 flex w-full flex-col items-center">
+      <div
+        className={cn(
+          "pointer-events-none flex shrink-0 flex-col items-center self-start",
+          panelOpen ? cn("absolute left-0", placement.above ? "bottom-full mb-1" : "top-33") : "mt-1",
+        )}
+        style={{ width: controlsWidth, marginLeft: placement.left }}
+      >
         {talking ? (
-          <div className={cn(CAPSULE, "w-full gap-1")}>
+          <div data-stage-hit="true" className={cn(CAPSULE, "w-full gap-1")}>
             <PetButton
               label={gt("Cancel voice note")}
               icon={XIcon}
@@ -872,8 +938,12 @@ function StageAgentNode({
               {voice.phase === "recording" ? (
                 <VoiceWaveform level={voice.level} />
               ) : (
-                <span className="text-white/70">
-                  {voice.phase === "starting" ? gt("Starting…") : gt("Transcribing…")}
+                <span className={voice.phase === "error" ? "line-clamp-3" : "text-white/70"}>
+                  {voice.phase === "error"
+                    ? (voice.error ?? gt("Voice input failed"))
+                    : voice.phase === "starting"
+                      ? gt("Starting…")
+                      : gt("Transcribing…")}
                 </span>
               )}
             </div>
@@ -887,22 +957,55 @@ function StageAgentNode({
             )}
           </div>
         ) : panel === "approval" && approval?.details ? (
-          <section className={cn(FROSTED_CARD, "w-60 space-y-1.5 p-2.5")}>
-            {problem && <p className="text-[11px] text-[#ff9b9b]">{problem}</p>}
+          <section
+            data-stage-hit="true"
+            data-testid={`stage-panel-${agent.id}`}
+            className={cn(FROSTED_CARD, "w-60 space-y-1.5 p-2.5")}
+          >
+            {problem && (
+              <p role="alert" className="max-h-12 overflow-auto text-[11px] text-[#ff9b9b]">
+                {problem}
+              </p>
+            )}
             <ReadThrough key={approval.requestId} onRead={() => setReadApproval(approval.requestId)}>
               <ApprovalText
                 text={approval.details.text}
                 label={gt("Permission request")}
-                className="max-h-none text-[11px] leading-4"
+                className="max-h-none shrink-0 text-[11px] leading-4"
               />
+              {approval.details.appName && (
+                <p className="text-white/70">{approval.details.appName}</p>
+              )}
+              {approval.details.reason && (
+                <p className="text-white/70">{approval.details.reason}</p>
+              )}
+              {approval.details.rawInput && (
+                <>
+                  <p className="text-white/70">{gt("Raw input")}</p>
+                  <ApprovalText
+                    text={approval.details.rawInput}
+                    label={gt("Raw tool input")}
+                    className="max-h-none shrink-0 text-[11px] leading-4"
+                  />
+                </>
+              )}
             </ReadThrough>
+            {readApproval !== approval.requestId && (
+              <p className="text-[11px] leading-4 text-[#ffd479]">
+                {gt("Scroll to read all of it.")}
+              </p>
+            )}
             <div className="flex items-center justify-end gap-1">
               <PetButton
                 label={gt("Decline")}
                 disabled={busy}
                 onClick={() => {
                   const requestId = randomUUID();
-                  pendingRef.current = { requestId, kind: "approval" };
+                  pendingRef.current = {
+                    requestId,
+                    kind: "approval",
+                    approvalId: approval.requestId,
+                  };
                   setBusy(true);
                   onSend({
                     type: "approval",
@@ -921,7 +1024,11 @@ function StageAgentNode({
                 disabled={busy || readApproval !== approval.requestId}
                 onClick={() => {
                   const requestId = randomUUID();
-                  pendingRef.current = { requestId, kind: "approval" };
+                  pendingRef.current = {
+                    requestId,
+                    kind: "approval",
+                    approvalId: approval.requestId,
+                  };
                   setBusy(true);
                   onSend({
                     type: "approval",
@@ -937,11 +1044,21 @@ function StageAgentNode({
             </div>
           </section>
         ) : panel === "question" && question ? (
-          <section className={cn(FROSTED_CARD, "w-60 space-y-2 p-2.5")}>
-            <p className="text-xs font-medium text-white">{question.ask}</p>
-            {problem && <p className="text-[11px] text-[#ff9b9b]">{problem}</p>}
+          <section
+            data-stage-hit="true"
+            data-testid={`stage-panel-${agent.id}`}
+            className={cn(FROSTED_CARD, "w-60 space-y-2 p-2.5")}
+          >
+            <p className="max-h-20 overflow-y-auto text-xs font-medium text-white">
+              {question.ask}
+            </p>
+            {problem && (
+              <p role="alert" className="max-h-8 overflow-auto text-[11px] text-[#ff9b9b]">
+                {problem}
+              </p>
+            )}
             {question.options.length > 0 && (
-              <div className="flex flex-wrap gap-1">
+              <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
                 {question.options.map((opt) => (
                   <button
                     key={opt}
@@ -966,6 +1083,7 @@ function StageAgentNode({
                 type="text"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                aria-label={gt("Reply")}
                 placeholder={gt("Reply…")}
                 className="min-w-0 flex-1 rounded-full bg-white/10 px-2.5 py-1 text-xs outline-none placeholder:text-white/45"
               />
@@ -974,6 +1092,8 @@ function StageAgentNode({
           </section>
         ) : panel === "compose" ? (
           <form
+            data-stage-hit="true"
+            data-testid={`stage-panel-${agent.id}`}
             className={cn(CAPSULE, "w-56 flex-col items-stretch")}
             onSubmit={(event) => {
               event.preventDefault();
@@ -1011,11 +1131,12 @@ function StageAgentNode({
           </form>
         ) : (
           <div
+            data-stage-hit={actionsShown ? "true" : undefined}
             data-testid={`stage-actions-${agent.id}`}
             className={cn(
               CAPSULE,
               "transition-[opacity,translate] duration-150",
-              !hovered && !agent.needsYou && "pointer-events-none translate-y-1 opacity-0",
+              !actionsShown && "pointer-events-none translate-y-1 opacity-0",
             )}
           >
             {approval && (
@@ -1087,6 +1208,8 @@ function LegacyPetStage({
   readonly onSend: (request: PetRequest) => void;
 }) {
   const gt = useGT();
+  const rootRef = useRef<HTMLElement | null>(null);
+  useStageHitRects(rootRef, false, "legacy");
   const [panel, setPanel] = useState<"compose" | "menu" | "approval" | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
@@ -1255,6 +1378,7 @@ function LegacyPetStage({
 
   return (
     <main
+      ref={rootRef}
       className="relative flex h-dvh cursor-grab select-none flex-col items-center overflow-hidden active:cursor-grabbing"
       aria-label={bot?.name}
       onPointerEnter={() => setHovered(true)}
@@ -1293,6 +1417,7 @@ function LegacyPetStage({
       {bot && mood && (
         <>
           <div
+            data-stage-hit="true"
             className="relative size-36 shrink-0 cursor-default"
             onPointerDown={(event) => {
               press.current = null;
@@ -1320,7 +1445,7 @@ function LegacyPetStage({
             onPointerDown={(event) => event.stopPropagation()}
           >
             {talking ? (
-              <div className={cn(CAPSULE, "w-full gap-1.5")}>
+              <div data-stage-hit="true" className={cn(CAPSULE, "w-full gap-1.5")}>
                 <PetButton
                   label={voice.phase === "error" ? gt("Dismiss") : gt("Cancel voice note")}
                   icon={XIcon}
@@ -1357,6 +1482,7 @@ function LegacyPetStage({
               </div>
             ) : review ? (
               <section
+                data-stage-hit="true"
                 aria-label={gt("Approval needed")}
                 className={cn(
                   CAPSULE,
@@ -1421,6 +1547,7 @@ function LegacyPetStage({
               </section>
             ) : panel === "compose" ? (
               <form
+                data-stage-hit="true"
                 className={cn(CAPSULE, "w-full cursor-default flex-col items-stretch")}
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1498,7 +1625,7 @@ function LegacyPetStage({
                 </div>
               </form>
             ) : panel === "menu" ? (
-              <div className={CAPSULE}>
+              <div data-stage-hit="true" className={CAPSULE}>
                 <PetButton
                   label={gt("Hide bot")}
                   icon={EyeOffIcon}
@@ -1512,6 +1639,7 @@ function LegacyPetStage({
               </div>
             ) : (
               <div
+                data-stage-hit="true"
                 data-testid="pet-actions"
                 className={cn(
                   CAPSULE,

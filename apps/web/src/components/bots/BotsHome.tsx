@@ -192,7 +192,7 @@ function LiveHuddlesStrip({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? messages.slice(0, 12) : messages.slice(0, 3);
+  const shown = expanded ? messages : messages.slice(0, 3);
   return (
     <section className="rounded-2xl border bg-card/60 p-3.5">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -209,7 +209,7 @@ function LiveHuddlesStrip({
           </button>
         )}
       </div>
-      <ul className="space-y-1.5">
+      <ul className="max-h-96 space-y-1.5 overflow-y-auto">
         {shown.map((msg) => (
           <li
             key={msg.id}

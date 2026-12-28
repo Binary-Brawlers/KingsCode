@@ -16,7 +16,7 @@ use std::time::Duration;
 use kingscode_core::NewNotification;
 use kingscode_protocol::{
     Bot, BotResultsTo, BotRun, BotRunStatus, BotRunsIn, NotificationAction, NotificationLevel,
-    NotificationSourceKind, TaskModelSelection, Thread, ThreadStatus,
+    NotificationSourceKind, TaskModelSelection, Thread, ThreadStatus, TurnStatus,
 };
 
 use crate::DaemonState;
@@ -247,6 +247,10 @@ async fn open_run_chat(
     if let Err(err) = state.store.set_bot_run_thread(&run.id, &thread.id).await {
         return Err(err.to_string());
     }
+    if request.summoned_by_bot_id.is_some() {
+        // The message that woke this run now names its chat.
+        state.automation_hub.publish(HubEvent::BotMessagesChanged);
+    }
     if !bot_had_home && let Err(err) = state.store.set_bot_home_thread(&bot.id, &thread.id).await {
         return Err(err.to_string());
     }
@@ -445,7 +449,15 @@ async fn run_turn(
                 tracing::warn!(error = %err, run_id = %run.id, "could not record a bot run's model");
             }
             state.automation_hub.publish(HubEvent::BotsChanged);
-            let attempt = attempt_turn(state, bot, &thread.id, prompt.clone(), candidate).await;
+            let attempt = attempt_turn(
+                state,
+                bot,
+                &thread.id,
+                prompt.clone(),
+                candidate,
+                run.collab_depth,
+            )
+            .await;
             current_agent = candidate.agent_id.clone();
             match attempt {
                 Attempt::Replied(text) => return RunOutcome::Replied(text),
@@ -498,6 +510,7 @@ async fn attempt_turn(
     thread_id: &str,
     prompt: String,
     candidate: &Candidate<'_>,
+    collab_depth: i64,
 ) -> Attempt {
     // Subscribe before the turn starts, so its end cannot be missed.
     let ends = crate::turn_wait::subscribe(&state.store);
@@ -521,6 +534,7 @@ async fn attempt_turn(
     let turn_id = match sent {
         Ok(turn) => {
             state.automation_hub.note_caused_turn(&turn.id);
+            note_turn_depth(state, thread_id, &turn.id, collab_depth);
             turn.id
         }
         Err(err) => {
@@ -567,8 +581,48 @@ async fn usage_limit_of(
     }
 }
 
+/// Remembers how many hops deep the turn now running on `thread_id` is.
+fn note_turn_depth(state: &DaemonState, thread_id: &str, turn_id: &str, collab_depth: i64) {
+    let mut depths = state.bot_turn_depths.lock();
+    if collab_depth > 0 {
+        depths.insert(thread_id.to_string(), (turn_id.to_string(), collab_depth));
+    } else {
+        depths.remove(thread_id);
+    }
+}
+
+/// How many agent-to-agent hops led to the work now running on `thread_id`; 0 when a person
+/// started it. A summoned turn keeps its depth until it ends, even after its run timed out.
+pub(crate) async fn collab_depth_of_thread(
+    state: &Arc<DaemonState>,
+    thread_id: &str,
+) -> Result<i64, String> {
+    let run_depth = match state.store.active_bot_run_for_thread(thread_id).await {
+        Ok(Some(run)) => run.collab_depth,
+        Ok(None) => 0,
+        Err(err) => return Err(err.to_string()),
+    };
+    let noted = state.bot_turn_depths.lock().get(thread_id).cloned();
+    let Some((turn_id, turn_depth)) = noted else {
+        return Ok(run_depth);
+    };
+    let running = match state.store.get_turn(&turn_id).await {
+        Ok(Some(turn)) => turn.status == TurnStatus::Running,
+        Ok(None) => false,
+        Err(err) => return Err(err.to_string()),
+    };
+    if running {
+        return Ok(run_depth.max(turn_depth));
+    }
+    let mut depths = state.bot_turn_depths.lock();
+    if depths.get(thread_id).is_some_and(|(noted, _)| *noted == turn_id) {
+        depths.remove(thread_id);
+    }
+    Ok(run_depth)
+}
+
 /// Primes the chat's next turn with the bot's preamble again, logging when it cannot.
-async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
+pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
     let home = std::path::Path::new(&bot.home_path);
     let preamble = match crate::bot_rpc::bot_preamble_text(bot, home).await {
         Ok(preamble) => preamble,

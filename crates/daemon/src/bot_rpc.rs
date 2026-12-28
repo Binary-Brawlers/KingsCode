@@ -5,7 +5,7 @@
 //! retiring the folder. Clients subscribe on topic `bots` and re-read the list on `BotsChanged`.
 
 use std::collections::HashSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +38,7 @@ use kingscode_protocol::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 
 use crate::DaemonState;
@@ -667,10 +668,59 @@ async fn delete_skill(state: &Arc<DaemonState>, params: Value) -> Result<Value, 
 // ---------------------------------------------------------------------------------------------
 
 const MAX_REMOTE_FETCH_BYTES: usize = 256 * 1024;
+const MAX_REMOTE_REDIRECTS: usize = 5;
+/// The whole fetch: name lookups, redirects and the body.
+const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_SKILL_COMPANIONS: usize = 20;
 const MAX_SKILL_COMPANION_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Ensures a URL uses http/https and points to a public host (blocks localhost/private/link-local IPs).
+/// Whether `ip` is an address on the public internet, rather than this machine, its network, or a
+/// reserved range.
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_ipv4(v4),
+        IpAddr::V6(v6) => {
+            // Addresses that carry an IPv4 one inside reach that address.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ipv4(v4);
+            }
+            let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
+            let embedded = |high: u16, low: u16| {
+                let [a, b] = high.to_be_bytes();
+                let [c, d] = low.to_be_bytes();
+                Ipv4Addr::new(a, b, c, d)
+            };
+            if s0 == 0x64 && s1 == 0xff9b && (s2, s3, s4, s5) == (0, 0, 0, 0) {
+                return is_public_ipv4(embedded(s6, s7));
+            }
+            if s0 == 0x2002 {
+                return is_public_ipv4(embedded(s1, s2));
+            }
+            // Only 2000::/3 is handed out for the public internet; Teredo (2001::/32) and the
+            // documentation range (2001:db8::/32) inside it are not destinations.
+            (s0 & 0xe000) == 0x2000 && !(s0 == 0x2001 && (s1 == 0 || s1 == 0x0db8))
+        }
+    }
+}
+
+fn is_public_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    !(v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b == 18 || b == 19)))
+}
+
+/// Checks that a URL uses http/https and does not name a local address. A name can still resolve
+/// to one, so a fetch also checks what it resolves to ([`resolve_public_addrs`]).
 fn validate_public_http_url(raw: &str) -> Result<url::Url, String> {
     let parsed = match url::Url::parse(raw.trim()) {
         Ok(url) => url,
@@ -680,43 +730,50 @@ fn validate_public_http_url(raw: &str) -> Result<url::Url, String> {
     if scheme != "http" && scheme != "https" {
         return Err("only http:// and https:// URLs are allowed".to_string());
     }
-    let Some(host) = parsed.host_str() else {
-        return Err("URL must include a hostname".to_string());
-    };
-    let lower = host.to_ascii_lowercase();
-    if lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
-        || lower == "0.0.0.0"
-    {
-        return Err("local addresses are not allowed for remote fetch".to_string());
-    }
-    let trimmed_ip = lower.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = trimmed_ip.parse::<IpAddr>() {
-        let disallowed = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
+    let ip = match parsed.host() {
+        None => return Err("URL must include a hostname".to_string()),
+        Some(url::Host::Domain(domain)) => {
+            let name = domain.trim_end_matches('.').to_ascii_lowercase();
+            if name.is_empty()
+                || name == "localhost"
+                || name.ends_with(".localhost")
+                || name.ends_with(".local")
+            {
+                return Err("local addresses are not allowed for remote fetch".to_string());
             }
-            IpAddr::V6(v6) => {
-                let first_seg = match v6.segments().first() {
-                    Some(seg) => *seg,
-                    None => 0,
-                };
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (first_seg & 0xfe00) == 0xfc00
-                    || (first_seg & 0xffc0) == 0xfe80
-            }
-        };
-        if disallowed {
-            return Err("private or loopback IP addresses are not allowed".to_string());
+            return Ok(parsed);
         }
+        Some(url::Host::Ipv4(v4)) => IpAddr::V4(v4),
+        Some(url::Host::Ipv6(v6)) => IpAddr::V6(v6),
+    };
+    if !is_public_ip(ip) {
+        return Err("private or loopback IP addresses are not allowed".to_string());
     }
     Ok(parsed)
+}
+
+/// Resolves a validated URL's host, refusing it when any address it resolves to is not public.
+async fn resolve_public_addrs(url: &url::Url) -> Result<Vec<SocketAddr>, String> {
+    let Some(port) = url.port_or_known_default() else {
+        return Err("URL must include a port".to_string());
+    };
+    let domain = match url.host() {
+        Some(url::Host::Domain(domain)) => domain,
+        Some(url::Host::Ipv4(v4)) => return Ok(vec![SocketAddr::new(IpAddr::V4(v4), port)]),
+        Some(url::Host::Ipv6(v6)) => return Ok(vec![SocketAddr::new(IpAddr::V6(v6), port)]),
+        None => return Err("URL must include a hostname".to_string()),
+    };
+    let addrs: Vec<SocketAddr> = match tokio::net::lookup_host((domain, port)).await {
+        Ok(addrs) => addrs.collect(),
+        Err(err) => return Err(format!("could not look up {domain}: {err}")),
+    };
+    if addrs.is_empty() {
+        return Err(format!("could not look up {domain}"));
+    }
+    if addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+        return Err(format!("{domain} points to a private or local address"));
+    }
+    Ok(addrs)
 }
 
 /// Maps GitHub repository/blob/tree URLs to candidate raw `SKILL.md` download URLs.
@@ -765,41 +822,117 @@ fn normalize_skill_url(parsed: &url::Url) -> Vec<String> {
     vec![parsed.as_str().to_string()]
 }
 
-/// Fetches UTF-8 text from a validated public HTTP URL up to `max_bytes`.
+/// Fetches UTF-8 text from a public HTTP URL, keeping at most `max_bytes`. Every redirect is
+/// checked like the first address.
 async fn fetch_text_capped(url: &str, max_bytes: usize) -> Result<(String, Option<String>), String> {
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("KingsCode/1.0")
-        .build()
-    {
-        Ok(client) => client,
-        Err(err) => return Err(format!("failed to build HTTP client: {err}")),
-    };
-    let response = match client.get(url).send().await {
-        Ok(response) => response,
-        Err(err) => return Err(format!("failed to fetch {url}: {err}")),
-    };
-    if !response.status().is_success() {
-        return Err(format!("fetch failed with HTTP {}", response.status()));
+    match tokio::time::timeout(REMOTE_FETCH_TIMEOUT, fetch_text(url, max_bytes)).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("fetching {url} took too long")),
     }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let bytes = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(err) => return Err(format!("failed to read response body: {err}")),
+}
+
+async fn fetch_text(url: &str, max_bytes: usize) -> Result<(String, Option<String>), String> {
+    let mut current = match validate_public_http_url(url) {
+        Ok(url) => url,
+        Err(err) => return Err(err),
     };
-    let slice = if bytes.len() > max_bytes {
-        match bytes.get(..max_bytes) {
-            Some(part) => part,
-            None => &bytes,
+    for _ in 0..=MAX_REMOTE_REDIRECTS {
+        let addrs = match resolve_public_addrs(&current).await {
+            Ok(addrs) => addrs,
+            Err(err) => return Err(err),
+        };
+        // Connect only to the addresses just checked: no second lookup, and no proxy that would
+        // do its own.
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .user_agent("KingsCode/1.0");
+        if let Some(domain) = current.domain() {
+            builder = builder.resolve_to_addrs(domain, &addrs);
         }
-    } else {
-        &bytes
+        let client = match builder.build() {
+            Ok(client) => client,
+            Err(err) => return Err(format!("failed to build HTTP client: {err}")),
+        };
+        let mut response = match client.get(current.clone()).send().await {
+            Ok(response) => response,
+            Err(err) => return Err(format!("failed to fetch {current}: {err}")),
+        };
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            let Some(location) = location else {
+                return Err(format!("fetch failed with HTTP {}", response.status()));
+            };
+            let target = match current.join(location) {
+                Ok(target) => target,
+                Err(err) => return Err(format!("invalid redirect: {err}")),
+            };
+            current = match validate_public_http_url(target.as_str()) {
+                Ok(url) => url,
+                Err(err) => return Err(err),
+            };
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(format!("fetch failed with HTTP {}", response.status()));
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let mut body: Vec<u8> = Vec::new();
+        while body.len() < max_bytes {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    body.extend(chunk.iter().take(max_bytes.saturating_sub(body.len())));
+                }
+                Ok(None) => break,
+                Err(err) => return Err(format!("failed to read response body: {err}")),
+            }
+        }
+        return Ok((String::from_utf8_lossy(&body).into_owned(), content_type));
+    }
+    Err(format!("{url} redirects too many times"))
+}
+
+/// Reads a local skill file, refusing one larger than [`MAX_REMOTE_FETCH_BYTES`].
+async fn read_local_skill(path: &Path) -> Result<String, String> {
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(err) => return Err(format!("Failed to read {}: {err}", path.display())),
     };
-    Ok((String::from_utf8_lossy(slice).into_owned(), content_type))
+    let mut bytes = Vec::new();
+    let limit = MAX_REMOTE_FETCH_BYTES as u64;
+    if let Err(err) = file.take(limit + 1).read_to_end(&mut bytes).await {
+        return Err(format!("Failed to read {}: {err}", path.display()));
+    }
+    if bytes.len() > MAX_REMOTE_FETCH_BYTES {
+        return Err(format!("{} is larger than 256 KB", path.display()));
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(format!("{} is not a text file", path.display())),
+    }
+}
+
+/// Waits for any other change to this bot's knowledge. `knowledge.json` is read, edited and
+/// replaced whole, so two changes at once would drop one of them.
+async fn lock_knowledge(state: &Arc<DaemonState>, bot: &Bot) -> tokio::sync::OwnedMutexGuard<()> {
+    let key = format!("bot-knowledge:{}", bot.id);
+    state.request_locks.lock(&key).await
+}
+
+/// Tells clients the bot's knowledge or guides changed, and has its home chat's next turn carry
+/// the new list: a chat is only given the preamble it was last primed with.
+async fn knowledge_changed(state: &Arc<DaemonState>, bot: &Bot) {
+    if let Some(thread_id) = bot.home_thread_id.as_deref() {
+        crate::bot_runner::rearm_preamble(state, bot, thread_id).await;
+    }
+    state.automation_hub.publish(HubEvent::BotsChanged);
 }
 
 /// Strips script/style blocks and HTML tags into readable plain/markdown text for link snapshots.
@@ -1176,14 +1309,9 @@ async fn resolve_skill_source(
                 skill_file.display()
             )));
         }
-        let text = match tokio::fs::read_to_string(&skill_file).await {
+        let text = match read_local_skill(&skill_file).await {
             Ok(text) => text,
-            Err(err) => {
-                return Err(invalid_params(format!(
-                    "Failed to read {}: {err}",
-                    skill_file.display()
-                )));
-            }
+            Err(err) => return Err(invalid_params(err)),
         };
         let mut companions_raw = Vec::new();
         if let Some(parent) = skill_file.parent()
@@ -1377,9 +1505,15 @@ async fn import_skill_to_bot(state: &Arc<DaemonState>, params: Value) -> Result<
         return Err(invalid_params(err));
     }
     let mut imported_companions = Vec::new();
+    let mut warnings = Vec::new();
+    let knowledge_guard = lock_knowledge(state, &bot).await;
     for (abs_path, rel_path) in resolved.companion_paths {
-        let Ok(bytes) = tokio::fs::read(&abs_path).await else {
-            continue;
+        let bytes = match tokio::fs::read(&abs_path).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                warnings.push(format!("{rel_path} was not added to Knowledge: {err}"));
+                continue;
+            }
         };
         let lower = rel_path.to_ascii_lowercase();
         let is_image = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]
@@ -1396,7 +1530,7 @@ async fn import_skill_to_bot(state: &Arc<DaemonState>, params: Value) -> Result<
             None
         };
         let file_name = rel_path.replace('/', "-");
-        if let Ok(entry) = crate::bot_home::add_knowledge_file(
+        match crate::bot_home::add_knowledge_file(
             home,
             kind,
             &file_name,
@@ -1411,35 +1545,50 @@ async fn import_skill_to_bot(state: &Arc<DaemonState>, params: Value) -> Result<
         )
         .await
         {
-            imported_companions.push(entry);
+            Ok(entry) => imported_companions.push(entry),
+            Err(err) => warnings.push(format!("{rel_path} was not added to Knowledge: {err}")),
         }
     }
-    if input.append_to_soul == Some(true) {
-        let existing_soul = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
-            Ok(soul) => soul,
-            Err(_) => String::new(),
-        };
-        let heading = format!("## Imported Skill: {}", resolved.preview.suggested_name);
-        if !existing_soul.contains(&heading) {
-            let addition = format!(
-                "\n{heading}\n{}\n- Full playbook: `skills/{}`\n",
-                resolved.preview.suggested_purpose, resolved.preview.skill_file_name
-            );
-            let combined = format!("{}{addition}", existing_soul.trim_end());
-            if combined.len() <= crate::bot_home::MAX_HOME_FILE_BYTES {
-                let _ =
-                    crate::bot_home::write_home_file(home, BotHomeFile::Soul, &combined).await;
-            }
-        }
+    drop(knowledge_guard);
+    if input.append_to_soul == Some(true)
+        && let Err(err) = append_skill_to_soul(home, &resolved.preview).await
+    {
+        warnings.push(format!("SOUL.md was not changed: {err}"));
     }
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    knowledge_changed(state, &bot).await;
     serialize(BotSkillImportToBotResult {
         skill: BotSkill {
             name: resolved.preview.skill_file_name,
             content: resolved.full_markdown,
         },
         imported_companions,
+        warnings,
     })
+}
+
+/// Adds a short summary of an imported skill to SOUL.md, unless it is already there.
+async fn append_skill_to_soul(home: &Path, preview: &BotSkillImportPreview) -> Result<(), String> {
+    let existing = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
+        Ok(soul) => soul,
+        Err(err) => return Err(err),
+    };
+    let heading = format!("## Imported Skill: {}", preview.suggested_name);
+    if existing.contains(&heading) {
+        return Ok(());
+    }
+    let combined = format!(
+        "{}\n{heading}\n{}\n- Full playbook: `skills/{}`\n",
+        existing.trim_end(),
+        preview.suggested_purpose,
+        preview.skill_file_name
+    );
+    if combined.len() > crate::bot_home::MAX_HOME_FILE_BYTES {
+        return Err(format!(
+            "it would grow past {} KB",
+            crate::bot_home::MAX_HOME_FILE_BYTES / 1024
+        ));
+    }
+    crate::bot_home::write_home_file(home, BotHomeFile::Soul, &combined).await
 }
 
 /// `bots.knowledge.list`: returns every file, image, link, and live folder in `knowledge.json`.
@@ -1477,6 +1626,7 @@ async fn add_knowledge_file_rpc(
         Ok(bytes) => bytes,
         Err(err) => return Err(invalid_params(format!("invalid base64 payload: {err}"))),
     };
+    let guard = lock_knowledge(state, &bot).await;
     let entry = match crate::bot_home::add_knowledge_file(
         Path::new(&bot.home_path),
         input.kind,
@@ -1492,7 +1642,8 @@ async fn add_knowledge_file_rpc(
         Ok(entry) => entry,
         Err(err) => return Err(invalid_params(err)),
     };
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    drop(guard);
+    knowledge_changed(state, &bot).await;
     serialize(BotKnowledgeMutationResult { entry })
 }
 
@@ -1540,6 +1691,7 @@ async fn add_knowledge_link_rpc(
     } else {
         None
     };
+    let guard = lock_knowledge(state, &bot).await;
     let entry = match crate::bot_home::add_knowledge_link(
         Path::new(&bot.home_path),
         parsed.as_str(),
@@ -1553,7 +1705,8 @@ async fn add_knowledge_link_rpc(
         Ok(entry) => entry,
         Err(err) => return Err(invalid_params(err)),
     };
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    drop(guard);
+    knowledge_changed(state, &bot).await;
     serialize(BotKnowledgeMutationResult { entry })
 }
 
@@ -1570,6 +1723,7 @@ async fn add_knowledge_folder_rpc(
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
+    let guard = lock_knowledge(state, &bot).await;
     let entry = match crate::bot_home::add_knowledge_folder(
         Path::new(&bot.home_path),
         &input.path,
@@ -1581,7 +1735,8 @@ async fn add_knowledge_folder_rpc(
         Ok(entry) => entry,
         Err(err) => return Err(invalid_params(err)),
     };
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    drop(guard);
+    knowledge_changed(state, &bot).await;
     serialize(BotKnowledgeMutationResult { entry })
 }
 
@@ -1595,6 +1750,7 @@ async fn update_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
+    let guard = lock_knowledge(state, &bot).await;
     let entry = match crate::bot_home::update_knowledge_entry(
         Path::new(&bot.home_path),
         &input.entry_id,
@@ -1607,7 +1763,8 @@ async fn update_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result
         Ok(entry) => entry,
         Err(err) => return Err(invalid_params(err)),
     };
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    drop(guard);
+    knowledge_changed(state, &bot).await;
     serialize(BotKnowledgeMutationResult { entry })
 }
 
@@ -1621,12 +1778,14 @@ async fn delete_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
+    let guard = lock_knowledge(state, &bot).await;
     if let Err(err) =
         crate::bot_home::delete_knowledge_entry(Path::new(&bot.home_path), &input.entry_id).await
     {
         return Err(invalid_params(err));
     }
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    drop(guard);
+    knowledge_changed(state, &bot).await;
     serialize(BotKnowledgeDeleteResult {
         entry_id: input.entry_id,
     })
@@ -2438,6 +2597,8 @@ pub(crate) async fn dispatch(
                 Some(limit) => limit,
                 None => DEFAULT_MESSAGES_LIMIT,
             };
+            // Listen first, so a message recorded while the snapshot is read is not missed.
+            let events = state.automation_hub.subscribe();
             let snapshot =
                 match bot_messages_snapshot(state, input.bot_id.as_deref(), limit).await {
                     Ok(snapshot) => snapshot,
@@ -2449,7 +2610,7 @@ pub(crate) async fn dispatch(
                 reply_tx,
                 subs,
                 req_seq,
-                state.automation_hub.subscribe(),
+                events,
                 TOPIC_BOT_MESSAGES,
                 |event| matches!(event, HubEvent::BotMessagesChanged),
                 move |state| {
@@ -2468,5 +2629,74 @@ pub(crate) async fn dispatch(
             code: "internal_error".to_string(),
             message: format!("no bots handler for {other}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_public_addresses_may_be_fetched() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "::ffff:127.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::",
+            "fe80::1",
+            "fd00::1",
+            "ff02::1",
+            "2001:db8::1",
+        ] {
+            let ip = match local.parse::<IpAddr>() {
+                Ok(ip) => ip,
+                Err(err) => panic!("{local}: {err}"),
+            };
+            assert!(!is_public_ip(ip), "{local} is not public");
+        }
+        for public in ["1.1.1.1", "140.82.112.3", "2606:4700:4700::1111", "64:ff9b::101:101"] {
+            let ip = match public.parse::<IpAddr>() {
+                Ok(ip) => ip,
+                Err(err) => panic!("{public}: {err}"),
+            };
+            assert!(is_public_ip(ip), "{public} is public");
+        }
+    }
+
+    #[test]
+    fn urls_naming_a_local_host_are_refused() {
+        for url in [
+            "http://localhost/x",
+            "http://localhost./x",
+            "http://api.localhost/x",
+            "http://printer.local/x",
+            "http://127.1/x",
+            "http://2130706433/x",
+            "http://[::ffff:10.0.0.1]/x",
+            "file:///etc/passwd",
+        ] {
+            assert!(validate_public_http_url(url).is_err(), "{url}");
+        }
+        assert!(validate_public_http_url("https://example.com/a").is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_this_machine_is_refused() {
+        // Skips the name check on purpose: what it resolves to has to be refused on its own.
+        let url = match url::Url::parse("http://localhost:80/") {
+            Ok(url) => url,
+            Err(err) => panic!("{err}"),
+        };
+        assert!(resolve_public_addrs(&url).await.is_err());
     }
 }

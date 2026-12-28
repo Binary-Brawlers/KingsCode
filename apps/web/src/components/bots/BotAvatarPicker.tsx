@@ -191,7 +191,7 @@ export function BotAvatarPicker({
                 );
               })}
               <label
-                className="relative flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-dashed border-foreground/30 text-2xs text-muted-foreground hover:border-foreground/60"
+                className="relative flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-dashed border-foreground/30 text-2xs text-muted-foreground hover:border-foreground/60 has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2"
                 title={gt("Pick custom hex color")}
               >
                 <span aria-hidden="true">+</span>

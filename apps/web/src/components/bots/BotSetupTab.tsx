@@ -343,7 +343,13 @@ function useBotHomeFile(botId: string, file: BotHomeFile) {
         const updated = edit(latest);
         if (updated === null) {
           setSavedContent(latest);
-          setError(gt("Memory changed on disk. Review it before trying again."));
+          setError(
+            file === "memory"
+              ? gt("Memory changed on disk. Review it before trying again.")
+              : gt(
+                  "These instructions were changed elsewhere. Save again to replace them with yours.",
+                ),
+          );
           setSaving(false);
           return false;
         }
@@ -490,9 +496,19 @@ function InstructionsSection({ botId }: { readonly botId: string }) {
               dirty={dirty}
               error={file.error}
               onSave={() => {
-                void file.save(content).then((ok) => {
-                  if (ok) setDraft(null);
-                });
+                void file
+                  .save((latest) => {
+                    const saved = file.savedContent ?? "";
+                    if (latest === saved) return content;
+                    // Importing a skill adds a summary to the end; keep it after this edit.
+                    const base = saved.trimEnd();
+                    return latest.startsWith(`${base}\n`)
+                      ? `${content.trimEnd()}${latest.slice(base.length)}`
+                      : null;
+                  })
+                  .then((ok) => {
+                    if (ok) setDraft(null);
+                  });
               }}
             />
           </>

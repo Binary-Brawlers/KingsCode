@@ -65,13 +65,20 @@ export function matchComposerBotItems(
     }));
 }
 
+// A period only ends a handle at the end of a word, so `@ui-designer.ts` stays a file name.
 const MENTION_WITH_INLINE_RE =
-  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^\[\]]{1,80})\])?(?=\s|$|[.,!?;:])/gi;
+  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^\[\]]{1,80})\])?(?=\s|$|[,!?;:]|\.(?![a-z0-9_]))/gi;
+
+/** Stands in for a removed handle while the space around it is tidied. */
+const REMOVED = "\uE000";
+const REMOVED_AT_LINE_START = /(^|\n)([ \t]*)(?:\uE000[ \t]*[,;:]?[ \t]*)+/g;
+const REMOVED_IN_LINE = /[ \t]*\uE000/g;
 
 /**
  * Parses `@<slug>` tokens (including optional inline `@slug(provider:model)` or
  * `@slug[model]` hints) from a composer prompt that match known non-paused Agents.
- * Returns the unique summoned Agents in order of appearance and the cleaned prompt text.
+ * Returns the unique summoned Agents in order of appearance and the prompt without their handles;
+ * line breaks and indentation in the rest of it are kept.
  */
 export function extractSummonedBots(
   prompt: string,
@@ -97,13 +104,17 @@ export function extractSummonedBots(
         seen.add(bot.id);
         found.push(bot);
       }
-      return prefix;
+      return `${prefix}${REMOVED}`;
     },
   );
 
   return {
     summoned: found,
-    cleanedPrompt: cleaned.replace(/\s{2,}/g, " ").trim(),
+    cleanedPrompt: cleaned
+      .replace(REMOVED_AT_LINE_START, "$1$2")
+      .replace(REMOVED_IN_LINE, "")
+      .replace(/^(?:[ \t]*\r?\n)+/, "")
+      .trimEnd(),
   };
 }
 

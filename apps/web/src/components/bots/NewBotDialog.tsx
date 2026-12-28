@@ -51,6 +51,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BotModelPicker, taskModelSelection, useBotModelChoices } from "./BotModelPicker";
@@ -116,6 +117,13 @@ type StagedKnowledgeItem =
       readonly path: string;
       readonly title: string;
     };
+
+/** What a staged attachment is called in the list and in errors. */
+function stagedItemName(item: StagedKnowledgeItem): string {
+  if (item.kind === "link") return item.title || item.url;
+  if (item.kind === "folder") return item.title || item.path;
+  return item.file.name;
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -195,6 +203,15 @@ export function NewBotDialog({
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(defaultRuntimeMode);
   const [enabledTriggers, setEnabledTriggers] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
+  /**
+   * The bot this dialog already created, when some of its setup could not be added. Trying again
+   * adds only that, to the same bot.
+   */
+  const [created, setCreated] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly scheduleSaved: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Skill-to-Specialist state
@@ -208,6 +225,8 @@ export function NewBotDialog({
   } | null>(null);
   const [pendingSkill, setPendingSkill] = useState<PendingSkillImport | null>(null);
   const skillFileRef = useRef<HTMLInputElement>(null);
+  /** Counts previews asked for, so an earlier one that finishes late does not replace a later one. */
+  const skillPreviewSeqRef = useRef(0);
 
   // Staged multi-modal knowledge uploaded after createBot succeeds
   const [stagedKnowledge, setStagedKnowledge] = useState<ReadonlyArray<StagedKnowledgeItem>>([]);
@@ -297,13 +316,17 @@ export function NewBotDialog({
   const loadSkillPreview = async (
     source: Omit<PendingSkillImport, "companionCount" | "skillFileName">,
   ) => {
+    skillPreviewSeqRef.current += 1;
+    const seq = skillPreviewSeqRef.current;
     setSkillBusy(true);
     setError(null);
     setSkillPreview(null);
     try {
       const data = await previewBotSkillImport(source);
+      if (skillPreviewSeqRef.current !== seq) return;
       setSkillPreview({ data, source });
     } catch (cause) {
+      if (skillPreviewSeqRef.current !== seq) return;
       setError(errorText(cause));
     }
     setSkillBusy(false);
@@ -331,7 +354,7 @@ export function NewBotDialog({
 
   const handleSkillFilePick = async (files: FileList | null) => {
     const file = files?.[0];
-    if (!file) return;
+    if (!file || skillBusy) return;
     try {
       const rawMarkdown = await file.text();
       await loadSkillPreview({ rawMarkdown, fileName: file.name });
@@ -453,9 +476,12 @@ export function NewBotDialog({
       setSkillCatalog(null);
       setSkillFilter("");
       setSkillUrl("");
+      skillPreviewSeqRef.current += 1;
+      setSkillBusy(false);
       setSkillPreview(null);
       setPendingSkill(null);
       setStagedKnowledge([]);
+      setCreated(null);
       setStageLinkUrl("");
       setStageLinkTitle("");
       setStageFolderPath("");
@@ -502,9 +528,21 @@ export function NewBotDialog({
     }
     setSaving(true);
     setError(null);
+    // Read every file first: one that cannot be read must not leave a bot half set up.
+    const fileContents = new Map<string, string>();
+    for (const item of stagedKnowledge) {
+      if (item.kind === "link" || item.kind === "folder") continue;
+      try {
+        fileContents.set(item.key, await fileToBase64(item.file));
+      } catch (cause) {
+        setError(errorText(cause));
+        setSaving(false);
+        return;
+      }
+    }
     try {
       const trimmedPurpose = purpose.trim();
-      const bot = await createBot({
+      const bot = created ?? (await createBot({
         name: trimmedName,
         avatar,
         runtimeMode,
@@ -517,63 +555,98 @@ export function NewBotDialog({
         ...(template === null
           ? {}
           : { templateId: template.id, enabledTemplateTriggers: [...enabledTriggers] }),
-      });
+      }));
 
-      if (pendingSkill !== null) {
-        await importSkillToBot({
-          id: bot.id,
-          ...(pendingSkill.sourcePath ? { sourcePath: pendingSkill.sourcePath } : {}),
-          ...(pendingSkill.sourceUrl ? { sourceUrl: pendingSkill.sourceUrl } : {}),
-          ...(pendingSkill.rawMarkdown ? { rawMarkdown: pendingSkill.rawMarkdown } : {}),
-          ...(pendingSkill.fileName ? { fileName: pendingSkill.fileName } : {}),
-          appendToSoul: false,
-        }).catch(() => undefined);
-      }
-
-      for (const item of stagedKnowledge) {
-        if (item.kind === "link") {
-          await addBotKnowledgeLink({
-            id: bot.id,
-            url: item.url,
-            ...(item.title ? { title: item.title } : {}),
-            snapshot: item.snapshot,
-          }).catch(() => undefined);
-        } else if (item.kind === "folder") {
-          await addBotKnowledgeFolder({
-            id: bot.id,
-            path: item.path,
-            ...(item.title ? { title: item.title } : {}),
-          }).catch(() => undefined);
-        } else {
-          const contentBase64 = await fileToBase64(item.file);
-          await addBotKnowledgeFile({
-            id: bot.id,
-            fileName: item.file.name,
-            contentBase64,
-            kind: item.kind,
-            ...(item.file.type ? { mimeType: item.file.type } : {}),
-            title: item.file.name,
-            ...(item.kind === "image" && item.tag ? { tag: item.tag } : {}),
-          }).catch(() => undefined);
+      const problems: string[] = [];
+      const warnings: string[] = [];
+      const attempt = async (what: string, work: () => Promise<unknown>) => {
+        try {
+          await work();
+          return true;
+        } catch (cause) {
+          problems.push(`${what}: ${errorText(cause)}`);
+          return false;
         }
+      };
+
+      const skill = pendingSkill;
+      const skillAdded =
+        skill === null ||
+        (await attempt(skill.skillFileName, async () => {
+          const result = await importSkillToBot({
+          id: bot.id,
+            ...(skill.sourcePath ? { sourcePath: skill.sourcePath } : {}),
+            ...(skill.sourceUrl ? { sourceUrl: skill.sourceUrl } : {}),
+            ...(skill.rawMarkdown ? { rawMarkdown: skill.rawMarkdown } : {}),
+            ...(skill.fileName ? { fileName: skill.fileName } : {}),
+            appendToSoul: false,
+          });
+          warnings.push(...result.warnings);
+        }));
+
+      const notAdded: StagedKnowledgeItem[] = [];
+      for (const item of stagedKnowledge) {
+        const added = await attempt(stagedItemName(item), () =>
+          item.kind === "link"
+            ? addBotKnowledgeLink({
+                id: bot.id,
+                url: item.url,
+                ...(item.title ? { title: item.title } : {}),
+                snapshot: item.snapshot,
+              })
+            : item.kind === "folder"
+              ? addBotKnowledgeFolder({
+                  id: bot.id,
+                  path: item.path,
+                  ...(item.title ? { title: item.title } : {}),
+                })
+              : addBotKnowledgeFile({
+                  id: bot.id,
+                  fileName: item.file.name,
+                  contentBase64: fileContents.get(item.key) ?? "",
+                  kind: item.kind,
+                  ...(item.file.type ? { mimeType: item.file.type } : {}),
+                  title: item.file.name,
+                  ...(item.kind === "image" && item.tag ? { tag: item.tag } : {}),
+                }),
+        );
+        if (!added) notAdded.push(item);
       }
 
       const customSchedule =
         template === null ? quickSchedulePayload(quickSchedule, draftedSchedule) : null;
-      if (customSchedule !== null) {
+      let scheduleSaved = created?.scheduleSaved ?? false;
+      if (customSchedule !== null && !scheduleSaved) {
         const taskPrompt =
           trimmedPurpose.length > 0
             ? `${trimmedPurpose}\n\nIf there is nothing worth telling the owner, reply with [[kingscode:quiet]].`
             : "Do your regular check-in and share a short update. If there is nothing worth telling the owner, reply with [[kingscode:quiet]].";
-        await upsertBotSchedule({
-          botId: bot.id,
-          title: customSchedule.title,
-          prompt: taskPrompt,
-          enabled: true,
-          schedule: customSchedule.schedule,
-          runsIn: "new_chat",
-          resultsTo: "notification",
-        }).catch(() => undefined);
+        scheduleSaved = await attempt(gt("Schedule"), () =>
+          upsertBotSchedule({
+            botId: bot.id,
+            title: customSchedule.title,
+            prompt: taskPrompt,
+            enabled: true,
+            schedule: customSchedule.schedule,
+            runsIn: "new_chat",
+            resultsTo: "notification",
+          }),
+        );
+      }
+      if (warnings.length > 0) {
+        toastManager.add({
+          type: "warning",
+          title: gt("Some of the skill was left out"),
+          description: warnings.join(" · "),
+        });
+      }
+      if (problems.length > 0) {
+        setCreated({ id: bot.id, name: bot.name, scheduleSaved });
+        if (skillAdded) setPendingSkill(null);
+        setStagedKnowledge(notAdded);
+        setError(problems.join(" · "));
+        setSaving(false);
+        return;
       }
       close(false);
       void navigate({ to: "/bots", search: { bot: bot.id, tab: "overview" } });
@@ -611,11 +684,18 @@ export function NewBotDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!saving) close(next);
+      }}
+    >
       <DialogPopup className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {step === "pick"
+            {created !== null
+              ? gt("{name} is almost ready", { name: created.name })
+              : step === "pick"
               ? gt("New specialist agent")
               : step === "skill"
                 ? gt("Convert a Skill to a specialist")
@@ -626,7 +706,9 @@ export function NewBotDialog({
                     : gt("When should it work?")}
           </DialogTitle>
           <DialogDescription>
-            {step === "pick"
+            {created !== null
+              ? gt("The agent was created, but some of its setup could not be added.")
+              : step === "pick"
               ? gt(
                   "Describe what you need, convert an existing Skill, or start from scratch. Default packs are optional.",
                 )
@@ -642,7 +724,7 @@ export function NewBotDialog({
                     ? gt("Choose which AI model powers it and how much it can do on its own.")
                     : gt("Choose which automatic schedules start turned on.")}
           </DialogDescription>
-          {step === "pick" ? null : (
+          {step === "pick" || created !== null ? null : (
             <ol className="flex items-center gap-1.5 pt-1" aria-label={gt("Steps")}>
               {steps.slice(1).map((entry, index) => (
                 <li
@@ -658,7 +740,13 @@ export function NewBotDialog({
           )}
         </DialogHeader>
 
-        {step === "pick" ? (
+        {created !== null ? (
+          <DialogPanel>
+            <p className="text-sm text-muted-foreground">
+              {gt("Try again to add what is missing, or open the agent and add it later in Setup.")}
+            </p>
+          </DialogPanel>
+        ) : step === "pick" ? (
           <DialogPanel className="space-y-5">
             <form
               className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3"
@@ -861,7 +949,7 @@ export function NewBotDialog({
               className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (skillUrl.trim()) void loadSkillPreview({ sourceUrl: skillUrl.trim() });
+                if (skillUrl.trim() && !skillBusy) void loadSkillPreview({ sourceUrl: skillUrl.trim() });
               }}
             >
               <label className="flex items-center gap-1.5 text-xs font-medium" htmlFor="skill-url">
@@ -898,6 +986,7 @@ export function NewBotDialog({
                 <Button
                   size="xs"
                   variant="outline"
+                  disabled={skillBusy}
                   onClick={() => skillFileRef.current?.click()}
                 >
                   <UploadIcon className="size-3" />
@@ -1023,7 +1112,12 @@ export function NewBotDialog({
                     ? ` · ${gt("+{count} companion files", { count: pendingSkill.companionCount })}`
                     : ""}
                 </span>
-                <Button size="xs" variant="ghost" onClick={() => setPendingSkill(null)}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => setPendingSkill(null)}
+                >
                   {gt("Clear")}
                 </Button>
               </p>
@@ -1126,12 +1220,14 @@ export function NewBotDialog({
                 <div className="grid gap-1.5 sm:grid-cols-[1fr_10rem_auto]">
                   <Input
                     value={stageLinkUrl}
+                    aria-label={gt("Link URL")}
                     placeholder="https://example.com/spec"
                     className="h-8 text-xs"
                     onChange={(event) => setStageLinkUrl(event.target.value)}
                   />
                   <Input
                     value={stageLinkTitle}
+                    aria-label={gt("Link label")}
                     placeholder={gt("Link label")}
                     className="h-8 text-xs"
                     onChange={(event) => setStageLinkTitle(event.target.value)}
@@ -1140,7 +1236,7 @@ export function NewBotDialog({
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={!stageLinkUrl.trim()}
+                    disabled={saving || !stageLinkUrl.trim()}
                     onClick={stageLink}
                   >
                     <Link2Icon className="size-3" />
@@ -1154,12 +1250,14 @@ export function NewBotDialog({
                 <div className="grid gap-1.5 sm:grid-cols-[1fr_10rem_auto]">
                   <Input
                     value={stageFolderPath}
+                    aria-label={gt("Local folder path (read-only live reference)")}
                     placeholder={gt("Local folder path (read-only live reference)")}
                     className="h-8 text-xs"
                     onChange={(event) => setStageFolderPath(event.target.value)}
                   />
                   <Input
                     value={stageFolderTitle}
+                    aria-label={gt("Folder label")}
                     placeholder={gt("Folder label")}
                     className="h-8 text-xs"
                     onChange={(event) => setStageFolderTitle(event.target.value)}
@@ -1168,7 +1266,7 @@ export function NewBotDialog({
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={!stageFolderPath.trim()}
+                    disabled={saving || !stageFolderPath.trim()}
                     onClick={stageFolder}
                   >
                     <FolderOpenIcon className="size-3" />
@@ -1183,16 +1281,17 @@ export function NewBotDialog({
                         className="flex items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-xs"
                       >
                         <span className="min-w-0 truncate">
-                          {item.kind === "link"
-                            ? item.title || item.url
-                            : item.kind === "folder"
-                              ? item.title || item.path
-                              : `${item.file.name}${item.kind === "image" && item.tag ? ` (${knowledgeTagLabel(item.tag, messages)})` : ""}`}
+                          {stagedItemName(item)}
+                          {item.kind === "image" && item.tag
+                            ? ` (${knowledgeTagLabel(item.tag, messages)})`
+                            : ""}
                         </span>
                         <Button
                           type="button"
                           size="icon-xs"
                           variant="ghost-destructive"
+                          aria-label={gt("Remove {name}", { name: stagedItemName(item) })}
+                          disabled={saving}
                           onClick={() =>
                             setStagedKnowledge((current) =>
                               current.filter((entry) => entry.key !== item.key),
@@ -1387,7 +1486,23 @@ export function NewBotDialog({
           </p>
         )}
         <DialogFooter>
-          {step === "pick" ? (
+          {created !== null ? (
+            <>
+              <Button
+                variant="outline"
+                disabled={saving}
+                onClick={() => {
+                  close(false);
+                  void navigate({ to: "/bots", search: { bot: created.id, tab: "overview" } });
+                }}
+              >
+                {gt("Open agent")}
+              </Button>
+              <Button disabled={saving} onClick={() => void create()}>
+                {saving ? gt("Adding…") : gt("Try again")}
+              </Button>
+            </>
+          ) : step === "pick" ? (
             <Button variant="outline" onClick={() => close(false)}>
               {gt("Cancel")}
             </Button>
@@ -1396,7 +1511,7 @@ export function NewBotDialog({
               {gt("Back")}
             </Button>
           )}
-          {step === "profile" && !isLast ? (
+          {created !== null ? null : step === "profile" && !isLast ? (
             <>
               <Button variant="outline" disabled={saving} onClick={next}>
                 {gt("More options")}

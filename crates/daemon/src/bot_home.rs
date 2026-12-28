@@ -27,8 +27,9 @@ use tokio::io::AsyncWriteExt;
 /// The largest SOUL.md or MEMORY.md the daemon writes; the UI asks the user to trim past this.
 pub(crate) const MAX_HOME_FILE_BYTES: usize = 64 * 1024;
 
-/// Maximum size for one uploaded knowledge file or image (10 MB).
-pub(crate) const MAX_KNOWLEDGE_FILE_BYTES: usize = 10 * 1024 * 1024;
+/// Maximum size for one uploaded knowledge file or image (3 MB). Uploads arrive base64-encoded in
+/// one WebSocket message, so this has to stay under three quarters of the message size limit.
+pub(crate) const MAX_KNOWLEDGE_FILE_BYTES: usize = 3_000_000;
 
 /// Maximum number of entries tracked in a specialist's `knowledge.json`.
 pub(crate) const MAX_KNOWLEDGE_ENTRIES: usize = 64;

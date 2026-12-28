@@ -37,6 +37,10 @@ const BOT_RUN_COLUMNS: &str = "id, bot_id, automation_id, thread_id, subject, st
 /// How many inter-agent messages are kept before the oldest are pruned.
 const BOT_MESSAGE_KEEP: i64 = 500;
 
+/// Messages newer than this are never pruned: the per-sender rate limit counts them, so a burst
+/// from other bots must not reset it. At least as long as the daemon's rate-limit window.
+const BOT_MESSAGE_RATE_WINDOW_MS: i64 = 10 * 60 * 1_000;
+
 /// Columns `row_to_bot_message` reads, in `SELECT` order (aliased `m` joined to `bots` as `fb`/`tb`).
 const BOT_MESSAGE_COLUMNS: &str = "m.id, m.from_bot_id, COALESCE(fb.name, 'Agent') AS from_bot_name, \
     m.to_bot_id, COALESCE(tb.name, 'Agent') AS to_bot_name, m.kind, m.subject, m.body, \
@@ -1549,10 +1553,22 @@ impl CoreStore {
             .await
         {
             Ok(done) if done.rows_affected() == 0 => {
-                Err(CoreError::NotFound(format!("bot run '{run_id}'")))
+                return Err(CoreError::NotFound(format!("bot run '{run_id}'")));
             }
+            Ok(_) => (),
+            Err(err) => return Err(db_err("set_bot_run_thread", err)),
+        }
+        // The message that woke this run was recorded before its chat existed.
+        match sqlx::query(
+            "UPDATE bot_messages SET to_thread_id = ? WHERE to_run_id = ? AND to_thread_id IS NULL",
+        )
+        .bind(thread_id)
+        .bind(run_id)
+        .execute(self.db().writer())
+        .await
+        {
             Ok(_) => Ok(()),
-            Err(err) => Err(db_err("set_bot_run_thread", err)),
+            Err(err) => Err(db_err("set_bot_run_thread_messages", err)),
         }
     }
 
@@ -2461,9 +2477,10 @@ impl CoreStore {
         }
 
         let _ = sqlx::query(
-            "DELETE FROM bot_messages WHERE id NOT IN \
+            "DELETE FROM bot_messages WHERE created_at_ms < ? AND id NOT IN \
              (SELECT id FROM bot_messages ORDER BY created_at_ms DESC, rowid DESC LIMIT ?)",
         )
+        .bind(created_at_ms - BOT_MESSAGE_RATE_WINDOW_MS)
         .bind(BOT_MESSAGE_KEEP)
         .execute(self.db().writer())
         .await;
@@ -2525,6 +2542,38 @@ impl CoreStore {
         rows.iter().map(row_to_bot_message).collect()
     }
 
+    /// Lists recent messages exchanged between two bots, in either direction, newest first.
+    ///
+    /// # Errors
+    /// `Database` when the rows cannot be read.
+    pub async fn list_bot_messages_between(
+        &self,
+        bot_id: &str,
+        other_bot_id: &str,
+        limit: i64,
+    ) -> Result<Vec<BotMessage>, CoreError> {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+             LEFT JOIN bots fb ON fb.id = m.from_bot_id \
+             LEFT JOIN bots tb ON tb.id = m.to_bot_id \
+             WHERE (m.from_bot_id = ? AND m.to_bot_id = ?) \
+                OR (m.from_bot_id = ? AND m.to_bot_id = ?) \
+             ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT ?"
+        )))
+        .bind(bot_id)
+        .bind(other_bot_id)
+        .bind(other_bot_id)
+        .bind(bot_id)
+        .bind(limit.clamp(1, 200))
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_bot_messages_between", err)),
+        };
+        rows.iter().map(row_to_bot_message).collect()
+    }
+
     /// Counts non-status-check messages sent by `from_bot_id` at or after `since_ms`.
     ///
     /// # Errors
@@ -2569,7 +2618,8 @@ impl CoreStore {
         .map_err(|err| db_err("count_bot_status_checks_since", err))
     }
 
-    /// Records the destination run and thread started by a message, if it woke the peer.
+    /// Records the destination run and thread started by a message, if it woke the peer. Without
+    /// a thread it takes the one the run has already opened, if any.
     ///
     /// # Errors
     /// `Database` when the row cannot be updated.
@@ -2580,12 +2630,17 @@ impl CoreStore {
         to_thread_id: Option<&str>,
     ) -> Result<(), CoreError> {
         if let Err(err) =
-            sqlx::query("UPDATE bot_messages SET to_run_id = ?, to_thread_id = ? WHERE id = ?")
-                .bind(to_run_id)
-                .bind(to_thread_id)
-                .bind(message_id)
-                .execute(self.db().writer())
-                .await
+            sqlx::query(
+                "UPDATE bot_messages SET to_run_id = ?, \
+                 to_thread_id = COALESCE(?, (SELECT thread_id FROM bot_runs WHERE id = ?)) \
+                 WHERE id = ?",
+            )
+            .bind(to_run_id)
+            .bind(to_thread_id)
+            .bind(to_run_id)
+            .bind(message_id)
+            .execute(self.db().writer())
+            .await
         {
             return Err(db_err("set_bot_message_run", err));
         }

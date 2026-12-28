@@ -160,6 +160,10 @@ pub fn additional_scope_for_method(method: &str) -> Option<AuthScope> {
     match method {
         // Writes a file with what the board holds, so it takes reading the board too.
         "boards.exportFile" => Some(AuthScope::OrchestrationRead),
+        // Read a file or folder the client names by path.
+        "bots.skills.previewImport"
+        | "bots.skills.importToBot"
+        | "bots.knowledge.addFolder" => Some(AuthScope::FilesystemRead),
         _ => None,
     }
 }
