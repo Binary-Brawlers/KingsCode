@@ -34,6 +34,7 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { exportThreadAsMarkdown } from "../threadExport";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@kingscode/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
@@ -354,6 +355,20 @@ export function useThreadActionMenu(input: {
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
+        case "export-markdown": {
+          // A long thread loads page by page first.
+          const loadingToast = toastManager.add({
+            type: "loading",
+            title: m(msg("Exporting thread…")),
+            timeout: 0,
+          });
+          const result = await settlePromise(() => exportThreadAsMarkdown(threadRef, thread.title));
+          toastManager.close(loadingToast);
+          if (result._tag === "Failure") {
+            failureToast(m(msg("Failed to export thread")), squashAtomCommandFailure(result));
+          }
+          return;
+        }
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>

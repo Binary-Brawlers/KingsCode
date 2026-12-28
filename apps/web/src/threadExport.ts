@@ -1,0 +1,91 @@
+import { runAtomCommand } from "@kingscode/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@kingscode/contracts";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-react";
+
+import { m } from "./i18n/messages";
+import { saveTextFile } from "./lib/saveTextFile";
+import { appAtomRegistry } from "./rpc/atomRegistry";
+import { environmentThreadDetails, threadEnvironment } from "./state/threads";
+import {
+  loadWholeThread,
+  threadMarkdown,
+  threadMarkdownFilename,
+  type ExportedThread,
+  type ThreadExportSnapshot,
+} from "./threadExport.logic";
+
+const LOAD_TIMEOUT_MS = 30_000;
+
+type ThreadRead = ThreadExportSnapshot | "unavailable" | null;
+
+async function readWholeThread(ref: ScopedThreadRef, title: string): Promise<ExportedThread> {
+  // Not the "quiet" thread: that one leaves out text an agent is still writing.
+  const snapshotAtom = Atom.make((get): ThreadRead => {
+    const state = get(environmentThreadDetails.stateAtom(ref));
+    const thread = Option.getOrNull(state.data);
+    if (state.status === "deleted") return "unavailable";
+    if (thread === null) return Option.isNone(state.error) ? null : "unavailable";
+    if (state.history.loading) return null;
+    return {
+      title,
+      items: thread.visibleTurnItems,
+      hasMoreHistory: state.history.hasMoreHistory,
+    };
+  });
+  // Keeps the thread open between pages, also when it is not the one on screen.
+  const unmount = appAtomRegistry.mount(snapshotAtom);
+  try {
+    return await loadWholeThread({
+      readThread: () => settledThread(snapshotAtom),
+      loadEarlier: async () => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.loadEarlierHistory,
+          { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+          { label: "load thread history to export", reportFailure: false },
+        );
+        return result._tag === "Success" ? result.value._tag : "error";
+      },
+    });
+  } finally {
+    unmount();
+  }
+}
+
+function settledThread(atom: Atom.Atom<ThreadRead>): Promise<ThreadExportSnapshot> {
+  return new Promise((resolve, reject) => {
+    const cleanups: Array<() => void> = [];
+    const check = (value: ThreadRead) => {
+      if (value === null) return;
+      for (const cleanup of cleanups) cleanup();
+      if (value === "unavailable") reject(unavailable());
+      else resolve(value);
+    };
+    const current = appAtomRegistry.get(atom);
+    if (current !== null) return check(current);
+    const timer = setTimeout(() => {
+      for (const cleanup of cleanups) cleanup();
+      reject(unavailable());
+    }, LOAD_TIMEOUT_MS);
+    cleanups.push(() => clearTimeout(timer), appAtomRegistry.subscribe(atom, check));
+  });
+}
+
+function unavailable(): Error {
+  return new Error(m(msg("This thread could not be loaded.")));
+}
+
+/** Saves the whole thread as a Markdown file. Resolves to `false` when the user cancelled. */
+export async function exportThreadAsMarkdown(
+  ref: ScopedThreadRef,
+  title: string,
+): Promise<boolean> {
+  const thread = await readWholeThread(ref, title);
+  return saveTextFile(
+    threadMarkdownFilename(title),
+    threadMarkdown(thread),
+    "text/markdown;charset=utf-8",
+  );
+}
