@@ -1147,7 +1147,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const { bots: directoryBots } = useBotDirectory();
+  const { bots: directoryBots, autoFloat: stageAutoFloat } = useBotDirectory();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
   const [summoningAgents, setSummoningAgents] = useState(false);
   const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } =
@@ -2502,7 +2502,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 summoned.length === 1
                   ? gt("Summoned {name}", { name: summoned[0]!.name })
                   : gt("Summoned {count} agents", { count: okCount }),
-              description: gt("They are floating onto your desktop stage."),
+              description: stageAutoFloat
+                ? gt("They are floating onto your desktop stage.")
+                : gt("Working in the background. Enable Desktop stage to watch live."),
             });
           }
           if (firstErr && firstErr.status === "rejected") {

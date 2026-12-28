@@ -126,7 +126,7 @@ const BotDirectory = createContext<BotDirectoryValue>({
   nowMs: 0,
   loaded: false,
   error: null,
-  autoFloat: true,
+  autoFloat: false,
   pinnedBotIds: [],
   zenMode: false,
 });
@@ -146,7 +146,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const [savedPet, setSavedPet] = useLocalStorage("kingscode:bots:pet", null, PetSetting);
   const [autoFloat, setAutoFloat] = useLocalStorage(
     "kingscode:bots:autoFloat",
-    true,
+    false,
     Schema.Boolean,
   );
   const [pinnedBotIds, setPinnedBotIds] = useLocalStorage(
@@ -636,7 +636,7 @@ function StagePublisher({
       const finishedMs = latestRun?.finishedAt ? Date.parse(latestRun.finishedAt) : 0;
       const celebrating =
         latestRun?.status === "done" && finishedMs > 0 && nowMs - finishedMs < 6_000;
-      const shouldSurface = pinned || (autoFloat && (working || needsYou || celebrating));
+      const shouldSurface = pinned || (autoFloat && (working || celebrating));
       if (!shouldSurface) continue;
       const questionItem = summary.items.find((item) => item.status === "needs_you") ?? null;
       result.push({
