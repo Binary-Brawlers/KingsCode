@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
 import { deckhandAt, driftAt, goldAt, MOMENTS, momentAt, NAME, pointerAt, progressOf, readHarbour, screenAt, STILLS, swellAt, wordsAt } from "@/lib/harbour";
+import { useNear } from "@/lib/near";
 import type { BotAct } from "./KingsBot";
 import { Tip } from "./Tip";
 
@@ -127,7 +128,7 @@ export function HarbourSection() {
   // What the visitor pressed; until then the scroll decides.
   const [choice, setChoice] = useState<"stop" | "go" | null>(null);
   const [seen, setSeen] = useState(false);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [beat, setBeat] = useState(0);
   const now = useRef(0);
   const held = useRef<number | null>(null);

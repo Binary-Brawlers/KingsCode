@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
+import { useNear } from "@/lib/near";
 import { approvedAt, castlesAt, MOMENTS, momentAt, passedAt, progressOf, readRide, rideAt, riderAt, scanAt, screenAt, wordsAt } from "@/lib/ride";
 import type { BotAct } from "./KingsBot";
 import { PhoneMock } from "./PhoneMock";
@@ -134,7 +135,7 @@ export function RemoteSection() {
   const [still, setStill] = useState(0);
   const [moment, setMoment] = useState(0);
   const [seen, setSeen] = useState(false);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [beat, setBeat] = useState(0);
 
   useEffect(() => {

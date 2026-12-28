@@ -46,6 +46,11 @@ for (const width of [320, 390, 1440]) {
     await page.route(rig, (route) => route.abort());
     await page.goto("http://localhost/");
     await page.getByText("See what’s new in 1.3.0-beta.1").waitFor();
+    // Every scene fetches its pictures soon after the page, not only once you reach it,
+    // so a page left open keeps them when the connection drops.
+    for (const id of ["agents", "compare", "architecture", "computer-use", "anywhere"]) {
+      await page.locator(`#${id}[data-near="true"]`).waitFor({ state: "attached" });
+    }
     const button = (name) => page.getByRole("button", { name, exact: true });
     // The header keeps off the text while you read, and waits at the start of the page.
     const revealNav = async () => {

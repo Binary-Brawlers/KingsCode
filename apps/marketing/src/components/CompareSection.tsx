@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
 import { builderAt, clockAt, edgeAt, readIsles, RESULTS, workAt } from "@/lib/isles";
+import { useNear } from "@/lib/near";
 import type { BotAct } from "./KingsBot";
 import { Check, RotateCcw } from "./LineIcons";
 
@@ -93,7 +94,7 @@ export function CompareSection() {
   const track = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [reduced, setReduced] = useState(true);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [seen, setSeen] = useState(false);
   const [done, setDone] = useState(true);
   const [kept, setKept] = useState<number | null>(null);
