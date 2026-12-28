@@ -597,7 +597,7 @@
   color: var(--ink);
 }
 .dark .block-section.ride { --ink: #f6f8ff; --soft: #cfd8f8; }
-.ride-track { position: relative; height: calc(100svh + 3 * 66svh); }
+.ride-track { position: relative; height: calc(100svh + 4 * 62svh); }
 .ride-stage {
   --c: 2;
   --ph: min(600px, 64svh);
@@ -851,6 +851,20 @@
 .phone-machines [data-on="false"] { opacity: 0.55; }
 .phone-machines [data-on="false"] i { background: #6b7180; box-shadow: none; }
 .ride .phone-add { display: flex; align-items: center; justify-content: center; gap: 0.55em; height: 3.2em; border: 1px dashed #ffffff2b; border-radius: 1.2em; color: #c9ccd5; }
+/* Claude's app, where a thread can be started too. */
+.phone-page.claude { gap: 0.9em; color: #1a1a19; background: #faf9f5; }
+.phone-claude { position: relative; display: grid; place-items: center; height: 2.7em; margin-bottom: 0.4em; }
+.phone-claude span { position: absolute; left: 0; display: grid; place-items: center; width: 2.7em; height: 2.7em; border-radius: 50%; background: #fff; box-shadow: 0 0.1em 0.5em #0002; }
+.phone-claude img { width: 1.8em; height: 1.8em; }
+.phone-page.claude svg { color: #1a1a19; }
+.ride .phone-page.claude p { font-size: 1.12em; }
+.phone-page.claude .phone-you { background: #efece3; }
+.ride .phone-page.claude .phone-did { display: flex; align-items: center; gap: 0.5em; margin-top: 0.3em; font-size: 1em; color: #73726c; }
+.phone-page.claude .phone-did svg { height: 1em; color: #73726c; }
+.ride .phone-page.claude .phone-reply { margin-top: auto; padding: 0.8em 1.2em; border-radius: 1.6em; font-size: 1em; color: #77756e; background: #fff; box-shadow: 0 0.1em 0.6em #0002; }
+.phone-status { transition: color 0.25s; }
+.ride-phone[data-light] .phone-status { color: #1a1a19; }
+.ride-phone[data-light] .phone-home { background: #1a1a19; }
 .phone-page.camera { --scan: 0; align-items: center; background: radial-gradient(120% 70% at 50% 42%, #4f6a90, #18233a 70%, #0b101c); }
 .phone-code {
   position: absolute;
@@ -931,7 +945,7 @@
 .ride .ride-words p { margin-top: 10px; color: var(--soft); }
 
 @media (width < 64rem) {
-  .ride-track { height: calc(100svh + 3 * 58svh); }
+  .ride-track { height: calc(100svh + 4 * 56svh); }
   .ride-stage { --ph: min(620px, 51svh); --bot: 100px; }
   .ride-scene :is(.ride-curtain, .ride-moon) { display: none; }
   .ride-clouds { top: 32svh; }

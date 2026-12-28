@@ -46,7 +46,10 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
             <a href={`${home}#bots`}>Bots</a>
             <a href={`${home}#workflows`}>Tasks</a>
             <a href={`${home}#agents`}>Agents</a>
+            <a href={`${home}#compare`}>Compare models</a>
             <a href={`${home}#architecture`}>Your computer</a>
+            <a href={`${home}#computer-use`}>Computer use</a>
+            <a href={`${home}#anywhere`}>Your phone</a>
           </nav>
           <nav aria-label="Project">
             <strong>Project</strong>

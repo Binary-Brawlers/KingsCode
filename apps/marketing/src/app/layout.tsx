@@ -8,6 +8,8 @@ import "./hero.css";
 import "./bots.css";
 import "./features.css";
 import "./sections.css";
+import "./isles.css";
+import "./harbour.css";
 import "./motion.css";
 
 const geist = Geist({

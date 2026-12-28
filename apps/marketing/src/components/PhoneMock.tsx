@@ -92,6 +92,16 @@ export function PhoneMock() {
                 <p className="phone-add"><Cable size={17} /> Add environment</p>
               </div>
             </div>
+            <div className="phone-page claude">
+              <div className="phone-claude">
+                <span><Glyph d="M4 7h16M4 12h11M4 17h16" size={18} /></span>
+                <Image src="/claude.svg" alt="" width={26} height={26} />
+              </div>
+              <p className="phone-you">Fix the menu on phones in storefront. It covers the page and won’t close.</p>
+              <p className="phone-did"><Check size={15} /> Fix the storefront menu</p>
+              <p>I started a thread in storefront on your computer. Claude Code is working on it now, in its own copy of the project.</p>
+              <p className="phone-reply">Reply to Claude</p>
+            </div>
 
             <div className="phone-status">
               <b>9:41</b>

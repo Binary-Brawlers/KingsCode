@@ -653,9 +653,39 @@ const ACTS: readonly (readonly BotAct[])[] = [
 const MORE = [
   ["key", "Keep secrets private", "Agents ask for passwords and keys in a private form. They’re saved to a file on your computer."],
   ["hourglass", "Resume after usage limits", "The thread can wait for the limit to reset, then continue."],
+  ["later", "Send later", "Send a message at a set time, or when another thread finishes."],
   ["crate", "Import past sessions", "Bring in Claude Code and Codex sessions from a project’s folder."],
   ["fork", "Fork a thread", "Start a new thread from any response and keep the original."],
+  ["picture", "Get pictures from agents", "Agents can send images and short clips while they work."],
 ] as const;
+
+/** KingsBot on the visitor's desktop, with a request to answer. */
+function DesktopBot() {
+  const [answer, setAnswer] = useState<"approved" | "declined" | null>(null);
+  return (
+    <div className="desk">
+      <div className="desk-picture">
+        <div className="desk-card" role="group" aria-label="A request from KingsBot">
+          <b role="status">{answer === "approved" ? "Approved" : answer ? "Declined" : "Approval needed"}</b>
+          <code>pnpm test invoices</code>
+          <div>
+            {answer ? (
+              <button type="button" onClick={() => setAnswer(null)}><RotateCcw size={12} /> Reset</button>
+            ) : (
+              <>
+                <button type="button" onClick={() => setAnswer("declined")}>Decline</button>
+                <button type="button" className="strong" onClick={() => setAnswer("approved")}>Approve</button>
+              </>
+            )}
+          </div>
+        </div>
+        <span className="desk-bot" aria-hidden="true" style={{ backgroundImage: `url(/site/pose-${answer === "approved" ? 5 : answer ? 4 : 1}.webp)` }} />
+      </div>
+      <h4>Keep KingsBot on your desktop</h4>
+      <p>Reply and approve requests without opening KingsCode.</p>
+    </div>
+  );
+}
 
 export function WorkflowSection() {
   const track = useRef<HTMLDivElement>(null);
@@ -855,7 +885,8 @@ export function WorkflowSection() {
       </div>
 
       <div className="wrap build-more">
-        <h3>Available in every thread</h3>
+        <h3>More in KingsCode</h3>
+        <div className="more-grid">
         <ul>
           {MORE.map(([name, title, text]) => (
             <li key={name}>
@@ -865,6 +896,8 @@ export function WorkflowSection() {
             </li>
           ))}
         </ul>
+        <DesktopBot />
+        </div>
       </div>
     </section>
   );

@@ -16,8 +16,9 @@ const moments = [
   { name: "Scan to connect", detail: "KingsCode opens in your phone’s browser." },
   { name: "Approve requests", detail: "Tap to approve or decline. Your computer needs to stay on." },
   { name: "Switch between computers", detail: "Connect over Wi-Fi, or through Tailscale when you’re away." },
+  { name: "Ask from Claude", detail: "Start a thread on your computer, or check how one is going." },
 ];
-const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"]];
+const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"], ["Relaying", "Nodding"]];
 
 const at = (x: number, y: number, w: number, h: number) => ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
 
@@ -45,6 +46,7 @@ function painter(stage: HTMLElement) {
   const letter = one(".ride-letter");
   const phone = one(".ride-phone");
   const pages = all(".phone-page");
+  const status = one(".phone-status");
   const words = all(".ride-words");
   const tickets = all(".ride-tickets button");
   let view = readRide(stage);
@@ -101,6 +103,8 @@ function painter(stage: HTMLElement) {
       page.style.opacity = (1 - covered * 0.6).toFixed(3);
       page.style.visibility = risen > 0 && covered < 1 ? "visible" : "hidden";
     });
+    // Claude’s own app is light, so the clock above it turns dark.
+    if (changed(status, String(screen > MOMENTS - 0.5))) phone.toggleAttribute("data-light", screen > MOMENTS - 0.5);
     const scan = scanAt(progress).toFixed(3);
     if (changed(pages[0].firstElementChild as HTMLElement, scan)) pages[0].style.setProperty("--scan", scan);
     const approved = approvedAt(progress);

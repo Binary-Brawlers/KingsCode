@@ -2,6 +2,8 @@ import { BotShowcase } from "@/components/BotShowcase";
 import { AgentHandoffSection } from "@/components/AgentHandoffSection";
 import { ArchitectureSection } from "@/components/ArchitectureSection";
 import { RemoteSection } from "@/components/RemoteSection";
+import { CompareSection } from "@/components/CompareSection";
+import { HarbourSection } from "@/components/HarbourSection";
 import { WorkflowSection } from "@/components/WorkflowSection";
 import { DownloadHub } from "@/components/DownloadHub";
 import { Footer } from "@/components/Footer";
@@ -31,7 +33,9 @@ export default async function HomePage() {
           <BotShowcase />
           <WorkflowSection />
           <AgentHandoffSection />
+          <CompareSection />
           <ArchitectureSection />
+          <HarbourSection />
           <RemoteSection />
           <DownloadHub />
         </main>

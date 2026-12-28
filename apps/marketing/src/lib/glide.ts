@@ -39,7 +39,7 @@ export function glide(
     if (soft < 0 || !seen) soft = target;
     else soft += (target - soft) * (1 - Math.exp(-elapsed / 80));
     if (Math.abs(target - soft) < 0.0001) soft = target;
-    // Six scenes share this page. One that is out of sight is painted once as
+    // Eight scenes share this page. One that is out of sight is painted once as
     // it leaves, and after that only told now and then how far away it is.
     if (seen) unseen = undefined;
     else if (unseen !== undefined && Math.abs(offset - unseen) < view * 0.2) return;
