@@ -563,15 +563,19 @@ mod tests {
             checked(store.get_peer_thread_origin(&thread.id).await),
             Some(origin.clone())
         );
-        assert!(
+        // The user may raise their own copy above the peer's ceiling; the origin still records it.
+        checked(
             store
-                .set_thread_runtime_mode(&thread.id, RuntimeMode::Auto)
-                .await
-                .is_err()
+                .set_thread_runtime_mode(&thread.id, RuntimeMode::FullAccess)
+                .await,
         );
         assert_eq!(
             checked(store.get_thread(&thread.id).await).runtime_mode,
-            origin.runtime_ceiling
+            RuntimeMode::FullAccess
+        );
+        assert_eq!(
+            checked(store.get_peer_thread_origin(&thread.id).await),
+            Some(origin.clone())
         );
         checked(
             store

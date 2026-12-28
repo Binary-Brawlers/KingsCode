@@ -2943,6 +2943,9 @@ impl CoreStore {
     }
 
     /// Updates a thread's runtime approval mode and broadcasts `ThreadUpdated`.
+    ///
+    /// Only the user's own clients reach this; peer credentials cannot call it. So it may raise
+    /// a peer-launched thread above its peer ceiling: the peer can then no longer send to it.
     pub async fn set_thread_runtime_mode(
         &self,
         thread_id: &str,
@@ -2950,17 +2953,11 @@ impl CoreStore {
     ) -> Result<Thread, CoreError> {
         let now_ms = now_epoch_ms();
         let res = match sqlx::query(
-            // Guard the write itself so a queued peer turn can never run above its ceiling.
-            "UPDATE threads SET runtime_mode = ?, updated_at_ms = ? WHERE id = ?
-             AND ((peer_client_id IS NULL AND peer_runtime_ceiling IS NULL)
-               OR (peer_client_id IS NOT NULL AND ? <= CASE peer_runtime_ceiling
-                 WHEN 'approval-required' THEN 1 WHEN 'auto-accept-edits' THEN 2
-                 WHEN 'auto' THEN 3 WHEN 'full-access' THEN 4 ELSE 0 END))",
+            "UPDATE threads SET runtime_mode = ?, updated_at_ms = ? WHERE id = ?",
         )
         .bind(runtime_mode_str(runtime_mode))
         .bind(now_ms)
         .bind(thread_id)
-        .bind(runtime_mode_rank(runtime_mode))
         .execute(self.db.writer())
         .await
         {
@@ -2968,12 +2965,7 @@ impl CoreStore {
             Err(err) => return Err(db_err("set_thread_runtime_mode", err)),
         };
         if res.rows_affected() == 0 {
-            return match self.get_thread(thread_id).await {
-                Ok(_) => Err(CoreError::InvalidInput(
-                    "runtime mode exceeds peer ceiling".to_string(),
-                )),
-                Err(err) => Err(err),
-            };
+            return Err(CoreError::NotFound(format!("thread '{thread_id}'")));
         }
 
         let thread = match self.get_thread(thread_id).await {

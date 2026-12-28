@@ -126,6 +126,17 @@ async fn store<T: Serialize>(state: &DaemonState, key: &str, value: &T) -> bool 
         .is_ok()
 }
 
+/// The auth clients behind the sessions of the account's other computers.
+pub(crate) async fn session_clients(state: &DaemonState) -> HashSet<String> {
+    let Some(sessions) = stored::<Sessions>(state, SESSIONS).await else {
+        return HashSet::new();
+    };
+    sessions
+        .into_values()
+        .map(|session| session.client_id)
+        .collect()
+}
+
 /// The session on this computer for another one on the account. `None` if the owner revoked it
 /// here or the computer is no longer on the account.
 pub(super) async fn session(
@@ -678,7 +689,7 @@ impl Body for Received {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{DaemonConfig, DaemonHandle};
 
@@ -710,6 +721,13 @@ pub(super) mod tests {
         environment_id: &str,
     ) -> Option<String> {
         admit(state, cfg, Sessions::new(), environment_id, "Laptop").await
+    }
+
+    /// The same for tests outside Connect. Whether it was admitted.
+    pub(crate) async fn admit_computer(state: &DaemonState, environment_id: &str) -> bool {
+        admit_listed(state, &config(), environment_id)
+            .await
+            .is_some()
     }
 
     fn machine(environment_id: &str, label: &str) -> pairing::Machine {
