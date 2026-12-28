@@ -1892,7 +1892,6 @@ impl CodexActor {
             },
             _ => "Codex has some questions.".to_string(),
         };
-        self.flush_buffers(turn).await;
         let pending = match self
             .store
             .insert_pending_user_input(
@@ -1909,6 +1908,16 @@ impl CodexActor {
                 return false;
             }
         };
+        // The completed text is authoritative for a message that was already streaming.
+        if let Some(text) = str_field(item, "text")
+            && let Some(buffer) = turn
+                .message
+                .as_mut()
+                .filter(|buffer| Some(buffer.item_id.as_str()) == str_field(item, "id"))
+        {
+            buffer.text = text.to_string();
+        }
+        self.flush_buffers(turn).await;
         self.append_event(
             Some(&turn.turn_id),
             DurableEvent::UserInputRequested {

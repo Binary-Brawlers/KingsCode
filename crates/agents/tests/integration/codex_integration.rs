@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use kingscode_agents::AgentManager;
@@ -997,6 +998,81 @@ async fn codex_async_questions_are_answered_with_messages() {
     );
     let items = collect_until(&mut sub.live_rx, is_turn_end).await;
     assert_eq!(completed_texts(&durable_events(&items)), vec!["picked:Red"]);
+}
+
+#[tokio::test]
+async fn codex_queued_answers_keep_the_check_on_their_permissions() {
+    let fx = setup().await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+    // Lets any other queued message's turn use the computer, without a check.
+    let unchecked = Arc::new(AtomicUsize::new(0));
+    let count = unchecked.clone();
+    fx.manager.set_computer_use_authorizer(Box::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    fx.send("ask_async_and_end").await;
+    let (request_id, _) = wait_for_question(&mut sub.live_rx).await;
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+
+    // A turn that waits for an approval can't take the answer, so it goes to the queue.
+    fx.send("cmd:rm -rf build").await;
+    let (approval_id, _, _) = wait_for_permission(&mut sub.live_rx).await;
+    let resolution = ok_or_panic(
+        fx.manager
+            .respond_user_input(
+                &fx.thread_id,
+                &request_id,
+                UserInputAction::Accept,
+                Some(json!({ "question_0": "Yes" })),
+            )
+            .await,
+        "answer",
+    );
+    let Some(message) =
+        kingscode_agents::async_questions::answer_message(&resolution.user_input, true)
+    else {
+        panic!("the answer makes a message");
+    };
+    let checked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let turns = checked.clone();
+    let delivered = ok_or_panic(
+        fx.manager
+            .deliver_answer(
+                &fx.thread_id,
+                message,
+                Some(Box::new(move |turn| turns.lock().push(turn.id.clone()))),
+            )
+            .await,
+        "deliver_answer",
+    );
+    assert!(delivered.turn.is_none() && delivered.queued.is_some());
+    assert!(checked.lock().is_empty());
+
+    ok_or_panic(
+        fx.manager
+            .respond_approval(&approval_id, ApprovalDecision::Deny)
+            .await,
+        "deny",
+    );
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert_eq!(
+        completed_texts(&events),
+        vec!["fake-codex: Question: Start now?\nAnswer: Yes"]
+    );
+    // The answer's turn went through its own check, not the unchecked authorizer.
+    let checked = checked.lock().clone();
+    assert_eq!(checked.len(), 1);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DurableEvent::UserMessage { turn_id, .. } if checked.contains(turn_id)
+    )));
+    assert_eq!(unchecked.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

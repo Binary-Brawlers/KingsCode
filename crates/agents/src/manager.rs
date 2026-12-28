@@ -191,6 +191,9 @@ pub struct AgentManager {
     turn_ended_tx: mpsc::UnboundedSender<(String, String, TurnOutcome)>,
     /// Per thread, the queued message a steer interrupted the active turn to start.
     pending_steers: tokio::sync::Mutex<HashMap<String, PendingSteer>>,
+    /// Per queued message, the hook of an answer waiting there (see [`Self::deliver_answer`]).
+    /// Like a steer's, it is not persisted.
+    queued_answer_hooks: Mutex<HashMap<String, Arc<TurnCreatedHook>>>,
     /// Snapshots the workspace before and after each turn; set once by the daemon.
     checkpoint_hook: OnceLock<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's own MCP server; set once by the daemon.
@@ -306,6 +309,7 @@ impl AgentManager {
             short_sessions: RwLock::new(()),
             turn_ended_tx,
             pending_steers: tokio::sync::Mutex::new(HashMap::new()),
+            queued_answer_hooks: Mutex::new(HashMap::new()),
             checkpoint_hook: OnceLock::new(),
             mcp_provider: OnceLock::new(),
             cloud_ai: OnceLock::new(),
@@ -2327,6 +2331,9 @@ impl AgentManager {
         let steer_hook = steer
             .filter(|pending| pending.message.id == queued.id)
             .and_then(|pending| pending.on_created.as_ref());
+        // A queued answer's hook makes the same check.
+        let answer_hook = self.queued_answer_hooks.lock().get(&queued.id).cloned();
+        let steer_hook = steer_hook.or(answer_hook.as_deref());
         let turn = match self
             .send_turn_on_agent_signaled_with_delivery(
                 thread_id,
@@ -2370,6 +2377,7 @@ impl AgentManager {
                 return Err(err);
             }
         };
+        self.queued_answer_hooks.lock().remove(&queued.id);
         // The turn already started, so a failure here only leaves a stale row; don't fail it.
         if let Err(err) = self
             .store
@@ -3058,7 +3066,8 @@ impl AgentManager {
     /// [`async_questions::answer_message`]): in the running turn when it takes input, otherwise
     /// in a turn of its own. Unlike [`Self::steer_with_hook`] it never interrupts the running
     /// turn, which did not stop for the question; the answer then waits at the front of the
-    /// queue. `on_created` records caller permissions if this starts a turn.
+    /// queue. `on_created` records caller permissions if this starts a turn, now or from the
+    /// queue.
     pub async fn deliver_answer(
         &self,
         thread_id: &str,
@@ -3068,7 +3077,7 @@ impl AgentManager {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
         }
-        let mut thread = match self.store.get_thread(thread_id).await {
+        let thread = match self.store.get_thread(thread_id).await {
             Ok(thread) => thread,
             Err(err) => return Err(AgentError::Core(err)),
         };
@@ -3091,15 +3100,29 @@ impl AgentManager {
                 Ok(SteerAttempt::Rejected(returned)) => message = *returned,
                 Err(err) => return Err(err),
             }
-            thread = match self.store.get_thread(thread_id).await {
-                Ok(thread) => thread,
-                Err(err) => return Err(AgentError::Core(err)),
-            };
         }
+        // The end of a turn drains the queue under this lock. Reading the status under it too
+        // means the answer is either seen by that drain or started here, never left behind.
+        let turn_end = self.pending_steers.lock().await;
+        let thread = match self.store.get_thread(thread_id).await {
+            Ok(thread) => thread,
+            Err(err) => return Err(AgentError::Core(err)),
+        };
         if !is_thread_busy(&thread) && thread.status != ThreadStatus::SetupRunning {
+            drop(turn_end);
             return self.start_message_now(thread_id, message, on_created).await;
         }
-        self.enqueue(thread_id, message, true).await
+        let result = match self.enqueue(thread_id, message, true).await {
+            Ok(result) => result,
+            Err(err) => return Err(err),
+        };
+        if let (Some(queued), Some(hook)) = (&result.queued, on_created) {
+            self.queued_answer_hooks
+                .lock()
+                .insert(queued.id.clone(), Arc::new(hook));
+        }
+        drop(turn_end);
+        Ok(result)
     }
 
     /// The user's answer to a secret card a live agent session asked for (Codex's secret
