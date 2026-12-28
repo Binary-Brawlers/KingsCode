@@ -101,6 +101,30 @@ impl Machine {
     }
 }
 
+/// The project called `name` among a machine's shared `(projectId, name)` pairs. Two projects can
+/// share a name, and starting work in the wrong one is worse than asking, so that is an error
+/// naming their IDs.
+fn project_named(
+    machine_name: &str,
+    projects: &[(String, String)],
+    name: &str,
+) -> Result<Option<String>, String> {
+    let wanted = name.to_lowercase();
+    let ids: Vec<&str> = projects
+        .iter()
+        .filter(|(_, other)| other.to_lowercase() == wanted)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    match ids.as_slice() {
+        [] => Ok(None),
+        [id] => Ok(Some((*id).to_string())),
+        _ => Err(format!(
+            "{machine_name} has more than one shared project called {name}. Ask the user which one, then pass its projectId: {}.",
+            ids.join(", ")
+        )),
+    }
+}
+
 /// Where a thread was found, and its `thread_read` answer.
 struct Located {
     machine_id: String,
@@ -1041,15 +1065,13 @@ async fn launch_target(
     // The same project on another machine has its own ID there; match it by name.
     let resolved = match target.project_name(project_id) {
         Some(_) => Some(project_id.to_string()),
-        None => owner
-            .and_then(|owner| owner.project_name(project_id))
-            .and_then(|name| {
-                target
-                    .projects
-                    .iter()
-                    .find(|(_, other)| other.to_lowercase() == name.to_lowercase())
-                    .map(|(id, _)| id.clone())
-            }),
+        None => match owner.and_then(|owner| owner.project_name(project_id)) {
+            Some(name) => match project_named(&target.name, &target.projects, name) {
+                Ok(found) => found,
+                Err(message) => return Err(message),
+            },
+            None => None,
+        },
     };
     let Some(resolved) = resolved else {
         let elsewhere: Vec<_> = machines
@@ -1232,5 +1254,18 @@ mod tests {
             json!({"subagents": [{"projectId": "shared"}, {"projectId": "private"}, {}]});
         hide_unshared_subagents(&mut read, &share);
         assert_eq!(read, json!({"subagents": [{"projectId": "shared"}]}));
+    }
+
+    #[test]
+    fn a_name_two_projects_share_is_never_guessed() {
+        let projects = [("one", "Site"), ("two", "site"), ("three", "App")]
+            .map(|(id, name)| (id.to_string(), name.to_string()));
+        let find = |name| project_named("VPS", &projects, name);
+        assert_eq!(find("app"), Ok(Some("three".into())));
+        assert_eq!(find("Docs"), Ok(None));
+        let Err(message) = find("Site") else {
+            panic!("a shared name was guessed");
+        };
+        assert!(message.contains("one, two"), "{message}");
     }
 }
