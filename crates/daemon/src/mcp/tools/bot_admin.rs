@@ -455,8 +455,11 @@ async fn model_arg(
     args: &Value,
     current: Option<&TaskModelSelection>,
 ) -> Result<Option<TaskModelSelection>, String> {
+    // Re-sending the bot's own agent is no change, even when that agent is disabled now.
     let agent_id = match optional_text(args, "agent_id", MAX_ID_CHARS) {
-        Ok(agent_id) => agent_id,
+        Ok(agent_id) => {
+            agent_id.filter(|id| current.is_none_or(|current| current.resolved_agent_id() != *id))
+        }
         Err(message) => return Err(message),
     };
     let model = match optional_text(args, "model", MAX_MODEL_CHARS) {
@@ -481,7 +484,7 @@ async fn model_arg(
         },
         None => None,
     };
-    // Naming the agent the bot already has changes nothing, so its model stays too.
+    // An alias of the bot's own agent changes nothing either, so its model stays too.
     let agent_id =
         agent_id.filter(|id| current.is_none_or(|current| current.resolved_agent_id() != *id));
     if agent_id.is_none() && model.is_none() && options.is_empty() {
