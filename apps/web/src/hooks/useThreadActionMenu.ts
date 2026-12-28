@@ -355,20 +355,9 @@ export function useThreadActionMenu(input: {
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
-        case "export-markdown": {
-          // A long thread loads page by page first.
-          const loadingToast = toastManager.add({
-            type: "loading",
-            title: m(msg("Exporting thread…")),
-            timeout: 0,
-          });
-          const result = await settlePromise(() => exportThreadAsMarkdown(threadRef, thread.title));
-          toastManager.close(loadingToast);
-          if (result._tag === "Failure") {
-            failureToast(m(msg("Failed to export thread")), squashAtomCommandFailure(result));
-          }
+        case "export-markdown":
+          await exportThreadAsMarkdown(threadRef, thread.title);
           return;
-        }
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>

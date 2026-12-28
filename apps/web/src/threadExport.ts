@@ -1,9 +1,15 @@
-import { runAtomCommand } from "@kingscode/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
+import {
+  runAtomCommand,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@kingscode/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@kingscode/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
+import { stackedThreadToast, toastManager } from "./components/ui/toast";
 import { m } from "./i18n/messages";
 import { saveTextFile } from "./lib/saveTextFile";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -77,15 +83,27 @@ function unavailable(): Error {
   return new Error(m(msg("This thread could not be loaded.")));
 }
 
-/** Saves the whole thread as a Markdown file. Resolves to `false` when the user cancelled. */
-export async function exportThreadAsMarkdown(
-  ref: ScopedThreadRef,
-  title: string,
-): Promise<boolean> {
-  const thread = await readWholeThread(ref, title);
-  return saveTextFile(
-    threadMarkdownFilename(title),
-    threadMarkdown(thread),
-    "text/markdown;charset=utf-8",
+/** Saves the whole thread as a Markdown file, and tells the user while it loads or if it fails. */
+export async function exportThreadAsMarkdown(ref: ScopedThreadRef, title: string): Promise<void> {
+  // A long thread loads page by page first.
+  const loadingToast = toastManager.add({
+    type: "loading",
+    title: m(msg("Exporting thread…")),
+    timeout: 0,
+  });
+  const result = await settlePromise(async () => {
+    const markdown = threadMarkdown(await readWholeThread(ref, title));
+    toastManager.close(loadingToast);
+    return saveTextFile(threadMarkdownFilename(title), markdown, "text/markdown;charset=utf-8");
+  });
+  toastManager.close(loadingToast);
+  if (result._tag === "Success") return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: m(msg("Failed to export thread")),
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+    }),
   );
 }

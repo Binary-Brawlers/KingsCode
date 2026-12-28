@@ -43,7 +43,10 @@ import {
   placePinnedGroups,
   threadGroups,
 } from "@kingscode/client-runtime/state/thread-groups";
-import { activeThreadSortKey, sortSettledThreads } from "@kingscode/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  sortSettledThreads,
+} from "@kingscode/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -293,6 +296,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { useImportCliSessions } from "./sidebar/useImportCliSessions";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { exportThreadAsMarkdown } from "../threadExport";
 import { threadChipCopyTarget } from "@kingscode/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -3680,6 +3684,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+            return;
+          case "export-markdown":
+            await exportThreadAsMarkdown(threadRef, thread.title);
             return;
           case "archive": {
             if (confirmThreadArchive) {
