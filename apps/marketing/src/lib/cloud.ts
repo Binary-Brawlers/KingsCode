@@ -141,3 +141,41 @@ export const WALLET_MOMENTS: readonly WalletMoment[] = [
 ];
 
 export const walletAt = (day: number) => WALLET_MOMENTS.findLast((moment) => moment.day <= day)!;
+
+export interface CloudQuestion {
+  readonly emblem: "lock" | "coins" | "laptop" | "globe" | "sign";
+  readonly question: string;
+  readonly answer: string;
+}
+
+export const CLOUD_QUESTIONS: readonly CloudQuestion[] = [
+  {
+    emblem: "lock",
+    question: "Can agents see my Cloud login?",
+    answer:
+      "No. They can ask to deploy, but they never see how you sign in.",
+  },
+  {
+    emblem: "coins",
+    question: "How do I pay?",
+    answer:
+      "Top up in naira by card, bank transfer or USSD, from ₦2,000 to ₦500,000 at a time. Your balance is kept in dollars at that day’s rate. The card fee is added at checkout.",
+  },
+  {
+    emblem: "laptop",
+    question: "Do I need the desktop app?",
+    answer: "No. You can also deploy from a Git repository in the Cloud dashboard.",
+  },
+  {
+    emblem: "globe",
+    question: "Where do my apps run?",
+    answer:
+      "In Germany or New York. You choose for each app.",
+  },
+  {
+    emblem: "sign",
+    question: "What address will my project get?",
+    answer:
+      "One ending in kingscode.site.",
+  },
+];

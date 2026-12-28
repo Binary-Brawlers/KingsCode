@@ -14,9 +14,10 @@ import {
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
   buildProposedPlanMarkdownFilename,
-  downloadPlanAsTextFile,
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
+import { saveTextFile } from "~/lib/saveTextFile";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import ChatMarkdown from "../ChatMarkdown";
 import { EllipsisIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -96,7 +97,17 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
 
   const handleDownload = () => {
-    downloadPlanAsTextFile(downloadFilename, saveContents);
+    void saveTextFile(downloadFilename, saveContents, "text/markdown;charset=utf-8").catch(
+      (error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Could not save plan"),
+            description: thrownErrorMessage(error, messages) ?? gt("An error occurred."),
+          }),
+        );
+      },
+    );
   };
 
   const handleCopyPlan = () => {
