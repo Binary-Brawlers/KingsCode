@@ -1863,3 +1863,178 @@ async fn bot_skills_rpcs_and_custom_soul_on_create_round_trip() {
     );
     assert!(remaining.is_empty());
 }
+
+#[tokio::test]
+async fn bot_collaboration_tools_and_guardrails() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let researcher = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI/UX Researcher",
+            "templateId": "ui-ux-researcher",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let researcher_id = str_field(some_or_panic(researcher.get("bot"), "researcher"), "id", "researcher").to_string();
+    let researcher_thread = bot_home_thread_id(&mut ws, &researcher_id).await;
+
+    // Verify template seeded its starter guide and the preamble injects it.
+    let preamble = handle
+        .state()
+        .store
+        .take_thread_pending_preamble(&researcher_thread)
+        .await;
+    let preamble_text = ok_or_panic(preamble, "take preamble").unwrap_or_default();
+    assert!(
+        preamble_text.contains("## Guides (skills/)") && preamble_text.contains("research-playbook.md"),
+        "expected starter guide in preamble, got: {preamble_text}"
+    );
+
+    let designer = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI Designer",
+            "templateId": "ui-designer",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let designer_id = str_field(some_or_panic(designer.get("bot"), "designer"), "id", "designer").to_string();
+
+    let app = build_router(handle.state().clone());
+    let state = handle.state();
+    let token = mcp_token(&handle, &researcher_thread).await;
+
+    // Self-target refused.
+    let (is_error, self_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-ux-researcher" }),
+    )
+    .await;
+    assert!(is_error, "expected self check error: {self_err}");
+
+    // bot_check_peer returns status and records a throttled status_check row.
+    let (is_error, check) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-designer" }),
+    )
+    .await;
+    assert!(!is_error, "{check}");
+    assert_eq!(str_field(&check, "slug", "check"), "ui-designer");
+    assert_eq!(str_field(&check, "status", "check"), "idle");
+
+    // Second immediate check should NOT create a duplicate status_check row.
+    let (is_error, _) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-designer" }),
+    )
+    .await;
+    assert!(!is_error);
+
+    // Non-waking handoff records message.
+    let (is_error, sent) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "kind": "handoff",
+            "subject": "Onboarding insights",
+            "message": "Users skipped step 2 due to unclear CTA.",
+            "wake": false,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent}");
+    assert!(!bool_field(&sent, "woke", "sent"));
+
+    let listed = call_ok(&mut ws, "bots.messages.list", json!({ "limit": 20 })).await;
+    let messages = some_or_panic(listed.get("messages").and_then(Value::as_array), "messages");
+    assert_eq!(messages.len(), 2, "expected 1 throttled check + 1 handoff: {messages:?}");
+
+    // Depth limit refuses waking beyond MAX_COLLAB_DEPTH (4).
+    let deep_run = ok_or_panic(
+        state
+            .store
+            .begin_bot_run_with_collab(&researcher_id, None, Some("deep"), Some(&designer_id), 4)
+            .await,
+        "deep run",
+    );
+    ok_or_panic(
+        state.store.set_bot_run_thread(&deep_run.id, &researcher_thread).await,
+        "bind deep run thread",
+    );
+    let (is_error, depth_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "message": "Please wake again",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(is_error, "expected depth limit error");
+    assert!(depth_err.to_string().contains("hop limit"), "{depth_err}");
+
+    // Rate limit refuses after 12 messages in 10 minutes.
+    for idx in 0..11 {
+        let (is_error, res) = mcp_call_tool(
+            &app,
+            state,
+            &token,
+            "bot_message_peer",
+            json!({
+                "bot": "ui-designer",
+                "message": format!("Note {idx}"),
+                "wake": false,
+            }),
+        )
+        .await;
+        assert!(!is_error, "message {idx} should succeed: {res}");
+    }
+    let (is_error, rate_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "message": "One too many",
+            "wake": false,
+        }),
+    )
+    .await;
+    assert!(is_error, "expected rate limit error");
+    assert!(rate_err.to_string().contains("Rate limit"), "{rate_err}");
+
+    // Verify all 3 design specialist templates are exposed.
+    let templates = call_ok(&mut ws, "bots.templates", Value::Null).await;
+    let items = some_or_panic(
+        templates.get("templates").and_then(Value::as_array),
+        "templates",
+    );
+    for expected_id in ["ui-ux-researcher", "ui-designer", "senior-product-designer"] {
+        assert!(
+            items.iter().any(|item| str_field(item, "id", "tpl") == expected_id),
+            "missing design template {expected_id}"
+        );
+    }
+}

@@ -31,7 +31,9 @@ pub use auth_store::{
 };
 pub use automation::{AutomationRecord, ScheduledTaskClaim, ScheduledTaskRecord};
 pub use blobs::{BLOB_SPILL_THRESHOLD_BYTES, BlobRecord, DEFAULT_UNBOUND_BLOB_MAX_AGE_MS};
-pub use bots::{BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewNotification};
+pub use bots::{
+    BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewBotMessage, NewNotification,
+};
 pub use bus::{EventBus, GlobalBroadcastItem, ThreadBroadcastItem};
 pub use cloud_app_links::CloudAppLink;
 pub use db::CoreDb;

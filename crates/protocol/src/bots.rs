@@ -351,6 +351,7 @@ pub enum BotTemplateCategory {
     Releases,
     Planning,
     Personal,
+    Design,
 }
 
 /// One trigger a template creates for its bot, saved off until the owner turns it on.
@@ -670,6 +671,13 @@ pub struct BotRun {
     pub model: Option<String>,
     /// True when the main model was at its usage limit and the run used a backup.
     pub used_backup: bool,
+    /// The bot/agent that summoned this run via collaboration, if any.
+    #[serde(default)]
+    pub summoned_by_bot_id: Option<String>,
+    /// Collaboration hop depth (0 for user/schedule/trigger runs).
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub collab_depth: i64,
     /// ISO 8601.
     pub started_at: String,
     /// ISO 8601; null while the run is still going.
@@ -693,7 +701,7 @@ pub struct BotRunsListResult {
     pub runs: Vec<BotRun>,
 }
 
-/// `bots.runNow`: start a run at once, optionally with the prompt to use.
+/// `bots.runNow`: start a run at once, optionally with the prompt and context to use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRunNowInput {
@@ -701,12 +709,78 @@ pub struct BotRunNowInput {
     #[serde(default)]
     #[ts(optional)]
     pub prompt: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_thread_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub runs_in: Option<BotRunsIn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRunNowResult {
     pub run: BotRun,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inter-agent messages & collaborations
+// ---------------------------------------------------------------------------------------------
+
+/// The kind of collaboration event exchanged between two agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BotMessageKind {
+    Message,
+    Handoff,
+    StatusCheck,
+    Reply,
+}
+
+/// One message, handoff, reply, or status check between two agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessage {
+    pub id: String,
+    pub from_bot_id: String,
+    pub from_bot_name: String,
+    pub to_bot_id: String,
+    pub to_bot_name: String,
+    pub kind: BotMessageKind,
+    pub subject: Option<String>,
+    pub body: String,
+    pub from_thread_id: Option<String>,
+    pub to_thread_id: Option<String>,
+    pub to_run_id: Option<String>,
+    #[ts(type = "number")]
+    pub depth: i64,
+    /// ISO 8601.
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessagesListInput {
+    #[serde(default)]
+    #[ts(optional)]
+    pub bot_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessagesListResult {
+    /// Recent agent-to-agent messages, newest first.
+    pub messages: Vec<BotMessage>,
 }
 
 // ---------------------------------------------------------------------------------------------

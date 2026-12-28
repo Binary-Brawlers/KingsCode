@@ -666,6 +666,10 @@ impl AutomationEngine {
                     results_to: *results_to,
                     automation_id: Some(automation.id.clone()),
                     event: Some(bot_event),
+                    subject: None,
+                    summoned_by_bot_id: None,
+                    collab_depth: 0,
+                    project_context: None,
                 };
                 // The run is recorded before this returns, so the bot's turn never holds up
                 // the engine or the events behind this one.

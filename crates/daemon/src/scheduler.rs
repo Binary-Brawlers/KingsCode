@@ -474,6 +474,10 @@ async fn start_bot_task(
         results_to: record.bot_results_to,
         automation_id: Some(record.task.id.clone()),
         event: Some(bot_event(claim)),
+        subject: None,
+        summoned_by_bot_id: None,
+        collab_depth: 0,
+        project_context: None,
     };
     match crate::bot_runner::start_bot_run(state, request).await {
         Ok(run) => (run.thread_id, true, None),

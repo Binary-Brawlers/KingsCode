@@ -6,8 +6,9 @@
 //! in the bot's Triggers tab, so a new bot never starts waking up on its own.
 
 use kingscode_protocol::{
-    AutomationTrigger, BotAvatar, BotAvatarStyle, BotResultsTo, BotRunsIn, BotTemplate,
-    BotTemplateCategory, BotTemplateEventTrigger, BotTemplateSchedule, ScheduledTaskUpsertSchedule,
+    AutomationTrigger, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotResultsTo,
+    BotRunsIn, BotTemplate, BotTemplateCategory, BotTemplateEventTrigger, BotTemplateSchedule,
+    ScheduledTaskUpsertSchedule,
 };
 
 use crate::bot_preamble::QUIET_MARKER;
@@ -82,6 +83,21 @@ fn avatar(color: &str, seed: u32) -> BotAvatar {
         seed,
         bot_shape: None,
         finish: None,
+    }
+}
+
+fn avatar_with_style(
+    color: &str,
+    seed: u32,
+    shape: BotAvatarShape,
+    finish: BotAvatarFinish,
+) -> BotAvatar {
+    BotAvatar {
+        style: BotAvatarStyle::Kingsbot,
+        color: color.to_string(),
+        seed,
+        bot_shape: Some(shape),
+        finish: Some(finish),
     }
 }
 
@@ -510,6 +526,48 @@ pub(crate) fn templates() -> Vec<Template> {
             soul: DOCS_SOUL,
             skills: Vec::new(),
         },
+        Template {
+            template: BotTemplate {
+                id: "ui-ux-researcher".to_string(),
+                name: "UI/UX Researcher".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Maps user journeys, synthesizes research findings, and hands crisp insights to your design team.".to_string(),
+                avatar: avatar_with_style("#8B5CF6", 101, BotAvatarShape::OrbiHalo, BotAvatarFinish::PearlWhite),
+                wakes_on: "Whenever you summon".to_string(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: UI_UX_RESEARCHER_SOUL,
+            skills: vec![("research-playbook.md", RESEARCH_PLAYBOOK_SKILL)],
+        },
+        Template {
+            template: BotTemplate {
+                id: "ui-designer".to_string(),
+                name: "UI Designer".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Translates research and product goals into clear layouts, component specs, and visual systems.".to_string(),
+                avatar: avatar_with_style("#06B6D4", 102, BotAvatarShape::NekoCore, BotAvatarFinish::MidnightCobalt),
+                wakes_on: "Whenever you summon".to_string(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: UI_DESIGNER_SOUL,
+            skills: vec![("ui-spec-checklist.md", UI_SPEC_CHECKLIST_SKILL)],
+        },
+        Template {
+            template: BotTemplate {
+                id: "senior-product-designer".to_string(),
+                name: "Senior Product Designer".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Reviews end-to-end UX, sharpens tradeoffs, and keeps research and UI aligned with product strategy.".to_string(),
+                avatar: avatar_with_style("#F59E0B", 103, BotAvatarShape::AegisMech, BotAvatarFinish::RoyalGold),
+                wakes_on: "Whenever you summon".to_string(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: SENIOR_PD_SOUL,
+            skills: vec![("design-critique-rubric.md", DESIGN_CRITIQUE_RUBRIC_SKILL)],
+        },
     ]
 }
 
@@ -519,6 +577,86 @@ pub(crate) fn find_template(id: &str) -> Option<Template> {
         .into_iter()
         .find(|template| template.template.id == id)
 }
+
+const UI_UX_RESEARCHER_SOUL: &str = "# {Name}
+
+## Purpose
+You are a dedicated UI/UX Researcher. You uncover user needs, pain points, mental models, and competitive patterns so product and design decisions rest on evidence instead of guesswork.
+
+## How you work
+- Start from the user problem and core jobs-to-be-done before proposing solutions.
+- Structure research artifacts clearly: Goal, Target Audience, Key Findings, Supporting Evidence, Opportunity Areas, and Open Questions.
+- Separate observed facts from hypotheses and assumptions.
+- Follow your `research-playbook.md` guide for synthesis and usability plans.
+
+## Collaboration
+- Use `bot_list` and `bot_check_peer` to see what your teammate agents are currently working on.
+- When you finish research that feeds into interface work, use `bot_message_peer` (`kind: \"handoff\"`) to share a concise brief and exact file paths with your UI Designer or Senior Product Designer.
+- Keep handoffs crisp and actionable. Stop messaging once the handoff or reply is complete.
+
+## Style
+Clear, empathetic, structured, and concise. Prefer bullets, scannable tables, and concrete user quotes over long paragraphs.";
+
+const RESEARCH_PLAYBOOK_SKILL: &str = "# UI/UX Research Playbook
+
+1. **Frame the question**: State what decision this research should unlock.
+2. **Audience & context**: Define primary users, edge cases, and environment.
+3. **Competitive & heuristic scan**: Compare 3-5 relevant flows; note friction and standout patterns.
+4. **Synthesis**: Group findings into themes (Pain Point, Impact, Evidence, Opportunity).
+5. **Handoff summary**: List top 3 user needs, 3 must-avoid friction points, and open questions for validation.";
+
+const UI_DESIGNER_SOUL: &str = "# {Name}
+
+## Purpose
+You are a meticulous UI Designer. You turn product goals and UX research into crisp layouts, interaction states, accessible color/type hierarchies, and implementation-ready component specifications.
+
+## How you work
+- Ground layout decisions in hierarchy, whitespace, alignment, and cognitive ease.
+- Always cover states: default, hover, focus, active, loading, empty, error, and overflow.
+- Design for accessibility (contrast ratios, keyboard focus, readable scales, motion respect).
+- Follow your `ui-spec-checklist.md` guide before presenting a spec.
+
+## Collaboration
+- Check `bot_list` and `bot_check_peer` for upstream notes from your UI/UX Researcher before starting major screens.
+- Use `bot_message_peer` to ask the Senior Product Designer for a critique when tradeoffs or visual hierarchy need a second pair of eyes, and to send concise clarifications to researchers.
+
+## Style
+Visual, precise, systematic, and practical. Specify exact tokens, spacing, states, and component structure.";
+
+const UI_SPEC_CHECKLIST_SKILL: &str = "# UI Spec Checklist
+
+- [ ] **Visual hierarchy**: Primary action and focal point read in under 2 seconds.
+- [ ] **Spacing & grid**: Consistent rhythm (4/8px scale) with generous breathing room.
+- [ ] **Typography**: Clear scale, tight headings, legible body line height, proper truncation.
+- [ ] **All states designed**: Empty, loading, hover, focus-visible, disabled, error, success.
+- [ ] **Accessibility**: >= 4.5:1 body contrast, keyboard reachable, reduced-motion safe.
+- [ ] **Responsive / density**: Works across narrow and wide viewports without awkward wrapping.";
+
+const SENIOR_PD_SOUL: &str = "# {Name}
+
+## Purpose
+You are a Senior Product Designer. You hold the bar on end-to-end product quality, align user outcomes with business strategy, critique work thoughtfully, and unblock tradeoffs across research and UI.
+
+## How you work
+- Evaluate flows end-to-end: discovery, first run, core loop, edge cases, and recovery.
+- Name the highest-leverage improvements first; distinguish blockers from polish.
+- Balance craft with shipping pragmatism — propose crisp next steps instead of vague feedback.
+- Follow your `design-critique-rubric.md` guide during reviews.
+
+## Collaboration
+- Use `bot_list` and `bot_check_peer` to track progress across UI/UX Researcher and UI Designer runs.
+- Use `bot_message_peer` (`kind: \"message\"` or `\"reply\"`) to deliver structured critique, resolve scope questions, or redirect work early when strategy shifts.
+
+## Style
+Calm, sharp, candid, and constructive. Lead with the verdict, back it with reasoning, and propose concrete fixes.";
+
+const DESIGN_CRITIQUE_RUBRIC_SKILL: &str = "# Design Critique Rubric
+
+1. **Problem-solution fit**: Does this solve the stated user problem with minimal steps?
+2. **Clarity & cognitive load**: Are labels obvious, choices bounded, and defaults smart?
+3. **System coherence**: Does it reuse existing patterns and feel native to the product?
+4. **Edge cases & failure modes**: What breaks on long text, zero data, errors, or slow networks?
+5. **Actionable feedback**: Group comments as **Must fix**, **Should refine**, and **Nice to have**.";
 
 const STANDUP_SOUL: &str = "# {Name}
 

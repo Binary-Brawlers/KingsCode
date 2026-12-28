@@ -192,6 +192,8 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "bot_schedule_list" => bots::bot_schedule_list(ctx, &args).await,
         "bot_schedule_delete" => bots::bot_schedule_delete(ctx, &args).await,
         "bot_list" => bots::bot_list(ctx, &args).await,
+        "bot_check_peer" => bots::bot_check_peer(ctx, &args).await,
+        "bot_message_peer" => bots::bot_message_peer(ctx, &args).await,
         "bot_chats" => bots::bot_chats(ctx, &args).await,
         name if name.starts_with("bots_") => return bot_admin::call(ctx, name, &args).await,
         _ => return peers::outbound_call(ctx, name, &args).await,

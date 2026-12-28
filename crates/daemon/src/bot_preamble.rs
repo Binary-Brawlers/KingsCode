@@ -15,6 +15,9 @@ pub(crate) const QUIET_MARKER: &str = "[[kingscode:quiet]]";
 /// How much of MEMORY.md goes into the preamble; the rest stays in the file for the bot to read.
 pub(crate) const MAX_MEMORY_CHARS: usize = 8000;
 
+/// Total character budget for inline guide bodies from `skills/`; overflow guides are listed by path.
+pub(crate) const MAX_GUIDES_CHARS: usize = 12_000;
+
 /// How much outside text a run's prompt carries; the rest is cut, since it is only context.
 pub(crate) const MAX_UNTRUSTED_CHARS: usize = 4096;
 
@@ -28,9 +31,14 @@ pub(crate) struct BotEvent {
     pub untrusted: Option<String>,
 }
 
-/// The preamble for one bot chat: who the bot is, its tools and rules, then its SOUL.md and
-/// MEMORY.md (the memory cut when it is long).
-pub(crate) fn build_preamble(bot: &Bot, soul: &str, memory: &str) -> String {
+/// The preamble for one bot chat: who the bot is, its tools and rules, then its SOUL.md,
+/// MEMORY.md (cut when long), and guides from `skills/`.
+pub(crate) fn build_preamble(
+    bot: &Bot,
+    soul: &str,
+    memory: &str,
+    skills: &[(String, String)],
+) -> String {
     let name = &bot.name;
     let home_path = &bot.home_path;
     let soul = if soul.trim().is_empty() {
@@ -43,6 +51,7 @@ pub(crate) fn build_preamble(bot: &Bot, soul: &str, memory: &str) -> String {
     } else {
         cap_memory(memory)
     };
+    let guides = format_guides(home_path, skills);
     let first_run = if bot.first_run {
         // A bot made from a template starts with its triggers saved but off, so the first run
         // has to ask which of them the owner wants.
@@ -82,8 +91,12 @@ pub(crate) fn build_preamble(bot: &Bot, soul: &str, memory: &str) -> String {
          statuses current, and when you need the owner to decide, give the item a question with \
          short options instead of waiting in chat.\n\
          - `bot_remind` / `bot_schedule_create` / `bot_schedule_list` / `bot_schedule_delete` — \
-         schedule your own follow-ups and recurring checks (at most every 15 minutes). \
-         `bot_list` / `bot_chats` — see the other bots and your own chats.\n\
+         schedule your own follow-ups and recurring checks (at most every 15 minutes).\n\
+         - `bot_list` / `bot_chats` — see all KingsCode agents (with live status) and your own chats.\n\
+         - `bot_check_peer` — inspect another agent's live status, active run, open items, and recent \
+         messages between you two.\n\
+         - `bot_message_peer` — send a message, handoff, or reply to another agent (optionally waking \
+         them). Share concise context and file paths rather than huge dumps, and stop when work is complete.\n\
          - You can read and edit files in your home folder. SOUL.md is who you are; keep it \
          current when the owner changes your purpose, rules or style.\n\
          \n\
@@ -102,6 +115,7 @@ pub(crate) fn build_preamble(bot: &Bot, soul: &str, memory: &str) -> String {
          \n\
          ## MEMORY.md\n\
          {memory}\n\
+         {guides}\
          {first_run}\
          </kingscode-bot>"
     )
@@ -191,6 +205,37 @@ fn cap_memory(memory: &str) -> String {
     format!("{cut}\n(memory cut; read MEMORY.md for the rest)")
 }
 
+/// Formats the agent's `skills/*.md` guides within [`MAX_GUIDES_CHARS`]. Guides that fit are
+/// included in full; remaining guides are listed by file path so the agent can read them on demand.
+fn format_guides(home_path: &str, skills: &[(String, String)]) -> String {
+    if skills.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n## Guides (skills/)\n");
+    let mut remaining = MAX_GUIDES_CHARS;
+    let mut overflow = Vec::new();
+    for (file_name, body) in skills {
+        let trimmed = body.trim();
+        let header = format!("\n### {file_name}\n");
+        let needed = header.chars().count() + trimmed.chars().count() + 1;
+        if needed <= remaining {
+            out.push_str(&header);
+            out.push_str(trimmed);
+            out.push('\n');
+            remaining = remaining.saturating_sub(needed);
+        } else {
+            overflow.push(file_name.as_str());
+        }
+    }
+    if !overflow.is_empty() {
+        out.push_str("\nAdditional guides (read from disk when needed):\n");
+        for file_name in overflow {
+            out.push_str(&format!("- `{home_path}/skills/{file_name}`\n"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -234,7 +279,7 @@ pub(crate) mod tests {
     #[test]
     fn preamble_includes_name_soul_memory_and_the_quiet_marker() {
         let bot = sample_bot();
-        let preamble = build_preamble(&bot, "# I review code\n", "- likes small PRs\n");
+        let preamble = build_preamble(&bot, "# I review code\n", "- likes small PRs\n", &[]);
         assert!(preamble.starts_with("<kingscode-bot>\n"));
         assert!(preamble.trim_end().ends_with("</kingscode-bot>"));
         assert!(preamble.contains("You are **PR Reviewer**"));
@@ -243,19 +288,36 @@ pub(crate) mod tests {
         assert!(preamble.contains("bot_item_add"));
         assert!(preamble.contains("bot_remind"));
         assert!(preamble.contains("bot_list"));
+        assert!(preamble.contains("bot_check_peer"));
+        assert!(preamble.contains("bot_message_peer"));
         assert!(preamble.contains("— via PR Reviewer (KingsCode)"));
         assert!(preamble.contains("/data/bots/pr-reviewer"));
         assert!(preamble.contains("# I review code"));
         assert!(preamble.contains("- likes small PRs"));
         assert!(preamble.contains(QUIET_MARKER));
+        assert!(!preamble.contains("## Guides (skills/)"));
         assert!(!preamble.contains("## First run"));
+    }
+
+    #[test]
+    fn preamble_injects_guides_and_lists_overflow_paths() {
+        let bot = sample_bot();
+        let small = ("checklist.md".to_string(), "1. Check contrast\n2. Check spacing".to_string());
+        let huge = ("encyclopedia.md".to_string(), "x".repeat(MAX_GUIDES_CHARS + 50));
+        let preamble = build_preamble(&bot, "", "", &[small, huge]);
+        assert!(preamble.contains("## Guides (skills/)"));
+        assert!(preamble.contains("### checklist.md"));
+        assert!(preamble.contains("1. Check contrast"));
+        assert!(preamble.contains("Additional guides (read from disk when needed):"));
+        assert!(preamble.contains("/data/bots/pr-reviewer/skills/encyclopedia.md"));
+        assert!(!preamble.contains(&"x".repeat(100)));
     }
 
     #[test]
     fn preamble_has_a_first_run_section_only_on_the_first_run() {
         let mut bot = sample_bot();
         bot.first_run = true;
-        let preamble = build_preamble(&bot, "", "");
+        let preamble = build_preamble(&bot, "", "", &[]);
         assert!(preamble.contains("## First run"));
         assert!(preamble.contains("Interview the owner briefly"));
         assert!(preamble.contains("## SOUL.md\n(empty)"));
@@ -267,17 +329,17 @@ pub(crate) mod tests {
         let mut bot = sample_bot();
         bot.first_run = true;
         bot.template_id = Some("daily-standup".to_string());
-        let preamble = build_preamble(&bot, "", "");
+        let preamble = build_preamble(&bot, "", "", &[]);
         assert!(preamble.contains("You were made from the Daily standup notes template."));
         assert!(preamble.contains("Triggers tab"));
 
         bot.first_run = false;
-        let later = build_preamble(&bot, "", "");
+        let later = build_preamble(&bot, "", "", &[]);
         assert!(!later.contains("You were made from"));
 
         bot.first_run = true;
         bot.template_id = Some("nope".to_string());
-        let unknown = build_preamble(&bot, "", "");
+        let unknown = build_preamble(&bot, "", "", &[]);
         assert!(unknown.contains("## First run"));
         assert!(!unknown.contains("You were made from"));
     }
@@ -357,14 +419,14 @@ pub(crate) mod tests {
         let bot = sample_bot();
         let mut memory = "é".repeat(MAX_MEMORY_CHARS);
         memory.push_str("TAIL");
-        let preamble = build_preamble(&bot, "", &memory);
+        let preamble = build_preamble(&bot, "", &memory, &[]);
         assert!(preamble.contains("(memory cut; read MEMORY.md for the rest)"));
         assert!(!preamble.contains("TAIL"));
         let kept = "é".repeat(MAX_MEMORY_CHARS);
         assert!(preamble.contains(&kept));
 
         let long_but_short_enough = "é".repeat(MAX_MEMORY_CHARS);
-        let preamble = build_preamble(&bot, "", &long_but_short_enough);
+        let preamble = build_preamble(&bot, "", &long_but_short_enough, &[]);
         assert!(!preamble.contains("(memory cut; read MEMORY.md for the rest)"));
     }
 }

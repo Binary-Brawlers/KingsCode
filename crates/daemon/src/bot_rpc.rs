@@ -16,7 +16,8 @@ use kingscode_protocol::{
     BotEventTriggersListInput, BotEventTriggersListResult, BotFallback, BotHomeFile,
     BotItemAnswerInput, BotItemCommentInput, BotItemMutationResult, BotItemSetStatusInput,
     BotItemShowInput, BotItemShowResult, BotItemStatus, BotItemsListInput, BotItemsListResult,
-    BotListResult, BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo,
+    BotListResult, BotMessagesListInput, BotMessagesListResult, BotMutationResult,
+    BotReadHomeInput, BotReadHomeResult, BotResultsTo,
     BotRunNowInput, BotRunNowResult, BotRunsIn, BotRunsListInput, BotRunsListResult, BotSchedule,
     BotScheduleDeleteInput, BotScheduleDeleteResult, BotScheduleMutationResult,
     BotScheduleRunNowInput, BotScheduleUpsertInput, BotSchedulesListInput, BotSchedulesListResult,
@@ -36,6 +37,12 @@ use crate::ws::{WsOutbound, map_core_error};
 
 /// The topic a subscribed client receives bot-list snapshots on.
 pub const TOPIC_BOTS: &str = "bots";
+
+/// The topic a subscribed client receives inter-agent collaboration message snapshots on.
+pub const TOPIC_BOT_MESSAGES: &str = "bot_messages";
+
+/// How many inter-agent messages `bots.messages.list` returns when the caller names no limit.
+const DEFAULT_MESSAGES_LIMIT: i64 = 40;
 
 /// How many runs `bots.runs.list` returns when the caller names no limit.
 const DEFAULT_RUNS_LIMIT: i64 = 50;
@@ -187,8 +194,8 @@ pub(crate) async fn open_bot_chat(
     }
 }
 
-/// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md and
-/// MEMORY.md in `home`.
+/// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md,
+/// MEMORY.md, and guides in `home`.
 pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, String> {
     let soul = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
         Ok(soul) => soul,
@@ -198,7 +205,42 @@ pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, 
         Ok(memory) => memory,
         Err(err) => return Err(err),
     };
-    Ok(crate::bot_preamble::build_preamble(bot, &soul, &memory))
+    let skills = match crate::bot_home::list_skills(home).await {
+        Ok(skills) => skills,
+        Err(_) => Vec::new(),
+    };
+    Ok(crate::bot_preamble::build_preamble(
+        bot, &soul, &memory, &skills,
+    ))
+}
+
+/// Recent inter-agent collaboration messages, newest first.
+async fn bot_messages_snapshot(
+    state: &Arc<DaemonState>,
+    bot_id: Option<&str>,
+    limit: i64,
+) -> Result<BotMessagesListResult, RpcError> {
+    let messages = match state.store.list_bot_messages(bot_id, limit).await {
+        Ok(messages) => messages,
+        Err(err) => return Err(map_core_error(err)),
+    };
+    Ok(BotMessagesListResult { messages })
+}
+
+async fn list_messages(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotMessagesListInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let limit = match input.limit {
+        Some(limit) => limit,
+        None => DEFAULT_MESSAGES_LIMIT,
+    };
+    let snapshot = match bot_messages_snapshot(state, input.bot_id.as_deref(), limit).await {
+        Ok(snapshot) => snapshot,
+        Err(err) => return Err(err),
+    };
+    serialize(snapshot)
 }
 
 /// Every bot, in sidebar order.
@@ -824,6 +866,10 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
             facts: Vec::new(),
             untrusted: None,
         }),
+        subject: None,
+        summoned_by_bot_id: None,
+        collab_depth: 0,
+        project_context: None,
     };
     if let Err(message) = crate::bot_runner::start_bot_run(state, request).await {
         // The answer is saved either way; a paused bot or a reached limit only stops the wake-up.
@@ -1036,7 +1082,7 @@ async fn run_schedule_now(state: &Arc<DaemonState>, params: Value) -> Result<Val
     }
 }
 
-/// `bots.runNow`: starts a manual run in a fresh chat, with the caller's prompt or the default.
+/// `bots.runNow`: starts a manual run in a fresh chat (or home chat), with optional project context.
 async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
     let input: BotRunNowInput = match parse(params) {
         Ok(input) => input,
@@ -1046,19 +1092,39 @@ async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcEr
         Some(prompt) if !prompt.trim().is_empty() => prompt,
         _ => DEFAULT_RUN_NOW_PROMPT.to_string(),
     };
+    let project_context = match input.project_id.as_deref() {
+        Some(project_id) => state
+            .store
+            .get_project(project_id)
+            .await
+            .ok()
+            .map(|project| (project.name, project.root_path)),
+        None => None,
+    };
+    let mut facts = Vec::new();
+    if let Some(thread_id) = input.source_thread_id.as_deref() {
+        facts.push(("source_thread".to_string(), thread_id.to_string()));
+    }
     let request = crate::bot_runner::BotRunRequest {
         bot_id: input.id,
         prompt,
-        runs_in: BotRunsIn::NewChat,
+        runs_in: match input.runs_in {
+            Some(runs_in) => runs_in,
+            None => BotRunsIn::NewChat,
+        },
         results_to: BotResultsTo::Chat,
         automation_id: None,
         event: Some(crate::bot_preamble::BotEvent {
             source: "manual".to_string(),
             kind: "run_now".to_string(),
-            subject: None,
-            facts: Vec::new(),
+            subject: input.subject.clone(),
+            facts,
             untrusted: None,
         }),
+        subject: input.subject,
+        summoned_by_bot_id: None,
+        collab_depth: 0,
+        project_context,
     };
     match crate::bot_runner::start_bot_run(state, request).await {
         Ok(run) => serialize(BotRunNowResult { run }),
@@ -1328,6 +1394,45 @@ pub(crate) async fn dispatch(
         "bots.eventTriggers.upsert" => upsert_event_trigger(state, params).await,
         "bots.eventTriggers.delete" => delete_event_trigger(state, params).await,
         "bots.eventTriggers.runNow" => run_event_trigger_now(state, params).await,
+        "bots.messages.list" => list_messages(state, params).await,
+        "bots.messages.subscribe" => {
+            let input: BotMessagesListInput = match parse(params) {
+                Ok(input) => input,
+                Err(_) => BotMessagesListInput {
+                    bot_id: None,
+                    limit: None,
+                },
+            };
+            let limit = match input.limit {
+                Some(limit) => limit,
+                None => DEFAULT_MESSAGES_LIMIT,
+            };
+            let snapshot =
+                match bot_messages_snapshot(state, input.bot_id.as_deref(), limit).await {
+                    Ok(snapshot) => snapshot,
+                    Err(err) => return Err(err),
+                };
+            let filter_bot_id = input.bot_id;
+            crate::automation_rpc::spawn_topic_forwarder(
+                state,
+                reply_tx,
+                subs,
+                req_seq,
+                state.automation_hub.subscribe(),
+                TOPIC_BOT_MESSAGES,
+                |event| matches!(event, HubEvent::BotMessagesChanged),
+                move |state| {
+                    let filter = filter_bot_id.clone();
+                    async move {
+                        match bot_messages_snapshot(&state, filter.as_deref(), limit).await {
+                            Ok(snapshot) => serde_json::to_value(snapshot).ok(),
+                            Err(_) => None,
+                        }
+                    }
+                },
+            );
+            serialize(snapshot)
+        }
         other => Err(RpcError {
             code: "internal_error".to_string(),
             message: format!("no bots handler for {other}"),

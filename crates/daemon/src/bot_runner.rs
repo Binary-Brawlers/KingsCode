@@ -31,6 +31,11 @@ pub(crate) struct BotRunRequest {
     pub results_to: BotResultsTo,
     pub automation_id: Option<String>,
     pub event: Option<BotEvent>,
+    pub subject: Option<String>,
+    pub summoned_by_bot_id: Option<String>,
+    pub collab_depth: i64,
+    /// Optional `(project_name, workspace_path)` injected as `<kingscode-context>`.
+    pub project_context: Option<(String, String)>,
 }
 
 /// How the turn part of a run ended, before the run row is finished.
@@ -78,12 +83,18 @@ pub(crate) async fn start_bot_run(
     }
 
     let subject = request
-        .event
-        .as_ref()
-        .and_then(|event| event.subject.as_deref());
+        .subject
+        .as_deref()
+        .or_else(|| request.event.as_ref().and_then(|event| event.subject.as_deref()));
     let run = match state
         .store
-        .begin_bot_run(&bot.id, request.automation_id.as_deref(), subject)
+        .begin_bot_run_with_collab(
+            &bot.id,
+            request.automation_id.as_deref(),
+            subject,
+            request.summoned_by_bot_id.as_deref(),
+            request.collab_depth,
+        )
         .await
     {
         Ok(run) => run,
@@ -381,6 +392,14 @@ async fn run_turn(
         return RunOutcome::Failed("The bot has no model to run on.".to_string());
     }
     let mut prompt = build_run_prompt(&request.prompt, request.event.as_ref());
+    if let Some((project_name, workspace_path)) = &request.project_context {
+        prompt.push_str(&format!(
+            "\n\n<kingscode-context>\nproject: {}\nworkspace: {}\nYou were summoned from this project. You may read or create artifacts in `{}` when relevant to the task, while keeping your own notes and guides in your home folder.\n</kingscode-context>",
+            project_name.replace(['\n', '\r'], " "),
+            workspace_path.replace(['\n', '\r'], " "),
+            workspace_path.replace(['\n', '\r'], " "),
+        ));
+    }
     let mut current_agent = thread.provider_agent_id.clone();
     let mut waited = false;
     loop {

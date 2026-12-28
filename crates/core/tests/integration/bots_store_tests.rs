@@ -4,11 +4,12 @@ use std::fmt::Debug;
 
 use kingscode_core::bots::bot_slug_from_name;
 use kingscode_core::{
-    BotItemPatch, BotPatch, CoreDb, CoreError, CoreStore, NewBot, NewBotItem, NewNotification,
+    BotItemPatch, BotPatch, CoreDb, CoreError, CoreStore, NewBot, NewBotItem, NewBotMessage,
+    NewNotification,
 };
 use kingscode_protocol::{
     BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
-    BotItemQuestion, BotItemStatus, BotNotificationTone, BotRunStatus, BotTools,
+    BotItemQuestion, BotItemStatus, BotMessageKind, BotNotificationTone, BotRunStatus, BotTools,
     NotificationAction, NotificationLevel, NotificationSourceKind, Project, ProjectAddParams,
     RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
 };
@@ -1459,4 +1460,117 @@ async fn a_notification_keeps_its_sound() {
         listed.first().and_then(|notification| notification.sound),
         Some(BotNotificationTone::Bell)
     );
+}
+
+#[tokio::test]
+async fn bot_messages_and_collab_lineage_persist_and_filter() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let home_root = ok_or_panic(tempfile::tempdir(), "home root");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+
+    let researcher = ok_or_panic(
+        store.create_bot(new_bot("UI/UX Researcher", home_root.path())).await,
+        "create researcher",
+    );
+    let designer = ok_or_panic(
+        store.create_bot(new_bot("UI Designer", home_root.path())).await,
+        "create designer",
+    );
+    let pd = ok_or_panic(
+        store.create_bot(new_bot("Senior PD", home_root.path())).await,
+        "create pd",
+    );
+
+    let run = ok_or_panic(
+        store
+            .begin_bot_run_with_collab(
+                &designer.id,
+                None,
+                Some("Wireframe checkout"),
+                Some(&researcher.id),
+                2,
+            )
+            .await,
+        "begin_bot_run_with_collab",
+    );
+    assert_eq!(
+        run.summoned_by_bot_id.as_deref(),
+        Some(researcher.id.as_str())
+    );
+    assert_eq!(run.collab_depth, 2);
+
+    let active = ok_or_panic(
+        store.latest_active_run_for_bot(&designer.id).await,
+        "latest_active_run_for_bot",
+    );
+    assert_eq!(active.map(|item| item.id), Some(run.id.clone()));
+
+    let handoff = ok_or_panic(
+        store
+            .record_bot_message(NewBotMessage {
+                from_bot_id: researcher.id.clone(),
+                to_bot_id: designer.id.clone(),
+                kind: BotMessageKind::Handoff,
+                subject: Some("Checkout insights".to_string()),
+                body: "Users drop off at shipping step.".to_string(),
+                from_thread_id: None,
+                to_thread_id: None,
+                to_run_id: Some(run.id.clone()),
+                depth: 1,
+            })
+            .await,
+        "record handoff",
+    );
+    assert_eq!(handoff.from_bot_name, "UI/UX Researcher");
+    assert_eq!(handoff.to_bot_name, "UI Designer");
+    assert_eq!(handoff.kind, BotMessageKind::Handoff);
+
+    let _check = ok_or_panic(
+        store
+            .record_bot_message(NewBotMessage {
+                from_bot_id: researcher.id.clone(),
+                to_bot_id: designer.id.clone(),
+                kind: BotMessageKind::StatusCheck,
+                subject: None,
+                body: "Checked progress".to_string(),
+                from_thread_id: None,
+                to_thread_id: None,
+                to_run_id: None,
+                depth: 0,
+            })
+            .await,
+        "record status check",
+    );
+
+    let all = ok_or_panic(store.list_bot_messages(None, 20).await, "list all");
+    assert_eq!(all.len(), 2);
+
+    let pd_only = ok_or_panic(
+        store.list_bot_messages(Some(&pd.id), 20).await,
+        "list pd only",
+    );
+    assert!(pd_only.is_empty());
+
+    let designer_msgs = ok_or_panic(
+        store.list_bot_messages(Some(&designer.id), 20).await,
+        "list designer msgs",
+    );
+    assert_eq!(designer_msgs.len(), 2);
+
+    let count = ok_or_panic(
+        store
+            .count_bot_messages_from_since(&researcher.id, 0)
+            .await,
+        "count messages",
+    );
+    assert_eq!(count, 1);
+
+    let checks = ok_or_panic(
+        store
+            .count_bot_status_checks_since(&researcher.id, &designer.id, 0)
+            .await,
+        "count status checks",
+    );
+    assert_eq!(checks, 1);
 }

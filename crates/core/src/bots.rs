@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use kingscode_protocol::{
     Bot, BotAvatar, BotFallback, BotItem, BotItemEvent, BotItemLink, BotItemQuestion,
-    BotItemStatus, BotLimits, BotNotificationPolicy, BotNotificationTone, BotRun, BotRunStatus,
-    BotTools, Notification, NotificationAction, NotificationLevel, NotificationSourceKind,
-    RuntimeMode, TaskModelSelection, Thread,
+    BotItemStatus, BotLimits, BotMessage, BotMessageKind, BotNotificationPolicy,
+    BotNotificationTone, BotRun, BotRunStatus, BotTools, Notification, NotificationAction,
+    NotificationLevel, NotificationSourceKind, RuntimeMode, TaskModelSelection, Thread,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -32,7 +32,15 @@ const NOTIFICATION_COLUMNS: &str = "id, source_kind, source_id, level, title, bo
 
 /// Columns `row_to_bot_run` reads, in `SELECT` order.
 const BOT_RUN_COLUMNS: &str = "id, bot_id, automation_id, thread_id, subject, status, summary, \
-    error, agent_id, model, used_backup, started_at_ms, finished_at_ms";
+    error, agent_id, model, used_backup, summoned_by_bot_id, collab_depth, started_at_ms, finished_at_ms";
+
+/// How many inter-agent messages are kept before the oldest are pruned.
+const BOT_MESSAGE_KEEP: i64 = 500;
+
+/// Columns `row_to_bot_message` reads, in `SELECT` order (aliased `m` joined to `bots` as `fb`/`tb`).
+const BOT_MESSAGE_COLUMNS: &str = "m.id, m.from_bot_id, COALESCE(fb.name, 'Agent') AS from_bot_name, \
+    m.to_bot_id, COALESCE(tb.name, 'Agent') AS to_bot_name, m.kind, m.subject, m.body, \
+    m.from_thread_id, m.to_thread_id, m.to_run_id, m.depth, m.created_at_ms";
 
 /// Columns `row_to_bot_item` reads, in `SELECT` order.
 const BOT_ITEM_COLUMNS: &str = "id, bot_id, number, title, done_means, status, question_json, \
@@ -460,6 +468,108 @@ pub struct BotItemPatch {
     pub add_links: Vec<BotItemLink>,
 }
 
+/// One inter-agent collaboration message, handoff, reply, or status check to record.
+#[derive(Debug, Clone)]
+pub struct NewBotMessage {
+    pub from_bot_id: String,
+    pub to_bot_id: String,
+    pub kind: BotMessageKind,
+    pub subject: Option<String>,
+    pub body: String,
+    pub from_thread_id: Option<String>,
+    pub to_thread_id: Option<String>,
+    pub to_run_id: Option<String>,
+    pub depth: i64,
+}
+
+fn bot_message_kind_str(kind: BotMessageKind) -> &'static str {
+    match kind {
+        BotMessageKind::Message => "message",
+        BotMessageKind::Handoff => "handoff",
+        BotMessageKind::StatusCheck => "status_check",
+        BotMessageKind::Reply => "reply",
+    }
+}
+
+fn parse_bot_message_kind(raw: &str) -> BotMessageKind {
+    match raw {
+        "handoff" => BotMessageKind::Handoff,
+        "status_check" => BotMessageKind::StatusCheck,
+        "reply" => BotMessageKind::Reply,
+        _ => BotMessageKind::Message,
+    }
+}
+
+fn row_to_bot_message(row: &SqliteRow) -> Result<BotMessage, CoreError> {
+    let id = match row_str(row, "id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let from_bot_id = match row_str(row, "from_bot_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let from_bot_name = match row_str(row, "from_bot_name") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let to_bot_id = match row_str(row, "to_bot_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let to_bot_name = match row_str(row, "to_bot_name") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let kind_raw = match row_str(row, "kind") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let subject = match row_opt_str(row, "subject") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let body = match row_str(row, "body") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let from_thread_id = match row_opt_str(row, "from_thread_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let to_thread_id = match row_opt_str(row, "to_thread_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let to_run_id = match row_opt_str(row, "to_run_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let depth = match row_i64(row, "depth") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let created_at_ms = match row_i64(row, "created_at_ms") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    Ok(BotMessage {
+        id,
+        from_bot_id,
+        from_bot_name,
+        to_bot_id,
+        to_bot_name,
+        kind: parse_bot_message_kind(&kind_raw),
+        subject,
+        body,
+        from_thread_id,
+        to_thread_id,
+        to_run_id,
+        depth,
+        created_at: iso_from_ms(created_at_ms),
+    })
+}
+
 /// How a recorded run result changed the bot's failure streak.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotFailureState {
@@ -684,6 +794,14 @@ fn row_to_bot_run(row: &SqliteRow) -> Result<BotRun, CoreError> {
         Ok(value) => value,
         Err(err) => return Err(err),
     };
+    let summoned_by_bot_id = match row_opt_str(row, "summoned_by_bot_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
+    let collab_depth = match row_i64(row, "collab_depth") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
     let started_at_ms = match row_i64(row, "started_at_ms") {
         Ok(value) => value,
         Err(err) => return Err(err),
@@ -704,6 +822,8 @@ fn row_to_bot_run(row: &SqliteRow) -> Result<BotRun, CoreError> {
         agent_id,
         model,
         used_backup,
+        summoned_by_bot_id,
+        collab_depth,
         started_at: iso_from_ms(started_at_ms),
         finished_at: finished_at_ms.map(iso_from_ms),
     })
@@ -1325,23 +1445,96 @@ impl CoreStore {
         automation_id: Option<&str>,
         subject: Option<&str>,
     ) -> Result<BotRun, CoreError> {
+        self.begin_bot_run_with_collab(bot_id, automation_id, subject, None, 0)
+            .await
+    }
+
+    /// Starts a run with optional inter-agent collaboration lineage.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be written or read back.
+    pub async fn begin_bot_run_with_collab(
+        &self,
+        bot_id: &str,
+        automation_id: Option<&str>,
+        subject: Option<&str>,
+        summoned_by_bot_id: Option<&str>,
+        collab_depth: i64,
+    ) -> Result<BotRun, CoreError> {
         let id = Uuid::new_v4().to_string();
         if let Err(err) = sqlx::query(
-            "INSERT INTO bot_runs (id, bot_id, automation_id, subject, status, started_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO bot_runs \
+             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(bot_id)
         .bind(automation_id)
         .bind(subject)
         .bind(bot_run_status_str(BotRunStatus::Running))
+        .bind(summoned_by_bot_id)
+        .bind(collab_depth.max(0))
         .bind(now_epoch_ms())
         .execute(self.db().writer())
         .await
         {
-            return Err(db_err("begin_bot_run", err));
+            return Err(db_err("begin_bot_run_with_collab", err));
         }
         self.get_bot_run(&id).await
+    }
+
+    /// Returns the newest run currently active (or most recent) for a given thread.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn active_bot_run_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<BotRun>, CoreError> {
+        let row_opt = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_RUN_COLUMNS} FROM bot_runs WHERE thread_id = ? \
+             AND status IN (?, ?) ORDER BY started_at_ms DESC, rowid DESC LIMIT 1"
+        )))
+        .bind(thread_id)
+        .bind(bot_run_status_str(BotRunStatus::Queued))
+        .bind(bot_run_status_str(BotRunStatus::Running))
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(row_opt) => row_opt,
+            Err(err) => return Err(db_err("active_bot_run_for_thread", err)),
+        };
+        match row_opt {
+            Some(row) => row_to_bot_run(&row).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Returns a bot's latest queued or running run, if any.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn latest_active_run_for_bot(
+        &self,
+        bot_id: &str,
+    ) -> Result<Option<BotRun>, CoreError> {
+        let row_opt = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_RUN_COLUMNS} FROM bot_runs WHERE bot_id = ? \
+             AND status IN (?, ?) ORDER BY started_at_ms DESC, rowid DESC LIMIT 1"
+        )))
+        .bind(bot_id)
+        .bind(bot_run_status_str(BotRunStatus::Queued))
+        .bind(bot_run_status_str(BotRunStatus::Running))
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(row_opt) => row_opt,
+            Err(err) => return Err(db_err("latest_active_run_for_bot", err)),
+        };
+        match row_opt {
+            Some(row) => row_to_bot_run(&row).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Records the chat a run wrote to.
@@ -2229,5 +2422,173 @@ impl CoreStore {
             Ok(done) => Ok(done.rows_affected()),
             Err(err) => Err(db_err("prune_notifications", err)),
         }
+    }
+
+    // ---- Inter-agent messages --------------------------------------------------------------
+
+    /// Records one inter-agent collaboration message and prunes rows beyond `BOT_MESSAGE_KEEP`.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be inserted or read back.
+    pub async fn record_bot_message(&self, input: NewBotMessage) -> Result<BotMessage, CoreError> {
+        let id = Uuid::new_v4().to_string();
+        let subject = input
+            .subject
+            .as_deref()
+            .map(|text| truncate_chars(text, 200).to_string());
+        let body = truncate_chars(&input.body, 4_000).to_string();
+        let created_at_ms = now_epoch_ms();
+        if let Err(err) = sqlx::query(
+            "INSERT INTO bot_messages \
+             (id, from_bot_id, to_bot_id, kind, subject, body, from_thread_id, to_thread_id, to_run_id, depth, created_at_ms) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&input.from_bot_id)
+        .bind(&input.to_bot_id)
+        .bind(bot_message_kind_str(input.kind))
+        .bind(subject)
+        .bind(body)
+        .bind(&input.from_thread_id)
+        .bind(&input.to_thread_id)
+        .bind(&input.to_run_id)
+        .bind(input.depth.max(0))
+        .bind(created_at_ms)
+        .execute(self.db().writer())
+        .await
+        {
+            return Err(db_err("record_bot_message", err));
+        }
+
+        let _ = sqlx::query(
+            "DELETE FROM bot_messages WHERE id NOT IN \
+             (SELECT id FROM bot_messages ORDER BY created_at_ms DESC, rowid DESC LIMIT ?)",
+        )
+        .bind(BOT_MESSAGE_KEEP)
+        .execute(self.db().writer())
+        .await;
+
+        let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+             LEFT JOIN bots fb ON fb.id = m.from_bot_id \
+             LEFT JOIN bots tb ON tb.id = m.to_bot_id \
+             WHERE m.id = ?"
+        )))
+        .bind(&id)
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(row) => row,
+            Err(err) => return Err(db_err("record_bot_message_fetch", err)),
+        };
+        row_to_bot_message(&row)
+    }
+
+    /// Lists recent inter-agent messages, newest first. When `bot_id` is given, only messages
+    /// sent by or addressed to that bot are returned.
+    ///
+    /// # Errors
+    /// `Database` when the rows cannot be read.
+    pub async fn list_bot_messages(
+        &self,
+        bot_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<BotMessage>, CoreError> {
+        let limit = limit.clamp(1, 200);
+        let rows_res = match bot_id {
+            Some(id) => sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+                 LEFT JOIN bots fb ON fb.id = m.from_bot_id \
+                 LEFT JOIN bots tb ON tb.id = m.to_bot_id \
+                 WHERE m.from_bot_id = ? OR m.to_bot_id = ? \
+                 ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT ?"
+            )))
+            .bind(id)
+            .bind(id)
+            .bind(limit)
+            .fetch_all(self.db().reader())
+            .await,
+            None => sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+                 LEFT JOIN bots fb ON fb.id = m.from_bot_id \
+                 LEFT JOIN bots tb ON tb.id = m.to_bot_id \
+                 ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT ?"
+            )))
+            .bind(limit)
+            .fetch_all(self.db().reader())
+            .await,
+        };
+        let rows = match rows_res {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_bot_messages", err)),
+        };
+        rows.iter().map(row_to_bot_message).collect()
+    }
+
+    /// Counts non-status-check messages sent by `from_bot_id` at or after `since_ms`.
+    ///
+    /// # Errors
+    /// `Database` when the count cannot be read.
+    pub async fn count_bot_messages_from_since(
+        &self,
+        from_bot_id: &str,
+        since_ms: i64,
+    ) -> Result<i64, CoreError> {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM bot_messages \
+             WHERE from_bot_id = ? AND kind != ? AND created_at_ms >= ?",
+        )
+        .bind(from_bot_id)
+        .bind(bot_message_kind_str(BotMessageKind::StatusCheck))
+        .bind(since_ms)
+        .fetch_one(self.db().reader())
+        .await
+        .map_err(|err| db_err("count_bot_messages_from_since", err))
+    }
+
+    /// Counts recent status checks from `from_bot_id` to `to_bot_id` at or after `since_ms`.
+    ///
+    /// # Errors
+    /// `Database` when the count cannot be read.
+    pub async fn count_bot_status_checks_since(
+        &self,
+        from_bot_id: &str,
+        to_bot_id: &str,
+        since_ms: i64,
+    ) -> Result<i64, CoreError> {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM bot_messages \
+             WHERE from_bot_id = ? AND to_bot_id = ? AND kind = ? AND created_at_ms >= ?",
+        )
+        .bind(from_bot_id)
+        .bind(to_bot_id)
+        .bind(bot_message_kind_str(BotMessageKind::StatusCheck))
+        .bind(since_ms)
+        .fetch_one(self.db().reader())
+        .await
+        .map_err(|err| db_err("count_bot_status_checks_since", err))
+    }
+
+    /// Records the destination run and thread started by a message, if it woke the peer.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be updated.
+    pub async fn set_bot_message_run(
+        &self,
+        message_id: &str,
+        to_run_id: &str,
+        to_thread_id: Option<&str>,
+    ) -> Result<(), CoreError> {
+        if let Err(err) =
+            sqlx::query("UPDATE bot_messages SET to_run_id = ?, to_thread_id = ? WHERE id = ?")
+                .bind(to_run_id)
+                .bind(to_thread_id)
+                .bind(message_id)
+                .execute(self.db().writer())
+                .await
+        {
+            return Err(db_err("set_bot_message_run", err));
+        }
+        Ok(())
     }
 }
