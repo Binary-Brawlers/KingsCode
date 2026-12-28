@@ -967,8 +967,11 @@ async fn real_daemons_link_launch_read_send_stream_and_revoke() {
         )
         .await
         .failure();
-    // A relays a generic refusal; the send below, once lowered, shows the link itself works.
-    assert!(refused.contains("refused"), "{refused}");
+    // A relays B's reason; the send below, once lowered, shows the link itself works.
+    assert!(
+        refused.contains("exceeds the caller's mode limit"),
+        "{refused}"
+    );
     ok(
         set_b_mode(RuntimeMode::ApprovalRequired).await,
         "lower B thread",
