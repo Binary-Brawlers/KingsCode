@@ -393,6 +393,73 @@ describe("IncrementalThreadProjection", () => {
     expect(projection.runtimeRequests).toEqual([]);
   });
 
+  it("offers questions the agent does not wait on as dismissible, message-answered cards", () => {
+    const thread = sampleThread({ status: "idle" });
+    const turn = sampleTurn({ status: "completed", finishedAtMs: 1_900 });
+    const question = { type: "string", oneOf: [{ const: "Yes", title: "Yes" }] };
+    const requestedSchema = {
+      type: "object",
+      properties: { question_0: question, question_0_custom: { type: "string" } },
+      required: [],
+      "x-kingscode-async-question": true,
+    };
+    const expected = expect.objectContaining({
+      type: "user_input_request",
+      status: "running",
+      responseMode: "message",
+      questions: [
+        expect.objectContaining({
+          id: "question_0",
+          question: "Start now?",
+          options: [{ label: "Yes", description: "Yes", value: "Yes" }],
+        }),
+      ],
+    });
+    const base = { thread, turns: [turn], projectRootPath: "/repo" };
+    const live = buildThreadProjection({
+      ...base,
+      events: [
+        {
+          threadId: thread.id,
+          seq: 1,
+          turnId: turn.id,
+          createdAtMs: 1_200,
+          event: {
+            kind: "user_input_requested",
+            thread_id: thread.id,
+            turn_id: turn.id,
+            request_id: "ask",
+            message: "Start now?",
+            requested_schema: requestedSchema,
+          },
+        },
+      ],
+    });
+    expect(live.turnItems).toEqual([expected]);
+    const replayed = buildThreadProjection({
+      ...base,
+      events: [],
+      inFlight: {
+        messages: [],
+        pendingApprovals: [],
+        pendingUserInputs: [
+          {
+            id: "ask",
+            threadId: thread.id,
+            turnId: turn.id,
+            message: "Start now?",
+            requestedSchema,
+            status: "pending",
+            content: null,
+            createdAtMs: 1_200,
+            resolvedAtMs: null,
+          },
+        ],
+      },
+    });
+    expect(replayed.turnItems).toEqual([expected]);
+  });
+
   it("matches full buildThreadProjection identically after every in-order append without full rebuilds", () => {
     const thread = sampleThread();
     const turns = [sampleTurn()];

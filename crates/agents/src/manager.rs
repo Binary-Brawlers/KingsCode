@@ -13,8 +13,8 @@ use kingscode_env::EnvResolver;
 use kingscode_protocol::{
     AcpAgentConfig, AcpAgentEnvVar, AgentConfigValue, AgentInstall, AgentInstallLatest, AgentLogin,
     AgentProbe, AgentRegistryAgent, ApprovalDecision, ApprovalStatus, AttachmentRef, DurableEvent,
-    ProviderKind, QueuedMessage, Thread, ThreadStatus, Turn, TurnFollowUpResult, TurnStatus,
-    UserInputAction, UserInputStatus,
+    PendingUserInput, ProviderKind, QueuedMessage, Thread, ThreadStatus, Turn, TurnFollowUpResult,
+    TurnStatus, UserInputAction, UserInputStatus,
 };
 use parking_lot::Mutex;
 use tokio::sync::{RwLock, mpsc, oneshot, watch};
@@ -25,6 +25,7 @@ use crate::acp::{
     AcpLaunchConfig, SessionCommand, SessionIdleState, TurnEndedHook, TurnOutcome,
     spawn_acp_session_actor,
 };
+use crate::async_questions;
 use crate::claude::{
     ClaudeLaunchConfig, logout_claude_until_cancelled, probe_claude_until_cancelled,
     run_claude_json_until_cancelled, spawn_claude_session_actor,
@@ -2970,6 +2971,8 @@ impl AgentManager {
     }
 
     /// Idempotently resolves a pending user-input prompt in SQLite and unblocks the owning actor.
+    /// Nothing waits on an asynchronous question: the caller passes its answer on with
+    /// [`Self::deliver_answer`].
     pub async fn respond_user_input(
         &self,
         thread_id: &str,
@@ -2977,6 +2980,14 @@ impl AgentManager {
         action: UserInputAction,
         content: Option<serde_json::Value>,
     ) -> Result<UserInputResolution, AgentError> {
+        let is_async = match self.store.get_user_input(request_id).await {
+            Ok(request) => async_questions::is_async(&request),
+            Err(err) => return Err(AgentError::Core(err)),
+        };
+        // Its answer could not be delivered now, so keep the card open.
+        if is_async && self.is_rolling_back(thread_id) {
+            return Err(AgentError::ThreadBusy);
+        }
         let resolution = match self
             .store
             .resolve_pending_user_input(thread_id, request_id, action, content)
@@ -2987,6 +2998,10 @@ impl AgentManager {
         };
 
         if resolution.already_resolved {
+            return Ok(resolution);
+        }
+        if is_async {
+            self.record_async_resolution(&resolution.user_input).await;
             return Ok(resolution);
         }
 
@@ -3003,6 +3018,88 @@ impl AgentManager {
         }
 
         Ok(resolution)
+    }
+
+    /// Logs how an asynchronous question ended. No session tracks it, so none would. The
+    /// question may also have been all that kept the thread shown as waiting, after another
+    /// card of the running turn closed.
+    async fn record_async_resolution(&self, request: &PendingUserInput) {
+        if let Ok(thread) = self.store.get_thread(&request.thread_id).await
+            && thread.status == ThreadStatus::WaitingApproval
+            && thread.pending_request_kind.is_none()
+            && thread.latest_turn_status == Some(TurnStatus::Running)
+            && let Err(err) = self
+                .store
+                .update_thread_status(&request.thread_id, ThreadStatus::Running, None)
+                .await
+        {
+            warn!(thread_id = %request.thread_id, error = %err, "failed to resume thread status");
+        }
+        if let Err(err) = self
+            .store
+            .append_durable_event(
+                &request.thread_id,
+                request.turn_id.as_deref(),
+                DurableEvent::UserInputResolved {
+                    thread_id: request.thread_id.clone(),
+                    turn_id: request.turn_id.clone(),
+                    request_id: request.id.clone(),
+                    status: request.status,
+                    content: request.content.clone(),
+                },
+            )
+            .await
+        {
+            warn!(thread_id = %request.thread_id, error = %err, "failed to append durable event");
+        }
+    }
+
+    /// Gives the agent the answer to an asynchronous question (see
+    /// [`async_questions::answer_message`]): in the running turn when it takes input, otherwise
+    /// in a turn of its own. Unlike [`Self::steer_with_hook`] it never interrupts the running
+    /// turn, which did not stop for the question; the answer then waits at the front of the
+    /// queue. `on_created` records caller permissions if this starts a turn.
+    pub async fn deliver_answer(
+        &self,
+        thread_id: &str,
+        mut message: NewQueuedMessage,
+        on_created: Option<TurnCreatedHook>,
+    ) -> Result<TurnFollowUpResult, AgentError> {
+        if self.is_rolling_back(thread_id) {
+            return Err(AgentError::ThreadBusy);
+        }
+        let mut thread = match self.store.get_thread(thread_id).await {
+            Ok(thread) => thread,
+            Err(err) => return Err(AgentError::Core(err)),
+        };
+        let live = self.sessions.lock().get(thread_id).cloned();
+        if thread.status == ThreadStatus::Running
+            && let Some(handle) = live.filter(|handle| handle.supports_mid_turn_input)
+            && let Some(turn_id) = thread.latest_turn_id.clone()
+        {
+            match self
+                .steer_into_running_turn(
+                    thread_id,
+                    &turn_id,
+                    handle.tx,
+                    message,
+                    MID_TURN_INPUT_TIMEOUT,
+                )
+                .await
+            {
+                Ok(SteerAttempt::Delivered(result)) => return Ok(*result),
+                Ok(SteerAttempt::Rejected(returned)) => message = *returned,
+                Err(err) => return Err(err),
+            }
+            thread = match self.store.get_thread(thread_id).await {
+                Ok(thread) => thread,
+                Err(err) => return Err(AgentError::Core(err)),
+            };
+        }
+        if !is_thread_busy(&thread) && thread.status != ThreadStatus::SetupRunning {
+            return self.start_message_now(thread_id, message, on_created).await;
+        }
+        self.enqueue(thread_id, message, true).await
     }
 
     /// The user's answer to a secret card a live agent session asked for (Codex's secret

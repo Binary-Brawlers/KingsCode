@@ -14,6 +14,10 @@ use crate::rpc::AgentSlashCommand;
 /// Key in a user-input schema that marks it as a secret request.
 pub const SECRET_SCHEMA_MARKER: &str = "x-kingscode-secret";
 
+/// Key in a user-input schema that marks a question its agent does not wait on: the answer goes
+/// to the agent as a message.
+pub const ASYNC_QUESTION_SCHEMA_MARKER: &str = "x-kingscode-async-question";
+
 /// Durable event wrapper stored in `thread_events` and replayed on `after_seq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -3130,6 +3130,34 @@ async fn dispatch_rpc_inner(
                 Ok(r) => r,
                 Err(err) => return Err(map_agent_error(err)),
             };
+            // The answer to a question the agent did not wait on is a message to it, with the
+            // same computer use permissions as one the caller steers in.
+            if !res.already_resolved
+                && let Some(message) = kingscode_agents::async_questions::answer_message(
+                    &res.user_input,
+                    can_operate_computer,
+                )
+            {
+                let thread_id = &parsed.thread_id;
+                let _steering = state.computer_use.steering_guard(thread_id).await;
+                if !can_operate_computer {
+                    state.computer_use.note_untrusted_message(thread_id);
+                }
+                let on_created = can_operate_computer
+                    .then(|| crate::computer_use::ComputerUse::steer_hook(state, thread_id));
+                match state
+                    .agent_manager
+                    .deliver_answer(thread_id, message, on_created)
+                    .await
+                {
+                    Ok(follow_up) => {
+                        if can_operate_computer && let Some(turn) = &follow_up.turn {
+                            state.computer_use.resume_after_steer(thread_id, &turn.id);
+                        }
+                    }
+                    Err(err) => return Err(map_agent_error(err)),
+                }
+            }
             serialize_result(UserInputRespondResult {
                 user_input: res.user_input,
                 already_resolved: res.already_resolved,
