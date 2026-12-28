@@ -21,6 +21,7 @@ import {
 import type { ExcalidrawSurfaceHandle } from "./ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "./ExcalidrawSurfaceLazy";
 import { openKingsCodeBoardLink } from "./kingscodeBoardLinks";
+import { useOpenDraft } from "./useOpenDraft";
 
 export function ExcalidrawSketchDialogHost(props: {
   readonly environmentId: EnvironmentId;
@@ -31,6 +32,7 @@ export function ExcalidrawSketchDialogHost(props: {
 }) {
   const request = useAtomValue(sketchDialogAtom);
   const gt = useGT();
+  const openDraft = useOpenDraft();
   const surfaceRef = useRef<ExcalidrawSurfaceHandle | null>(null);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -195,6 +197,10 @@ export function ExcalidrawSketchDialogHost(props: {
                       openKingsCodeBoardLink(link, {
                         threadRef: props.threadRef,
                         projectId: props.projectId,
+                        onOpenDraft: (draftId) => {
+                          closeExcalidrawSketchDialog(request.key);
+                          openDraft(draftId);
+                        },
                       });
                     }
                   }

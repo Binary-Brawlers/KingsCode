@@ -207,6 +207,9 @@ describe("excalidraw shared utilities", () => {
       [{ ...box, backgroundColor: "#000" }],
     );
     expect(recolored).toMatchObject({ totalChanges: 1, summary: "Minor visual/style edits." });
+    expect(changes([{ ...box, angle: 1 }], [{ ...box, angle: 0 }]).totalChanges).toBe(1);
+    const line = { id: "l", type: "line", x: 0, y: 0, width: 50, height: 0 };
+    expect(changes([{ ...line, x: 100 }], [line]).totalChanges).toBe(1);
     expect(changes([box, other, arrow("e1")]).removedEdges).toHaveLength(1);
     const linked = (path: string) => [{ ...box, link: `kingscode://file/${path}` }];
     expect(changes(linked("src/b.ts"), linked("src/a.ts"))).toMatchObject({

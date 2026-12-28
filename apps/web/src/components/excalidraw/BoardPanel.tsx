@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveAssetUrl } from "@kingscode/client-runtime/state/assets";
 import type {
@@ -61,12 +60,12 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { buildDraftThreadRouteParams } from "~/threadRoutes";
 import { BoardLinkPopover, type BoardLinkThreadOption } from "./BoardLinkPopover";
 import type { ExcalidrawSurfaceHandle, SurfaceViewport } from "./ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "./ExcalidrawSurfaceLazy";
 import type { SketchAttachHandler } from "./excalidrawSketchBus";
 import { openKingsCodeBoardLink } from "./kingscodeBoardLinks";
+import { useOpenDraft } from "./useOpenDraft";
 
 export interface BoardStartThreadPayload {
   readonly title: string;
@@ -126,7 +125,7 @@ export function BoardPanel({
   onStartThreadFromSelection,
 }: BoardPanelProps) {
   const gt = useGT();
-  const navigate = useNavigate();
+  const openDraft = useOpenDraft();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
@@ -409,11 +408,7 @@ export function BoardPanel({
           boardId,
           expectedRevision: options.overwriteRevision ?? current.board.revision,
           sceneJson,
-          // Keeping these shapes over an agent's undrawn diagram also drops that diagram, or the
-          // next open would draw it over them.
-          ...(options.drawsSpec || options.overwriteRevision !== undefined
-            ? { clearPendingSpec: true }
-            : {}),
+          ...(options.drawsSpec ? { clearPendingSpec: true } : {}),
         },
       });
       if (res._tag === "Success") {
@@ -423,9 +418,6 @@ export function BoardPanel({
           ...shown,
           board,
           sceneJson,
-          ...(options.overwriteRevision !== undefined
-            ? { pendingSpecJson: null, pendingSpecRevision: 0 }
-            : {}),
           ...(options.drawsSpec
             ? { pendingSpecJson: null, pendingSpecRevision: 0, agentBaselineJson: sceneJson }
             : {}),
@@ -490,9 +482,39 @@ export function BoardPanel({
     return result;
   };
 
-  const handleKeepMine = () => {
-    const revision = conflictRef.current;
-    if (revision !== null) void persistCurrentScene({ overwriteRevision: revision });
+  const handleKeepMine = async () => {
+    const current = detailRef.current;
+    if (!current || conflictRef.current === null) return;
+    const boardId = current.board.id;
+    const failed = () =>
+      toastManager.add({
+        type: "error",
+        title: gt("Could not save board"),
+        description: gt("Your changes are still on the canvas. Try saving again."),
+      });
+    const latest = await getBoard({ environmentId, input: { boardId, includeBaseline: true } });
+    if (latest._tag !== "Success") return void failed();
+    const { detail: theirs } = latest.value;
+    let overwriteRevision = theirs.board.revision;
+    if (theirs.pendingSpecJson) {
+      // Left in place, the agent's undrawn diagram would be drawn over these shapes on the next
+      // open. Dropped by itself, since a scene saved along with it counts as the agent's drawing.
+      const dropped = await updateBoard({
+        environmentId,
+        input: { boardId, expectedRevision: overwriteRevision, clearPendingSpec: true },
+      });
+      if (dropped._tag !== "Success") return void failed();
+      overwriteRevision = dropped.value.board.revision;
+    }
+    const shown = detailRef.current;
+    if (shown?.board.id !== boardId) return;
+    updateDetail({
+      ...shown,
+      agentBaselineJson: theirs.agentBaselineJson,
+      pendingSpecJson: null,
+      pendingSpecRevision: 0,
+    });
+    await persistCurrentScene({ overwriteRevision });
   };
 
   // Auto-materialize agent pendingSpecJson (structured spec or Mermaid) on canvas ready.
@@ -1024,7 +1046,7 @@ export function BoardPanel({
             </T>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button size="xs" variant="ghost" onClick={handleKeepMine}>
+            <Button size="xs" variant="ghost" onClick={() => void handleKeepMine()}>
               <T>Keep mine</T>
             </Button>
             <Button
@@ -1131,11 +1153,7 @@ export function BoardPanel({
             openKingsCodeBoardLink(link, {
               threadRef,
               projectId,
-              onOpenDraft: (draftId) =>
-                void navigate({
-                  to: "/draft/$draftId",
-                  params: buildDraftThreadRouteParams(draftId),
-                }),
+              onOpenDraft: openDraft,
             })
           }
         />

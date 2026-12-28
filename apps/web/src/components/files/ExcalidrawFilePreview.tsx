@@ -35,6 +35,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import type { ExcalidrawSurfaceHandle } from "../excalidraw/ExcalidrawSurface";
 import { ExcalidrawSurfaceLazy } from "../excalidraw/ExcalidrawSurfaceLazy";
 import { openKingsCodeBoardLink } from "../excalidraw/kingscodeBoardLinks";
+import { useOpenDraft } from "../excalidraw/useOpenDraft";
 import { BoardLinkPopover } from "../excalidraw/BoardLinkPopover";
 import { type FilePendingListener, useFileSaveSession } from "./fileSaveSessions";
 import { FileSurfaceFailure } from "./fileSurfaceChrome";
@@ -76,6 +77,7 @@ export function ExcalidrawFilePreview(props: {
   }) => void;
 }) {
   const gt = useGT();
+  const openDraft = useOpenDraft();
   const surfaceRef = useRef<ExcalidrawSurfaceHandle | null>(null);
   const baseName = (props.name.split("/").at(-1) ?? props.name).replace(
     /\.excalidraw(?:\.json)?$/i,
@@ -316,6 +318,7 @@ export function ExcalidrawFilePreview(props: {
                   openKingsCodeBoardLink(link, {
                     threadRef: props.threadRef,
                     projectId: props.projectId,
+                    onOpenDraft: openDraft,
                   });
                 }
               }

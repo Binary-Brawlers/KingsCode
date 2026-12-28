@@ -664,7 +664,12 @@ fn push_with_label(
         {
             if obj.get("containerId").is_some() {
                 obj.insert("id".to_string(), json!(label_id));
-            } else {
+            } else if obj
+                .get("boundElements")
+                .and_then(Value::as_array)
+                .is_some_and(|bound| !bound.is_empty())
+            {
+                // An unlabeled arrow has nothing bound to it.
                 obj.insert(
                     "boundElements".to_string(),
                     json!([{ "id": label_id, "type": "text" }]),
@@ -1594,6 +1599,11 @@ mod tests {
         assert!(summary.contains("Cache"), "{summary}");
         let removed = patched(&added, json!({ "removeIds": ["cache"] }));
         assert_eq!(removed.get("elements"), scene.get("elements"));
+
+        let edge = json!([{ "id": "cache", "from": "cache_label", "to": "cache_label" }]);
+        let looped = patched(&scene, json!({ "addEdges": edge }));
+        let bound = looped.pointer("/elements/1/boundElements").and_then(Value::as_array);
+        assert_eq!(bound.map(Vec::len), Some(0), "an unlabeled arrow has no label to bind");
     }
 
     #[test]

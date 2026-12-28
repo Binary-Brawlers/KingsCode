@@ -617,8 +617,9 @@ function looksChanged(
     const then: Record<string, unknown> = { ...prev };
     // A style the earlier version never set is Excalidraw filling in its default.
     if (LOOK_KEYS.some((key) => then[key] !== undefined && then[key] !== now[key])) return true;
-    // Excalidraw measures text and routes arrows again by itself.
-    if (el.type === "text" || el.type === "arrow" || el.type === "line") return false;
+    if (Math.abs(Number(now.angle ?? 0) - Number(then.angle ?? 0)) >= 0.01) return true;
+    // Excalidraw measures labels and routes attached arrows again by itself.
+    if (el.type === "text" || el.startBinding || el.endBinding) return false;
     return (["x", "y", "width", "height"] as const).some(
       (key) => Math.abs(Number(now[key] ?? 0) - Number(then[key] ?? 0)) >= 2,
     );
