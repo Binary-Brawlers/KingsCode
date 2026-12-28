@@ -21,7 +21,17 @@ function localVoices() {
 /** The Bots header opens a team display, or a solo display from a bot's detail page. */
 export function BotCompanionControls({ selected }: { readonly selected: Bot | null }) {
   const gt = useGT();
-  const { bots, voice, showCompanion, pet, showPet } = useBotDirectory();
+  const {
+    bots,
+    voice,
+    showCompanion,
+    autoFloat,
+    setAutoFloat,
+    pinnedBotIds,
+    togglePinAgent,
+    zenMode,
+    setZenMode,
+  } = useBotDirectory();
   const [open, setOpen] = useState(false);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -120,19 +130,41 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   </p>
                 )}
               </div>
-              {showPet && (
+              {setAutoFloat && (
+                <label className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
+                  <span>{gt("Auto-float active agents on desktop")}</span>
+                  <Switch
+                    checked={autoFloat}
+                    onCheckedChange={(checked) => setAutoFloat(checked)}
+                  />
+                </label>
+              )}
+              {togglePinAgent && (
                 <Button
                   size="sm"
                   variant="ghost"
                   className="justify-start"
-                  aria-pressed={pet === bot.id}
-                  onClick={() => showPet(pet === bot.id ? null : bot.id)}
+                  aria-pressed={pinnedBotIds.includes(bot.id)}
+                  onClick={() => togglePinAgent(bot.id)}
                 >
                   <PawPrintIcon />
                   <span className="truncate">
-                    {pet === bot.id
-                      ? gt("Hide desktop pet")
-                      : gt("Keep {name} on your desktop", { name: bot.name })}
+                    {pinnedBotIds.includes(bot.id)
+                      ? gt("Unpin {name} from desktop stage", { name: bot.name })
+                      : gt("Pin {name} to desktop stage", { name: bot.name })}
+                  </span>
+                </Button>
+              )}
+              {setZenMode && (pinnedBotIds.length > 0 || autoFloat) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="justify-start"
+                  aria-pressed={zenMode}
+                  onClick={() => setZenMode(!zenMode)}
+                >
+                  <span className="truncate">
+                    {zenMode ? gt("Show desktop stage") : gt("Hide all floating agents (Zen)")}
                   </span>
                 </Button>
               )}

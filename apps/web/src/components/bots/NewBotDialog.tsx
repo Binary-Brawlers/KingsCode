@@ -434,7 +434,7 @@ export function NewBotDialog({
                   role="tablist"
                   aria-label={gt("Helper categories")}
                 >
-                  {(["personal", "planning", "coding", "releases", "all"] as const).map(
+                  {(["design", "personal", "planning", "coding", "releases", "all"] as const).map(
                     (filter) => {
                       const active = galleryFilter === filter;
                       const exists =
@@ -522,6 +522,23 @@ export function NewBotDialog({
                 onChange={(event) => setPurpose(event.target.value)}
               />
             </label>
+            <details className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                {gt("Starter instructions (optional)")}
+              </summary>
+              <div className="mt-2 grid gap-1.5">
+                <Textarea
+                  id="new-bot-soul"
+                  rows={4}
+                  value={soul ?? ""}
+                  disabled={saving}
+                  placeholder={gt(
+                    "Paste custom role guidelines, style rules, or checklists for this agent's SOUL.md…",
+                  )}
+                  onChange={(event) => setSoul(event.target.value.length > 0 ? event.target.value : null)}
+                />
+              </div>
+            </details>
             {template === null ? (
               <div className="grid gap-1.5">
                 <span className="text-sm font-medium">{gt("When should it check in?")}</span>

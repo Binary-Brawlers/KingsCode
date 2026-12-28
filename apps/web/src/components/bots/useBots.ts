@@ -31,11 +31,15 @@ import type {
   BotItemsListInput,
   BotItemsListResult,
   BotListResult,
+  BotMessage,
+  BotMessagesListInput,
+  BotMessagesListResult,
   BotMutationResult,
   BotReadHomeInput,
   BotReadHomeResult,
   BotRunNowInput,
   BotRunNowResult,
+  BotRunsIn,
   BotRunsListInput,
   BotRunsListResult,
   BotSchedule,
@@ -224,10 +228,95 @@ export function listBotRuns(id: string, limit?: number): Promise<BotRunsListResu
   return request<BotRunsListResult>("bots.runs.list", input);
 }
 
-/** Start a run of a bot in a new chat; the daemon refuses while it is paused or over its limits. */
-export function runBotNow(id: string, prompt?: string): Promise<BotRunNowResult> {
-  const input: BotRunNowInput = prompt === undefined ? { id } : { id, prompt };
+export interface RunBotNowOptions {
+  readonly prompt?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly sourceThreadId?: string | undefined;
+  readonly subject?: string | undefined;
+  readonly runsIn?: BotRunsIn | undefined;
+}
+
+/** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
+export function runBotNow(
+  id: string,
+  promptOrOptions?: string | RunBotNowOptions,
+): Promise<BotRunNowResult> {
+  const input: BotRunNowInput =
+    promptOrOptions === undefined
+      ? { id }
+      : typeof promptOrOptions === "string"
+        ? { id, prompt: promptOrOptions }
+        : {
+            id,
+            ...(promptOrOptions.prompt === undefined ? {} : { prompt: promptOrOptions.prompt }),
+            ...(promptOrOptions.projectId === undefined
+              ? {}
+              : { projectId: promptOrOptions.projectId }),
+            ...(promptOrOptions.sourceThreadId === undefined
+              ? {}
+              : { sourceThreadId: promptOrOptions.sourceThreadId }),
+            ...(promptOrOptions.subject === undefined ? {} : { subject: promptOrOptions.subject }),
+            ...(promptOrOptions.runsIn === undefined ? {} : { runsIn: promptOrOptions.runsIn }),
+          };
   return request<BotRunNowResult>("bots.runNow", input);
+}
+
+/** List recent inter-agent collaboration messages, newest first. */
+export function listBotMessages(botId?: string, limit = 40): Promise<BotMessagesListResult> {
+  const input: BotMessagesListInput = {
+    ...(botId === undefined ? {} : { botId }),
+    limit,
+  };
+  return request<BotMessagesListResult>("bots.messages.list", input);
+}
+
+/** Live subscription to inter-agent messages on the `"bot_messages"` topic. */
+export function useBotMessages(limit = 40): ReadonlyArray<BotMessage> {
+  const daemonActive = isKingsCodeDaemonActive();
+  const [messages, setMessages] = useState<ReadonlyArray<BotMessage>>([]);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: initial snapshot plus live collaboration events
+  useEffect(() => {
+    if (!KINGSCODE_SUPPORTS.bots || !daemonActive) {
+      setMessages([]);
+      return;
+    }
+    const client = getKingsCodeDaemonClient();
+    let active = true;
+    const load = () => {
+      client
+        .request<BotMessagesListResult>("bots.messages.subscribe", { limit })
+        .then((snapshot) => {
+          if (active) setMessages(snapshot.messages);
+        })
+        .catch(() => undefined);
+    };
+    const unlisten = client.subscribeTopic("bot_messages", (payload) => {
+      const snapshot = payload as BotMessagesListResult;
+      if (active && Array.isArray(snapshot?.messages)) setMessages(snapshot.messages);
+    });
+    load();
+    let dropped = false;
+    const unlistenConnection =
+      typeof client.onConnectionStateChange === "function"
+        ? client.onConnectionStateChange((state) => {
+            if (state !== "connected") {
+              dropped = true;
+              return;
+            }
+            if (!dropped) return;
+            dropped = false;
+            load();
+          })
+        : () => undefined;
+    return () => {
+      active = false;
+      unlisten();
+      unlistenConnection();
+    };
+  }, [daemonActive, limit]);
+
+  return messages;
 }
 
 /** Start another chat with a bot. */

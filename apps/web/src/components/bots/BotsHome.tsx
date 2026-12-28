@@ -58,13 +58,15 @@ export function BotsHome({
   /** Opens the New bot dialog, at a template when one is given. */
   readonly onNewBot: (templateId?: string) => void;
 }) {
-  const { summaries, nowMs, offline } = useBotDirectory();
+  const { summaries, botMessages, nowMs, offline } = useBotDirectory();
   if (bots.length === 0) return <BotsIntro onNewBot={onNewBot} />;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+        <QuickSummonBar bots={bots} offline={offline} />
         <NeedsYouStrip bots={bots} summaries={summaries} />
         <ComingUpStrip bots={bots} summaries={summaries} nowMs={nowMs} />
+        {botMessages.length > 0 && <LiveHuddlesStrip messages={botMessages} />}
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {bots.map((bot) => (
             <li key={bot.id}>
@@ -82,6 +84,121 @@ export function BotsHome({
         </ul>
       </div>
     </div>
+  );
+}
+
+function QuickSummonBar({
+  bots,
+  offline,
+}: {
+  readonly bots: ReadonlyArray<Bot>;
+  readonly offline: boolean;
+}) {
+  const gt = useGT();
+  const active = bots.filter((bot) => !bot.paused);
+  const [selectedId, setSelectedId] = useState(() => active[0]?.id ?? "");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const target = active.find((bot) => bot.id === selectedId) ?? active[0];
+  if (!target) return null;
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const task = prompt.trim();
+    if (!task || busy || offline) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await runBotNow(target.id, { prompt: task, subject: task.slice(0, 72) });
+      setPrompt("");
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="flex flex-col gap-2 rounded-2xl border bg-card/80 p-2.5 sm:flex-row sm:items-center"
+    >
+      <select
+        aria-label={gt("Choose agent to summon")}
+        value={target.id}
+        onChange={(event) => setSelectedId(event.target.value)}
+        className="h-9 rounded-xl border bg-background px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {active.map((bot) => (
+          <option key={bot.id} value={bot.id}>
+            {bot.name}
+          </option>
+        ))}
+      </select>
+      <input
+        type="text"
+        value={prompt}
+        disabled={busy || offline}
+        onChange={(event) => setPrompt(event.target.value)}
+        placeholder={gt("Summon {name} for a task…", { name: target.name })}
+        className="h-9 min-w-0 flex-1 rounded-xl bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
+      />
+      <Button size="sm" type="submit" disabled={busy || offline || !prompt.trim()}>
+        <PlayIcon className="size-3.5" />
+        {busy ? gt("Summoning…") : gt("Summon")}
+      </Button>
+      {error && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function LiveHuddlesStrip({
+  messages,
+}: {
+  readonly messages: ReturnType<typeof useBotDirectory>["botMessages"];
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? messages.slice(0, 12) : messages.slice(0, 3);
+  return (
+    <section className="rounded-2xl border bg-card/60 p-3.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {gt("Recent agent huddles")}
+        </h2>
+        {messages.length > 3 && (
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? gt("Show less") : gt("Show all ({count})", { count: messages.length })}
+          </button>
+        )}
+      </div>
+      <ul className="space-y-1.5">
+        {shown.map((msg) => (
+          <li
+            key={msg.id}
+            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-xl bg-muted/40 px-3 py-1.5 text-xs"
+          >
+            <span className="font-medium text-foreground">
+              {msg.fromBotName} → {msg.toBotName}
+            </span>
+            <span className="rounded-full bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {msg.kind.replace("_", " ")}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {msg.subject || msg.body}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

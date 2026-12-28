@@ -94,7 +94,7 @@ export function BotsPage() {
             {selected === null ? (
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
-                  <T>Bots</T>
+                  <T>Agents</T>
                 </h1>
               </WorkspaceBreadcrumbItem>
             ) : (
@@ -105,7 +105,7 @@ export function BotsPage() {
                     className="truncate hover:text-foreground"
                     onClick={() => void navigate({ to: "/bots", search: {} })}
                   >
-                    {gt("Bots")}
+                    {gt("Agents")}
                   </button>
                 </WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbItem current>
@@ -121,7 +121,7 @@ export function BotsPage() {
           {selected === null && daemonActive && bots.length > 0 ? (
             <Button size="sm" onClick={() => setNewBot({})}>
               <PlusIcon className="size-3.5" />
-              {gt("New bot")}
+              {gt("New agent")}
             </Button>
           ) : null}
         </WorkspacePageHeader>

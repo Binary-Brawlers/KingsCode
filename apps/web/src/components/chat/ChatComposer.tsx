@@ -222,6 +222,10 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { BotAvatar } from "../bots/BotAvatar";
+import { useBotDirectory } from "../bots/BotDirectory";
+import { runBotNow } from "../bots/useBots";
+import { extractSummonedBots } from "./composerBotMentions";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1143,6 +1147,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
+  const { bots: directoryBots } = useBotDirectory();
+  const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
+  const [summoningAgents, setSummoningAgents] = useState(false);
+  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } =
+    KINGSCODE_SUPPORTS.bots && !isLiteralPendingAnswer
+      ? extractSummonedBots(prompt, directoryBots)
+      : { summoned: [], cleanedPrompt: "" };
+  const summonKey = rawSummonedBots.map((bot) => bot.id).join(",");
+  const summonedBots =
+    summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
@@ -2258,6 +2272,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "bot") {
+      if (trigger.kind !== "path") return;
+      const replacement = `@${item.bot.slug} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setDismissedSummonKey(null);
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
@@ -2435,6 +2466,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    // On-demand @<slug> Agent summons wake specialists with the current project context
+    // without disturbing the active thread's Tiptap mentions or turn queue.
+    if (summonedBots.length > 0 && !summoningAgents) {
+      event?.preventDefault();
+      const rawPrompt = promptRef.current;
+      const { summoned, cleanedPrompt } = extractSummonedBots(rawPrompt, directoryBots);
+      if (summoned.length > 0) {
+        const taskPrompt = cleanedPrompt || rawPrompt.trim();
+        const subject = taskPrompt.slice(0, 72) || undefined;
+        setSummoningAgents(true);
+        void Promise.allSettled(
+          summoned.map((bot) =>
+            runBotNow(bot.id, {
+              prompt: taskPrompt,
+              ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
+              ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
+              ...(subject ? { subject } : {}),
+            }),
+          ),
+        ).then((results) => {
+          setSummoningAgents(false);
+          const okCount = results.filter((result) => result.status === "fulfilled").length;
+          const firstErr = results.find((result) => result.status === "rejected");
+          if (okCount > 0) {
+            applyPromptReplacement(0, promptRef.current.length, "", {
+              expectedText: promptRef.current,
+            });
+            setDismissedSummonKey(null);
+            resetComposerTrigger(null);
+            toastManager.add({
+              type: "success",
+              title:
+                summoned.length === 1
+                  ? gt("Summoned {name}", { name: summoned[0]!.name })
+                  : gt("Summoned {count} agents", { count: okCount }),
+              description: gt("They are floating onto your desktop stage."),
+            });
+          }
+          if (firstErr && firstErr.status === "rejected") {
+            toastManager.add({
+              type: "error",
+              title: gt("Could not summon an agent"),
+              description:
+                firstErr.reason instanceof Error
+                  ? firstErr.reason.message
+                  : String(firstErr.reason),
+            });
+          }
+        });
+        return true;
+      }
     }
     const submission = submitComposerDraft({
       prompt: promptRef.current,
@@ -3932,6 +4015,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 isComposerCollapsedMobile && "hidden",
               )}
             >
+              {summonedBots.length > 0 && (
+                <div
+                  role="status"
+                  data-testid="composer-summon-bar"
+                  className="mb-2 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-foreground"
+                >
+                  <div className="flex shrink-0 -space-x-1.5">
+                    {summonedBots.slice(0, 4).map((bot) => (
+                      <BotAvatar
+                        key={bot.id}
+                        avatar={bot.avatar}
+                        avatarKey={bot.id}
+                        size="xs"
+                        still
+                        badges={false}
+                        className="rounded-full ring-2 ring-background"
+                      />
+                    ))}
+                  </div>
+                  <span className="min-w-0 flex-1 truncate">
+                    {summonedBots.length === 1
+                      ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
+                      : gt("Send to summon {names}", {
+                          names: summonedBots.map((bot) => bot.name).join(", "),
+                        })}
+                    {summonCleanedPrompt.length === 0 ? ` — ${gt("add a task")}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={gt("Send as normal message instead")}
+                    onClick={() => setDismissedSummonKey(summonKey)}
+                    className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {gt("Dismiss")}
+                  </button>
+                </div>
+              )}
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
                   <ComposerStashMenu

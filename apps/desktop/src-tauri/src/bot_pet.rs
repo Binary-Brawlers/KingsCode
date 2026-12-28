@@ -1,33 +1,59 @@
-//! A small always-on-top bot that sits in a screen corner while the main window is hidden.
-//! The page only shows state the main window broadcasts and calls no KingsCode commands.
+//! Shared transparent always-on-top desktop stage for active and pinned KingsCode agents.
+//!
+//! One click-through window covers the monitor's work area (taskbars and docks excluded).
+//! The page reports the logical bounding boxes of interactive regions (`set_bot_stage_hit_rects`),
+//! and a lightweight cursor poller toggles `set_ignore_cursor_events` only on transitions so empty
+//! space always passes clicks straight through to apps underneath.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::webview::NewWindowResponse;
-use tauri::{LogicalPosition, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{navigation, preview};
 
 pub(crate) const BOT_PET_LABEL: &str = "bot-pet";
 
-/// Tracks whether `PetStage` has shown the pet window at least once, so `keep_pet_on_top`
+/// Tracks whether `PetStage` has shown the stage window at least once, so `keep_pet_on_top`
 /// never flashes a hidden boot window before its first paint.
 static PET_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// Counts window moves, so only the last one of a drag is written to disk.
-static PET_MOVES: AtomicU64 = AtomicU64::new(0);
+/// True while the user is actively dragging a floating agent inside the stage.
+static STAGE_DRAGGING: AtomicBool = AtomicBool::new(false);
 
-/// The bot, and below it one row for the controls that show on hover.
-const PET_SIZE: (f64, f64) = (224.0, 200.0);
-/// Gap kept between the pet and the edges of the work area, in logical pixels.
-const PET_MARGIN: f64 = 8.0;
-/// The part of the window the bot itself covers: left, top, right, bottom in logical pixels.
-/// Keep in step with the avatar's box in `PetStage.tsx`.
-#[cfg(any(target_os = "windows", test))]
-const PET_BODY: (f64, f64, f64, f64) = (40.0, 0.0, 184.0, 144.0);
+/// Logical-pixel interactive hit rects reported by the stage page.
+static STAGE_HIT_RECTS: LazyLock<RwLock<Vec<HitRect>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+
+/// Maximum number of hit rects accepted from the webview in one update.
+const MAX_HIT_RECTS: usize = 64;
+
+/// Hysteresis margin (in logical pixels) applied while the stage is currently capturing the cursor
+/// to avoid rapid flicker along the edge of an agent or pill.
+const HIT_HYSTERESIS_PX: f64 = 4.0;
+
+/// One interactive region on the stage, in logical pixels relative to the stage window's top-left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HitRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl HitRect {
+    fn is_valid(self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+    }
+}
 
 /// A monitor's work area (the screen minus taskbars and docks) in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,16 +64,7 @@ struct WorkArea {
     height: f64,
 }
 
-/// The top-left corner that puts a `size` window in the bottom-right of `work_area`. On a work
-/// area too small for it the window starts at the area's top-left instead of off screen.
-fn bottom_right_corner(work_area: WorkArea, size: (f64, f64)) -> (f64, f64) {
-    let x = work_area.x + work_area.width - size.0 - PET_MARGIN;
-    let y = work_area.y + work_area.height - size.1 - PET_MARGIN;
-    (x.max(work_area.x), y.max(work_area.y))
-}
-
-/// The work area of the monitor showing the main window, or else the primary monitor.
-fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
+fn stage_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
     let main_monitor = app
         .get_webview_window(preview::MAIN_WEBVIEW_LABEL)
         .and_then(|main| main.current_monitor().ok().flatten());
@@ -59,7 +76,7 @@ fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
         },
     };
     let scale = monitor.scale_factor();
-    if scale <= 0.0 {
+    if scale <= 0.0 || !scale.is_finite() {
         return None;
     }
     let area = monitor.work_area();
@@ -71,92 +88,96 @@ fn pet_work_area(app: &tauri::AppHandle) -> Option<WorkArea> {
     })
 }
 
-/// Where the user last dropped the pet, in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct SavedPosition {
-    x: i32,
-    y: i32,
+fn sync_window_to_work_area(window: &tauri::WebviewWindow, area: WorkArea) {
+    let _ = window.set_position(LogicalPosition::new(area.x, area.y));
+    let _ = window.set_size(LogicalSize::new(area.width, area.height));
 }
 
-fn position_file(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_config_dir().ok();
-    dir.map(|dir| dir.join("bot-pet-position.json"))
+fn clear_stage_hit_state() {
+    STAGE_DRAGGING.store(false, Ordering::SeqCst);
+    if let Ok(mut guard) = STAGE_HIT_RECTS.write() {
+        guard.clear();
+    }
 }
 
-/// Whether the bot would land on one of `areas` (x, y, width, height), so a pet dropped on a
-/// monitor that is gone comes back to its corner instead of staying out of reach.
-fn is_on_screen(position: SavedPosition, areas: &[(i32, i32, u32, u32)]) -> bool {
-    // The bot sits in the middle of the window's top edge. A point inside it is enough.
-    let x = i64::from(position.x) + PET_SIZE.0 as i64 / 2;
-    let y = i64::from(position.y) + PET_SIZE.1 as i64 / 3;
-    areas.iter().any(|&(left, top, width, height)| {
-        let (left, top) = (i64::from(left), i64::from(top));
-        x >= left && x < left + i64::from(width) && y >= top && y < top + i64::from(height)
+/// Pure hit test: whether `cursor` (logical pixels relative to stage window) falls inside any
+/// valid rect in `rects`, expanded outward by `margin`.
+fn is_over_any_rect(cursor: (f64, f64), rects: &[HitRect], margin: f64) -> bool {
+    let (cx, cy) = cursor;
+    if !cx.is_finite() || !cy.is_finite() {
+        return false;
+    }
+    rects.iter().any(|rect| {
+        rect.is_valid()
+            && cx >= rect.x - margin
+            && cx <= rect.x + rect.width + margin
+            && cy >= rect.y - margin
+            && cy <= rect.y + rect.height + margin
     })
 }
 
-fn saved_position(app: &tauri::AppHandle) -> Option<SavedPosition> {
-    let text = position_file(app).and_then(|file| std::fs::read_to_string(file).ok());
-    let position = text.and_then(|text| serde_json::from_str::<SavedPosition>(&text).ok());
-    let (Some(position), Ok(monitors)) = (position, app.available_monitors()) else {
+/// Converts physical cursor and window origin into logical coordinates relative to the window.
+fn relative_logical_cursor(
+    cursor_physical: (f64, f64),
+    window_physical: (f64, f64),
+    scale: f64,
+) -> Option<(f64, f64)> {
+    if scale <= 0.0 || !scale.is_finite() {
         return None;
-    };
-    let areas: Vec<_> = monitors
-        .iter()
-        .map(|monitor| {
-            let area = monitor.work_area();
-            (
-                area.position.x,
-                area.position.y,
-                area.size.width,
-                area.size.height,
-            )
-        })
-        .collect();
-    is_on_screen(position, &areas).then_some(position)
+    }
+    Some((
+        (cursor_physical.0 - window_physical.0) / scale,
+        (cursor_physical.1 - window_physical.1) / scale,
+    ))
 }
 
-/// Remembers a drop once the window has rested, not every step of the drag.
-fn remember_position(app: &tauri::AppHandle, position: SavedPosition) {
-    let Some(file) = position_file(app) else {
-        return;
-    };
-    let moves = PET_MOVES.fetch_add(1, Ordering::SeqCst) + 1;
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        if PET_MOVES.load(Ordering::SeqCst) != moves {
-            return;
-        }
-        let Ok(text) = serde_json::to_string(&position) else {
-            return;
-        };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(err) = std::fs::write(&file, text) {
-            tracing::warn!(%err, "could not remember where the desktop pet was dropped");
-        }
-    });
+fn sanitize_hit_rects(rects: Vec<HitRect>) -> Vec<HitRect> {
+    rects
+        .into_iter()
+        .filter(|rect| rect.is_valid())
+        .take(MAX_HIT_RECTS)
+        .collect()
 }
 
-/// Whether `cursor` is over `area` of a window whose corner is at `window`. Both points are in
-/// physical pixels, and `area` is left, top, right, bottom in logical ones.
-#[cfg(any(target_os = "windows", test))]
-fn is_over(cursor: (f64, f64), window: (f64, f64), scale: f64, area: (f64, f64, f64, f64)) -> bool {
-    let x = (cursor.0 - window.0) / scale;
-    let y = (cursor.1 - window.1) / scale;
-    x >= area.0 && x < area.2 && y >= area.1 && y < area.3
+/// Computes whether the stage window should capture pointer events right now.
+fn should_capture_cursor(cursor_logical: (f64, f64), rects: &[HitRect], dragging: bool, awake: bool) -> bool {
+    if dragging {
+        return true;
+    }
+    let margin = if awake { HIT_HYSTERESIS_PX } else { 0.0 };
+    is_over_any_rect(cursor_logical, rects, margin)
 }
 
-/// At rest the page lets clicks fall through its see-through window, which also hides the cursor
-/// from it. This gives the cursor back once it reaches the bot. A cursor that only darts across
-/// can be gone before the page sees it, so the page is also told when the cursor has left.
-#[cfg(target_os = "windows")]
-async fn wake_on_hover(app: tauri::AppHandle) {
+/// Updates the interactive regions of the shared transparent stage.
+/// Guarded strictly to the `bot-pet` stage webview.
+#[tauri::command]
+pub(crate) fn set_bot_stage_hit_rects(
+    window: tauri::WebviewWindow,
+    rects: Vec<HitRect>,
+    dragging: bool,
+) -> Result<(), String> {
+    if window.label() != BOT_PET_LABEL {
+        return Err("Only the desktop stage may update hit rects".into());
+    }
+    let sanitized = sanitize_hit_rects(rects);
+    STAGE_DRAGGING.store(dragging, Ordering::SeqCst);
+    if let Ok(mut guard) = STAGE_HIT_RECTS.write() {
+        *guard = sanitized;
+    }
+    if dragging {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+    Ok(())
+}
+
+/// Polls cursor position relative to the stage and toggles click-through strictly on state
+/// transitions, dispatching `kingscode:cursor-left` when the pointer leaves all interactive rects.
+async fn poll_stage_cursor(app: tauri::AppHandle) {
     let mut awake = false;
     loop {
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
         let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
+            clear_stage_hit_state();
             return;
         };
         let (Ok(cursor), Ok(position), Ok(scale)) = (
@@ -166,14 +187,24 @@ async fn wake_on_hover(app: tauri::AppHandle) {
         ) else {
             continue;
         };
-        let corner = (f64::from(position.x), f64::from(position.y));
-        let cursor = (cursor.x, cursor.y);
-        if is_over(cursor, corner, scale, PET_BODY) {
-            awake = true;
-            let _ = window.set_ignore_cursor_events(false);
-        } else if awake && !is_over(cursor, corner, scale, (0.0, 0.0, PET_SIZE.0, PET_SIZE.1)) {
-            awake = false;
-            let _ = window.eval("window.dispatchEvent(new Event('kingscode:cursor-left'))");
+        let Some(cursor_logical) = relative_logical_cursor(
+            (cursor.x, cursor.y),
+            (f64::from(position.x), f64::from(position.y)),
+            scale,
+        ) else {
+            continue;
+        };
+        let dragging = STAGE_DRAGGING.load(Ordering::SeqCst);
+        let should_capture = match STAGE_HIT_RECTS.read() {
+            Ok(rects) => should_capture_cursor(cursor_logical, &rects, dragging, awake),
+            Err(_) => dragging,
+        };
+        if should_capture != awake {
+            awake = should_capture;
+            let _ = window.set_ignore_cursor_events(!awake);
+            if !awake {
+                let _ = window.eval("window.dispatchEvent(new Event('kingscode:cursor-left'))");
+            }
         }
     }
 }
@@ -218,7 +249,7 @@ fn apply_always_on_top(window: &tauri::WebviewWindow) {
     configure_macos_pet(window);
 }
 
-/// Re-asserts that an already-shown desktop pet stays visible and topmost across main-window
+/// Re-asserts that an already-shown desktop stage stays visible and topmost across main-window
 /// minimize and focus changes.
 pub(crate) fn keep_pet_on_top(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
@@ -232,27 +263,40 @@ pub(crate) fn keep_pet_on_top(app: &tauri::AppHandle) {
     apply_always_on_top(&window);
 }
 
-/// Opens the pet where it was last dropped, or else in the bottom-right corner of the main
-/// window's screen.
+/// Opens the shared transparent stage spanning the main window's monitor work area (or primary
+/// monitor fallback). Clicks fall straight through until interactive hit rects are reported.
 #[tauri::command]
 pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Result<(), String> {
     if channel.len() != 36 || !channel.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("Invalid pet channel".into());
     }
     if let Some(window) = app.get_webview_window(BOT_PET_LABEL) {
+        if let Some(area) = stage_work_area(&app) {
+            sync_window_to_work_area(&window, area);
+        }
         PET_SHOWN.store(true, Ordering::SeqCst);
         apply_always_on_top(&window);
         return Ok(());
     }
     PET_SHOWN.store(false, Ordering::SeqCst);
+    clear_stage_hit_state();
+
+    let work_area = stage_work_area(&app).unwrap_or(WorkArea {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    });
+
     let builder = WebviewWindowBuilder::new(
         &app,
         BOT_PET_LABEL,
         WebviewUrl::App(PathBuf::from("index.html")),
     )
-    .title("KingsCode Pet")
+    .title("KingsCode Agents Stage")
     .initialization_script(format!("window.__KINGS_PET__ = '{channel}'"))
-    .inner_size(PET_SIZE.0, PET_SIZE.1)
+    .position(work_area.x, work_area.y)
+    .inner_size(work_area.width, work_area.height)
     .decorations(false)
     .resizable(false)
     .maximizable(false)
@@ -260,7 +304,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
-    // Opening the pet must not pull focus away from whatever the user is doing.
+    // Opening the stage must not pull focus away from whatever the user is doing.
     .focused(false)
     .visible(false)
     .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
@@ -272,38 +316,27 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
     let builder = crate::graphics::describe_to_page(builder);
     let window = match builder.build() {
         Ok(window) => window,
-        Err(err) => return Err(format!("Failed to open the desktop pet: {err}")),
+        Err(err) => return Err(format!("Failed to open the desktop stage: {err}")),
     };
-    if let Some(saved) = saved_position(&app) {
-        let _ = window.set_position(PhysicalPosition::new(saved.x, saved.y));
-    } else if let Some(work_area) = pet_work_area(&app) {
-        let (x, y) = bottom_right_corner(work_area, PET_SIZE);
-        let _ = window.set_position(LogicalPosition::new(x, y));
-    }
+    sync_window_to_work_area(&window, work_area);
+    let _ = window.set_ignore_cursor_events(true);
     #[cfg(target_os = "macos")]
     configure_macos_pet(&window);
+
     let app_for_events = app.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Destroyed => {
             PET_SHOWN.store(false, Ordering::SeqCst);
+            clear_stage_hit_state();
         }
         tauri::WindowEvent::Focused(false) => {
             keep_pet_on_top(&app_for_events);
         }
-        // Placing the window before it is first shown is not the user moving it.
-        tauri::WindowEvent::Moved(position) if PET_SHOWN.load(Ordering::SeqCst) => {
-            remember_position(
-                &app_for_events,
-                SavedPosition {
-                    x: position.x,
-                    y: position.y,
-                },
-            );
-        }
         _ => {}
     });
-    #[cfg(target_os = "windows")]
-    tauri::async_runtime::spawn(wake_on_hover(app.clone()));
+
+    tauri::async_runtime::spawn(poll_stage_cursor(app.clone()));
+
     let app_for_ready = app.clone();
     tauri::async_runtime::spawn(async move {
         for _ in 0..25 {
@@ -318,20 +351,21 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
             }
         }
     });
-    // The page shows the window once it has drawn the bot, so the boot screen never flashes.
+    // The page shows the window once it has rendered, so the boot screen never flashes.
     Ok(())
 }
 
-/// Closes the pet if it is open.
+/// Closes the desktop stage if it is open.
 #[tauri::command]
 pub(crate) fn close_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
     PET_SHOWN.store(false, Ordering::SeqCst);
+    clear_stage_hit_state();
     let Some(window) = app.get_webview_window(BOT_PET_LABEL) else {
         return Ok(());
     };
     match window.close() {
         Ok(()) => Ok(()),
-        Err(err) => Err(format!("Failed to close the desktop pet: {err}")),
+        Err(err) => Err(format!("Failed to close the desktop stage: {err}")),
     }
 }
 
@@ -339,64 +373,76 @@ pub(crate) fn close_bot_pet(app: tauri::AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const FULL_HD: WorkArea = WorkArea {
-        x: 0.0,
-        y: 0.0,
-        width: 1920.0,
-        height: 1040.0,
-    };
-
     #[test]
-    fn the_pet_sits_in_the_bottom_right_corner_above_the_taskbar() {
-        assert_eq!(bottom_right_corner(FULL_HD, PET_SIZE), (1688.0, 832.0));
+    fn hit_rects_support_multiple_regions_and_hysteresis() {
+        let rects = vec![
+            HitRect {
+                x: 100.0,
+                y: 200.0,
+                width: 140.0,
+                height: 160.0,
+            },
+            HitRect {
+                x: 400.0,
+                y: 500.0,
+                width: 80.0,
+                height: 40.0,
+            },
+        ];
+        assert!(is_over_any_rect((150.0, 250.0), &rects, 0.0));
+        assert!(is_over_any_rect((440.0, 520.0), &rects, 0.0));
+        assert!(!is_over_any_rect((300.0, 300.0), &rects, 0.0));
+        // Outside by 3px: ignored when resting, kept when awake via hysteresis.
+        assert!(!should_capture_cursor((97.0, 250.0), &rects, false, false));
+        assert!(should_capture_cursor((97.0, 250.0), &rects, false, true));
+        // Outside by 6px: released even when awake.
+        assert!(!should_capture_cursor((94.0, 250.0), &rects, false, true));
+        // Empty rects never capture unless dragging.
+        assert!(!should_capture_cursor((100.0, 100.0), &[], false, false));
+        assert!(should_capture_cursor((9999.0, 9999.0), &[], true, false));
     }
 
     #[test]
-    fn the_pet_follows_a_secondary_monitor_left_of_or_above_the_primary() {
-        let left = WorkArea {
-            x: -1280.0,
-            y: -200.0,
-            width: 1280.0,
-            height: 1000.0,
-        };
-        assert_eq!(bottom_right_corner(left, PET_SIZE), (-232.0, 592.0));
+    fn sanitize_hit_rects_drops_invalid_and_caps_count() {
+        let mut rects = vec![
+            HitRect {
+                x: f64::NAN,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            HitRect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 10.0,
+            },
+            HitRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: -5.0,
+            },
+        ];
+        for i in 0..80 {
+            rects.push(HitRect {
+                x: f64::from(i),
+                y: 0.0,
+                width: 20.0,
+                height: 20.0,
+            });
+        }
+        let cleaned = sanitize_hit_rects(rects);
+        assert_eq!(cleaned.len(), MAX_HIT_RECTS);
+        assert!(cleaned.iter().all(|rect| rect.is_valid()));
     }
 
     #[test]
-    fn a_tiny_work_area_keeps_the_pet_on_screen() {
-        let tiny = WorkArea {
-            x: 10.0,
-            y: 20.0,
-            width: 150.0,
-            height: 100.0,
-        };
-        assert_eq!(bottom_right_corner(tiny, PET_SIZE), (10.0, 20.0));
-    }
-    #[test]
-    fn a_dropped_pet_returns_only_to_a_monitor_that_is_still_there() {
-        let primary = (0, 0, 1920, 1040);
-        let left = (-1280, 0, 1280, 1000);
-        let dropped = SavedPosition { x: -900, y: 300 };
-        assert!(is_on_screen(dropped, &[primary, left]));
-        assert!(!is_on_screen(dropped, &[primary]));
-        // Its empty side may hang over the edge as long as the bot stays in reach.
-        assert!(is_on_screen(SavedPosition { x: -50, y: 0 }, &[primary]));
-        assert!(!is_on_screen(SavedPosition { x: 100, y: 1030 }, &[primary]));
-    }
-
-    #[test]
-    fn only_the_bot_itself_takes_the_cursor_back() {
-        let window = (1000.0, 500.0);
-        assert!(is_over((1112.0, 570.0), window, 1.0, PET_BODY));
-        assert!(is_over((1040.0, 570.0), window, 1.0, PET_BODY));
-        assert!(is_over((1183.0, 570.0), window, 1.0, PET_BODY));
-        assert!(!is_over((1184.0, 570.0), window, 1.0, PET_BODY));
-        assert!(!is_over((1010.0, 570.0), window, 1.0, PET_BODY));
-        assert!(!is_over((1112.0, 690.0), window, 1.0, PET_BODY));
-        assert!(!is_over((990.0, 570.0), window, 1.0, PET_BODY));
-        // At 150% scaling the same spot is further from the window's corner.
-        assert!(!is_over((1059.0, 570.0), window, 1.5, PET_BODY));
-        assert!(is_over((1060.0, 570.0), window, 1.5, PET_BODY));
-        assert!(is_over((1168.0, 605.0), window, 1.5, PET_BODY));
+    fn relative_logical_cursor_scales_properly() {
+        assert_eq!(
+            relative_logical_cursor((1150.0, 650.0), (1000.0, 500.0), 1.5),
+            Some((100.0, 100.0))
+        );
+        assert_eq!(relative_logical_cursor((10.0, 10.0), (0.0, 0.0), 0.0), None);
     }
 }

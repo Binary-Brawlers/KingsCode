@@ -44,6 +44,7 @@ interface Props {
   readonly welcome: boolean;
   readonly interactive: boolean;
   readonly animate: boolean;
+  readonly gazeTarget?: { readonly x: number; readonly y: number } | null;
 }
 
 /** Reserve a live canvas only while visible. The fallback matches the saved appearance. */
@@ -113,6 +114,7 @@ function LiveKingsBot({
   preview,
   gentle,
   dock,
+  gazeTarget,
   onFail,
   onWebGpuFail,
 }: Props & {
@@ -272,9 +274,46 @@ function LiveKingsBot({
     return () => onModel?.(null);
   }, [model, onModel]);
 
+  const canvasHovered = useRef(false);
+
   useEffect(() => {
-    if (interactive && model && canvas.current) return bindKingsBotInputs(canvas.current, model);
+    if (!interactive || !model || !canvas.current) return;
+    const element = canvas.current;
+    const onEnter = () => {
+      canvasHovered.current = true;
+    };
+    const onLeave = () => {
+      canvasHovered.current = false;
+    };
+    element.addEventListener("pointerenter", onEnter);
+    element.addEventListener("pointerleave", onLeave);
+    element.addEventListener("pointercancel", onLeave);
+    const cleanup = bindKingsBotInputs(element, model);
+    return () => {
+      element.removeEventListener("pointerenter", onEnter);
+      element.removeEventListener("pointerleave", onLeave);
+      element.removeEventListener("pointercancel", onLeave);
+      canvasHovered.current = false;
+      cleanup();
+    };
   }, [interactive, model]);
+
+  useEffect(() => {
+    if (!model || canvasHovered.current) return;
+    const px = model.number("pointerX");
+    const py = model.number("pointerY");
+    const inside = model.boolean("pointerInside");
+    if (!px || !py || !inside) return;
+    if (gazeTarget) {
+      px.value = Math.max(-1, Math.min(1, gazeTarget.x));
+      py.value = Math.max(-1, Math.min(1, gazeTarget.y));
+      inside.value = true;
+    } else if (gazeTarget === null) {
+      px.value = 0;
+      py.value = 0;
+      inside.value = false;
+    }
+  }, [model, gazeTarget?.x, gazeTarget?.y, gazeTarget === null]);
 
   useEffect(() => {
     if (!model) return;

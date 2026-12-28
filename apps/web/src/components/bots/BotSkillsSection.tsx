@@ -1,7 +1,14 @@
 import type { Bot, BotSkill } from "@kingscode/protocol";
 import { useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FileTextIcon,
+  PlusIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -35,6 +42,38 @@ export function BotSkillsSection({
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const MAX_GUIDE_BYTES = 64 * 1024;
+
+  const importFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || busy) return;
+    setError(null);
+    setFeedback(null);
+    for (const file of Array.from(files)) {
+      if (!/\.(md|markdown|txt)$/i.test(file.name)) {
+        setError(gt("Only Markdown (.md) or text (.txt) guides can be imported."));
+        continue;
+      }
+      if (file.size > MAX_GUIDE_BYTES) {
+        setError(gt("{name} is larger than 64 KB.", { name: file.name }));
+        continue;
+      }
+      const stem = file.name.replace(/\.(md|markdown|txt)$/i, "");
+      const targetName = normalizeSkillFileName(stem);
+      if (!isValidSkillFileName(targetName)) {
+        setError(gt("Could not use file name {name}.", { name: file.name }));
+        continue;
+      }
+      try {
+        const content = await file.text();
+        await save(targetName, content, false);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    }
+  };
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refreshes guides on bot snapshots and after local mutations
   useEffect(() => {
@@ -122,18 +161,55 @@ export function BotSkillsSection({
       id="bot-setup-skills"
       title={gt("Guides & checklists")}
       headerAction={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || skills === null || newGuide !== null}
-          onClick={() => setNewGuide({ name: "", content: "" })}
-        >
-          <PlusIcon className="size-3.5" />
-          {gt("New guide")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              void importFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || skills === null}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <UploadIcon className="size-3.5" />
+            {gt("Import")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || skills === null || newGuide !== null}
+            onClick={() => setNewGuide({ name: "", content: "" })}
+          >
+            <PlusIcon className="size-3.5" />
+            {gt("New guide")}
+          </Button>
+        </div>
       }
     >
-      <div className="space-y-3 px-3 py-4 sm:px-4">
+      <div
+        className={cn(
+          "space-y-3 rounded-xl px-3 py-4 transition-colors sm:px-4",
+          dragOver && "bg-primary/6 ring-2 ring-primary/40 ring-inset",
+        )}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragOver(false);
+          void importFiles(event.dataTransfer.files);
+        }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p className="text-xs text-muted-foreground">
             {gt("Reusable checklists or templates your bot can follow for tasks it does often.")}
@@ -181,7 +257,7 @@ export function BotSkillsSection({
         ) : null}
         {skills?.length === 0 && newGuide === null ? (
           <p className="rounded-xl border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
-            {gt("No guides yet. Add a checklist or format you want this bot to follow.")}
+            {gt("No guides yet. Drop a .md/.txt file here or add a checklist for this agent.")}
           </p>
         ) : null}
 

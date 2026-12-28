@@ -42,6 +42,7 @@ export function BotAvatar({
   interactive = false,
   still = false,
   badges = true,
+  gazeTarget,
   className,
 }: {
   readonly avatar: BotAvatarValue | null;
@@ -63,6 +64,8 @@ export function BotAvatar({
   readonly still?: boolean;
   /** Marks such as "!" over the bot. False leaves its face and gestures to tell its state. */
   readonly badges?: boolean;
+  /** Normalized peer gaze vector in [-1, 1] for Rive eye-tracking when not hovered. */
+  readonly gazeTarget?: { readonly x: number; readonly y: number } | null;
   readonly className?: string;
 }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -100,6 +103,7 @@ export function BotAvatar({
         activity={activity}
         liveEvent={liveEvent}
         welcome={welcome}
+        {...(gazeTarget === undefined ? {} : { gazeTarget })}
       />
 
       {showDetailOverlays &&

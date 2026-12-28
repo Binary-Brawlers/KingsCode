@@ -1499,6 +1499,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         open_bot_companion,
         bot_pet::open_bot_pet,
         bot_pet::close_bot_pet,
+        bot_pet::set_bot_stage_hit_rects,
         discord_presence::set_discord_presence,
         pocket_voice::pocket_status,
         pocket_voice::pocket_install,
