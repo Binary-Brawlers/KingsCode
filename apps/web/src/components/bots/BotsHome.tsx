@@ -3,6 +3,7 @@
  * right now, the questions bots are waiting on, what runs next, and, before there are any bots,
  * a short explanation of what a bot is with a few starters to begin from.
  */
+import type { ModelSelection } from "@kingscode/contracts";
 import type { Bot, BotItem, BotRun, BotTemplate } from "@kingscode/protocol";
 import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
@@ -11,18 +12,23 @@ import {
   BellRingIcon,
   BriefcaseIcon,
   CalendarClockIcon,
+  ChevronDownIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotAvatar } from "./BotAvatar";
+import { taskModelSelection } from "./BotModelPicker";
 import { BotPipelineStrip } from "./BotPipelineStrip";
+import { BotQuickModelButton } from "./BotQuickModelButton";
 import { runSubjectLabel } from "./botActivity.logic";
 import { type BotAvatarReaction, KINGSBOT, resolveBotAvatar } from "./botAvatar.logic";
 import {
@@ -50,21 +56,28 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export type NewBotOptions =
+  | string
+  | { readonly templateId?: string; readonly mode?: "pick" | "skill" }
+  | undefined;
+
 export function BotsHome({
   bots,
   onNewBot,
 }: {
   readonly bots: ReadonlyArray<Bot>;
-  /** Opens the New bot dialog, at a template when one is given. */
-  readonly onNewBot: (templateId?: string) => void;
+  /** Opens the New agent dialog, optionally at a template or directly in Skill import mode. */
+  readonly onNewBot: (options?: NewBotOptions) => void;
 }) {
-  const { summaries, nowMs, offline } = useBotDirectory();
+  const { summaries, botMessages, nowMs, offline } = useBotDirectory();
   if (bots.length === 0) return <BotsIntro onNewBot={onNewBot} />;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+        <QuickSummonBar bots={bots} offline={offline} />
         <NeedsYouStrip bots={bots} summaries={summaries} />
         <ComingUpStrip bots={bots} summaries={summaries} nowMs={nowMs} />
+        {botMessages.length > 0 && <LiveHuddlesStrip messages={botMessages} />}
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {bots.map((bot) => (
             <li key={bot.id}>
@@ -82,6 +95,139 @@ export function BotsHome({
         </ul>
       </div>
     </div>
+  );
+}
+
+function QuickSummonBar({
+  bots,
+  offline,
+}: {
+  readonly bots: ReadonlyArray<Bot>;
+  readonly offline: boolean;
+}) {
+  const gt = useGT();
+  const active = bots.filter((bot) => !bot.paused);
+  const [selectedId, setSelectedId] = useState(() => active[0]?.id ?? "");
+  const [modelOverride, setModelOverride] = useState<ModelSelection | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const target = active.find((bot) => bot.id === selectedId) ?? active[0];
+  if (!target) return null;
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const task = prompt.trim();
+    if (!task || busy || offline) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await runBotNow(target.id, {
+        prompt: task,
+        subject: task.slice(0, 72),
+        ...(modelOverride ? { modelOverride: taskModelSelection(modelOverride) } : {}),
+      });
+      setPrompt("");
+      setModelOverride(null);
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="flex flex-col gap-2 rounded-2xl border bg-card/80 p-2.5 sm:flex-row sm:items-center"
+    >
+      <select
+        aria-label={gt("Choose agent to summon")}
+        value={target.id}
+        onChange={(event) => {
+          setSelectedId(event.target.value);
+          setModelOverride(null);
+        }}
+        className="h-9 rounded-xl border bg-background px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {active.map((bot) => (
+          <option key={bot.id} value={bot.id}>
+            {bot.name}
+          </option>
+        ))}
+      </select>
+      <input
+        type="text"
+        value={prompt}
+        disabled={busy || offline}
+        onChange={(event) => setPrompt(event.target.value)}
+        placeholder={gt("Summon {name} for a task…", { name: target.name })}
+        className="h-9 min-w-0 flex-1 rounded-xl bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
+      />
+      <BotQuickModelButton
+        bot={target}
+        mode="override"
+        size="sm"
+        disabled={busy || offline}
+        override={modelOverride}
+        overrideSource={modelOverride ? "manual" : null}
+        onOverrideChange={setModelOverride}
+      />
+      <Button size="sm" type="submit" disabled={busy || offline || !prompt.trim()}>
+        <PlayIcon className="size-3.5" />
+        {busy ? gt("Summoning…") : gt("Summon")}
+      </Button>
+      {error && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function LiveHuddlesStrip({
+  messages,
+}: {
+  readonly messages: ReturnType<typeof useBotDirectory>["botMessages"];
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? messages : messages.slice(0, 3);
+  return (
+    <section className="rounded-2xl border bg-card/60 p-3.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {gt("Recent agent huddles")}
+        </h2>
+        {messages.length > 3 && (
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? gt("Show less") : gt("Show all ({count})", { count: messages.length })}
+          </button>
+        )}
+      </div>
+      <ul className="max-h-96 space-y-1.5 overflow-y-auto">
+        {shown.map((msg) => (
+          <li
+            key={msg.id}
+            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-xl bg-muted/40 px-3 py-1.5 text-xs"
+          >
+            <span className="font-medium text-foreground">
+              {msg.fromBotName} → {msg.toBotName}
+            </span>
+            <span className="rounded-full bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {msg.kind.replace("_", " ")}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {msg.subject || msg.body}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -177,7 +323,7 @@ function BotCard({
             {actionError}
           </p>
         )}
-        <div className="mt-auto flex flex-wrap gap-1.5">
+        <div className="mt-auto flex flex-wrap gap-1.5 pr-28">
           {unscheduled ? (
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
               {gt("Runs when you ask")}
@@ -196,6 +342,11 @@ function BotCard({
         </div>
       </button>
       {/* Siblings of the card's button, not children, so they stay valid separate controls. */}
+      <div className="pointer-events-none absolute right-4 bottom-3.5 flex justify-end">
+        <div className="pointer-events-auto">
+          <BotQuickModelButton bot={bot} mode="default" size="xs" />
+        </div>
+      </div>
       <div className="absolute top-3 right-3 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
         <QuickAction
           label={gt("Run {bot} now", { bot: bot.name })}
@@ -300,7 +451,7 @@ function NewBotCard({ onClick }: { readonly onClick: () => void }) {
       onClick={onClick}
     >
       <PlusIcon aria-hidden="true" className="size-5" />
-      {gt("New bot")}
+      {gt("New agent")}
     </button>
   );
 }
@@ -409,10 +560,11 @@ function ComingUpStrip({
   );
 }
 
-/** What a bot is, for someone who has never made one, with starters to begin from. */
-function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => void }) {
+/** What an agent is, for someone who has never made one, with optional KingsCode defaults. */
+function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) => void }) {
   const gt = useGT();
   const [templates, setTemplates] = useState<ReadonlyArray<BotTemplate>>([]);
+  const [showDefaults, setShowDefaults] = useState(false);
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the starter gallery once for the empty home
   useEffect(() => {
@@ -460,10 +612,10 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => v
           <BotAvatar avatar={KINGSBOT} size="xl" className="size-36" welcome interactive />
         </div>
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your bots")}</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your agents")}</h2>
           <p className="mx-auto max-w-md text-sm text-muted-foreground">
             {gt(
-              "A bot is a personal helper with one job. It works quietly in the background so you don't have to remember everything yourself.",
+              "Build focused specialists from scratch, convert any SKILL.md pack, and equip them with files, images, links, and live folders.",
             )}
           </p>
         </div>
@@ -479,22 +631,45 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (templateId?: string) => v
             ))}
           </ul>
         </div>
-        <Button size="lg" onClick={() => onNewBot()}>
-          <PlusIcon className="size-4" />
-          {gt("Create your first bot")}
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Button size="lg" onClick={() => onNewBot()}>
+            <PlusIcon className="size-4" />
+            {gt("Create your first specialist")}
+          </Button>
+          <Button size="lg" variant="outline" onClick={() => onNewBot({ mode: "skill" })}>
+            <SparklesIcon className="size-4" />
+            {gt("Convert from a Skill")}
+          </Button>
+        </div>
         {featured.length === 0 ? null : (
           <div className="w-full space-y-3 text-left">
-            <h3 className="text-xs font-semibold text-muted-foreground">
-              {gt("Or start with a ready-made helper")}
-            </h3>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {featured.map((template) => (
-                <li key={template.id}>
-                  <StarterCard template={template} onPick={() => onNewBot(template.id)} />
-                </li>
-              ))}
-            </ul>
+            <button
+              type="button"
+              aria-expanded={showDefaults}
+              className="flex w-full items-center justify-between rounded-xl border border-dashed border-border/80 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              onClick={() => setShowDefaults((open) => !open)}
+            >
+              <span>{gt("Browse KingsCode default specialists (optional)")}</span>
+              <ChevronDownIcon
+                className={cn("size-4 transition-transform", showDefaults && "rotate-180")}
+              />
+            </button>
+            {showDefaults && (
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  {gt(
+                    "Default specialists built by KingsCode — pick any as a starting point, or create your own from scratch. You can edit their look, skills, and knowledge anytime.",
+                  )}
+                </p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {featured.map((template) => (
+                    <li key={template.id}>
+                      <StarterCard template={template} onPick={() => onNewBot(template.id)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -510,6 +685,7 @@ function StarterCard({
   readonly template: BotTemplate;
   readonly onPick: () => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const [hovered, setHovered] = useState(false);
   return (
@@ -531,6 +707,11 @@ function StarterCard({
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-2">
           <span className="min-w-0 truncate text-sm font-medium">{template.name}</span>
+          {(template.skillNames?.length ?? 0) > 0 && (
+            <Badge size="sm" variant="secondary" className="shrink-0">
+              {gt("{count} playbooks", { count: template.skillNames?.length ?? 0 })}
+            </Badge>
+          )}
           <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground">
             {templateCategoryLabel(template.category, messages)}
           </span>

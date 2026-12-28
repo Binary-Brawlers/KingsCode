@@ -1499,6 +1499,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         open_bot_companion,
         bot_pet::open_bot_pet,
         bot_pet::close_bot_pet,
+        bot_pet::set_bot_stage_hit_rects,
         discord_presence::set_discord_presence,
         pocket_voice::pocket_status,
         pocket_voice::pocket_install,
@@ -1637,8 +1638,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(move |invoke| {
             // Defense in depth alongside webview-scoped capabilities: preview child webviews
-            // may never invoke any KingsCode command, even in debug builds.
-            if invoke.message.webview().label() != preview::MAIN_WEBVIEW_LABEL {
+            // may never invoke any KingsCode command, even in debug builds. The desktop stage may
+            // report where it can be clicked, and nothing else.
+            let from_stage = invoke.message.webview().label() == bot_pet::BOT_PET_LABEL
+                && invoke.message.command() == "set_bot_stage_hit_rects";
+            if invoke.message.webview().label() != preview::MAIN_WEBVIEW_LABEL && !from_stage {
                 invoke
                     .resolver
                     .reject("IPC commands are restricted to the main webview");

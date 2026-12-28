@@ -31,6 +31,7 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BotCapabilityMatrix } from "./BotCapabilityMatrix";
 import { BotModelPicker, modelSelectionFromTask, taskModelSelection } from "./BotModelPicker";
+import { BotKnowledgeSection } from "./BotKnowledgeSection";
 import { BotSkillsSection } from "./BotSkillsSection";
 import { BotTriggersTab } from "./BotTriggersTab";
 import { type BotAvatarReaction, resolveBotAvatar } from "./botAvatar.logic";
@@ -54,7 +55,8 @@ export const BOT_SETUP_SECTIONS = [
   { id: "schedule", label: msg("Schedule") },
   { id: "notifications", label: msg("Notifications") },
   { id: "memory", label: msg("Memory") },
-  { id: "skills", label: msg("Guides") },
+  { id: "skills", label: msg("Skills & guides") },
+  { id: "knowledge", label: msg("Knowledge") },
   { id: "permissions", label: msg("Access") },
   { id: "brain", label: msg("AI model") },
   { id: "limits", label: msg("Safety") },
@@ -137,7 +139,7 @@ export function BotSetupSections({
 }) {
   const gt = useGT();
   const sections = {
-    profile: <ProfileSection bot={bot} />,
+    profile: <ProfileSection key={bot.id} bot={bot} />,
     instructions: <InstructionsSection botId={bot.id} />,
     schedule: (
       <SettingsSection id="bot-setup-schedule" title={gt("When it works")} variant="plain">
@@ -152,6 +154,7 @@ export function BotSetupSections({
     notifications: <NotificationsSection bot={bot} />,
     memory: <MemorySection botId={bot.id} />,
     skills: <BotSkillsSection bot={bot} bots={bots} />,
+    knowledge: <BotKnowledgeSection bot={bot} bots={bots} />,
     permissions: <BotCapabilityMatrix bot={bot} />,
     brain: <BrainSection bot={bot} />,
     limits: <LimitsSection bot={bot} />,
@@ -240,11 +243,18 @@ function SaveRow({
 
 function ProfileSection({ bot }: { readonly bot: Bot }) {
   const gt = useGT();
+  const savedAvatar = resolveBotAvatar(bot.avatar, bot.id);
   const [name, setName] = useState(bot.name);
   const [purpose, setPurpose] = useState(bot.purpose);
-  const [avatar, setAvatar] = useState<BotAvatarValue>(() => resolveBotAvatar(bot.avatar, bot.id));
+  const [avatar, setAvatar] = useState<BotAvatarValue>(savedAvatar);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dirty =
+    name.trim() !== bot.name ||
+    purpose.trim() !== bot.purpose ||
+    avatar.color !== savedAvatar.color ||
+    avatar.botShape !== savedAvatar.botShape ||
+    avatar.finish !== savedAvatar.finish;
 
   const save = async () => {
     const trimmed = name.trim();
@@ -285,7 +295,7 @@ function ProfileSection({ bot }: { readonly bot: Bot }) {
             onChange={(event) => setPurpose(event.target.value)}
           />
         </label>
-        <SaveRow saving={saving} error={error} onSave={() => void save()} />
+        <SaveRow saving={saving} dirty={dirty} error={error} onSave={() => void save()} />
       </div>
     </SettingsSection>
   );
@@ -333,7 +343,13 @@ function useBotHomeFile(botId: string, file: BotHomeFile) {
         const updated = edit(latest);
         if (updated === null) {
           setSavedContent(latest);
-          setError(gt("Memory changed on disk. Review it before trying again."));
+          setError(
+            file === "memory"
+              ? gt("Memory changed on disk. Review it before trying again.")
+              : gt(
+                  "These instructions were changed elsewhere. Save again to replace them with yours.",
+                ),
+          );
           setSaving(false);
           return false;
         }
@@ -480,9 +496,19 @@ function InstructionsSection({ botId }: { readonly botId: string }) {
               dirty={dirty}
               error={file.error}
               onSave={() => {
-                void file.save(content).then((ok) => {
-                  if (ok) setDraft(null);
-                });
+                void file
+                  .save((latest) => {
+                    const saved = file.savedContent ?? "";
+                    if (latest === saved) return content;
+                    // Importing a skill adds a summary to the end; keep it after this edit.
+                    const base = saved.trimEnd();
+                    return latest.startsWith(`${base}\n`)
+                      ? `${content.trimEnd()}${latest.slice(base.length)}`
+                      : null;
+                  })
+                  .then((ok) => {
+                    if (ok) setDraft(null);
+                  });
               }}
             />
           </>

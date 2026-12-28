@@ -11,6 +11,7 @@ import type {
   BotCreateInput,
   BotDeleteInput,
   BotDeleteResult,
+  BotDiscoverableSkill,
   BotEventTrigger,
   BotEventTriggerDeleteInput,
   BotEventTriggerDeleteResult,
@@ -30,12 +31,28 @@ import type {
   BotItemStatus,
   BotItemsListInput,
   BotItemsListResult,
+  BotKnowledgeAddFileInput,
+  BotKnowledgeAddFolderInput,
+  BotKnowledgeAddLinkInput,
+  BotKnowledgeDeleteInput,
+  BotKnowledgeDeleteResult,
+  BotKnowledgeEntry,
+  BotKnowledgeListInput,
+  BotKnowledgeListResult,
+  BotKnowledgeMutationResult,
+  BotKnowledgeReadPreviewInput,
+  BotKnowledgeReadPreviewResult,
+  BotKnowledgeUpdateInput,
   BotListResult,
+  BotMessage,
+  BotMessagesListInput,
+  BotMessagesListResult,
   BotMutationResult,
   BotReadHomeInput,
   BotReadHomeResult,
   BotRunNowInput,
   BotRunNowResult,
+  BotRunsIn,
   BotRunsListInput,
   BotRunsListResult,
   BotSchedule,
@@ -48,8 +65,14 @@ import type {
   BotSchedulesListResult,
   BotSetPausedInput,
   BotSkill,
+  BotSkillCatalogInput,
+  BotSkillCatalogResult,
   BotSkillDeleteInput,
   BotSkillDeleteResult,
+  BotSkillImportPreview,
+  BotSkillImportToBotInput,
+  BotSkillImportToBotResult,
+  BotSkillPreviewImportInput,
   BotSkillWriteInput,
   BotSkillWriteResult,
   BotSkillsListInput,
@@ -59,6 +82,7 @@ import type {
   BotUpdateInput,
   BotWriteHomeInput,
   BotWriteHomeResult,
+  TaskModelSelection,
 } from "@kingscode/protocol";
 import { useCallback, useEffect, useState } from "react";
 
@@ -212,6 +236,87 @@ export function deleteBotSkill(id: string, name: string): Promise<BotSkillDelete
   return request<BotSkillDeleteResult>("bots.skills.delete", input);
 }
 
+/** Discover local `SKILL.md` skills installed on this computer. */
+export async function listDiscoverableSkills(
+  projectCwd?: string,
+): Promise<ReadonlyArray<BotDiscoverableSkill>> {
+  const input: BotSkillCatalogInput =
+    projectCwd === undefined ? {} : { projectCwd };
+  const result = await request<BotSkillCatalogResult>("bots.skills.catalog", input);
+  return result.skills;
+}
+
+/** Parse a local path, GitHub/raw URL, or pasted `SKILL.md` into a specialist draft. */
+export function previewBotSkillImport(
+  input: BotSkillPreviewImportInput,
+): Promise<BotSkillImportPreview> {
+  return request<BotSkillImportPreview>("bots.skills.previewImport", input);
+}
+
+/** Install a `SKILL.md` (and any local companion files) onto an existing specialist. */
+export function importSkillToBot(
+  input: BotSkillImportToBotInput,
+): Promise<BotSkillImportToBotResult> {
+  return request<BotSkillImportToBotResult>("bots.skills.importToBot", input);
+}
+
+/** List all files, images, links, and live folders attached to a specialist. */
+export async function listBotKnowledge(id: string): Promise<ReadonlyArray<BotKnowledgeEntry>> {
+  const input: BotKnowledgeListInput = { id };
+  const result = await request<BotKnowledgeListResult>("bots.knowledge.list", input);
+  return result.entries;
+}
+
+/** Attach a base64-encoded file or reference image to a specialist's knowledge pack. */
+export async function addBotKnowledgeFile(
+  input: BotKnowledgeAddFileInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addFile", input);
+  return result.entry;
+}
+
+/** Save a reference URL (with optional markdown snapshot) to a specialist's knowledge pack. */
+export async function addBotKnowledgeLink(
+  input: BotKnowledgeAddLinkInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addLink", input);
+  return result.entry;
+}
+
+/** Mount a local directory as a live read-only reference folder on a specialist. */
+export async function addBotKnowledgeFolder(
+  input: BotKnowledgeAddFolderInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.addFolder", input);
+  return result.entry;
+}
+
+/** Edit an existing knowledge entry's title, note, or tag. */
+export async function updateBotKnowledge(
+  input: BotKnowledgeUpdateInput,
+): Promise<BotKnowledgeEntry> {
+  const result = await request<BotKnowledgeMutationResult>("bots.knowledge.update", input);
+  return result.entry;
+}
+
+/** Remove an entry from a specialist's knowledge pack (never deletes live mounted folders). */
+export function deleteBotKnowledge(
+  id: string,
+  entryId: string,
+): Promise<BotKnowledgeDeleteResult> {
+  const input: BotKnowledgeDeleteInput = { id, entryId };
+  return request<BotKnowledgeDeleteResult>("bots.knowledge.delete", input);
+}
+
+/** Read an inline preview (image data URI payload, text snippet, or folder listing). */
+export function readBotKnowledgePreview(
+  id: string,
+  entryId: string,
+): Promise<BotKnowledgeReadPreviewResult> {
+  const input: BotKnowledgeReadPreviewInput = { id, entryId };
+  return request<BotKnowledgeReadPreviewResult>("bots.knowledge.readPreview", input);
+}
+
 /** A bot's chats and its home chat, which may not exist yet. */
 export function listBotChats(id: string): Promise<BotChatsListResult> {
   const input: BotChatsListInput = { id };
@@ -224,10 +329,99 @@ export function listBotRuns(id: string, limit?: number): Promise<BotRunsListResu
   return request<BotRunsListResult>("bots.runs.list", input);
 }
 
-/** Start a run of a bot in a new chat; the daemon refuses while it is paused or over its limits. */
-export function runBotNow(id: string, prompt?: string): Promise<BotRunNowResult> {
-  const input: BotRunNowInput = prompt === undefined ? { id } : { id, prompt };
+export interface RunBotNowOptions {
+  readonly prompt?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly sourceThreadId?: string | undefined;
+  readonly subject?: string | undefined;
+  readonly runsIn?: BotRunsIn | undefined;
+  readonly modelOverride?: TaskModelSelection | undefined;
+}
+
+/** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
+export function runBotNow(
+  id: string,
+  promptOrOptions?: string | RunBotNowOptions,
+): Promise<BotRunNowResult> {
+  const input: BotRunNowInput =
+    promptOrOptions === undefined
+      ? { id }
+      : typeof promptOrOptions === "string"
+        ? { id, prompt: promptOrOptions }
+        : {
+            id,
+            ...(promptOrOptions.prompt === undefined ? {} : { prompt: promptOrOptions.prompt }),
+            ...(promptOrOptions.projectId === undefined
+              ? {}
+              : { projectId: promptOrOptions.projectId }),
+            ...(promptOrOptions.sourceThreadId === undefined
+              ? {}
+              : { sourceThreadId: promptOrOptions.sourceThreadId }),
+            ...(promptOrOptions.subject === undefined ? {} : { subject: promptOrOptions.subject }),
+            ...(promptOrOptions.runsIn === undefined ? {} : { runsIn: promptOrOptions.runsIn }),
+            ...(promptOrOptions.modelOverride === undefined
+              ? {}
+              : { modelOverride: promptOrOptions.modelOverride }),
+          };
   return request<BotRunNowResult>("bots.runNow", input);
+}
+
+/** List recent inter-agent collaboration messages, newest first. */
+export function listBotMessages(botId?: string, limit = 40): Promise<BotMessagesListResult> {
+  const input: BotMessagesListInput = {
+    ...(botId === undefined ? {} : { botId }),
+    limit,
+  };
+  return request<BotMessagesListResult>("bots.messages.list", input);
+}
+
+/** Live subscription to inter-agent messages on the `"bot_messages"` topic. */
+export function useBotMessages(limit = 40): ReadonlyArray<BotMessage> {
+  const daemonActive = isKingsCodeDaemonActive();
+  const [messages, setMessages] = useState<ReadonlyArray<BotMessage>>([]);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: initial snapshot plus live collaboration events
+  useEffect(() => {
+    if (!KINGSCODE_SUPPORTS.bots || !daemonActive) {
+      setMessages([]);
+      return;
+    }
+    const client = getKingsCodeDaemonClient();
+    let active = true;
+    const load = () => {
+      client
+        .request<BotMessagesListResult>("bots.messages.subscribe", { limit })
+        .then((snapshot) => {
+          if (active) setMessages(snapshot.messages);
+        })
+        .catch(() => undefined);
+    };
+    const unlisten = client.subscribeTopic("bot_messages", (payload) => {
+      const snapshot = payload as BotMessagesListResult;
+      if (active && Array.isArray(snapshot?.messages)) setMessages(snapshot.messages);
+    });
+    load();
+    let dropped = false;
+    const unlistenConnection =
+      typeof client.onConnectionStateChange === "function"
+        ? client.onConnectionStateChange((state) => {
+            if (state !== "connected") {
+              dropped = true;
+              return;
+            }
+            if (!dropped) return;
+            dropped = false;
+            load();
+          })
+        : () => undefined;
+    return () => {
+      active = false;
+      unlisten();
+      unlistenConnection();
+    };
+  }, [daemonActive, limit]);
+
+  return messages;
 }
 
 /** Start another chat with a bot. */

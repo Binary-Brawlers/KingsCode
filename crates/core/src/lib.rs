@@ -38,7 +38,9 @@ pub use boards::{
     BOARD_SCENE_MIME_TYPE, BoardPreviewBlobInfo, NewBoardRecord, UpdateBoardRecord,
     default_empty_scene_json,
 };
-pub use bots::{BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewNotification};
+pub use bots::{
+    BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewBotMessage, NewNotification,
+};
 pub use bus::{EventBus, GlobalBroadcastItem, ThreadBroadcastItem};
 pub use cloud_app_links::CloudAppLink;
 pub use db::CoreDb;

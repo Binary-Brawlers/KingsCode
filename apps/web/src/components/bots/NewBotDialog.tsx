@@ -1,11 +1,13 @@
 /**
- * The New bot flow: start by describing what you want in a sentence or picking a ready-made
- * helper (filtered by Everyday, Planning, Coding, Releases, or All). The next step lets you
- * customize the look, name, job, and a one-tap schedule — then create immediately, or open
- * "More options" for AI model, backup, and permissions.
+ * The New agent flow: start simple with a sentence or from scratch, convert an installed or
+ * online `SKILL.md` into a full specialist, or toggle open KingsCode's built-in default
+ * specialist packs. Customize Rive appearance, instructions, and optional multi-modal knowledge
+ * right during creation or anytime afterwards in Setup.
  */
 import type {
   BotAvatar as BotAvatarValue,
+  BotDiscoverableSkill,
+  BotSkillImportPreview,
   BotTemplate,
   BotTemplateCategory,
   ScheduledTaskUpsertSchedule,
@@ -13,13 +15,28 @@ import type {
 import type { ModelSelection, RuntimeMode } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { CalendarClockIcon, CheckIcon, PlusIcon, SparklesIcon, ZapIcon } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  CalendarClockIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  FileTextIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  ImagePlusIcon,
+  Link2Icon,
+  PlusIcon,
+  SparklesIcon,
+  Trash2Icon,
+  UploadIcon,
+  ZapIcon,
+} from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -34,10 +51,20 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BotModelPicker, taskModelSelection, useBotModelChoices } from "./BotModelPicker";
 import { BOT_AVATAR_COLORS, hashString, resolveBotAvatar } from "./botAvatar.logic";
+import {
+  classifyUploadKind,
+  fileToBase64,
+  IMAGE_TAGS,
+  type ImageReferenceTag,
+  isLikelyUrl,
+  knowledgeTagLabel,
+  validateKnowledgeFileSize,
+} from "./botKnowledge.logic";
 import { draftBotFromPrompt, type DraftedSchedule } from "./botQuickDraft.logic";
 import {
   groupBotTemplates,
@@ -45,11 +72,58 @@ import {
   templateCategoryLabel,
 } from "./botTemplates.logic";
 import { eventTriggerDescription, scheduleDescription } from "./botTriggers.logic";
-import { createBot, listBotTemplates, upsertBotSchedule } from "./useBots";
+import {
+  addBotKnowledgeFile,
+  addBotKnowledgeFolder,
+  addBotKnowledgeLink,
+  createBot,
+  importSkillToBot,
+  listBotTemplates,
+  listDiscoverableSkills,
+  previewBotSkillImport,
+  upsertBotSchedule,
+} from "./useBots";
 
-type Step = "pick" | "profile" | "model" | "schedule";
+type Step = "pick" | "skill" | "profile" | "model" | "schedule";
 type GalleryFilter = "all" | BotTemplateCategory;
 type QuickScheduleChoice = "none" | "drafted" | "weekday_morning" | "friday_afternoon";
+
+interface PendingSkillImport {
+  readonly sourcePath?: string;
+  readonly sourceUrl?: string;
+  readonly rawMarkdown?: string;
+  readonly fileName?: string;
+  readonly companionCount: number;
+  readonly skillFileName: string;
+}
+
+type StagedKnowledgeItem =
+  | {
+      readonly key: string;
+      readonly kind: "file" | "image";
+      readonly file: File;
+      readonly tag?: ImageReferenceTag;
+    }
+  | {
+      readonly key: string;
+      readonly kind: "link";
+      readonly url: string;
+      readonly title: string;
+      readonly snapshot: boolean;
+    }
+  | {
+      readonly key: string;
+      readonly kind: "folder";
+      readonly path: string;
+      readonly title: string;
+    };
+
+/** What a staged attachment is called in the list and in errors. */
+function stagedItemName(item: StagedKnowledgeItem): string {
+  if (item.kind === "link") return item.title || item.url;
+  if (item.kind === "folder") return item.title || item.path;
+  return item.file.name;
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -93,11 +167,14 @@ function quickSchedulePayload(
 export function NewBotDialog({
   open,
   initialTemplateId,
+  initialMode,
   onOpenChange,
 }: {
   readonly open: boolean;
-  /** Opens at this template's details instead of the gallery. */
+  /** Opens at this template's details instead of the picker. */
   readonly initialTemplateId?: string;
+  /** Opens directly in Skill conversion mode when set to `"skill"`. */
+  readonly initialMode?: "pick" | "skill";
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
@@ -106,7 +183,8 @@ export function NewBotDialog({
   const defaultRuntimeMode = usePrimarySettings((settings) => settings.defaultRuntimeMode);
   const { settings, entries } = useBotModelChoices();
   const [step, setStep] = useState<Step>("pick");
-  const [galleryFilter, setGalleryFilter] = useState<GalleryFilter>("personal");
+  const [galleryFilter, setGalleryFilter] = useState<GalleryFilter>("design");
+  const [showDefaults, setShowDefaults] = useState(false);
   const [template, setTemplate] = useState<BotTemplate | null>(null);
   const [templates, setTemplates] = useState<ReadonlyArray<BotTemplate> | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -116,6 +194,7 @@ export function NewBotDialog({
   const [avatar, setAvatar] = useState<BotAvatarValue>(blankAvatar);
   /** The starter instructions a drafted bot brings; null leaves the daemon's default. */
   const [soul, setSoul] = useState<string | null>(null);
+  const [expandSoul, setExpandSoul] = useState(false);
   const [draftedSchedule, setDraftedSchedule] = useState<DraftedSchedule | null>(null);
   const [quickSchedule, setQuickSchedule] = useState<QuickScheduleChoice>("none");
   const [sentence, setSentence] = useState("");
@@ -124,7 +203,42 @@ export function NewBotDialog({
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(defaultRuntimeMode);
   const [enabledTriggers, setEnabledTriggers] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
+  /**
+   * The bot this dialog already created, when some of its setup could not be added. Trying again
+   * adds only that, to the same bot.
+   */
+  const [created, setCreated] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly scheduleSaved: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Skill-to-Specialist state
+  const [skillCatalog, setSkillCatalog] = useState<ReadonlyArray<BotDiscoverableSkill> | null>(null);
+  const [skillFilter, setSkillFilter] = useState("");
+  const [skillUrl, setSkillUrl] = useState("");
+  const [skillBusy, setSkillBusy] = useState(false);
+  const [skillPreview, setSkillPreview] = useState<{
+    readonly data: BotSkillImportPreview;
+    readonly source: Omit<PendingSkillImport, "companionCount" | "skillFileName">;
+  } | null>(null);
+  const [pendingSkill, setPendingSkill] = useState<PendingSkillImport | null>(null);
+  const skillFileRef = useRef<HTMLInputElement>(null);
+  /** Counts previews asked for, so an earlier one that finishes late does not replace a later one. */
+  const skillPreviewSeqRef = useRef(0);
+
+  // Staged multi-modal knowledge uploaded after createBot succeeds
+  const [stagedKnowledge, setStagedKnowledge] = useState<ReadonlyArray<StagedKnowledgeItem>>([]);
+  const [stageTag, setStageTag] = useState<ImageReferenceTag>("reference");
+  const [stageLinkUrl, setStageLinkUrl] = useState("");
+  const [stageLinkTitle, setStageLinkTitle] = useState("");
+  const [stageLinkSnapshot, setStageLinkSnapshot] = useState(true);
+  const [stageFolderPath, setStageFolderPath] = useState("");
+  const [stageFolderTitle, setStageFolderTitle] = useState("");
+  const knowledgeFileRef = useRef<HTMLInputElement>(null);
+  const knowledgeImageRef = useRef<HTMLInputElement>(null);
+
   const RuntimeIcon = runtimeModeConfig[runtimeMode].icon;
   const defaultModel = scheduledTaskDefaultModel(settings, null, entries);
   const shownModel = model ?? defaultModel;
@@ -132,10 +246,12 @@ export function NewBotDialog({
   /** Moves on from the gallery, prefilled from the template or emptied for a blank bot. */
   const pick = useCallback((picked: BotTemplate | null) => {
     setTemplate(picked);
+    setPendingSkill(null);
     setName(picked?.name ?? "");
     setPurpose(picked?.summary ?? "");
     setAvatar(picked?.avatar ? resolveBotAvatar(picked.avatar, picked.name) : blankAvatar());
     setSoul(null);
+    setExpandSoul(false);
     setDraftedSchedule(null);
     setQuickSchedule("none");
     // Everything a template brings starts on so the bot works right away.
@@ -148,6 +264,28 @@ export function NewBotDialog({
     setError(null);
     setStep("profile");
   }, []);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- honors initialMode when dialog opens
+  useEffect(() => {
+    if (!open || initialTemplateId !== undefined) return;
+    if (initialMode === "skill") setStep("skill");
+  }, [open, initialMode, initialTemplateId]);
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- scans local SKILL.md catalog when entering skill step
+  useEffect(() => {
+    if (!open || step !== "skill") return;
+    let active = true;
+    listDiscoverableSkills()
+      .then((list) => {
+        if (active) setSkillCatalog(list);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(errorText(cause));
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, step]);
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- reads the gallery from the daemon each time the dialog opens or Retry is pressed
   useEffect(() => {
@@ -162,7 +300,10 @@ export function NewBotDialog({
           initialTemplateId === undefined
             ? undefined
             : result.find((candidate) => candidate.id === initialTemplateId);
-        if (initial !== undefined) pick(initial);
+        if (initial !== undefined) {
+          setShowDefaults(true);
+          pick(initial);
+        }
       })
       .catch((cause: unknown) => {
         if (active) setTemplatesError(errorText(cause));
@@ -171,6 +312,116 @@ export function NewBotDialog({
       active = false;
     };
   }, [open, templatesAttempt, initialTemplateId, pick]);
+
+  const loadSkillPreview = async (
+    source: Omit<PendingSkillImport, "companionCount" | "skillFileName">,
+  ) => {
+    skillPreviewSeqRef.current += 1;
+    const seq = skillPreviewSeqRef.current;
+    setSkillBusy(true);
+    setError(null);
+    setSkillPreview(null);
+    try {
+      const data = await previewBotSkillImport(source);
+      if (skillPreviewSeqRef.current !== seq) return;
+      setSkillPreview({ data, source });
+    } catch (cause) {
+      if (skillPreviewSeqRef.current !== seq) return;
+      setError(errorText(cause));
+    }
+    setSkillBusy(false);
+  };
+
+  const applySkillPreview = () => {
+    if (!skillPreview) return;
+    setTemplate(null);
+    setName(skillPreview.data.suggestedName);
+    setPurpose(skillPreview.data.suggestedPurpose);
+    setSoul(skillPreview.data.soulDraft);
+    setExpandSoul(true);
+    setAvatar(blankAvatar());
+    setDraftedSchedule(null);
+    setQuickSchedule("none");
+    setEnabledTriggers(new Set());
+    setPendingSkill({
+      ...skillPreview.source,
+      companionCount: skillPreview.data.companionFiles.length,
+      skillFileName: skillPreview.data.skillFileName,
+    });
+    setError(null);
+    setStep("profile");
+  };
+
+  const handleSkillFilePick = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || skillBusy) return;
+    try {
+      const rawMarkdown = await file.text();
+      await loadSkillPreview({ rawMarkdown, fileName: file.name });
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  };
+
+  const stageFiles = (fileList: FileList | null, forceKind?: "image" | "file") => {
+    if (!fileList || fileList.length === 0) return;
+    const nextItems: StagedKnowledgeItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const sizeError = validateKnowledgeFileSize(file.size);
+      if (sizeError !== null) {
+        setError(`${file.name}: ${sizeError}`);
+        continue;
+      }
+      const kind = forceKind ?? classifyUploadKind(file);
+      nextItems.push({
+        key: `${kind}-${file.name}-${Date.now()}-${Math.random()}`,
+        kind,
+        file,
+        ...(kind === "image" ? { tag: stageTag } : {}),
+      });
+    }
+    if (nextItems.length > 0) {
+      setStagedKnowledge((current) => [...current, ...nextItems]);
+    }
+  };
+
+  const stageLink = () => {
+    const trimmed = stageLinkUrl.trim();
+    if (!isLikelyUrl(trimmed)) {
+      setError(gt("Enter a valid http:// or https:// URL."));
+      return;
+    }
+    setError(null);
+    setStagedKnowledge((current) => [
+      ...current,
+      {
+        key: `link-${Date.now()}-${Math.random()}`,
+        kind: "link",
+        url: trimmed,
+        title: stageLinkTitle.trim(),
+        snapshot: stageLinkSnapshot,
+      },
+    ]);
+    setStageLinkUrl("");
+    setStageLinkTitle("");
+  };
+
+  const stageFolder = () => {
+    const trimmed = stageFolderPath.trim();
+    if (!trimmed) return;
+    setError(null);
+    setStagedKnowledge((current) => [
+      ...current,
+      {
+        key: `folder-${Date.now()}-${Math.random()}`,
+        kind: "folder",
+        path: trimmed,
+        title: stageFolderTitle.trim(),
+      },
+    ]);
+    setStageFolderPath("");
+    setStageFolderTitle("");
+  };
 
   /** Moves on from the gallery with a bot prefilled from one sentence, including detected timing. */
   const draft = (description: string) => {
@@ -181,10 +432,12 @@ export function NewBotDialog({
     }
     setSentence(description);
     setTemplate(null);
+    setPendingSkill(null);
     setName(drafted.name);
     setPurpose(drafted.purpose);
     setAvatar(drafted.avatar);
     setSoul(drafted.soul);
+    setExpandSoul(true);
     setDraftedSchedule(drafted.schedule);
     setQuickSchedule(drafted.schedule === null ? "none" : "drafted");
     setEnabledTriggers(new Set());
@@ -198,26 +451,41 @@ export function NewBotDialog({
   };
 
   const examples = [
+    gt("UI/UX researcher that synthesizes interviews and flags friction"),
     gt("Send me a short morning summary every weekday"),
-    gt("Remind me to follow up on open tasks every Friday"),
     gt("Keep my notes and docs organized and up to date"),
   ];
 
   const close = (next: boolean) => {
     if (!next) {
       setStep("pick");
-      setGalleryFilter("personal");
+      setGalleryFilter("design");
+      setShowDefaults(false);
       setTemplate(null);
       setName("");
       setPurpose("");
       setAvatar(blankAvatar());
       setSoul(null);
+      setExpandSoul(false);
       setDraftedSchedule(null);
       setQuickSchedule("none");
       setSentence("");
       setModel(null);
       setBackup(null);
       setEnabledTriggers(new Set());
+      setSkillCatalog(null);
+      setSkillFilter("");
+      setSkillUrl("");
+      skillPreviewSeqRef.current += 1;
+      setSkillBusy(false);
+      setSkillPreview(null);
+      setPendingSkill(null);
+      setStagedKnowledge([]);
+      setCreated(null);
+      setStageLinkUrl("");
+      setStageLinkTitle("");
+      setStageFolderPath("");
+      setStageFolderTitle("");
       setError(null);
       setSaving(false);
     }
@@ -227,13 +495,17 @@ export function NewBotDialog({
   const triggerCount =
     template === null ? 0 : template.schedules.length + template.eventTriggers.length;
   const steps: ReadonlyArray<Step> =
-    triggerCount === 0 ? ["pick", "profile", "model"] : ["pick", "profile", "model", "schedule"];
+    step === "skill" || pendingSkill !== null
+      ? ["pick", "skill", "profile", "model"]
+      : triggerCount === 0
+        ? ["pick", "profile", "model"]
+        : ["pick", "profile", "model", "schedule"];
   const stepIndex = steps.indexOf(step);
   const isLast = stepIndex === steps.length - 1;
 
   const next = () => {
     if (step === "profile" && name.trim().length === 0) {
-      setError(gt("Give the bot a name."));
+      setError(gt("Give the agent a name."));
       return;
     }
     setError(null);
@@ -251,14 +523,26 @@ export function NewBotDialog({
     const trimmedName = name.trim();
     if (trimmedName.length === 0) {
       setStep("profile");
-      setError(gt("Give the bot a name."));
+      setError(gt("Give the agent a name."));
       return;
     }
     setSaving(true);
     setError(null);
+    // Read every file first: one that cannot be read must not leave a bot half set up.
+    const fileContents = new Map<string, string>();
+    for (const item of stagedKnowledge) {
+      if (item.kind === "link" || item.kind === "folder") continue;
+      try {
+        fileContents.set(item.key, await fileToBase64(item.file));
+      } catch (cause) {
+        setError(errorText(cause));
+        setSaving(false);
+        return;
+      }
+    }
     try {
       const trimmedPurpose = purpose.trim();
-      const bot = await createBot({
+      const bot = created ?? (await createBot({
         name: trimmedName,
         avatar,
         runtimeMode,
@@ -271,25 +555,98 @@ export function NewBotDialog({
         ...(template === null
           ? {}
           : { templateId: template.id, enabledTemplateTriggers: [...enabledTriggers] }),
-      });
-      // When the user drafted or chose a quick schedule for a custom bot, wire it up right away
-      // so "every weekday" actually runs on weekdays instead of landing unscheduled.
+      }));
+
+      const problems: string[] = [];
+      const warnings: string[] = [];
+      const attempt = async (what: string, work: () => Promise<unknown>) => {
+        try {
+          await work();
+          return true;
+        } catch (cause) {
+          problems.push(`${what}: ${errorText(cause)}`);
+          return false;
+        }
+      };
+
+      const skill = pendingSkill;
+      const skillAdded =
+        skill === null ||
+        (await attempt(skill.skillFileName, async () => {
+          const result = await importSkillToBot({
+          id: bot.id,
+            ...(skill.sourcePath ? { sourcePath: skill.sourcePath } : {}),
+            ...(skill.sourceUrl ? { sourceUrl: skill.sourceUrl } : {}),
+            ...(skill.rawMarkdown ? { rawMarkdown: skill.rawMarkdown } : {}),
+            ...(skill.fileName ? { fileName: skill.fileName } : {}),
+            appendToSoul: false,
+          });
+          warnings.push(...result.warnings);
+        }));
+
+      const notAdded: StagedKnowledgeItem[] = [];
+      for (const item of stagedKnowledge) {
+        const added = await attempt(stagedItemName(item), () =>
+          item.kind === "link"
+            ? addBotKnowledgeLink({
+                id: bot.id,
+                url: item.url,
+                ...(item.title ? { title: item.title } : {}),
+                snapshot: item.snapshot,
+              })
+            : item.kind === "folder"
+              ? addBotKnowledgeFolder({
+                  id: bot.id,
+                  path: item.path,
+                  ...(item.title ? { title: item.title } : {}),
+                })
+              : addBotKnowledgeFile({
+                  id: bot.id,
+                  fileName: item.file.name,
+                  contentBase64: fileContents.get(item.key) ?? "",
+                  kind: item.kind,
+                  ...(item.file.type ? { mimeType: item.file.type } : {}),
+                  title: item.file.name,
+                  ...(item.kind === "image" && item.tag ? { tag: item.tag } : {}),
+                }),
+        );
+        if (!added) notAdded.push(item);
+      }
+
       const customSchedule =
         template === null ? quickSchedulePayload(quickSchedule, draftedSchedule) : null;
-      if (customSchedule !== null) {
+      let scheduleSaved = created?.scheduleSaved ?? false;
+      if (customSchedule !== null && !scheduleSaved) {
         const taskPrompt =
           trimmedPurpose.length > 0
             ? `${trimmedPurpose}\n\nIf there is nothing worth telling the owner, reply with [[kingscode:quiet]].`
             : "Do your regular check-in and share a short update. If there is nothing worth telling the owner, reply with [[kingscode:quiet]].";
-        await upsertBotSchedule({
-          botId: bot.id,
-          title: customSchedule.title,
-          prompt: taskPrompt,
-          enabled: true,
-          schedule: customSchedule.schedule,
-          runsIn: "new_chat",
-          resultsTo: "notification",
-        }).catch(() => undefined);
+        scheduleSaved = await attempt(gt("Schedule"), () =>
+          upsertBotSchedule({
+            botId: bot.id,
+            title: customSchedule.title,
+            prompt: taskPrompt,
+            enabled: true,
+            schedule: customSchedule.schedule,
+            runsIn: "new_chat",
+            resultsTo: "notification",
+          }),
+        );
+      }
+      if (warnings.length > 0) {
+        toastManager.add({
+          type: "warning",
+          title: gt("Some of the skill was left out"),
+          description: warnings.join(" · "),
+        });
+      }
+      if (problems.length > 0) {
+        setCreated({ id: bot.id, name: bot.name, scheduleSaved });
+        if (skillAdded) setPendingSkill(null);
+        setStagedKnowledge(notAdded);
+        setError(problems.join(" · "));
+        setSaving(false);
+        return;
       }
       close(false);
       void navigate({ to: "/bots", search: { bot: bot.id, tab: "overview" } });
@@ -312,6 +669,13 @@ export function NewBotDialog({
     galleryFilter === "all"
       ? groupedTemplates
       : groupedTemplates.filter((group) => group.category === galleryFilter);
+  const filteredSkills = (skillCatalog ?? []).filter((skill) => {
+    const q = skillFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      skill.name.toLowerCase().includes(q) || (skill.description ?? "").toLowerCase().includes(q)
+    );
+  });
 
   const filterLabel = (filter: GalleryFilter) => {
     if (filter === "all") return gt("All");
@@ -320,28 +684,47 @@ export function NewBotDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!saving) close(next);
+      }}
+    >
       <DialogPopup className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {step === "pick"
-              ? gt("New bot")
-              : step === "profile"
-                ? gt("Meet your new bot")
-                : step === "model"
-                  ? gt("AI model & permissions")
-                  : gt("When should it work?")}
+            {created !== null
+              ? gt("{name} is almost ready", { name: created.name })
+              : step === "pick"
+              ? gt("New specialist agent")
+              : step === "skill"
+                ? gt("Convert a Skill to a specialist")
+                : step === "profile"
+                  ? gt("Customize your specialist")
+                  : step === "model"
+                    ? gt("AI model & permissions")
+                    : gt("When should it work?")}
           </DialogTitle>
           <DialogDescription>
-            {step === "pick"
-              ? gt("Describe what you need in a sentence, or pick a ready-made helper.")
-              : step === "profile"
-                ? gt("Give it a look, a name, and a job. You can adjust anything later.")
-                : step === "model"
-                  ? gt("Choose which AI model powers it and how much it can do on its own.")
-                  : gt("Choose which automatic schedules start turned on.")}
+            {created !== null
+              ? gt("The agent was created, but some of its setup could not be added.")
+              : step === "pick"
+              ? gt(
+                  "Describe what you need, convert an existing Skill, or start from scratch. Default packs are optional.",
+                )
+              : step === "skill"
+                ? gt(
+                    "Pick an installed SKILL.md, paste an online GitHub/raw link, or upload a local file.",
+                  )
+                : step === "profile"
+                  ? gt(
+                      "Edit its Rive appearance, instructions, and optional knowledge pack. Everything stays editable later.",
+                    )
+                  : step === "model"
+                    ? gt("Choose which AI model powers it and how much it can do on its own.")
+                    : gt("Choose which automatic schedules start turned on.")}
           </DialogDescription>
-          {step === "pick" ? null : (
+          {step === "pick" || created !== null ? null : (
             <ol className="flex items-center gap-1.5 pt-1" aria-label={gt("Steps")}>
               {steps.slice(1).map((entry, index) => (
                 <li
@@ -357,7 +740,13 @@ export function NewBotDialog({
           )}
         </DialogHeader>
 
-        {step === "pick" ? (
+        {created !== null ? (
+          <DialogPanel>
+            <p className="text-sm text-muted-foreground">
+              {gt("Try again to add what is missing, or open the agent and add it later in Setup.")}
+            </p>
+          </DialogPanel>
+        ) : step === "pick" ? (
           <DialogPanel className="space-y-5">
             <form
               className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3"
@@ -395,104 +784,297 @@ export function NewBotDialog({
                 ))}
               </div>
             </form>
-            <button type="button" className={CARD_CLASS} onClick={() => pick(null)}>
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-dashed">
-                <PlusIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">{gt("Start from scratch")}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {gt("Pick a look and describe the job in your own words.")}
-                </span>
-              </span>
-            </button>
-            {templatesError === null ? null : (
-              <div
-                className="flex flex-wrap items-center gap-2 text-xs text-destructive"
-                role="alert"
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                className={CARD_CLASS}
+                onClick={() => {
+                  setError(null);
+                  setStep("skill");
+                }}
               >
-                <span>{templatesError}</span>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/10">
+                  <SparklesIcon aria-hidden="true" className="size-4 text-primary" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{gt("Convert from a Skill")}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {gt("Turn an installed or online SKILL.md pack into a specialist.")}
+                  </span>
+                </span>
+              </button>
+              <button type="button" className={CARD_CLASS} onClick={() => pick(null)}>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-dashed">
+                  <PlusIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{gt("Start from scratch")}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {gt("Keep it simple or layer files, images, links, and folders.")}
+                  </span>
+                </span>
+              </button>
+            </div>
+            <div className="space-y-3 border-t border-border/60 pt-3">
+              <button
+                type="button"
+                aria-expanded={showDefaults}
+                className="flex w-full items-center justify-between rounded-xl border border-dashed border-border/80 px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+                onClick={() => setShowDefaults((current) => !current)}
+              >
+                <span className="flex items-center gap-2">
+                  <span>{gt("KingsCode default specialists")}</span>
+                  <Badge size="sm" variant="secondary">
+                    {showDefaults ? gt("Hide") : gt("Optional")}
+                  </Badge>
+                </span>
+                <ChevronDownIcon
+                  className={cn("size-4 transition-transform", showDefaults && "rotate-180")}
+                />
+              </button>
+              {showDefaults && (
+                <div className="space-y-3">
+                  <p className="rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                    {gt(
+                      "These are built-in default specialists created by KingsCode. Pick any as a starting point — you can customize their appearance, skills, and knowledge anytime, or build your own.",
+                    )}
+                  </p>
+                  {templatesError === null ? null : (
+                    <div
+                      className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+                      role="alert"
+                    >
+                      <span>{templatesError}</span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setTemplatesAttempt((attempt) => attempt + 1)}
+                      >
+                        {gt("Retry")}
+                      </Button>
+                    </div>
+                  )}
+                  {templates === null ? (
+                    templatesError === null ? (
+                      <p className="text-xs text-muted-foreground" role="status">
+                        {gt("Loading defaults…")}
+                      </p>
+                    ) : null
+                  ) : (
+                    <div className="space-y-3">
+                      <div
+                        className="flex flex-wrap gap-1.5"
+                        role="tablist"
+                        aria-label={gt("Default specialist categories")}
+                      >
+                        {(["design", "personal", "planning", "coding", "releases", "all"] as const).map(
+                          (filter) => {
+                            const active = galleryFilter === filter;
+                            const exists =
+                              filter === "all" ||
+                              (TEMPLATE_CATEGORY_ORDER.includes(filter) &&
+                                groupedTemplates.some((group) => group.category === filter));
+                            if (!exists) return null;
+                            return (
+                              <button
+                                key={filter}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                className={cn(
+                                  "rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  active
+                                    ? "bg-primary text-primary-foreground"
+                                    : "bg-muted text-muted-foreground hover:text-foreground",
+                                )}
+                                onClick={() => setGalleryFilter(filter)}
+                              >
+                                {filterLabel(filter)}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                      {visibleGroups.map((group) => (
+                        <section key={group.category} className="space-y-2">
+                          {galleryFilter === "all" ? (
+                            <h3 className="text-xs font-semibold text-muted-foreground">
+                              {filterLabel(group.category)}
+                            </h3>
+                          ) : null}
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {group.templates.map((entry) => (
+                              <button
+                                key={entry.id}
+                                type="button"
+                                className={CARD_CLASS}
+                                onClick={() => pick(entry)}
+                              >
+                                <BotAvatar avatar={entry.avatar} size="md" still />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="min-w-0 truncate text-sm font-medium">
+                                      {entry.name}
+                                    </span>
+                                    {(entry.skillNames?.length ?? 0) > 0 && (
+                                      <Badge size="sm" variant="secondary" className="shrink-0">
+                                        {gt("{count} playbooks", {
+                                          count: entry.skillNames?.length ?? 0,
+                                        })}
+                                      </Badge>
+                                    )}
+                                  </span>
+                                  <span className="line-clamp-2 block text-xs text-muted-foreground">
+                                    {entry.summary}
+                                  </span>
+                                  <span className="mt-1 flex items-center gap-1 text-2xs text-muted-foreground">
+                                    <CalendarClockIcon aria-hidden="true" className="size-3" />
+                                    {entry.wakesOn}
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </DialogPanel>
+        ) : step === "skill" ? (
+          <DialogPanel className="space-y-4">
+            <form
+              className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (skillUrl.trim() && !skillBusy) void loadSkillPreview({ sourceUrl: skillUrl.trim() });
+              }}
+            >
+              <label className="flex items-center gap-1.5 text-xs font-medium" htmlFor="skill-url">
+                <GlobeIcon className="size-3.5 text-primary" />
+                {gt("Load from GitHub or raw SKILL.md URL")}
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="skill-url"
+                  value={skillUrl}
+                  placeholder="https://github.com/owner/repo/blob/main/skills/ux/SKILL.md"
+                  className="flex-1 text-xs"
+                  onChange={(event) => setSkillUrl(event.target.value)}
+                />
+                <Button size="sm" type="submit" disabled={skillBusy || !skillUrl.trim()}>
+                  {skillBusy ? gt("Loading…") : gt("Load")}
+                </Button>
+              </div>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium">{gt("Or pick an installed skill")}</span>
+              <div>
+                <input
+                  ref={skillFileRef}
+                  type="file"
+                  accept=".md,.markdown,.txt"
+                  className="hidden"
+                  onChange={(event) => {
+                    void handleSkillFilePick(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() => setTemplatesAttempt((attempt) => attempt + 1)}
+                  disabled={skillBusy}
+                  onClick={() => skillFileRef.current?.click()}
                 >
-                  {gt("Retry")}
+                  <UploadIcon className="size-3" />
+                  {gt("Upload SKILL.md")}
                 </Button>
               </div>
-            )}
-            {templates === null ? (
-              templatesError === null ? (
-                <p className="text-xs text-muted-foreground" role="status">
-                  {gt("Loading helpers…")}
-                </p>
-              ) : null
+            </div>
+
+            <Input
+              value={skillFilter}
+              placeholder={gt("Filter local skills…")}
+              className="h-8 text-xs"
+              onChange={(event) => setSkillFilter(event.target.value)}
+            />
+
+            {skillCatalog === null ? (
+              <p className="text-xs text-muted-foreground">{gt("Scanning installed skills…")}</p>
+            ) : filteredSkills.length === 0 ? (
+              <p className="rounded-xl border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                {gt("No matching local skills found. Paste an online URL or upload a SKILL.md file.")}
+              </p>
             ) : (
-              <div className="space-y-3">
-                <div
-                  className="flex flex-wrap gap-1.5"
-                  role="tablist"
-                  aria-label={gt("Helper categories")}
-                >
-                  {(["personal", "planning", "coding", "releases", "all"] as const).map(
-                    (filter) => {
-                      const active = galleryFilter === filter;
-                      const exists =
-                        filter === "all" ||
-                        (TEMPLATE_CATEGORY_ORDER.includes(filter) &&
-                          groupedTemplates.some((group) => group.category === filter));
-                      if (!exists) return null;
-                      return (
-                        <button
-                          key={filter}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          className={cn(
-                            "rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            active
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground hover:text-foreground",
-                          )}
-                          onClick={() => setGalleryFilter(filter)}
-                        >
-                          {filterLabel(filter)}
-                        </button>
-                      );
-                    },
-                  )}
-                </div>
-                {visibleGroups.map((group) => (
-                  <section key={group.category} className="space-y-2">
-                    {galleryFilter === "all" ? (
-                      <h3 className="text-xs font-semibold text-muted-foreground">
-                        {filterLabel(group.category)}
-                      </h3>
-                    ) : null}
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {group.templates.map((entry) => (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          className={CARD_CLASS}
-                          onClick={() => pick(entry)}
-                        >
-                          <BotAvatar avatar={entry.avatar} size="md" still />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-medium">{entry.name}</span>
-                            <span className="line-clamp-2 block text-xs text-muted-foreground">
-                              {entry.summary}
-                            </span>
-                            <span className="mt-1 flex items-center gap-1 text-2xs text-muted-foreground">
-                              <CalendarClockIcon aria-hidden="true" className="size-3" />
-                              {entry.wakesOn}
-                            </span>
+              <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                {filteredSkills.map((skill) => {
+                  const selectedSkill = skillPreview?.source.sourcePath === skill.path;
+                  return (
+                    <li key={skill.path}>
+                      <button
+                        type="button"
+                        disabled={skillBusy}
+                        className={cn(
+                          CARD_CLASS,
+                          "py-2.5",
+                          selectedSkill && "border-primary bg-primary/5",
+                        )}
+                        onClick={() => void loadSkillPreview({ sourcePath: skill.path })}
+                      >
+                        <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 space-y-0.5">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-medium">{skill.name}</span>
+                            <Badge size="sm" variant="secondary">
+                              {skill.family}
+                            </Badge>
+                            {skill.companionCount > 0 && (
+                              <span className="text-2xs text-muted-foreground">
+                                {gt("+{count} files", { count: skill.companionCount })}
+                              </span>
+                            )}
                           </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                ))}
+                          {skill.description && (
+                            <span className="line-clamp-2 block text-2xs text-muted-foreground">
+                              {skill.description}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {skillPreview && (
+              <div className="space-y-2 rounded-xl border border-primary/35 bg-primary/5 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-sm font-medium">{skillPreview.data.suggestedName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {skillPreview.data.suggestedPurpose}
+                    </p>
+                  </div>
+                  <Badge size="sm" variant="secondary">
+                    skills/{skillPreview.data.skillFileName}
+                  </Badge>
+                </div>
+                {skillPreview.data.companionFiles.length > 0 && (
+                  <p className="text-2xs text-muted-foreground">
+                    {gt("Will also import {count} companion files into Knowledge.", {
+                      count: skillPreview.data.companionFiles.length,
+                    })}
+                  </p>
+                )}
+                <div className="flex justify-end">
+                  <Button size="sm" onClick={applySkillPreview}>
+                    {gt("Continue to customize")}
+                  </Button>
+                </div>
               </div>
             )}
           </DialogPanel>
@@ -522,6 +1104,208 @@ export function NewBotDialog({
                 onChange={(event) => setPurpose(event.target.value)}
               />
             </label>
+            {pendingSkill && (
+              <p className="flex items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+                <span>
+                  {gt("Converting skill into skills/{name}", { name: pendingSkill.skillFileName })}
+                  {pendingSkill.companionCount > 0
+                    ? ` · ${gt("+{count} companion files", { count: pendingSkill.companionCount })}`
+                    : ""}
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => setPendingSkill(null)}
+                >
+                  {gt("Clear")}
+                </Button>
+              </p>
+            )}
+            <details
+              open={expandSoul}
+              onToggle={(event) => setExpandSoul(event.currentTarget.open)}
+              className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2"
+            >
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                {gt("Starter instructions (SOUL.md, optional)")}
+              </summary>
+              <div className="mt-2 grid gap-1.5">
+                <span className="text-2xs text-muted-foreground">
+                  {gt("Keep it short or paste a detailed playbook. Your specialist also learns as you work.")}
+                </span>
+                <Textarea
+                  id="new-bot-soul"
+                  aria-label={gt("Starter instructions")}
+                  rows={5}
+                  value={soul ?? ""}
+                  disabled={saving}
+                  placeholder={gt(
+                    "Paste custom role guidelines, style rules, or checklists for this specialist…",
+                  )}
+                  onChange={(event) =>
+                    setSoul(event.target.value.length > 0 ? event.target.value : null)
+                  }
+                />
+              </div>
+            </details>
+            <details className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2">
+              <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+                <span>{gt("Add knowledge: files, images, links & folders (optional)")}</span>
+                {stagedKnowledge.length > 0 && (
+                  <Badge size="sm" variant="secondary">
+                    {gt("{count} attached", { count: stagedKnowledge.length })}
+                  </Badge>
+                )}
+              </summary>
+              <div className="mt-3 space-y-3">
+                <input
+                  ref={knowledgeFileRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => {
+                    stageFiles(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+                <input
+                  ref={knowledgeImageRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => {
+                    stageFiles(event.target.files, "image");
+                    event.target.value = "";
+                  }}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => knowledgeFileRef.current?.click()}
+                  >
+                    <UploadIcon className="size-3" />
+                    {gt("Add files")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => knowledgeImageRef.current?.click()}
+                  >
+                    <ImagePlusIcon className="size-3" />
+                    {gt("Add images")}
+                  </Button>
+                  <select
+                    aria-label={gt("Image tag")}
+                    value={stageTag}
+                    onChange={(event) => {
+                      const found = IMAGE_TAGS.find((t) => t === event.target.value);
+                      if (found) setStageTag(found);
+                    }}
+                    className="rounded-md border bg-background px-1.5 py-1 text-2xs"
+                  >
+                    {IMAGE_TAGS.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {knowledgeTagLabel(tag, messages)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid gap-1.5 sm:grid-cols-[1fr_10rem_auto]">
+                  <Input
+                    value={stageLinkUrl}
+                    aria-label={gt("Link URL")}
+                    placeholder="https://example.com/spec"
+                    className="h-8 text-xs"
+                    onChange={(event) => setStageLinkUrl(event.target.value)}
+                  />
+                  <Input
+                    value={stageLinkTitle}
+                    aria-label={gt("Link label")}
+                    placeholder={gt("Link label")}
+                    className="h-8 text-xs"
+                    onChange={(event) => setStageLinkTitle(event.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving || !stageLinkUrl.trim()}
+                    onClick={stageLink}
+                  >
+                    <Link2Icon className="size-3" />
+                    {gt("Add link")}
+                  </Button>
+                </div>
+                <label className="flex items-center gap-2 text-2xs text-muted-foreground">
+                  <Switch checked={stageLinkSnapshot} onCheckedChange={setStageLinkSnapshot} />
+                  {gt("Cache snapshot for added links")}
+                </label>
+                <div className="grid gap-1.5 sm:grid-cols-[1fr_10rem_auto]">
+                  <Input
+                    value={stageFolderPath}
+                    aria-label={gt("Local folder path (read-only live reference)")}
+                    placeholder={gt("Local folder path (read-only live reference)")}
+                    className="h-8 text-xs"
+                    onChange={(event) => setStageFolderPath(event.target.value)}
+                  />
+                  <Input
+                    value={stageFolderTitle}
+                    aria-label={gt("Folder label")}
+                    placeholder={gt("Folder label")}
+                    className="h-8 text-xs"
+                    onChange={(event) => setStageFolderTitle(event.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving || !stageFolderPath.trim()}
+                    onClick={stageFolder}
+                  >
+                    <FolderOpenIcon className="size-3" />
+                    {gt("Mount")}
+                  </Button>
+                </div>
+                {stagedKnowledge.length > 0 && (
+                  <ul className="space-y-1">
+                    {stagedKnowledge.map((item) => (
+                      <li
+                        key={item.key}
+                        className="flex items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="min-w-0 truncate">
+                          {stagedItemName(item)}
+                          {item.kind === "image" && item.tag
+                            ? ` (${knowledgeTagLabel(item.tag, messages)})`
+                            : ""}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost-destructive"
+                          aria-label={gt("Remove {name}", { name: stagedItemName(item) })}
+                          disabled={saving}
+                          onClick={() =>
+                            setStagedKnowledge((current) =>
+                              current.filter((entry) => entry.key !== item.key),
+                            )
+                          }
+                        >
+                          <Trash2Icon className="size-3" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </details>
             {template === null ? (
               <div className="grid gap-1.5">
                 <span className="text-sm font-medium">{gt("When should it check in?")}</span>
@@ -571,28 +1355,6 @@ export function NewBotDialog({
                 <CalendarClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 {gt("Schedule included: {when}", { when: template.wakesOn })}
               </p>
-            )}
-            {soul === null ? null : (
-              <details className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2">
-                <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                  {gt("Customize starting instructions (optional)")}
-                </summary>
-                <div className="mt-2.5 grid gap-1.5">
-                  <span className="text-xs text-muted-foreground">
-                    {gt(
-                      "Drafted automatically from your description. Your bot will also learn as you chat.",
-                    )}
-                  </span>
-                  <Textarea
-                    id="new-bot-soul"
-                    aria-label={gt("Starting instructions")}
-                    rows={6}
-                    className="text-xs"
-                    value={soul}
-                    onChange={(event) => setSoul(event.target.value)}
-                  />
-                </div>
-              </details>
             )}
           </DialogPanel>
         ) : step === "model" ? (
@@ -724,7 +1486,23 @@ export function NewBotDialog({
           </p>
         )}
         <DialogFooter>
-          {step === "pick" ? (
+          {created !== null ? (
+            <>
+              <Button
+                variant="outline"
+                disabled={saving}
+                onClick={() => {
+                  close(false);
+                  void navigate({ to: "/bots", search: { bot: created.id, tab: "overview" } });
+                }}
+              >
+                {gt("Open agent")}
+              </Button>
+              <Button disabled={saving} onClick={() => void create()}>
+                {saving ? gt("Adding…") : gt("Try again")}
+              </Button>
+            </>
+          ) : step === "pick" ? (
             <Button variant="outline" onClick={() => close(false)}>
               {gt("Cancel")}
             </Button>
@@ -733,20 +1511,20 @@ export function NewBotDialog({
               {gt("Back")}
             </Button>
           )}
-          {step === "profile" && !isLast ? (
+          {created !== null ? null : step === "profile" && !isLast ? (
             <>
               <Button variant="outline" disabled={saving} onClick={next}>
                 {gt("More options")}
               </Button>
               <Button disabled={saving} onClick={() => void create()}>
                 <CheckIcon className="size-3.5" />
-                {saving ? gt("Creating…") : gt("Create bot")}
+                {saving ? gt("Creating…") : gt("Create agent")}
               </Button>
             </>
-          ) : step === "pick" ? null : isLast ? (
+          ) : step === "pick" || step === "skill" ? null : isLast ? (
             <Button disabled={saving} onClick={() => void create()}>
               <CheckIcon className="size-3.5" />
-              {saving ? gt("Creating…") : gt("Create bot")}
+              {saving ? gt("Creating…") : gt("Create agent")}
             </Button>
           ) : (
             <Button onClick={next}>{gt("Next")}</Button>

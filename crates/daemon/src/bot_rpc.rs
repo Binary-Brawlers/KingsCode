@@ -4,30 +4,41 @@
 //! creating a bot makes its folder and its first chat, and deleting one archives its chats before
 //! retiring the folder. Clients subscribe on topic `bots` and re-read the list on `BotsChanged`.
 
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use base64::Engine;
 use kingscode_core::{AutomationRecord, BotItemPatch, BotPatch, NewBot};
 use kingscode_protocol::{
     AutomationAction, AutomationRunNowInput, AutomationUpsertInput, Bot, BotChatsListInput,
     BotChatsListResult, BotChatsNewInput, BotChatsNewResult, BotCreateInput, BotDeleteInput,
-    BotDeleteResult, BotEventTrigger, BotEventTriggerDeleteInput, BotEventTriggerDeleteResult,
-    BotEventTriggerMutationResult, BotEventTriggerRunNowInput, BotEventTriggerUpsertInput,
-    BotEventTriggersListInput, BotEventTriggersListResult, BotFallback, BotHomeFile,
-    BotItemAnswerInput, BotItemCommentInput, BotItemMutationResult, BotItemSetStatusInput,
-    BotItemShowInput, BotItemShowResult, BotItemStatus, BotItemsListInput, BotItemsListResult,
-    BotListResult, BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo,
+    BotDeleteResult, BotDiscoverableSkill, BotEventTrigger, BotEventTriggerDeleteInput,
+    BotEventTriggerDeleteResult, BotEventTriggerMutationResult, BotEventTriggerRunNowInput,
+    BotEventTriggerUpsertInput, BotEventTriggersListInput, BotEventTriggersListResult,
+    BotFallback, BotHomeFile, BotItemAnswerInput, BotItemCommentInput, BotItemMutationResult,
+    BotItemSetStatusInput, BotItemShowInput, BotItemShowResult, BotItemStatus, BotItemsListInput,
+    BotItemsListResult, BotKnowledgeAddFileInput, BotKnowledgeAddFolderInput,
+    BotKnowledgeAddLinkInput, BotKnowledgeDeleteInput, BotKnowledgeDeleteResult,
+    BotKnowledgeKind, BotKnowledgeListInput, BotKnowledgeListResult, BotKnowledgeMutationResult,
+    BotKnowledgeReadPreviewInput, BotKnowledgeUpdateInput, BotListResult, BotMessagesListInput,
+    BotMessagesListResult, BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo,
     BotRunNowInput, BotRunNowResult, BotRunsIn, BotRunsListInput, BotRunsListResult, BotSchedule,
     BotScheduleDeleteInput, BotScheduleDeleteResult, BotScheduleMutationResult,
     BotScheduleRunNowInput, BotScheduleUpsertInput, BotSchedulesListInput, BotSchedulesListResult,
-    BotSetPausedInput, BotSkill, BotSkillDeleteInput, BotSkillDeleteResult, BotSkillWriteInput,
-    BotSkillWriteResult, BotSkillsListInput, BotSkillsListResult, BotTemplatesResult,
-    BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult, InteractionMode, RpcError, RuntimeMode,
-    ScheduledTaskUpsertInput, TaskModelSelection, TaskThreadMode, Thread, ThreadCreateParams,
-    WorkspaceMode,
+    BotSetPausedInput, BotSkill, BotSkillCatalogInput, BotSkillCatalogResult,
+    BotSkillCompanionFile, BotSkillDeleteInput, BotSkillDeleteResult, BotSkillImportPreview,
+    BotSkillImportToBotInput, BotSkillImportToBotResult, BotSkillPreviewImportInput,
+    BotSkillWriteInput, BotSkillWriteResult, BotSkillsListInput, BotSkillsListResult,
+    BotTemplatesResult, BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult, InteractionMode,
+    RpcError, RuntimeMode, ScheduledTaskUpsertInput, TaskModelSelection, TaskThreadMode, Thread,
+    ThreadCreateParams, WorkspaceMode,
 };
 use serde::Serialize;
 use serde_json::Value;
+use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 
 use crate::DaemonState;
@@ -36,6 +47,12 @@ use crate::ws::{WsOutbound, map_core_error};
 
 /// The topic a subscribed client receives bot-list snapshots on.
 pub const TOPIC_BOTS: &str = "bots";
+
+/// The topic a subscribed client receives inter-agent collaboration message snapshots on.
+pub const TOPIC_BOT_MESSAGES: &str = "bot_messages";
+
+/// How many inter-agent messages `bots.messages.list` returns when the caller names no limit.
+const DEFAULT_MESSAGES_LIMIT: i64 = 40;
 
 /// How many runs `bots.runs.list` returns when the caller names no limit.
 const DEFAULT_RUNS_LIMIT: i64 = 50;
@@ -187,8 +204,8 @@ pub(crate) async fn open_bot_chat(
     }
 }
 
-/// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md and
-/// MEMORY.md in `home`.
+/// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md,
+/// MEMORY.md, guides in `skills/`, and references in `knowledge.json`.
 pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, String> {
     let soul = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
         Ok(soul) => soul,
@@ -198,7 +215,46 @@ pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, 
         Ok(memory) => memory,
         Err(err) => return Err(err),
     };
-    Ok(crate::bot_preamble::build_preamble(bot, &soul, &memory))
+    let skills = match crate::bot_home::list_skills(home).await {
+        Ok(skills) => skills,
+        Err(_) => Vec::new(),
+    };
+    let knowledge = match crate::bot_home::list_knowledge(home).await {
+        Ok(entries) => entries,
+        Err(_) => Vec::new(),
+    };
+    Ok(crate::bot_preamble::build_preamble(
+        bot, &soul, &memory, &skills, &knowledge,
+    ))
+}
+
+/// Recent inter-agent collaboration messages, newest first.
+async fn bot_messages_snapshot(
+    state: &Arc<DaemonState>,
+    bot_id: Option<&str>,
+    limit: i64,
+) -> Result<BotMessagesListResult, RpcError> {
+    let messages = match state.store.list_bot_messages(bot_id, limit).await {
+        Ok(messages) => messages,
+        Err(err) => return Err(map_core_error(err)),
+    };
+    Ok(BotMessagesListResult { messages })
+}
+
+async fn list_messages(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotMessagesListInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let limit = match input.limit {
+        Some(limit) => limit,
+        None => DEFAULT_MESSAGES_LIMIT,
+    };
+    let snapshot = match bot_messages_snapshot(state, input.bot_id.as_deref(), limit).await {
+        Ok(snapshot) => snapshot,
+        Err(err) => return Err(err),
+    };
+    serialize(snapshot)
 }
 
 /// Every bot, in sidebar order.
@@ -607,6 +663,1159 @@ async fn delete_skill(state: &Arc<DaemonState>, params: Value) -> Result<Value, 
     serialize(BotSkillDeleteResult { name: input.name })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Knowledge packs & Skill-to-Specialist import
+// ---------------------------------------------------------------------------------------------
+
+const MAX_REMOTE_FETCH_BYTES: usize = 256 * 1024;
+const MAX_REMOTE_REDIRECTS: usize = 5;
+/// The whole fetch: name lookups, redirects and the body.
+const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_SKILL_COMPANIONS: usize = 20;
+const MAX_SKILL_COMPANION_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Whether `ip` is an address on the public internet, rather than this machine, its network, or a
+/// reserved range.
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_ipv4(v4),
+        IpAddr::V6(v6) => {
+            // Addresses that carry an IPv4 one inside reach that address.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ipv4(v4);
+            }
+            let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
+            let embedded = |high: u16, low: u16| {
+                let [a, b] = high.to_be_bytes();
+                let [c, d] = low.to_be_bytes();
+                Ipv4Addr::new(a, b, c, d)
+            };
+            if s0 == 0x64 && s1 == 0xff9b && (s2, s3, s4, s5) == (0, 0, 0, 0) {
+                return is_public_ipv4(embedded(s6, s7));
+            }
+            if s0 == 0x2002 {
+                return is_public_ipv4(embedded(s1, s2));
+            }
+            // Only 2000::/3 is handed out for the public internet; Teredo (2001::/32) and the
+            // documentation range (2001:db8::/32) inside it are not destinations.
+            (s0 & 0xe000) == 0x2000 && !(s0 == 0x2001 && (s1 == 0 || s1 == 0x0db8))
+        }
+    }
+}
+
+fn is_public_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    !(v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b == 18 || b == 19)))
+}
+
+/// Checks that a URL uses http/https and does not name a local address. A name can still resolve
+/// to one, so a fetch also checks what it resolves to ([`resolve_public_addrs`]).
+fn validate_public_http_url(raw: &str) -> Result<url::Url, String> {
+    let parsed = match url::Url::parse(raw.trim()) {
+        Ok(url) => url,
+        Err(err) => return Err(format!("invalid URL: {err}")),
+    };
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("only http:// and https:// URLs are allowed".to_string());
+    }
+    let ip = match parsed.host() {
+        None => return Err("URL must include a hostname".to_string()),
+        Some(url::Host::Domain(domain)) => {
+            let name = domain.trim_end_matches('.').to_ascii_lowercase();
+            if name.is_empty()
+                || name == "localhost"
+                || name.ends_with(".localhost")
+                || name.ends_with(".local")
+            {
+                return Err("local addresses are not allowed for remote fetch".to_string());
+            }
+            return Ok(parsed);
+        }
+        Some(url::Host::Ipv4(v4)) => IpAddr::V4(v4),
+        Some(url::Host::Ipv6(v6)) => IpAddr::V6(v6),
+    };
+    if !is_public_ip(ip) {
+        return Err("private or loopback IP addresses are not allowed".to_string());
+    }
+    Ok(parsed)
+}
+
+/// Resolves a validated URL's host, refusing it when any address it resolves to is not public.
+async fn resolve_public_addrs(url: &url::Url) -> Result<Vec<SocketAddr>, String> {
+    let Some(port) = url.port_or_known_default() else {
+        return Err("URL must include a port".to_string());
+    };
+    let domain = match url.host() {
+        Some(url::Host::Domain(domain)) => domain,
+        Some(url::Host::Ipv4(v4)) => return Ok(vec![SocketAddr::new(IpAddr::V4(v4), port)]),
+        Some(url::Host::Ipv6(v6)) => return Ok(vec![SocketAddr::new(IpAddr::V6(v6), port)]),
+        None => return Err("URL must include a hostname".to_string()),
+    };
+    let addrs: Vec<SocketAddr> = match tokio::net::lookup_host((domain, port)).await {
+        Ok(addrs) => addrs.collect(),
+        Err(err) => return Err(format!("could not look up {domain}: {err}")),
+    };
+    if addrs.is_empty() {
+        return Err(format!("could not look up {domain}"));
+    }
+    if addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+        return Err(format!("{domain} points to a private or local address"));
+    }
+    Ok(addrs)
+}
+
+/// Maps GitHub repository/blob/tree URLs to candidate raw `SKILL.md` download URLs.
+fn normalize_skill_url(parsed: &url::Url) -> Vec<String> {
+    let is_github = parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("github.com"));
+    if !is_github {
+        return vec![parsed.as_str().to_string()];
+    }
+    let segments: Vec<&str> = match parsed.path_segments() {
+        Some(iter) => iter.filter(|seg| !seg.is_empty()).collect(),
+        None => return vec![parsed.as_str().to_string()],
+    };
+    let (Some(owner), Some(repo)) = (segments.first(), segments.get(1)) else {
+        return vec![parsed.as_str().to_string()];
+    };
+    let repo_clean = repo.trim_end_matches(".git");
+    if segments.len() >= 4
+        && let (Some(kind), Some(branch)) = (segments.get(2), segments.get(3))
+    {
+        let rest: Vec<&str> = segments.iter().skip(4).copied().collect();
+        if *kind == "blob" && !rest.is_empty() {
+            return vec![format!(
+                "https://raw.githubusercontent.com/{owner}/{repo_clean}/{branch}/{}",
+                rest.join("/")
+            )];
+        }
+        if *kind == "tree" {
+            let suffix = if rest.is_empty() {
+                "SKILL.md".to_string()
+            } else {
+                format!("{}/SKILL.md", rest.join("/"))
+            };
+            return vec![format!(
+                "https://raw.githubusercontent.com/{owner}/{repo_clean}/{branch}/{suffix}"
+            )];
+        }
+    }
+    if segments.len() == 2 {
+        return vec![
+            format!("https://raw.githubusercontent.com/{owner}/{repo_clean}/main/SKILL.md"),
+            format!("https://raw.githubusercontent.com/{owner}/{repo_clean}/master/SKILL.md"),
+        ];
+    }
+    vec![parsed.as_str().to_string()]
+}
+
+/// Fetches UTF-8 text from a public HTTP URL, keeping at most `max_bytes`. Every redirect is
+/// checked like the first address.
+async fn fetch_text_capped(url: &str, max_bytes: usize) -> Result<(String, Option<String>), String> {
+    match tokio::time::timeout(REMOTE_FETCH_TIMEOUT, fetch_text(url, max_bytes)).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("fetching {url} took too long")),
+    }
+}
+
+async fn fetch_text(url: &str, max_bytes: usize) -> Result<(String, Option<String>), String> {
+    let mut current = match validate_public_http_url(url) {
+        Ok(url) => url,
+        Err(err) => return Err(err),
+    };
+    for _ in 0..=MAX_REMOTE_REDIRECTS {
+        let addrs = match resolve_public_addrs(&current).await {
+            Ok(addrs) => addrs,
+            Err(err) => return Err(err),
+        };
+        // Connect only to the addresses just checked: no second lookup, and no proxy that would
+        // do its own.
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .user_agent("KingsCode/1.0");
+        if let Some(domain) = current.domain() {
+            builder = builder.resolve_to_addrs(domain, &addrs);
+        }
+        let client = match builder.build() {
+            Ok(client) => client,
+            Err(err) => return Err(format!("failed to build HTTP client: {err}")),
+        };
+        let mut response = match client.get(current.clone()).send().await {
+            Ok(response) => response,
+            Err(err) => return Err(format!("failed to fetch {current}: {err}")),
+        };
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            let Some(location) = location else {
+                return Err(format!("fetch failed with HTTP {}", response.status()));
+            };
+            let target = match current.join(location) {
+                Ok(target) => target,
+                Err(err) => return Err(format!("invalid redirect: {err}")),
+            };
+            current = match validate_public_http_url(target.as_str()) {
+                Ok(url) => url,
+                Err(err) => return Err(err),
+            };
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(format!("fetch failed with HTTP {}", response.status()));
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let mut body: Vec<u8> = Vec::new();
+        while body.len() < max_bytes {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    body.extend(chunk.iter().take(max_bytes.saturating_sub(body.len())));
+                }
+                Ok(None) => break,
+                Err(err) => return Err(format!("failed to read response body: {err}")),
+            }
+        }
+        return Ok((String::from_utf8_lossy(&body).into_owned(), content_type));
+    }
+    Err(format!("{url} redirects too many times"))
+}
+
+/// Reads a local skill file, refusing one larger than [`MAX_REMOTE_FETCH_BYTES`].
+async fn read_local_skill(path: &Path) -> Result<String, String> {
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(err) => return Err(format!("Failed to read {}: {err}", path.display())),
+    };
+    let mut bytes = Vec::new();
+    let limit = MAX_REMOTE_FETCH_BYTES as u64;
+    if let Err(err) = file.take(limit + 1).read_to_end(&mut bytes).await {
+        return Err(format!("Failed to read {}: {err}", path.display()));
+    }
+    if bytes.len() > MAX_REMOTE_FETCH_BYTES {
+        return Err(format!("{} is larger than 256 KB", path.display()));
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(format!("{} is not a text file", path.display())),
+    }
+}
+
+/// Waits for any other change to this bot's knowledge. `knowledge.json` is read, edited and
+/// replaced whole, so two changes at once would drop one of them.
+async fn lock_knowledge(state: &Arc<DaemonState>, bot: &Bot) -> tokio::sync::OwnedMutexGuard<()> {
+    let key = format!("bot-knowledge:{}", bot.id);
+    state.request_locks.lock(&key).await
+}
+
+/// Tells clients the bot's knowledge or guides changed, and has its home chat's next turn carry
+/// the new list: a chat is only given the preamble it was last primed with.
+async fn knowledge_changed(state: &Arc<DaemonState>, bot: &Bot) {
+    if let Some(thread_id) = bot.home_thread_id.as_deref() {
+        crate::bot_runner::rearm_preamble(state, bot, thread_id).await;
+    }
+    state.automation_hub.publish(HubEvent::BotsChanged);
+}
+
+/// Strips script/style blocks and HTML tags into readable plain/markdown text for link snapshots.
+fn html_to_readable_markdown(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        let next_script = lower.find("<script");
+        let next_style = lower.find("<style");
+        let skip = match (next_script, next_style) {
+            (Some(a), Some(b)) => {
+                if a <= b {
+                    Some((a, "</script>"))
+                } else {
+                    Some((b, "</style>"))
+                }
+            }
+            (Some(a), None) => Some((a, "</script>")),
+            (None, Some(b)) => Some((b, "</style>")),
+            (None, None) => None,
+        };
+        let Some((start, close_tag)) = skip else {
+            cleaned.push_str(rest);
+            break;
+        };
+        if let Some(before) = rest.get(..start) {
+            cleaned.push_str(before);
+        }
+        let after_open = match rest.get(start..) {
+            Some(s) => s,
+            None => break,
+        };
+        let lower_after = after_open.to_ascii_lowercase();
+        match lower_after.find(close_tag) {
+            Some(close_pos) => {
+                let advance = close_pos + close_tag.len();
+                rest = match after_open.get(advance..) {
+                    Some(tail) => tail,
+                    None => break,
+                };
+            }
+            None => break,
+        }
+    }
+    let mut out = String::with_capacity(cleaned.len());
+    let mut in_tag = false;
+    for ch in cleaned.chars() {
+        if ch == '<' {
+            in_tag = true;
+            out.push('\n');
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(ch);
+        }
+    }
+    let decoded = out
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ");
+    let lines: Vec<String> = decoded
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
+}
+
+fn to_kebab_slug(input: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "imported-skill".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn to_title_case(input: &str) -> String {
+    let words: Vec<String> = input
+        .split(['-', '_', ' '])
+        .filter(|word| !word.trim().is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = String::new();
+                    out.push(first.to_ascii_uppercase());
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Custom Specialist".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn strip_frontmatter(raw: &str) -> &str {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let Some(after_open) = trimmed.strip_prefix("---\r\n").or_else(|| trimmed.strip_prefix("---\n"))
+    else {
+        return trimmed;
+    };
+    let mut offset = 0;
+    for line in after_open.split_inclusive('\n') {
+        if line.trim() == "---" {
+            let end = offset + line.len();
+            return match after_open.get(end..) {
+                Some(body) => body.trim_start(),
+                None => "",
+            };
+        }
+        offset += line.len();
+    }
+    trimmed
+}
+
+fn first_heading(body: &str) -> Option<String> {
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let title = rest.trim_start_matches('#').trim();
+            if !title.is_empty() {
+                return Some(title.chars().take(80).collect());
+            }
+        }
+    }
+    None
+}
+
+fn first_paragraph(body: &str) -> Option<String> {
+    let mut collected = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !collected.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') || trimmed.starts_with("```") {
+            continue;
+        }
+        collected.push(trimmed);
+        if collected.join(" ").chars().count() >= 220 {
+            break;
+        }
+    }
+    if collected.is_empty() {
+        None
+    } else {
+        Some(collected.join(" ").chars().take(240).collect())
+    }
+}
+
+fn parse_skill_markdown(
+    raw: &str,
+    fallback_stem: Option<&str>,
+    source_label: String,
+    companion_files: Vec<BotSkillCompanionFile>,
+) -> BotSkillImportPreview {
+    let fields = kingscode_agents::skills::parse_frontmatter(raw);
+    let fm_name = fields
+        .iter()
+        .find(|(k, _)| k == "name")
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty());
+    let fm_desc = fields
+        .iter()
+        .find(|(k, _)| k == "description")
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty());
+    let body = strip_frontmatter(raw).trim().to_string();
+    let heading = first_heading(&body);
+    let base_name = match fm_name {
+        Some(name) => to_title_case(name),
+        None => match heading {
+            Some(h) => h,
+            None => match fallback_stem {
+                Some(stem) => to_title_case(stem.trim_end_matches(".md")),
+                None => "Custom Specialist".to_string(),
+            },
+        },
+    };
+    let suggested_purpose = match fm_desc {
+        Some(desc) => desc.chars().take(240).collect(),
+        None => match first_paragraph(&body) {
+            Some(p) => p,
+            None => format!("Specialist powered by the {base_name} skill."),
+        },
+    };
+    let skill_stem = match fm_name {
+        Some(name) => to_kebab_slug(name),
+        None => to_kebab_slug(&base_name),
+    };
+    let skill_file_name = format!("{skill_stem}.md");
+    let soul_draft = format!(
+        "# {base_name}\n\n\
+         ## Purpose\n{suggested_purpose}\n\n\
+         ## How you work\n\
+         - Follow your attached `{skill_file_name}` playbook closely on every task.\n\
+         - Inspect any attached files, visual references, links, and live workspace folders listed under **Knowledge & References**.\n\
+         - Save durable user preferences and decisions to `MEMORY.md`.\n\n\
+         ## Rules\n\
+         - Separate observed facts from assumptions.\n\
+         - Ask concise clarifying questions only when critical context is missing.\n"
+    );
+    BotSkillImportPreview {
+        suggested_name: base_name,
+        suggested_purpose,
+        skill_file_name,
+        soul_draft,
+        skill_body: body,
+        companion_files,
+        source_label,
+    }
+}
+
+fn should_skip_skill_entry(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules" || name == "target" || name == "__pycache__"
+}
+
+fn collect_companions_recursive(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(PathBuf, String, u64)>,
+) {
+    if depth > 3 || out.len() >= MAX_SKILL_COMPANIONS {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= MAX_SKILL_COMPANIONS {
+            break;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if should_skip_skill_entry(name) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_companions_recursive(root, &path, depth + 1, out);
+        } else if meta.is_file() {
+            if depth == 0 && name.eq_ignore_ascii_case("SKILL.md") {
+                continue;
+            }
+            if meta.len() == 0 || meta.len() > MAX_SKILL_COMPANION_BYTES {
+                continue;
+            }
+            if let Ok(rel) = path.strip_prefix(root) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                out.push((path, rel_str, meta.len()));
+            }
+        }
+    }
+}
+
+fn count_skill_companions(skill_dir: &Path) -> i64 {
+    let mut found = Vec::new();
+    collect_companions_recursive(skill_dir, skill_dir, 0, &mut found);
+    match i64::try_from(found.len()) {
+        Ok(count) => count,
+        Err(_) => 0,
+    }
+}
+
+struct ResolvedSkillSource {
+    preview: BotSkillImportPreview,
+    full_markdown: String,
+    companion_paths: Vec<(PathBuf, String)>,
+}
+
+async fn resolve_skill_source(
+    source_path: Option<&str>,
+    source_url: Option<&str>,
+    raw_markdown: Option<&str>,
+    file_name: Option<&str>,
+) -> Result<ResolvedSkillSource, RpcError> {
+    if let Some(raw) = raw_markdown
+        && !raw.trim().is_empty()
+    {
+        if raw.len() > MAX_REMOTE_FETCH_BYTES {
+            return Err(invalid_params("skill markdown exceeds 256 KB limit"));
+        }
+        let label = match file_name {
+            Some(name) if !name.trim().is_empty() => name.trim().to_string(),
+            _ => "Pasted SKILL.md".to_string(),
+        };
+        let preview = parse_skill_markdown(raw, file_name, label, Vec::new());
+        return Ok(ResolvedSkillSource {
+            preview,
+            full_markdown: raw.to_string(),
+            companion_paths: Vec::new(),
+        });
+    }
+    if let Some(raw_url) = source_url
+        && !raw_url.trim().is_empty()
+    {
+        let parsed = match validate_public_http_url(raw_url) {
+            Ok(url) => url,
+            Err(err) => return Err(invalid_params(err)),
+        };
+        let candidates = normalize_skill_url(&parsed);
+        let mut last_err = "no candidate URL matched".to_string();
+        for candidate in candidates {
+            match fetch_text_capped(&candidate, MAX_REMOTE_FETCH_BYTES).await {
+                Ok((text, _)) if !text.trim().is_empty() => {
+                    let stem = parsed
+                        .path_segments()
+                        .and_then(|mut s| s.next_back())
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("SKILL.md"));
+                    let preview =
+                        parse_skill_markdown(&text, stem, candidate.clone(), Vec::new());
+                    return Ok(ResolvedSkillSource {
+                        preview,
+                        full_markdown: text,
+                        companion_paths: Vec::new(),
+                    });
+                }
+                Ok(_) => last_err = format!("{candidate} returned empty content"),
+                Err(err) => last_err = err,
+            }
+        }
+        return Err(invalid_params(format!(
+            "Could not load skill from URL: {last_err}"
+        )));
+    }
+    if let Some(path_str) = source_path
+        && !path_str.trim().is_empty()
+    {
+        let input_path = Path::new(path_str.trim());
+        let skill_file = if input_path.is_dir() {
+            input_path.join("SKILL.md")
+        } else {
+            input_path.to_path_buf()
+        };
+        if !skill_file.is_file() {
+            return Err(invalid_params(format!(
+                "No SKILL.md found at {}",
+                skill_file.display()
+            )));
+        }
+        let text = match read_local_skill(&skill_file).await {
+            Ok(text) => text,
+            Err(err) => return Err(invalid_params(err)),
+        };
+        let mut companions_raw = Vec::new();
+        if let Some(parent) = skill_file.parent()
+            && skill_file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("SKILL.md"))
+        {
+            collect_companions_recursive(parent, parent, 0, &mut companions_raw);
+        }
+        let companion_files: Vec<BotSkillCompanionFile> = companions_raw
+            .iter()
+            .map(|(_, rel, len)| BotSkillCompanionFile {
+                relative_path: rel.clone(),
+                size_bytes: match i64::try_from(*len) {
+                    Ok(v) => v,
+                    Err(_) => 0,
+                },
+            })
+            .collect();
+        let companion_paths: Vec<(PathBuf, String)> = companions_raw
+            .into_iter()
+            .map(|(abs, rel, _)| (abs, rel))
+            .collect();
+        let stem = skill_file
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str());
+        let preview = parse_skill_markdown(
+            &text,
+            stem,
+            skill_file.to_string_lossy().into_owned(),
+            companion_files,
+        );
+        return Ok(ResolvedSkillSource {
+            preview,
+            full_markdown: text,
+            companion_paths,
+        });
+    }
+    Err(invalid_params(
+        "Provide a local skill path, a skill URL, or markdown content.",
+    ))
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// `bots.skills.catalog`: scans standard user and project `SKILL.md` directories.
+async fn list_skill_catalog(params: Value) -> Result<Value, RpcError> {
+    let input: BotSkillCatalogInput = match parse(params) {
+        Ok(input) => input,
+        Err(_) => BotSkillCatalogInput { project_cwd: None },
+    };
+    let mut dirs: Vec<(PathBuf, &'static str, &'static str)> = Vec::new();
+    if let Some(cwd) = input.project_cwd.as_deref() {
+        let cwd_path = Path::new(cwd);
+        if cwd_path.is_dir() {
+            dirs.push((cwd_path.join(".agents").join("skills"), "project", "agents"));
+            dirs.push((cwd_path.join(".claude").join("skills"), "project", "claude"));
+            dirs.push((cwd_path.join(".codex").join("skills"), "project", "codex"));
+            dirs.push((cwd_path.join(".opencode").join("skills"), "project", "opencode"));
+        }
+    }
+    if let Some(home) = user_home_dir() {
+        dirs.push((home.join(".agents").join("skills"), "user", "agents"));
+        dirs.push((home.join(".claude").join("skills"), "user", "claude"));
+        dirs.push((home.join(".codex").join("skills"), "user", "codex"));
+        dirs.push((
+            home.join(".config").join("opencode").join("skills"),
+            "user",
+            "opencode",
+        ));
+        dirs.push((
+            home.join(".config").join("opencode").join("skill"),
+            "user",
+            "opencode",
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut skills = Vec::new();
+    for (dir, scope, family) in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        folders.sort();
+        for folder in folders.into_iter().take(256) {
+            let file = folder.join("SKILL.md");
+            if !file.is_file() {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&file) else {
+                continue;
+            };
+            if meta.len() > MAX_REMOTE_FETCH_BYTES as u64 {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let fields = kingscode_agents::skills::parse_frontmatter(&text);
+            let folder_name = match folder.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => continue,
+            };
+            let name = match fields.iter().find(|(k, _)| k == "name") {
+                Some((_, value)) if !value.trim().is_empty() => value.trim().to_string(),
+                _ => folder_name,
+            };
+            if !seen.insert(name.to_ascii_lowercase()) {
+                continue;
+            }
+            let description = fields
+                .iter()
+                .find(|(k, _)| k == "description")
+                .map(|(_, value)| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            skills.push(BotDiscoverableSkill {
+                name,
+                description,
+                path: file.to_string_lossy().into_owned(),
+                scope: scope.to_string(),
+                family: family.to_string(),
+                companion_count: count_skill_companions(&folder),
+            });
+        }
+    }
+    skills.sort_by_key(|a| a.name.to_ascii_lowercase());
+    serialize(BotSkillCatalogResult { skills })
+}
+
+/// `bots.skills.previewImport`: parses a local, remote, or pasted `SKILL.md` into a specialist draft.
+async fn preview_skill_import(params: Value) -> Result<Value, RpcError> {
+    let input: BotSkillPreviewImportInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let resolved = match resolve_skill_source(
+        input.source_path.as_deref(),
+        input.source_url.as_deref(),
+        input.raw_markdown.as_deref(),
+        input.file_name.as_deref(),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(err) => return Err(err),
+    };
+    serialize(resolved.preview)
+}
+
+/// `bots.skills.importToBot`: writes a `SKILL.md` into `skills/` and copies companion files into Knowledge.
+async fn import_skill_to_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotSkillImportToBotInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let resolved = match resolve_skill_source(
+        input.source_path.as_deref(),
+        input.source_url.as_deref(),
+        input.raw_markdown.as_deref(),
+        input.file_name.as_deref(),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(err) => return Err(err),
+    };
+    if resolved.full_markdown.len() > crate::bot_home::MAX_HOME_FILE_BYTES {
+        return Err(invalid_params(format!(
+            "Skill file exceeds the {} KB limit; trim it before importing.",
+            crate::bot_home::MAX_HOME_FILE_BYTES / 1024
+        )));
+    }
+    let home = Path::new(&bot.home_path);
+    if let Err(err) = crate::bot_home::write_skill(
+        home,
+        &resolved.preview.skill_file_name,
+        &resolved.full_markdown,
+    )
+    .await
+    {
+        return Err(invalid_params(err));
+    }
+    let mut imported_companions = Vec::new();
+    let mut warnings = Vec::new();
+    let knowledge_guard = lock_knowledge(state, &bot).await;
+    for (abs_path, rel_path) in resolved.companion_paths {
+        let bytes = match tokio::fs::read(&abs_path).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                warnings.push(format!("{rel_path} was not added to Knowledge: {err}"));
+                continue;
+            }
+        };
+        let lower = rel_path.to_ascii_lowercase();
+        let is_image = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]
+            .iter()
+            .any(|ext| lower.ends_with(ext));
+        let kind = if is_image {
+            BotKnowledgeKind::Image
+        } else {
+            BotKnowledgeKind::File
+        };
+        let mime = if is_image {
+            Some(crate::bot_home::guess_image_mime(&rel_path).to_string())
+        } else {
+            None
+        };
+        let file_name = rel_path.replace('/', "-");
+        match crate::bot_home::add_knowledge_file(
+            home,
+            kind,
+            &file_name,
+            &bytes,
+            mime,
+            Some(rel_path.clone()),
+            Some(format!(
+                "Imported companion from skill '{}'",
+                resolved.preview.suggested_name
+            )),
+            Some("skill_asset".to_string()),
+        )
+        .await
+        {
+            Ok(entry) => imported_companions.push(entry),
+            Err(err) => warnings.push(format!("{rel_path} was not added to Knowledge: {err}")),
+        }
+    }
+    drop(knowledge_guard);
+    if input.append_to_soul == Some(true)
+        && let Err(err) = append_skill_to_soul(home, &resolved.preview).await
+    {
+        warnings.push(format!("SOUL.md was not changed: {err}"));
+    }
+    knowledge_changed(state, &bot).await;
+    serialize(BotSkillImportToBotResult {
+        skill: BotSkill {
+            name: resolved.preview.skill_file_name,
+            content: resolved.full_markdown,
+        },
+        imported_companions,
+        warnings,
+    })
+}
+
+/// Adds a short summary of an imported skill to SOUL.md, unless it is already there.
+async fn append_skill_to_soul(home: &Path, preview: &BotSkillImportPreview) -> Result<(), String> {
+    let existing = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
+        Ok(soul) => soul,
+        Err(err) => return Err(err),
+    };
+    let heading = format!("## Imported Skill: {}", preview.suggested_name);
+    if existing.contains(&heading) {
+        return Ok(());
+    }
+    let combined = format!(
+        "{}\n{heading}\n{}\n- Full playbook: `skills/{}`\n",
+        existing.trim_end(),
+        preview.suggested_purpose,
+        preview.skill_file_name
+    );
+    if combined.len() > crate::bot_home::MAX_HOME_FILE_BYTES {
+        return Err(format!(
+            "it would grow past {} KB",
+            crate::bot_home::MAX_HOME_FILE_BYTES / 1024
+        ));
+    }
+    crate::bot_home::write_home_file(home, BotHomeFile::Soul, &combined).await
+}
+
+/// `bots.knowledge.list`: returns every file, image, link, and live folder in `knowledge.json`.
+async fn list_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotKnowledgeListInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let entries = match crate::bot_home::list_knowledge(Path::new(&bot.home_path)).await {
+        Ok(entries) => entries,
+        Err(err) => return Err(internal_error(err)),
+    };
+    serialize(BotKnowledgeListResult { entries })
+}
+
+/// `bots.knowledge.addFile`: stores a base64-uploaded file or visual reference image.
+async fn add_knowledge_file_rpc(
+    state: &Arc<DaemonState>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let input: BotKnowledgeAddFileInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(input.content_base64.trim())
+    {
+        Ok(bytes) => bytes,
+        Err(err) => return Err(invalid_params(format!("invalid base64 payload: {err}"))),
+    };
+    let guard = lock_knowledge(state, &bot).await;
+    let entry = match crate::bot_home::add_knowledge_file(
+        Path::new(&bot.home_path),
+        input.kind,
+        &input.file_name,
+        &bytes,
+        input.mime_type,
+        input.title,
+        input.note,
+        input.tag,
+    )
+    .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    drop(guard);
+    knowledge_changed(state, &bot).await;
+    serialize(BotKnowledgeMutationResult { entry })
+}
+
+/// `bots.knowledge.addLink`: saves a reference URL and optionally caches a markdown snapshot.
+async fn add_knowledge_link_rpc(
+    state: &Arc<DaemonState>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let input: BotKnowledgeAddLinkInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let parsed = match validate_public_http_url(&input.url) {
+        Ok(url) => url,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    let snapshot_text = if input.snapshot == Some(true) {
+        match fetch_text_capped(parsed.as_str(), MAX_REMOTE_FETCH_BYTES).await {
+            Ok((body, content_type)) => {
+                let is_html = content_type
+                    .as_deref()
+                    .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"))
+                    || body.trim_start().to_ascii_lowercase().starts_with("<!doctype")
+                    || body.trim_start().to_ascii_lowercase().starts_with("<html");
+                let text = if is_html {
+                    html_to_readable_markdown(&body)
+                } else {
+                    body
+                };
+                if text.trim().is_empty() {
+                    None
+                } else {
+                    Some(text)
+                }
+            }
+            Err(err) => {
+                tracing::warn!(url = %parsed, error = %err, "link snapshot fetch failed; saving URL without snapshot");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let guard = lock_knowledge(state, &bot).await;
+    let entry = match crate::bot_home::add_knowledge_link(
+        Path::new(&bot.home_path),
+        parsed.as_str(),
+        input.title,
+        input.note,
+        input.tag,
+        snapshot_text.as_deref(),
+    )
+    .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    drop(guard);
+    knowledge_changed(state, &bot).await;
+    serialize(BotKnowledgeMutationResult { entry })
+}
+
+/// `bots.knowledge.addFolder`: mounts an existing local directory as read-only live context.
+async fn add_knowledge_folder_rpc(
+    state: &Arc<DaemonState>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let input: BotKnowledgeAddFolderInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let guard = lock_knowledge(state, &bot).await;
+    let entry = match crate::bot_home::add_knowledge_folder(
+        Path::new(&bot.home_path),
+        &input.path,
+        input.title,
+        input.note,
+    )
+    .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    drop(guard);
+    knowledge_changed(state, &bot).await;
+    serialize(BotKnowledgeMutationResult { entry })
+}
+
+/// `bots.knowledge.update`: edits an entry's title, note, or tag.
+async fn update_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotKnowledgeUpdateInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let guard = lock_knowledge(state, &bot).await;
+    let entry = match crate::bot_home::update_knowledge_entry(
+        Path::new(&bot.home_path),
+        &input.entry_id,
+        input.title,
+        input.note,
+        input.tag,
+    )
+    .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    drop(guard);
+    knowledge_changed(state, &bot).await;
+    serialize(BotKnowledgeMutationResult { entry })
+}
+
+/// `bots.knowledge.delete`: removes an entry from `knowledge.json` (and deletes managed copies only).
+async fn delete_knowledge_rpc(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotKnowledgeDeleteInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let guard = lock_knowledge(state, &bot).await;
+    if let Err(err) =
+        crate::bot_home::delete_knowledge_entry(Path::new(&bot.home_path), &input.entry_id).await
+    {
+        return Err(invalid_params(err));
+    }
+    drop(guard);
+    knowledge_changed(state, &bot).await;
+    serialize(BotKnowledgeDeleteResult {
+        entry_id: input.entry_id,
+    })
+}
+
+/// `bots.knowledge.readPreview`: returns inline image data or a short text/directory preview.
+async fn read_knowledge_preview_rpc(
+    state: &Arc<DaemonState>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let input: BotKnowledgeReadPreviewInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let preview = match crate::bot_home::read_knowledge_preview(
+        Path::new(&bot.home_path),
+        &input.entry_id,
+    )
+    .await
+    {
+        Ok(preview) => preview,
+        Err(err) => return Err(invalid_params(err)),
+    };
+    serialize(preview)
+}
+
 /// `bots.chats.list`: the bot's home thread and its chats.
 async fn list_chats(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
     let input: BotChatsListInput = match parse(params) {
@@ -824,6 +2033,11 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
             facts: Vec::new(),
             untrusted: None,
         }),
+        subject: None,
+        summoned_by_bot_id: None,
+        collab_depth: 0,
+        project_context: None,
+        model_override: None,
     };
     if let Err(message) = crate::bot_runner::start_bot_run(state, request).await {
         // The answer is saved either way; a paused bot or a reached limit only stops the wake-up.
@@ -1036,7 +2250,7 @@ async fn run_schedule_now(state: &Arc<DaemonState>, params: Value) -> Result<Val
     }
 }
 
-/// `bots.runNow`: starts a manual run in a fresh chat, with the caller's prompt or the default.
+/// `bots.runNow`: starts a manual run in a fresh chat (or home chat), with optional project context.
 async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
     let input: BotRunNowInput = match parse(params) {
         Ok(input) => input,
@@ -1046,19 +2260,51 @@ async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcEr
         Some(prompt) if !prompt.trim().is_empty() => prompt,
         _ => DEFAULT_RUN_NOW_PROMPT.to_string(),
     };
+    let project_context = match input.project_id.as_deref() {
+        Some(project_id) => state
+            .store
+            .get_project(project_id)
+            .await
+            .ok()
+            .map(|project| (project.name, project.root_path)),
+        None => None,
+    };
+    let mut facts = Vec::new();
+    if let Some(thread_id) = input.source_thread_id.as_deref() {
+        facts.push(("source_thread".to_string(), thread_id.to_string()));
+    }
+    let model_override = match input.model_override {
+        Some(selection) => {
+            if selection.resolved_agent_id().trim().is_empty() {
+                return Err(invalid_params(
+                    "Model override needs a provider/agent id.",
+                ));
+            }
+            Some(selection)
+        }
+        None => None,
+    };
     let request = crate::bot_runner::BotRunRequest {
         bot_id: input.id,
         prompt,
-        runs_in: BotRunsIn::NewChat,
+        runs_in: match input.runs_in {
+            Some(runs_in) => runs_in,
+            None => BotRunsIn::NewChat,
+        },
         results_to: BotResultsTo::Chat,
         automation_id: None,
         event: Some(crate::bot_preamble::BotEvent {
             source: "manual".to_string(),
             kind: "run_now".to_string(),
-            subject: None,
-            facts: Vec::new(),
+            subject: input.subject.clone(),
+            facts,
             untrusted: None,
         }),
+        subject: input.subject,
+        summoned_by_bot_id: None,
+        collab_depth: 0,
+        project_context,
+        model_override,
     };
     match crate::bot_runner::start_bot_run(state, request).await {
         Ok(run) => serialize(BotRunNowResult { run }),
@@ -1311,6 +2557,16 @@ pub(crate) async fn dispatch(
         "bots.skills.list" => list_skills(state, params).await,
         "bots.skills.write" => write_skill(state, params).await,
         "bots.skills.delete" => delete_skill(state, params).await,
+        "bots.skills.catalog" => list_skill_catalog(params).await,
+        "bots.skills.previewImport" => preview_skill_import(params).await,
+        "bots.skills.importToBot" => import_skill_to_bot(state, params).await,
+        "bots.knowledge.list" => list_knowledge_rpc(state, params).await,
+        "bots.knowledge.addFile" => add_knowledge_file_rpc(state, params).await,
+        "bots.knowledge.addLink" => add_knowledge_link_rpc(state, params).await,
+        "bots.knowledge.addFolder" => add_knowledge_folder_rpc(state, params).await,
+        "bots.knowledge.update" => update_knowledge_rpc(state, params).await,
+        "bots.knowledge.delete" => delete_knowledge_rpc(state, params).await,
+        "bots.knowledge.readPreview" => read_knowledge_preview_rpc(state, params).await,
         "bots.chats.list" => list_chats(state, params).await,
         "bots.chats.new" => new_chat(state, params).await,
         "bots.schedules.list" => list_schedules(state, params).await,
@@ -1328,9 +2584,119 @@ pub(crate) async fn dispatch(
         "bots.eventTriggers.upsert" => upsert_event_trigger(state, params).await,
         "bots.eventTriggers.delete" => delete_event_trigger(state, params).await,
         "bots.eventTriggers.runNow" => run_event_trigger_now(state, params).await,
+        "bots.messages.list" => list_messages(state, params).await,
+        "bots.messages.subscribe" => {
+            let input: BotMessagesListInput = match parse(params) {
+                Ok(input) => input,
+                Err(_) => BotMessagesListInput {
+                    bot_id: None,
+                    limit: None,
+                },
+            };
+            let limit = match input.limit {
+                Some(limit) => limit,
+                None => DEFAULT_MESSAGES_LIMIT,
+            };
+            // Listen first, so a message recorded while the snapshot is read is not missed.
+            let events = state.automation_hub.subscribe();
+            let snapshot =
+                match bot_messages_snapshot(state, input.bot_id.as_deref(), limit).await {
+                    Ok(snapshot) => snapshot,
+                    Err(err) => return Err(err),
+                };
+            let filter_bot_id = input.bot_id;
+            crate::automation_rpc::spawn_topic_forwarder(
+                state,
+                reply_tx,
+                subs,
+                req_seq,
+                events,
+                TOPIC_BOT_MESSAGES,
+                |event| matches!(event, HubEvent::BotMessagesChanged),
+                move |state| {
+                    let filter = filter_bot_id.clone();
+                    async move {
+                        match bot_messages_snapshot(&state, filter.as_deref(), limit).await {
+                            Ok(snapshot) => serde_json::to_value(snapshot).ok(),
+                            Err(_) => None,
+                        }
+                    }
+                },
+            );
+            serialize(snapshot)
+        }
         other => Err(RpcError {
             code: "internal_error".to_string(),
             message: format!("no bots handler for {other}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_public_addresses_may_be_fetched() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "::ffff:127.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::",
+            "fe80::1",
+            "fd00::1",
+            "ff02::1",
+            "2001:db8::1",
+        ] {
+            let ip = match local.parse::<IpAddr>() {
+                Ok(ip) => ip,
+                Err(err) => panic!("{local}: {err}"),
+            };
+            assert!(!is_public_ip(ip), "{local} is not public");
+        }
+        for public in ["1.1.1.1", "140.82.112.3", "2606:4700:4700::1111", "64:ff9b::101:101"] {
+            let ip = match public.parse::<IpAddr>() {
+                Ok(ip) => ip,
+                Err(err) => panic!("{public}: {err}"),
+            };
+            assert!(is_public_ip(ip), "{public} is public");
+        }
+    }
+
+    #[test]
+    fn urls_naming_a_local_host_are_refused() {
+        for url in [
+            "http://localhost/x",
+            "http://localhost./x",
+            "http://api.localhost/x",
+            "http://printer.local/x",
+            "http://127.1/x",
+            "http://2130706433/x",
+            "http://[::ffff:10.0.0.1]/x",
+            "file:///etc/passwd",
+        ] {
+            assert!(validate_public_http_url(url).is_err(), "{url}");
+        }
+        assert!(validate_public_http_url("https://example.com/a").is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_this_machine_is_refused() {
+        // Skips the name check on purpose: what it resolves to has to be refused on its own.
+        let url = match url::Url::parse("http://localhost:80/") {
+            Ok(url) => url,
+            Err(err) => panic!("{err}"),
+        };
+        assert!(resolve_public_addrs(&url).await.is_err());
     }
 }

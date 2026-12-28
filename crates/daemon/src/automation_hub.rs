@@ -41,6 +41,8 @@ pub enum HubEvent {
     },
     /// A bot was created, changed or deleted.
     BotsChanged,
+    /// An inter-agent message, handoff, reply, or status check was recorded.
+    BotMessagesChanged,
     /// A scheduled message was created, changed, delivered or removed.
     ScheduledMessagesChanged,
 }

@@ -1863,3 +1863,620 @@ async fn bot_skills_rpcs_and_custom_soul_on_create_round_trip() {
     );
     assert!(remaining.is_empty());
 }
+
+#[tokio::test]
+async fn bot_collaboration_tools_and_guardrails() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let researcher = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI/UX Researcher",
+            "templateId": "ui-ux-researcher",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let researcher_id = str_field(some_or_panic(researcher.get("bot"), "researcher"), "id", "researcher").to_string();
+    let researcher_thread = bot_home_thread_id(&mut ws, &researcher_id).await;
+
+    // Verify template seeded its starter guide and the preamble injects it.
+    let preamble = handle
+        .state()
+        .store
+        .take_thread_pending_preamble(&researcher_thread)
+        .await;
+    let preamble_text = some_or_panic(ok_or_panic(preamble, "take preamble"), "a preamble");
+    assert!(
+        preamble_text.contains("## Guides (skills/)") && preamble_text.contains("research-playbook.md"),
+        "expected starter guide in preamble, got: {preamble_text}"
+    );
+
+    let designer = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI Designer",
+            "templateId": "ui-designer",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let designer_id = str_field(some_or_panic(designer.get("bot"), "designer"), "id", "designer").to_string();
+
+    let app = build_router(handle.state().clone());
+    let state = handle.state();
+    let token = mcp_token(&handle, &researcher_thread).await;
+
+    // Self-target refused.
+    let (is_error, self_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-ux-researcher" }),
+    )
+    .await;
+    assert!(is_error, "expected self check error: {self_err}");
+
+    // bot_check_peer returns status and records a throttled status_check row.
+    let (is_error, check) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-designer" }),
+    )
+    .await;
+    assert!(!is_error, "{check}");
+    assert_eq!(str_field(&check, "slug", "check"), "ui-designer");
+    assert_eq!(str_field(&check, "status", "check"), "idle");
+
+    // Second immediate check should NOT create a duplicate status_check row.
+    let (is_error, _) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_check_peer",
+        json!({ "bot": "ui-designer" }),
+    )
+    .await;
+    assert!(!is_error);
+
+    // Non-waking handoff records message.
+    let (is_error, sent) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "kind": "handoff",
+            "subject": "Onboarding insights",
+            "message": "Users skipped step 2 due to unclear CTA.",
+            "wake": false,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent}");
+    assert!(!bool_field(&sent, "woke", "sent"));
+
+    let listed = call_ok(&mut ws, "bots.messages.list", json!({ "limit": 20 })).await;
+    let messages = some_or_panic(listed.get("messages").and_then(Value::as_array), "messages");
+    assert_eq!(messages.len(), 2, "expected 1 throttled check + 1 handoff: {messages:?}");
+
+    // Depth limit refuses waking beyond MAX_COLLAB_DEPTH (4).
+    let deep_run = ok_or_panic(
+        state
+            .store
+            .begin_bot_run_with_collab(&researcher_id, None, Some("deep"), Some(&designer_id), 4)
+            .await,
+        "deep run",
+    );
+    ok_or_panic(
+        state.store.set_bot_run_thread(&deep_run.id, &researcher_thread).await,
+        "bind deep run thread",
+    );
+    let (is_error, depth_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "message": "Please wake again",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(is_error, "expected depth limit error");
+    assert!(depth_err.to_string().contains("hop limit"), "{depth_err}");
+
+    // Rate limit refuses after 12 messages in 10 minutes.
+    for idx in 0..11 {
+        let (is_error, res) = mcp_call_tool(
+            &app,
+            state,
+            &token,
+            "bot_message_peer",
+            json!({
+                "bot": "ui-designer",
+                "message": format!("Note {idx}"),
+                "wake": false,
+            }),
+        )
+        .await;
+        assert!(!is_error, "message {idx} should succeed: {res}");
+    }
+    let (is_error, rate_err) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "message": "One too many",
+            "wake": false,
+        }),
+    )
+    .await;
+    assert!(is_error, "expected rate limit error");
+    assert!(rate_err.to_string().contains("Rate limit"), "{rate_err}");
+
+    // Verify all 3 design specialist templates are exposed.
+    let templates = call_ok(&mut ws, "bots.templates", Value::Null).await;
+    let items = some_or_panic(
+        templates.get("templates").and_then(Value::as_array),
+        "templates",
+    );
+    for expected_id in ["ui-ux-researcher", "ui-designer", "senior-product-designer"] {
+        assert!(
+            items.iter().any(|item| str_field(item, "id", "tpl") == expected_id),
+            "missing design template {expected_id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn bot_knowledge_pack_round_trip_and_preamble() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+
+    let mounted = ok_or_panic(tempfile::tempdir(), "create mounted dir");
+    let keep_file = mounted.path().join("system-tokens.md");
+    ok_or_panic(std::fs::write(&keep_file, "spacing: 8px"), "write keep file");
+
+    let file_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        b"# Product Requirements\nKeep onboarding fast.",
+    );
+    let added_file = call_ok(
+        &mut ws,
+        "bots.knowledge.addFile",
+        json!({
+            "id": bot_id,
+            "fileName": "prd.md",
+            "contentBase64": file_b64,
+            "kind": "file",
+            "mimeType": "text/markdown",
+            "title": "Onboarding PRD",
+            "note": "Primary product spec",
+        }),
+    )
+    .await;
+    let file_entry = some_or_panic(added_file.get("entry"), "file entry");
+    let file_id = str_field(file_entry, "id", "file entry").to_string();
+
+    let img_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        b"\x89PNG\r\n\x1a\nfake-image",
+    );
+    let added_img = call_ok(
+        &mut ws,
+        "bots.knowledge.addFile",
+        json!({
+            "id": bot_id,
+            "fileName": "brand.png",
+            "contentBase64": img_b64,
+            "kind": "image",
+            "mimeType": "image/png",
+            "title": "Brand Board",
+            "tag": "brand_guide",
+        }),
+    )
+    .await;
+    let img_id = str_field(
+        some_or_panic(added_img.get("entry"), "img entry"),
+        "id",
+        "img entry",
+    )
+    .to_string();
+
+    let added_link = call_ok(
+        &mut ws,
+        "bots.knowledge.addLink",
+        json!({
+            "id": bot_id,
+            "url": "https://example.com/guidelines",
+            "title": "Design Guidelines",
+            "note": "External reference",
+            "snapshot": false,
+        }),
+    )
+    .await;
+    let link_id = str_field(
+        some_or_panic(added_link.get("entry"), "link entry"),
+        "id",
+        "link entry",
+    )
+    .to_string();
+
+    let added_folder = call_ok(
+        &mut ws,
+        "bots.knowledge.addFolder",
+        json!({
+            "id": bot_id,
+            "path": mounted.path().to_string_lossy(),
+            "title": "Token Folder",
+        }),
+    )
+    .await;
+    let folder_id = str_field(
+        some_or_panic(added_folder.get("entry"), "folder entry"),
+        "id",
+        "folder entry",
+    )
+    .to_string();
+
+    // Update metadata and verify listing.
+    let updated = call_ok(
+        &mut ws,
+        "bots.knowledge.update",
+        json!({
+            "id": bot_id,
+            "entryId": img_id,
+            "title": "Updated Brand Board",
+            "tag": "inspiration",
+        }),
+    )
+    .await;
+    assert_eq!(
+        str_field(
+            some_or_panic(updated.get("entry"), "updated entry"),
+            "title",
+            "updated entry"
+        ),
+        "Updated Brand Board"
+    );
+
+    let listed = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(listed.get("entries").and_then(Value::as_array), "entries");
+    assert_eq!(entries.len(), 4);
+
+    // Previews work for file, image, and mounted folder.
+    let file_preview = call_ok(
+        &mut ws,
+        "bots.knowledge.readPreview",
+        json!({ "id": bot_id, "entryId": file_id }),
+    )
+    .await;
+    assert!(
+        file_preview
+            .get("textPreview")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.contains("Product Requirements"))
+    );
+    let img_preview = call_ok(
+        &mut ws,
+        "bots.knowledge.readPreview",
+        json!({ "id": bot_id, "entryId": img_id }),
+    )
+    .await;
+    assert!(img_preview.get("dataBase64").and_then(Value::as_str).is_some());
+
+    // New chat preamble includes all 4 references.
+    let chats = call_ok(&mut ws, "bots.chats.new", json!({ "id": bot_id })).await;
+    let thread_id = str_field(
+        some_or_panic(chats.get("thread"), "new thread"),
+        "id",
+        "new thread",
+    )
+    .to_string();
+    let preamble = match ok_or_panic(
+        handle
+            .state()
+            .store
+            .take_thread_pending_preamble(&thread_id)
+            .await,
+        "take preamble",
+    ) {
+        Some(text) => text,
+        None => panic!("expected new bot chat to carry a pending preamble"),
+    };
+    assert!(preamble.contains("## Knowledge & References"), "{preamble}");
+    assert!(preamble.contains("Onboarding PRD"), "{preamble}");
+    assert!(preamble.contains("Updated Brand Board"), "{preamble}");
+    assert!(preamble.contains("https://example.com/guidelines"), "{preamble}");
+    assert!(preamble.contains("Token Folder"), "{preamble}");
+
+    // The chat that was already open is told about them too, not only new ones.
+    let home_thread = bot_home_thread_id(&mut ws, &bot_id).await;
+    let home_preamble = some_or_panic(
+        ok_or_panic(
+            handle
+                .state()
+                .store
+                .take_thread_pending_preamble(&home_thread)
+                .await,
+            "take the home chat's preamble",
+        ),
+        "the home chat's preamble",
+    );
+    assert!(home_preamble.contains("Token Folder"), "{home_preamble}");
+
+    // Deleting entries removes managed copies but never touches live mounted folder contents.
+    for entry_id in [&file_id, &img_id, &link_id, &folder_id] {
+        call_ok(
+            &mut ws,
+            "bots.knowledge.delete",
+            json!({ "id": bot_id, "entryId": entry_id }),
+        )
+        .await;
+    }
+    let after = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let after_entries = some_or_panic(after.get("entries").and_then(Value::as_array), "after");
+    assert!(after_entries.is_empty());
+    assert!(keep_file.exists(), "mounted folder contents must remain intact");
+}
+
+#[tokio::test]
+async fn bot_skill_preview_and_import_with_companions() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let skill_root = ok_or_panic(tempfile::tempdir(), "create skill dir");
+    let skill_dir = skill_root.path().join("ux-audit");
+    let refs_dir = skill_dir.join("references");
+    ok_or_panic(std::fs::create_dir_all(&refs_dir), "mkdir refs");
+    let skill_md = "---\nname: ux-audit\ndescription: Audits onboarding UX flows for friction.\n---\n\n# UX Audit\n\nFollow these steps to inspect a flow.\n";
+    ok_or_panic(std::fs::write(skill_dir.join("SKILL.md"), skill_md), "write SKILL.md");
+    ok_or_panic(
+        std::fs::write(refs_dir.join("rubric.md"), "# Scoring Rubric\n1-5 scale."),
+        "write companion rubric",
+    );
+
+    let preview = call_ok(
+        &mut ws,
+        "bots.skills.previewImport",
+        json!({ "sourcePath": skill_dir.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(str_field(&preview, "suggestedName", "preview"), "Ux Audit");
+    assert_eq!(str_field(&preview, "skillFileName", "preview"), "ux-audit.md");
+    assert_eq!(
+        some_or_panic(preview.get("companionFiles").and_then(Value::as_array), "companions").len(),
+        1
+    );
+
+    let bot_id = create_claude_bot(&mut ws).await;
+    let imported = call_ok(
+        &mut ws,
+        "bots.skills.importToBot",
+        json!({
+            "id": bot_id,
+            "sourcePath": skill_dir.to_string_lossy(),
+            "appendToSoul": true,
+        }),
+    )
+    .await;
+    let skill = some_or_panic(imported.get("skill"), "imported skill");
+    assert_eq!(str_field(skill, "name", "skill"), "ux-audit.md");
+    let imported_companions = some_or_panic(
+        imported.get("importedCompanions").and_then(Value::as_array),
+        "imported companions",
+    );
+    assert_eq!(imported_companions.len(), 1);
+
+    let skills = call_ok(&mut ws, "bots.skills.list", json!({ "id": bot_id })).await;
+    let skill_list = some_or_panic(skills.get("skills").and_then(Value::as_array), "skills");
+    assert!(
+        skill_list.iter().any(|item| str_field(item, "name", "s") == "ux-audit.md"),
+        "expected imported skill in list: {skill_list:?}"
+    );
+
+    let knowledge = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(knowledge.get("entries").and_then(Value::as_array), "entries");
+    assert!(
+        entries.iter().any(|entry| str_field(entry, "title", "k").contains("rubric.md")),
+        "expected companion rubric in knowledge list: {entries:?}"
+    );
+
+    let no_warnings = some_or_panic(imported.get("warnings").and_then(Value::as_array), "warnings");
+    assert!(no_warnings.is_empty(), "{no_warnings:?}");
+
+    // A full knowledge pack still installs the guide, and says what was left out.
+    for index in entries.len()..64 {
+        call_ok(
+            &mut ws,
+            "bots.knowledge.addLink",
+            json!({ "id": bot_id, "url": format!("https://example.com/{index}"), "snapshot": false }),
+        )
+        .await;
+    }
+    let partial = call_ok(
+        &mut ws,
+        "bots.skills.importToBot",
+        json!({ "id": bot_id, "sourcePath": skill_dir.to_string_lossy() }),
+    )
+    .await;
+    let warnings = some_or_panic(partial.get("warnings").and_then(Value::as_array), "warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+    // A file too big to be a skill is refused before it is parsed.
+    let huge = skill_root.path().join("huge.md");
+    ok_or_panic(std::fs::write(&huge, "a".repeat(300 * 1024)), "write a huge file");
+    let refused = call(
+        &mut ws,
+        "bots.skills.previewImport",
+        json!({ "sourcePath": huge.to_string_lossy() }),
+    )
+    .await;
+    assert!(refused.is_err(), "a 300 KB skill should be refused");
+
+    let templates = call_ok(&mut ws, "bots.templates", Value::Null).await;
+    let tpl_items = some_or_panic(
+        templates.get("templates").and_then(Value::as_array),
+        "templates",
+    );
+    let researcher = some_or_panic(
+        tpl_items
+            .iter()
+            .find(|item| str_field(item, "id", "tpl") == "ui-ux-researcher"),
+        "researcher template",
+    );
+    let skill_names = some_or_panic(
+        researcher.get("skillNames").and_then(Value::as_array),
+        "skillNames",
+    );
+    assert_eq!(skill_names.len(), 3, "design default should ship 3 playbooks");
+}
+
+#[tokio::test]
+async fn bot_run_now_and_peer_wake_support_temporary_model_override() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let lead_id = create_claude_bot(&mut ws).await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({
+            "id": lead_id,
+            "prompt": "Try a one-off model override.",
+            "modelOverride": {
+                "agentId": "claude-code",
+                "instanceId": "claude-code",
+                "model": "claude-sonnet-override",
+                "options": null,
+            },
+        }),
+    )
+    .await;
+    let run = some_or_panic(started.get("run"), "run");
+    let run_id = str_field(run, "id", "run").to_string();
+    let finished = wait_for_run_end(&mut ws, &lead_id, &run_id).await;
+    assert_eq!(
+        finished.get("model").and_then(Value::as_str),
+        Some("claude-sonnet-override"),
+        "expected temporary override model on run row: {finished}"
+    );
+
+    // Saved default stays untouched.
+    let bots_snap = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
+    let bots_arr = some_or_panic(bots_snap.get("bots").and_then(Value::as_array), "bots");
+    let lead_row = some_or_panic(
+        bots_arr.iter().find(|b| str_field(b, "id", "bot") == lead_id),
+        "lead bot",
+    );
+    let saved_model = lead_row.pointer("/modelSelection/model").and_then(Value::as_str);
+    assert_eq!(saved_model, None, "saved bot default model must stay unchanged");
+
+    // Peer wake via bot_message_peer also applies a temporary override without mutating peer default.
+    let designer = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({
+            "name": "UI Designer",
+            "templateId": "ui-designer",
+            "modelSelection": { "agentId": "claude-code" },
+        }),
+    )
+    .await;
+    let designer_id = str_field(
+        some_or_panic(designer.get("bot"), "designer"),
+        "id",
+        "designer",
+    )
+    .to_string();
+    let lead_thread = bot_home_thread_id(&mut ws, &lead_id).await;
+    let state = handle.state();
+    let token = mcp_token(&handle, &lead_thread).await;
+    let app = build_router(state.clone());
+    let (is_error, sent) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "ui-designer",
+            "kind": "handoff",
+            "message": "Review layout with temporary model override.",
+            "provider": "claude-code",
+            "model": "claude-opus-override",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent}");
+    assert_eq!(
+        sent.pointer("/modelOverride/model").and_then(Value::as_str),
+        Some("claude-opus-override")
+    );
+    let peer_run_id = str_field(&sent, "runId", "sent").to_string();
+    let peer_finished = wait_for_run_end(&mut ws, &designer_id, &peer_run_id).await;
+    assert_eq!(
+        peer_finished.get("model").and_then(Value::as_str),
+        Some("claude-opus-override"),
+        "expected peer wake override model: {peer_finished}"
+    );
+    let bots_after = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
+    let bots_after_arr = some_or_panic(bots_after.get("bots").and_then(Value::as_array), "bots");
+    let designer_row = some_or_panic(
+        bots_after_arr
+            .iter()
+            .find(|b| str_field(b, "id", "bot") == designer_id),
+        "designer bot",
+    );
+    assert_eq!(
+        designer_row.pointer("/modelSelection/model").and_then(Value::as_str),
+        None,
+        "peer saved default model must stay unchanged"
+    );
+}
+
+#[tokio::test]
+async fn knowledge_added_at_once_is_all_kept() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+
+    let mut adds = Vec::new();
+    for client in 0..6 {
+        let mut ws = connect(&handle).await;
+        let bot_id = bot_id.clone();
+        adds.push(tokio::spawn(async move {
+            for index in 0..4 {
+                call_ok(
+                    &mut ws,
+                    "bots.knowledge.addLink",
+                    json!({
+                        "id": bot_id,
+                        "url": format!("https://example.com/{client}/{index}"),
+                        "snapshot": false,
+                    }),
+                )
+                .await;
+            }
+        }));
+    }
+    for add in adds {
+        ok_or_panic(add.await, "add links");
+    }
+
+    let listed = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
+    let entries = some_or_panic(listed.get("entries").and_then(Value::as_array), "entries");
+    assert_eq!(entries.len(), 24);
+}

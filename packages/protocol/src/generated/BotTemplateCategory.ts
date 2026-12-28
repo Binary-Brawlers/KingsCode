@@ -3,4 +3,4 @@
 /**
  * Where a starter bot sits in the template gallery.
  */
-export type BotTemplateCategory = "coding" | "releases" | "planning" | "personal";
+export type BotTemplateCategory = "coding" | "releases" | "planning" | "personal" | "design";

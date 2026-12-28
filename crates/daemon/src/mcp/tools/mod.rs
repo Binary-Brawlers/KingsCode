@@ -216,6 +216,8 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "bot_schedule_list" => Box::pin(bots::bot_schedule_list(ctx, args)),
         "bot_schedule_delete" => Box::pin(bots::bot_schedule_delete(ctx, args)),
         "bot_list" => Box::pin(bots::bot_list(ctx, args)),
+        "bot_check_peer" => Box::pin(bots::bot_check_peer(ctx, args)),
+        "bot_message_peer" => Box::pin(bots::bot_message_peer(ctx, args)),
         "bot_chats" => Box::pin(bots::bot_chats(ctx, args)),
         _ => return None,
     })

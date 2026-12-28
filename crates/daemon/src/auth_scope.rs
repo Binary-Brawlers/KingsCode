@@ -160,6 +160,10 @@ pub fn additional_scope_for_method(method: &str) -> Option<AuthScope> {
     match method {
         // Writes a file with what the board holds, so it takes reading the board too.
         "boards.exportFile" => Some(AuthScope::OrchestrationRead),
+        // Read a file or folder the client names by path.
+        "bots.skills.previewImport"
+        | "bots.skills.importToBot"
+        | "bots.knowledge.addFolder" => Some(AuthScope::FilesystemRead),
         _ => None,
     }
 }
@@ -248,6 +252,13 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "bots.subscribe" => AuthScope::OrchestrationRead,
         "bots.templates" => AuthScope::OrchestrationRead,
         "bots.readHome" => AuthScope::OrchestrationRead,
+        "bots.skills.list" => AuthScope::OrchestrationRead,
+        "bots.skills.catalog" => AuthScope::OrchestrationRead,
+        "bots.skills.previewImport" => AuthScope::OrchestrationRead,
+        "bots.knowledge.list" => AuthScope::OrchestrationRead,
+        "bots.knowledge.readPreview" => AuthScope::OrchestrationRead,
+        "bots.messages.list" => AuthScope::OrchestrationRead,
+        "bots.messages.subscribe" => AuthScope::OrchestrationRead,
         "bots.chats.list" => AuthScope::OrchestrationRead,
         "bots.schedules.list" => AuthScope::OrchestrationRead,
         "bots.runs.list" => AuthScope::OrchestrationRead,
@@ -329,6 +340,14 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "bots.setPaused" => AuthScope::OrchestrationOperate,
         "bots.delete" => AuthScope::OrchestrationOperate,
         "bots.writeHome" => AuthScope::OrchestrationOperate,
+        "bots.skills.write" => AuthScope::OrchestrationOperate,
+        "bots.skills.delete" => AuthScope::OrchestrationOperate,
+        "bots.skills.importToBot" => AuthScope::OrchestrationOperate,
+        "bots.knowledge.addFile" => AuthScope::OrchestrationOperate,
+        "bots.knowledge.addLink" => AuthScope::OrchestrationOperate,
+        "bots.knowledge.addFolder" => AuthScope::OrchestrationOperate,
+        "bots.knowledge.update" => AuthScope::OrchestrationOperate,
+        "bots.knowledge.delete" => AuthScope::OrchestrationOperate,
         "bots.chats.new" => AuthScope::OrchestrationOperate,
         "bots.schedules.upsert" => AuthScope::OrchestrationOperate,
         "bots.schedules.delete" => AuthScope::OrchestrationOperate,

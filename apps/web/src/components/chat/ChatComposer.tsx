@@ -228,6 +228,15 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { BotAvatar } from "../bots/BotAvatar";
+import { useBotDirectory } from "../bots/BotDirectory";
+import { taskModelSelection, useBotModelChoices } from "../bots/BotModelPicker";
+import { BotQuickModelButton } from "../bots/BotQuickModelButton";
+import { runBotNow } from "../bots/useBots";
+import {
+  extractPromptModelOverrides,
+  extractSummonedBots,
+} from "./composerBotMentions";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1165,6 +1174,66 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
+  const {
+    bots: directoryBots,
+    autoFloat: stageAutoFloat,
+    environmentId: botEnvironmentId,
+  } = useBotDirectory();
+  const { entries: botModelEntries } = useBotModelChoices();
+  const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
+  const [manualSummonOverrides, setManualSummonOverrides] = useState<
+    ReadonlyMap<string, ModelSelection | null>
+  >(() => new Map());
+  /** Drafts whose agents are being summoned; the ref also stops a second send in the same tick. */
+  const summoningDraftsRef = useRef(new Set<string>());
+  const [summoningDraft, setSummoningDraft] = useState<string | null>(null);
+  // An answer goes to the question that asked for it, an edit back into the queue, and an agent
+  // can only be given the project and chat of its own server.
+  const canSummonAgents =
+    KINGSCODE_SUPPORTS.bots &&
+    activePendingProgress === null &&
+    !isEditingQueuedMessage &&
+    botEnvironmentId !== null &&
+    environmentId === botEnvironmentId;
+  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } = canSummonAgents
+    ? extractSummonedBots(prompt, directoryBots)
+    : { summoned: [], cleanedPrompt: "" };
+  const summonKey =
+    rawSummonedBots.length === 0
+      ? ""
+      : `${composerDraftTargetKey}:${rawSummonedBots.map((bot) => bot.id).join(",")}`;
+  const summonedBots =
+    summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
+  // Dismissing or picking a model is about one message, so both end when its handles are gone.
+  if (canSummonAgents && summonKey.length === 0) {
+    if (dismissedSummonKey !== null) setDismissedSummonKey(null);
+    if (manualSummonOverrides.size > 0) setManualSummonOverrides(new Map());
+  }
+  const promptModelOverrides =
+    summonedBots.length > 0
+      ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
+      : new Map();
+  const resolveSummonOverride = (botId: string): {
+    readonly selection: ModelSelection | null;
+    readonly source: "prompt" | "manual" | null;
+  } => {
+    if (manualSummonOverrides.has(botId)) {
+      const manual = manualSummonOverrides.get(botId) ?? null;
+      return { selection: manual, source: manual ? "manual" : null };
+    }
+    const detected = promptModelOverrides.get(botId);
+    if (detected) {
+      return {
+        selection: createModelSelection(
+          detected.instanceId as ProviderInstanceId,
+          detected.model,
+          null,
+        ),
+        source: "prompt",
+      };
+    }
+    return { selection: null, source: null };
+  };
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
@@ -2280,6 +2349,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "bot") {
+      if (trigger.kind !== "path") return;
+      const replacement = `@${item.bot.slug} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setDismissedSummonKey(null);
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
@@ -2346,6 +2432,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
+  /** Replaces a summoned draft, unless it was edited since; it may no longer be the one shown. */
+  const settleSummonedDraft = (
+    target: typeof composerDraftTarget,
+    targetKey: string,
+    submitted: string,
+    remaining: string,
+  ) => {
+    if (composerMountedRef.current && composerDraftTargetKey === targetKey) {
+      if (promptRef.current !== submitted) return;
+      const replaced = applyPromptReplacement(0, submitted.length, remaining, {
+        expectedText: submitted,
+      });
+      if (replaced) resetComposerTrigger(null);
+      return;
+    }
+    const drafts = useComposerDraftStore.getState();
+    if (drafts.getComposerDraft(target)?.prompt === submitted) drafts.setPrompt(target, remaining);
+  };
+  const settleSummonedDraftStable = useStableCallback(settleSummonedDraft);
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
@@ -2457,6 +2562,122 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    if (canSummonAgents && summoningDraftsRef.current.has(composerDraftTargetKey)) {
+      event?.preventDefault();
+      return false;
+    }
+    // On-demand @<slug> Agent summons wake specialists with the current project context
+    // without disturbing the active thread's Tiptap mentions or turn queue.
+    if (summonedBots.length > 0) {
+      event?.preventDefault();
+      if (
+        messageHasPreparingImages ||
+        composerImages.length > 0 ||
+        composerFiles.length > 0 ||
+        composerTerminalContexts.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0
+      ) {
+        toastManager.add({
+          type: "info",
+          title: gt("Agents can't be sent attachments yet"),
+          description: gt(
+            "Remove what is attached to summon them, or choose Dismiss to send this as a normal message.",
+          ),
+        });
+        return false;
+      }
+      const rawPrompt = promptRef.current;
+      const { summoned, cleanedPrompt } = extractSummonedBots(rawPrompt, directoryBots);
+      if (summoned.length > 0) {
+        const taskPrompt = cleanedPrompt || rawPrompt.trim();
+        const subject = taskPrompt.slice(0, 72) || undefined;
+        const freshPromptOverrides = extractPromptModelOverrides(
+          rawPrompt,
+          summoned,
+          botModelEntries,
+        );
+        const submittedTarget = composerDraftTarget;
+        const submittedTargetKey = composerDraftTargetKey;
+        const chosenByBot = new Map(
+          summoned.map((bot): [string, ModelSelection | null] => {
+            const detected = freshPromptOverrides.get(bot.id);
+            if (manualSummonOverrides.has(bot.id)) {
+              return [bot.id, manualSummonOverrides.get(bot.id) ?? null];
+            }
+            return [
+              bot.id,
+              detected
+                ? createModelSelection(
+                    detected.instanceId as ProviderInstanceId,
+                    detected.model,
+                    null,
+                  )
+                : null,
+            ];
+          }),
+        );
+        summoningDraftsRef.current.add(submittedTargetKey);
+        setSummoningDraft(submittedTargetKey);
+        void Promise.allSettled(
+          summoned.map((bot) => {
+            const chosen = chosenByBot.get(bot.id) ?? null;
+            return runBotNow(bot.id, {
+              prompt: taskPrompt,
+              ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
+              ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
+              ...(subject ? { subject } : {}),
+              ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
+            });
+          }),
+        ).then((results) => {
+          summoningDraftsRef.current.delete(submittedTargetKey);
+          setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
+          const started = summoned.filter((_, index) => results[index]?.status === "fulfilled");
+          const failed = summoned.filter((_, index) => results[index]?.status === "rejected");
+          const firstErr = results.find((result) => result.status === "rejected");
+          if (started.length > 0) {
+            // The agents that did not start stay in the draft with the task, ready to send again.
+            const remaining =
+              failed.length === 0
+                ? ""
+                : `${failed.map((bot) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
+            settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
+            if (failed.length > 0) {
+              setManualSummonOverrides(
+                new Map(failed.map((bot) => [bot.id, chosenByBot.get(bot.id) ?? null])),
+              );
+            }
+            toastManager.add({
+              type: "success",
+              title:
+                started.length === 1
+                  ? gt("Summoned {name}", { name: started[0]!.name })
+                  : gt("Summoned {count} agents", { count: started.length }),
+              description: stageAutoFloat
+                ? gt("They are floating onto your desktop stage.")
+                : gt("Working in the background. Enable Desktop stage to watch live."),
+            });
+          }
+          if (firstErr && firstErr.status === "rejected") {
+            toastManager.add({
+              type: "error",
+              title:
+                failed.length === 1
+                  ? gt("Could not summon {name}", { name: failed[0]!.name })
+                  : gt("Could not summon {count} agents", { count: failed.length }),
+              description:
+                firstErr.reason instanceof Error
+                  ? firstErr.reason.message
+                  : String(firstErr.reason),
+            });
+          }
+        });
+        return true;
+      }
     }
     const submission = submitComposerDraft({
       prompt: promptRef.current,
@@ -3956,6 +4177,75 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 isComposerCollapsedMobile && "hidden",
               )}
             >
+              {summonedBots.length > 0 && (
+                <div
+                  role="status"
+                  data-testid="composer-summon-bar"
+                  className="mb-2 space-y-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-foreground"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {summoningDraft === composerDraftTargetKey
+                        ? gt("Summoning…")
+                        : summonedBots.length === 1
+                          ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
+                          : gt("Send to summon {count} specialists", {
+                              count: summonedBots.length,
+                            })}
+                      {summonCleanedPrompt.length === 0 ? (
+                        <span className="font-normal text-muted-foreground">
+                          {` — ${gt("add a task")}`}
+                        </span>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={gt("Send as normal message instead")}
+                      onClick={() => setDismissedSummonKey(summonKey)}
+                      className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      {gt("Dismiss")}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {summonedBots.map((bot) => {
+                      const resolved = resolveSummonOverride(bot.id);
+                      return (
+                        <div
+                          key={bot.id}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-background/85 py-0.5 pr-1 pl-1"
+                        >
+                          <BotAvatar
+                            avatar={bot.avatar}
+                            avatarKey={bot.id}
+                            size="xs"
+                            still
+                            badges={false}
+                            className="rounded-full"
+                          />
+                          <span className="max-w-32 truncate text-[11px] font-medium">
+                            {bot.name}
+                          </span>
+                          <BotQuickModelButton
+                            bot={bot}
+                            mode="override"
+                            size="xs"
+                            override={resolved.selection}
+                            overrideSource={resolved.source}
+                            onOverrideChange={(next) =>
+                              setManualSummonOverrides((current) => {
+                                const updated = new Map(current);
+                                updated.set(bot.id, next);
+                                return updated;
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
                   <ComposerStashMenu

@@ -5,6 +5,7 @@ import { render } from "../../../test/render";
 import "../../index.css";
 import { KINGSBOT } from "./botAvatar.logic";
 import { PET_CHANNEL, type PetApproval, type PetRequest, type PetSnapshot } from "./botPet.logic";
+import type { StageRequest, StageSnapshot } from "./botStage.logic";
 import type { CompanionBot } from "./companion";
 import { PetStage } from "./PetStage";
 
@@ -379,4 +380,97 @@ it("keeps a voice note's words when the pet moved to another chat meanwhile", as
   main.post({ type: "transcript", text: "Run the tests" });
   await expect.element(screen.getByRole("textbox")).toHaveValue("Run the tests");
   expect(main.sent()).toHaveLength(0);
+});
+
+it("renders multiple agents on the shared transparent stage with collaboration pill and dock controls", async () => {
+  const stageState: StageSnapshot = {
+    type: "stage-snapshot",
+    publisherId: "pub-1",
+    zenMode: false,
+    autoFloat: true,
+    positions: {
+      researcher: { x: 100, y: 200 },
+      designer: { x: 420, y: 200 },
+    },
+    agents: [
+      {
+        id: "researcher",
+        kind: "bot",
+        bot: {
+          id: "researcher",
+          name: "UI/UX Researcher",
+          avatar: KINGSBOT,
+          mood: "working",
+          status: "Synthesizing interviews",
+          activity: undefined,
+        },
+        accentColor: "#8b5cf6",
+        pinned: false,
+        working: true,
+        needsYou: false,
+        celebrating: false,
+        liveEvent: null,
+        detail: "Mapping onboarding friction",
+        canSend: true,
+      },
+      {
+        id: "designer",
+        kind: "bot",
+        bot: {
+          id: "designer",
+          name: "UI Designer",
+          avatar: KINGSBOT,
+          mood: "working",
+          status: "Drafting specs",
+          activity: undefined,
+        },
+        accentColor: "#06b6d4",
+        pinned: true,
+        working: true,
+        needsYou: false,
+        celebrating: false,
+        liveEvent: null,
+        detail: "Updating CTA hierarchy",
+        canSend: true,
+      },
+    ],
+    hiddenAgents: [],
+    peerActivities: [
+      {
+        id: "m1",
+        fromBotId: "researcher",
+        fromBotName: "UI/UX Researcher",
+        toBotId: "designer",
+        toBotName: "UI Designer",
+        kind: "handoff",
+        summary: "Onboarding insights ready",
+        createdAtMs: Date.now(),
+      },
+    ],
+  };
+
+  const channel = new BroadcastChannel(PET_CHANNEL);
+  const requests: Array<PetRequest | StageRequest> = [];
+  channel.onmessage = ({ data }: MessageEvent<PetRequest | StageRequest>) => {
+    requests.push(data);
+    if (data.type === "ready") channel.postMessage(stageState);
+  };
+  try {
+    await using screen = await render(<PetStage />, { router: false });
+    await expect.element(screen.getByTestId("stage-agent-researcher")).toBeVisible();
+    await expect.element(screen.getByTestId("stage-agent-designer")).toBeVisible();
+    await expect.element(screen.getByTestId("stage-huddle-pill")).toBeVisible();
+    await expect.element(screen.getByTestId("stage-dock-pill")).toBeVisible();
+
+    // Open dock pill via huddle pill and toggle Zen mode
+    await userEvent.click(screen.getByTestId("stage-huddle-pill"));
+    await expect.element(screen.getByText("Onboarding insights ready")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Agents \(2\)/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Hide all" }));
+    await vi.waitFor(() =>
+      expect(requests).toContainEqual({ type: "set-zen", enabled: true }),
+    );
+  } finally {
+    channel.close();
+  }
 });
