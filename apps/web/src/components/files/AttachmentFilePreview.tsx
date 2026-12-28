@@ -63,6 +63,9 @@ const FontFilePreview = lazy(() =>
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
+const ExcalidrawFilePreview = lazy(() =>
+  import("./ExcalidrawFilePreview").then((module) => ({ default: module.ExcalidrawFilePreview })),
+);
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 
@@ -86,10 +89,12 @@ export function ReadOnlySourcePreview(props: { name: string; text: string; wordW
 }
 
 function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
+  mode: "markdown" | "mermaid" | "excalidraw" | "html" | "table",
   rendered: boolean,
   resolve: MessageResolver,
 ): string {
+  if (mode === "excalidraw")
+    return rendered ? resolve(msg("Show Excalidraw JSON")) : resolve(msg("Show Excalidraw canvas"));
   if (mode === "mermaid")
     return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
   if (mode === "markdown")
@@ -119,15 +124,17 @@ export function AttachmentFilePreview(props: {
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode =
-    kind === "mermaid"
-      ? "mermaid"
-      : kind === "markdown"
-        ? "markdown"
-        : kind === "html"
-          ? "html"
-          : delimiter
-            ? "table"
-            : null;
+    kind === "excalidraw"
+      ? "excalidraw"
+      : kind === "mermaid"
+        ? "mermaid"
+        : kind === "markdown"
+          ? "markdown"
+          : kind === "html"
+            ? "html"
+            : delimiter
+              ? "table"
+              : null;
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
@@ -205,7 +212,11 @@ export function AttachmentFilePreview(props: {
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
       (props.sizeBytes === 0 && (!resource || resource._tag === "attachment")));
   const needsText =
-    kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
+    kind === "text" ||
+    kind === "markdown" ||
+    kind === "mermaid" ||
+    kind === "excalidraw" ||
+    (kind === "html" && !rendered);
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
   useEffect(() => {
     if (!needsText || streamsText || !url) return;
@@ -251,7 +262,7 @@ export function AttachmentFilePreview(props: {
     needsText &&
     (content !== null || streamsText) &&
     !(delimiter && rendered) &&
-    !((kind === "markdown" || kind === "mermaid") && rendered);
+    !((kind === "markdown" || kind === "mermaid" || kind === "excalidraw") && rendered);
 
   const save = () => {
     setSaving(true);
@@ -316,6 +327,10 @@ export function AttachmentFilePreview(props: {
   ) : needsText && content ? (
     delimiter && rendered ? (
       <DelimitedTablePreview name={props.name} text={content.text} delimiter={delimiter} />
+    ) : kind === "excalidraw" && rendered ? (
+      <Suspense fallback={<FileSurfaceLoading />}>
+        <ExcalidrawFilePreview name={props.name} text={content.text} readOnly />
+      </Suspense>
     ) : kind === "mermaid" && rendered ? (
       <Suspense fallback={<FileSurfaceLoading />}>
         <MermaidFilePreview text={content.text} />

@@ -10,6 +10,11 @@ import {
   type HtmlRenderReference,
 } from "./htmlRender.ts";
 import {
+  BOARD_RENDER_TOOL_NAMES,
+  readBoardToolReference,
+  type BoardToolReference,
+} from "./boardRef.ts";
+import {
   claudeMcpToolName,
   MCP_APP_OUTPUT_KEY,
   readMcpAppReference,
@@ -52,6 +57,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  board?: BoardToolReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -189,6 +195,8 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    const board = readBoardToolReference(data.board);
+    if (board !== undefined) output.board = board;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const nestedThreadId = Predicate.isObject(data.thread)
@@ -257,6 +265,21 @@ export function htmlRenderFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
+}
+
+export function boardRenderFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): BoardToolReference | undefined {
+  const resolved = resolveKingsCodeMcpToolId(item.toolName);
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    (resolved === null || !BOARD_RENDER_TOOL_NAMES.has(resolved))
+  ) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.board;
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */

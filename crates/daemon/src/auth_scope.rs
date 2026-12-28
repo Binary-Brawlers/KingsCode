@@ -222,6 +222,11 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "scheduledMessages.get" | "scheduledMessages.list" | "scheduledMessages.subscribe" => {
             AuthScope::OrchestrationRead
         }
+        "boards.list"
+        | "boards.get"
+        | "boards.previewUrl"
+        | "boards.subscribe"
+        | "boards.unsubscribe" => AuthScope::OrchestrationRead,
         "automations.subscribe" => AuthScope::OrchestrationRead,
         "automations.listRuns" => AuthScope::OrchestrationRead,
         "workflows.subscribe" => AuthScope::OrchestrationRead,
@@ -292,6 +297,12 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         | "scheduledMessages.cancel"
         | "scheduledMessages.sendNow"
         | "scheduledMessages.delete" => AuthScope::OrchestrationOperate,
+        "boards.create"
+        | "boards.update"
+        | "boards.setPreview"
+        | "boards.ackShared"
+        | "boards.revertToAgentBaseline"
+        | "boards.delete" => AuthScope::OrchestrationOperate,
         "automations.upsert" => AuthScope::OrchestrationOperate,
         "automations.setEnabled" => AuthScope::OrchestrationOperate,
         "automations.delete" => AuthScope::OrchestrationOperate,
@@ -437,7 +448,8 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         | "filesystem.transfer.cancel"
         | "filesystem.transfer.trash"
         | "filesystem.mkdir"
-        | "workspace.write_file" => AuthScope::FilesystemWrite,
+        | "workspace.write_file"
+        | "boards.exportFile" => AuthScope::FilesystemWrite,
 
         "peerLinks.names"
         | "peerLinks.subscribeThread"

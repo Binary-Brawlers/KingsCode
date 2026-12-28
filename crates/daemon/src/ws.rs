@@ -1470,6 +1470,9 @@ async fn dispatch_rpc_inner(
             )
             .await,
         ),
+        other if crate::board_rpc::handles(other) => serialize_value_result(
+            crate::board_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
+        ),
         other if crate::notifications::handles(other) => serialize_value_result(
             crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await,
         ),

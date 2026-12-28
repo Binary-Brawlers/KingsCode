@@ -11,6 +11,7 @@ pub mod automation_events;
 pub mod automation_hub;
 pub mod automation_rpc;
 pub mod background;
+pub mod board_rpc;
 mod bot_home;
 mod bot_preamble;
 pub mod bot_rpc;
@@ -242,6 +243,8 @@ pub struct DaemonState {
     pub telemetry: Arc<telemetry::TelemetryService>,
     /// The feed of scheduled task, automation, and workflow changes.
     pub automation_hub: Arc<automation_hub::AutomationHub>,
+    /// Broadcast channel for live Excalidraw board updates (`TopicEvent` `"boards"`).
+    pub(crate) board_events: tokio::sync::broadcast::Sender<kingscode_protocol::BoardTopicEvent>,
     /// Agents (and agent models) a bot run found at their usage limit, and when each limit
     /// resets (epoch ms), so later runs go straight to a backup instead of hitting it again.
     pub bot_agent_limits: Mutex<HashMap<String, i64>>,
@@ -729,6 +732,7 @@ impl DaemonHandle {
         let workflow_agents = Arc::clone(&agent_manager);
         let workflow_data_dir = config.data_dir.clone();
         let hub = Arc::new(automation_hub::AutomationHub::new());
+        let (board_events, _) = tokio::sync::broadcast::channel(256);
 
         let web_ui_enabled = config
             .web_dir
@@ -812,6 +816,7 @@ impl DaemonHandle {
             local_servers: Arc::new(local_servers::LocalServerMonitor::new()),
             telemetry,
             automation_hub: hub,
+            board_events,
             bot_agent_limits: Mutex::new(HashMap::new()),
             waited_subagents: Mutex::new(HashSet::new()),
             spawn_groups: spawn_group::SpawnGroupRegistry::new(),

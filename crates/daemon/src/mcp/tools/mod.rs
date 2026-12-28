@@ -10,6 +10,8 @@
 //! user allowed to.
 
 mod background_tasks;
+mod board;
+mod board_semantic;
 mod bot_admin;
 mod bots;
 mod cloud;
@@ -86,6 +88,7 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
         secrets::specs(),
         user::specs(),
         html_render::specs(),
+        board::specs(),
         preview::specs(),
         threads::specs(),
         delegation::specs(),
@@ -140,6 +143,11 @@ pub async fn call(ctx: &ToolContext, name: &str, args: Value) -> Option<ToolResu
         "request_secret" => secrets::request_secret(ctx, &args).await,
         "send_to_user" => user::send_to_user(&args),
         "html_render" => html_render::html_render(ctx, &args).await,
+        "board_list" => board::board_list(ctx, &args).await,
+        "board_read" => board::board_read(ctx, &args).await,
+        "board_create" => board::board_create(ctx, &args).await,
+        "board_update" => board::board_update(ctx, &args).await,
+        "board_export_file" => board::board_export_file(ctx, &args).await,
         "preview_status" => preview::preview_status(ctx, &args).await,
         "preview_open" => preview::preview_open(ctx, &args).await,
         "preview_navigate" => preview::preview_navigate(ctx, &args).await,

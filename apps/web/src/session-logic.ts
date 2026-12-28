@@ -21,9 +21,11 @@ import { extractToolActivityPresentation } from "@kingscode/client-runtime/work-
 import { classifyToolActivity, collectToolFilePaths } from "@kingscode/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@kingscode/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@kingscode/shared/htmlRender";
+import type { BoardToolReference } from "@kingscode/shared/boardRef";
 import { turnItemDetailRevision } from "@kingscode/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@kingscode/shared/mcpApp";
 import {
+  boardRenderFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -125,6 +127,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "board-render";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly board: BoardToolReference;
     }
   | {
       readonly id: string;
@@ -704,6 +713,22 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         runId: item.runId,
         htmlRender,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const boardRender =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? boardRenderFromToolItem(item)
+        : undefined;
+    if (boardRender !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "board-render",
+        createdAt,
+        runId: item.runId,
+        board: boardRender,
         ...attemptMetadata,
       });
       continue;

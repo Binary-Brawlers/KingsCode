@@ -37,6 +37,12 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const BoardPanel = lazy(() =>
+  import("../excalidraw/BoardPanel").then((module) => ({ default: module.BoardPanel })),
+);
+import type { BoardStartThreadPayload } from "../excalidraw/BoardPanel";
+import type { BoardLinkThreadOption } from "../excalidraw/BoardLinkPopover";
+import type { SketchAttachResult } from "../excalidraw/excalidrawSketchBus";
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -63,6 +69,19 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
+interface RightPanelBoardProps {
+  readonly projectId: ProjectId | null;
+  readonly cwd?: string | undefined;
+  readonly projectThreads?: ReadonlyArray<BoardLinkThreadOption>;
+  readonly onAttachToComposer?: (
+    result: SketchAttachResult,
+    meta?: { readonly boardId: string; readonly sharedRevision: number; readonly isDiff?: boolean },
+  ) => void;
+  readonly onStartThreadFromSelection?: (
+    payload: BoardStartThreadPayload,
+  ) => Promise<string | null> | void;
+}
+
 export function RightPanelSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
@@ -85,6 +104,7 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
+  readonly board?: RightPanelBoardProps | undefined;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
@@ -232,6 +252,30 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "board": {
+      const boardProjectId =
+        (surface.projectId as ProjectId | undefined) || props.board?.projectId || null;
+      if (!boardProjectId) return null;
+      return (
+        <Suspense fallback={null}>
+          <BoardPanel
+            key={`${props.environmentId}:${surface.boardId}`}
+            environmentId={props.environmentId}
+            projectId={boardProjectId}
+            threadRef={threadRef}
+            boardId={surface.boardId === "new" ? null : surface.boardId}
+            cwd={props.board?.cwd ?? props.files.workspaceRoot}
+            {...(props.board?.projectThreads ? { projectThreads: props.board.projectThreads } : {})}
+            {...(props.board?.onAttachToComposer
+              ? { onAttachToComposer: props.board.onAttachToComposer }
+              : {})}
+            {...(props.board?.onStartThreadFromSelection
+              ? { onStartThreadFromSelection: props.board.onStartThreadFromSelection }
+              : {})}
+          />
+        </Suspense>
+      );
+    }
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

@@ -314,12 +314,22 @@ import {
   useThreadStatus,
   useThreadHistory,
   useQuietThreadShell,
+  useThreadShells,
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import { ExcalidrawSketchDialogHost } from "./excalidraw/ExcalidrawSketchDialog";
+import {
+  rememberSketchScene,
+  type SketchAttachResult,
+} from "./excalidraw/excalidrawSketchBus";
+import type { BoardStartThreadPayload } from "./excalidraw/BoardPanel";
+import { buildDraftThreadRouteParams } from "../threadRoutes";
+import { newDraftId, newThreadId, randomUUID } from "../lib/utils";
+import { readComposerDraftPrompt } from "../composerDraftStore";
 import {
   BranchRestoreConfirmHost,
   DeviceSetupDialogHost,
@@ -3454,6 +3464,108 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  const boardsSupported = serverConfig?.environment.capabilities.boards === true;
+  const allThreadShells = useThreadShells();
+  const projectThreadsForBoard = activeProject
+    ? allThreadShells
+        .filter(
+          (t) =>
+            t.environmentId === activeProject.environmentId &&
+            t.projectId === activeProject.id &&
+            !t.archivedAt,
+        )
+        .slice(0, 20)
+        .map((t) => ({ id: t.id, title: t.title || gt("Untitled thread") }))
+    : [];
+  const handleAttachSketchToComposer = (result: SketchAttachResult) => {
+    const draftStore = useComposerDraftStore.getState();
+    if (result.editingAttachmentId) {
+      draftStore.removeImage(composerDraftTarget, result.editingAttachmentId);
+    }
+    const attachmentId = randomUUID();
+    const imageAttachment: ComposerImageAttachment = {
+      type: "image",
+      id: attachmentId,
+      name: result.pngFile.name,
+      mimeType: "image/png",
+      sizeBytes: result.pngFile.size,
+      previewUrl: result.previewUrl,
+      file: result.pngFile,
+    };
+    draftStore.addImages(composerDraftTarget, [imageAttachment], { allowDuplicates: true });
+    rememberSketchScene(attachmentId, result.scene);
+    const currentPrompt = (readComposerDraftPrompt(composerDraftTarget) ?? "").trim();
+    const summaryBlock = result.summary.trim();
+    if (summaryBlock.length > 0 && !currentPrompt.includes(summaryBlock)) {
+      const nextPrompt =
+        currentPrompt.length > 0 ? `${currentPrompt}\n\n${summaryBlock}` : summaryBlock;
+      draftStore.setPrompt(composerDraftTarget, nextPrompt);
+    }
+    composerRef.current?.focusAtEnd();
+  };
+  const handleAttachSketchToComposerStable = useStableCallback(handleAttachSketchToComposer);
+  const handleStartThreadFromBoardSelection = async (
+    payload: BoardStartThreadPayload,
+  ): Promise<string | null> => {
+    if (!activeProject) return null;
+    const nextDraftId = newDraftId();
+    const reservedThreadId = newThreadId();
+    const draftStore = useComposerDraftStore.getState();
+    draftStore.setProjectDraftThreadId(
+      scopeProjectRef(activeProject.environmentId, activeProject.id),
+      nextDraftId,
+      {
+        threadId: reservedThreadId,
+        createdAt: new Date().toISOString(),
+        runtimeMode: activeThread?.runtimeMode ?? "full-access",
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        envMode: "local",
+        branch: null,
+        worktreePath: null,
+      },
+    );
+    const attachmentId = randomUUID();
+    draftStore.addImages(
+      nextDraftId,
+      [
+        {
+          type: "image",
+          id: attachmentId,
+          name: payload.pngFile.name,
+          mimeType: "image/png",
+          sizeBytes: payload.pngFile.size,
+          previewUrl: payload.previewUrl,
+          file: payload.pngFile,
+        },
+      ],
+      { allowDuplicates: true },
+    );
+    const fileMentions =
+      payload.referencedFiles.length > 0
+        ? `Referenced files: ${payload.referencedFiles.map((p) => `@${p}`).join(" ")}\n\n`
+        : "";
+    draftStore.setPrompt(
+      nextDraftId,
+      `${fileMentions}From board "${payload.title}" (boardId: ${payload.boardId}):\n\n${payload.summary}`,
+    );
+    void navigate({
+      to: "/draft/$draftId",
+      params: buildDraftThreadRouteParams(nextDraftId),
+    });
+    return reservedThreadId;
+  };
+  const handleStartThreadFromBoardSelectionStable = useStableCallback(
+    handleStartThreadFromBoardSelection,
+  );
+  const addBoardSurface = () => {
+    if (!activeThreadRef || !activeProject) return;
+    useRightPanelStore.getState().openBoard(activeThreadRef, {
+      boardId: "new",
+      projectId: activeProject.id,
+      title: gt("Board"),
+    });
+  };
+  const addBoardSurfaceStable = useStableCallback(addBoardSurface);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
@@ -3725,6 +3837,17 @@ export default function ChatView(props: ChatViewProps) {
         onOpenFile: openFileSurfaceStable,
         onPendingChange: handleFilePendingChangeStable,
       }}
+      board={
+        boardsSupported
+          ? {
+              projectId: activeProject?.id ?? null,
+              cwd: activeWorkspaceRoot,
+              projectThreads: projectThreadsForBoard,
+              onAttachToComposer: handleAttachSketchToComposerStable,
+              onStartThreadFromSelection: handleStartThreadFromBoardSelectionStable,
+            }
+          : undefined
+      }
     />
   ) : null;
   const panelToggleControlProps = {
@@ -4550,6 +4673,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddBoard={boardsSupported && activeProject ? addBoardSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -4558,6 +4682,7 @@ export default function ChatView(props: ChatViewProps) {
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
+          boardAvailable={boardsSupported && activeProject !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
@@ -4578,6 +4703,15 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      {embedded ? null : (
+        <ExcalidrawSketchDialogHost
+          environmentId={environmentId}
+          projectId={activeProject?.id}
+          threadRef={activeThreadRef ?? undefined}
+          boardsSupported={boardsSupported}
+          onAttachToComposer={handleAttachSketchToComposerStable}
+        />
+      )}
     </div>
   );
   return (

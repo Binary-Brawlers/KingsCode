@@ -1869,6 +1869,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-messages:live",
       tag: WS_METHODS.scheduledMessagesSubscribe,
     }),
+    boardsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:boards:live",
+      tag: WS_METHODS.boardsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
@@ -2201,6 +2205,46 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteScheduledMessage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-message:delete",
       tag: WS_METHODS.scheduledMessagesDelete,
+    }),
+    listBoards: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:list",
+      tag: WS_METHODS.boardsList,
+    }),
+    getBoard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:get",
+      tag: WS_METHODS.boardsGet,
+    }),
+    createBoard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:create",
+      tag: WS_METHODS.boardsCreate,
+    }),
+    updateBoard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:update",
+      tag: WS_METHODS.boardsUpdate,
+    }),
+    setBoardPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:set-preview",
+      tag: WS_METHODS.boardsSetPreview,
+    }),
+    ackBoardShared: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:ack-shared",
+      tag: WS_METHODS.boardsAckShared,
+    }),
+    revertBoardToAgentBaseline: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:revert-agent-baseline",
+      tag: WS_METHODS.boardsRevertToAgentBaseline,
+    }),
+    deleteBoard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:delete",
+      tag: WS_METHODS.boardsDelete,
+    }),
+    getBoardPreviewUrl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:preview-url",
+      tag: WS_METHODS.boardsPreviewUrl,
+    }),
+    exportBoardFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:boards:export-file",
+      tag: WS_METHODS.boardsExportFile,
     }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",

@@ -17,6 +17,7 @@ import { filePreviewDelimiter } from "@kingscode/shared/delimitedPreview";
 import { AuthFilesystemWriteScope } from "@kingscode/contracts";
 import {
   isWorkspaceAudioPreviewPath,
+  isWorkspaceExcalidrawPreviewPath,
   isWorkspaceImagePreviewPath,
   isWorkspaceFontPreviewPath,
   isWorkspaceVideoPreviewPath,
@@ -174,6 +175,9 @@ interface FilePreviewPanelProps {
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
+);
+const ExcalidrawFilePreview = lazy(() =>
+  import("./ExcalidrawFilePreview").then((module) => ({ default: module.ExcalidrawFilePreview })),
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "kingscode.fileExplorerOpen";
@@ -1238,10 +1242,12 @@ function RenderedMarkdownSurface({
 }
 
 function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
+  mode: "markdown" | "mermaid" | "excalidraw" | "html" | "table",
   rendered: boolean,
   resolve: MessageResolver,
 ): string {
+  if (mode === "excalidraw")
+    return rendered ? resolve(msg("Show Excalidraw JSON")) : resolve(msg("Show Excalidraw canvas"));
   if (mode === "mermaid")
     return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
   if (mode === "markdown")
@@ -1376,8 +1382,14 @@ export default function FilePreviewPanel({
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
+  const isExcalidraw = previewPath !== null && isWorkspaceExcalidrawPreviewPath(previewPath);
   const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
     "kingscode.renderMermaid",
+    true,
+    Schema.Boolean,
+  );
+  const [renderExcalidrawPreferred, setRenderExcalidrawPreferred] = useLocalStorage(
+    "kingscode.renderExcalidraw",
     true,
     Schema.Boolean,
   );
@@ -1389,17 +1401,20 @@ export default function FilePreviewPanel({
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
+  const renderExcalidraw = isExcalidraw && renderExcalidrawPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
-  const renderedMode = isMermaid
-    ? ("mermaid" as const)
-    : isMarkdown
-      ? ("markdown" as const)
-      : tableDelimiter
-        ? ("table" as const)
-        : isHtml
-          ? ("html" as const)
-          : null;
+  const renderedMode = isExcalidraw
+    ? ("excalidraw" as const)
+    : isMermaid
+      ? ("mermaid" as const)
+      : isMarkdown
+        ? ("markdown" as const)
+        : tableDelimiter
+          ? ("table" as const)
+          : isHtml
+            ? ("html" as const)
+            : null;
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
@@ -1410,6 +1425,7 @@ export default function FilePreviewPanel({
     file.data !== null &&
     !(isMarkdown && renderMarkdown) &&
     !renderMermaid &&
+    !renderExcalidraw &&
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
     !isDocument;
@@ -1423,6 +1439,7 @@ export default function FilePreviewPanel({
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
+    !renderExcalidraw &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
   const copyableContents =
@@ -1490,20 +1507,24 @@ export default function FilePreviewPanel({
     if (!path || path.endsWith("/")) return;
     requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
   };
-  const rendered = isMermaid
-    ? renderMermaid
-    : isMarkdown
-      ? renderMarkdown
-      : tableDelimiter
-        ? renderTable
-        : renderBrowserFile;
-  const setRenderedPreferred = isMermaid
-    ? setRenderMermaidPreferred
-    : isMarkdown
-      ? setRenderMarkdownPreferred
-      : tableDelimiter
-        ? setRenderTablePreferred
-        : setRenderBrowserFilePreferred;
+  const rendered = isExcalidraw
+    ? renderExcalidraw
+    : isMermaid
+      ? renderMermaid
+      : isMarkdown
+        ? renderMarkdown
+        : tableDelimiter
+          ? renderTable
+          : renderBrowserFile;
+  const setRenderedPreferred = isExcalidraw
+    ? setRenderExcalidrawPreferred
+    : isMermaid
+      ? setRenderMermaidPreferred
+      : isMarkdown
+        ? setRenderMarkdownPreferred
+        : tableDelimiter
+          ? setRenderTablePreferred
+          : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
@@ -1875,7 +1896,32 @@ export default function FilePreviewPanel({
               <Spinner size="lg" />
             </div>
           ) : relativePath && file.data ? (
-            renderMermaid ? (
+            renderExcalidraw ? (
+              <Suspense fallback={<FileSurfaceLoading />}>
+                <ExcalidrawFilePreview
+                  key={relativePath}
+                  name={relativePath}
+                  text={file.data.contents}
+                  truncated={file.data.truncated}
+                  readOnly={file.data.truncated || isHostFile || !canWriteFiles}
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  threadRef={threadRef}
+                  composerDraftTarget={composerDraftTarget}
+                  onSaveText={
+                    file.data.truncated || isHostFile || !canWriteFiles
+                      ? undefined
+                      : (nextContents) => {
+                          setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                          changeFileSaveSession(
+                            { environmentId, cwd, relativePath },
+                            nextContents,
+                          );
+                        }
+                  }
+                />
+              </Suspense>
+            ) : renderMermaid ? (
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>

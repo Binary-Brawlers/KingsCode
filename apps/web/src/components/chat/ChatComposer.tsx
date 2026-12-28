@@ -163,6 +163,11 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+import { PenToolIcon } from "lucide-react";
+import {
+  openExcalidrawSketchDialog,
+  readRememberedSketchScene,
+} from "../excalidraw/excalidrawSketchBus";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -802,6 +807,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: (imageId: string) => {
+      const rememberedSketch = readRememberedSketchScene(imageId);
+      if (rememberedSketch !== null) {
+        const existingImage = composerImages.find((img) => img.id === imageId);
+        openExcalidrawSketchDialog({
+          mode: "sketch",
+          title: existingImage?.name.replace(/\.png$/i, "") ?? gt("Sketch"),
+          initialScene: rememberedSketch,
+          editingAttachmentId: imageId,
+        });
+        return;
+      }
       const preview =
         buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable) ??
         buildExpandedImagePreview(
@@ -4232,6 +4248,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                      title={gt("Sketch diagram in Excalidraw")}
+                      aria-label={gt("Sketch diagram in Excalidraw")}
+                      onClick={() => openExcalidrawSketchDialog({ mode: "sketch" })}
+                    >
+                      <PenToolIcon className="size-3.5" />
+                    </Button>
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill

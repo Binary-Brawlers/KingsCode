@@ -34,6 +34,10 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaPng } from "./mediaContent";
+import {
+  loadImageForExcalidrawAnnotation,
+  openExcalidrawSketchDialog,
+} from "../excalidraw/excalidrawSketchBus";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -114,7 +118,7 @@ export function useMediaActions(source: MediaActionSource) {
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   };
-  return { save, copyImage, canReadMedia, assertCanReadMedia };
+  return { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({
@@ -126,7 +130,7 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -171,6 +175,11 @@ export function MediaActions({
           label: m(msg("Copy image")),
           disabled: unavailable || !canCopyImage,
         });
+        items.push({
+          id: "annotate-image",
+          label: m(msg("Annotate in Excalidraw")),
+          disabled: unavailable,
+        });
       }
 
       const action = await api.contextMenu.show(items, position, menuSource);
@@ -190,7 +199,9 @@ export function MediaActions({
                     : m(msg("Could not save video"))
                   : action === "copy-image"
                     ? m(msg("Could not copy image"))
-                    : m(msg("Could not complete media action"));
+                    : action === "annotate-image"
+                      ? m(msg("Could not open image in Excalidraw"))
+                      : m(msg("Could not complete media action"));
       const text =
         action === "copy-full-path" && reference?.kind === "file"
           ? reference.path
@@ -219,6 +230,22 @@ export function MediaActions({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
+      } else if (action === "annotate-image") {
+        progressToast = toastManager.add({
+          type: "loading",
+          title: m(msg("Opening image in Excalidraw…")),
+        });
+        const imageUrl = await actionUrl();
+        const backgroundImage = await loadImageForExcalidrawAnnotation(
+          imageUrl,
+          mediaFileName(source),
+        );
+        toastManager.close(progressToast);
+        openExcalidrawSketchDialog({
+          mode: "annotate",
+          title: m(msg("Annotate {name}"), { name: mediaFileName(source) }),
+          backgroundImage,
+        });
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({
           type: "loading",
