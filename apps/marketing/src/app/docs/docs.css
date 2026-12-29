@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+@theme inline {
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, monospace;
+}
+
+/* The docs use the site's own colours, which already have a dark version. */
+:root,
+.dark {
+  --color-fd-background: var(--page-bg);
+  --color-fd-foreground: var(--text-primary);
+  --color-fd-muted: var(--surface-subtle);
+  --color-fd-muted-foreground: var(--text-muted);
+  --color-fd-popover: var(--surface);
+  --color-fd-popover-foreground: var(--text-primary);
+  --color-fd-card: var(--surface);
+  --color-fd-card-foreground: var(--text-primary);
+  --color-fd-border: var(--border);
+  --color-fd-primary: var(--accent);
+  --color-fd-secondary: var(--surface-subtle);
+  --color-fd-secondary-foreground: var(--text-primary);
+  --color-fd-accent: var(--accent-soft);
+  --color-fd-accent-foreground: var(--text-primary);
+  --color-fd-ring: var(--accent);
+}
+:root { --color-fd-primary-foreground: #fff; }
+.dark { --color-fd-primary-foreground: #081226; }
+.dark #nd-sidebar {
+  --color-fd-muted: var(--surface-subtle);
+  --color-fd-secondary: var(--surface-subtle);
+  --color-fd-muted-foreground: var(--text-muted);
+}
+
+.docs-logo {
+  width: auto;
+  height: 22px;
+}
+.docs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -16px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}

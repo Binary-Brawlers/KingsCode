@@ -1,0 +1,30 @@
+---
+title: Usage and limits
+description: See what you've used, and keep working when an agent hits its limit.
+icon: Gauge
+---
+
+## See your usage
+
+Press <kbd>⌘</kbd> <kbd>U</kbd> or <kbd>Ctrl</kbd> <kbd>U</kbd> to open the usage page. It has three views:
+
+- **Cost** estimates what the work would cost at API prices.
+- **Tokens** shows how much text the models processed.
+- **Limits** shows how much of your subscription is left and when it resets.
+
+With a subscription, the cost is only an estimate and not a bill. If a model has no known price, you can set one.
+
+KingsCode shows limits for Claude Code, Codex, OpenCode and Antigravity when they report them.
+
+## When you reach a limit
+
+The thread is marked as limited and shows the reset time if the agent gives one. You can:
+
+- **Wait and resume.** KingsCode continues the thread after the reset.
+- **Snooze it** until the limit resets.
+- **Use your fallback model.** KingsCode asks before it switches, and your queued messages move too.
+- **[Schedule a message](/docs/threads/send-later)** for when the limit resets.
+
+To make this automatic, turn on **Resume after usage limits** or **Snooze until limits reset** in **Settings → Threads**. Choose the **Fallback model** there too.
+
+The computer that runs the thread must be on when the limit resets.

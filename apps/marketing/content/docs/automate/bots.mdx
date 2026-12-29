@@ -1,0 +1,57 @@
+---
+title: Bots
+description: Create a helper with one job, its own memory and a schedule.
+icon: Bot
+---
+
+A bot is a helper that keeps its own instructions, notes and chats. It can work on a schedule, react to events or wait until you ask.
+
+## Create a bot
+
+<Steps>
+<Step>
+
+Open **Bots** in the sidebar and choose **New bot**. Describe the job, or start from a ready-made helper such as a morning briefing, CI watch or release notes.
+
+</Step>
+<Step>
+
+Give it a name and choose when it checks in: only when you ask, on weekday mornings or on Friday afternoon. You can set any other schedule later.
+
+</Step>
+<Step>
+
+Open **More options** to pick its AI model, a backup model and how independent it is.
+
+</Step>
+<Step>
+
+Choose **Run now**. Read what it did, then tell it in the chat what to do differently.
+
+</Step>
+</Steps>
+
+A narrow job works best. "Each morning, list pull requests that have waited more than two days for me" is easier to get right than "help with GitHub".
+
+## Set its limits
+
+Open the bot and choose **Setup**.
+
+| Section | What you control |
+| --- | --- |
+| **Instructions** | What it does, how it works and what it must not do |
+| **Schedule** | Times, events and webhooks that wake it |
+| **Memory** | The notes it keeps. Remove any that are wrong |
+| **Guides** | Checklists and templates it can follow |
+| **Access** | Projects, internet, GitHub and connected tools |
+| **Safety** | Runs per hour, longest run and when to pause after failures |
+
+A backup model takes over when the main one reaches its limit.
+
+## Where a bot keeps its files
+
+Each bot has a folder in `~/.kingscode/bots` with its instructions, memory and reports. You can edit them. When you delete a bot, KingsCode moves its folder to `~/.kingscode/bots/.deleted`.
+
+## Let a thread manage your bots
+
+Right-click a thread and choose **Allow managing bots**. Its agent can then create, change and run them. It asks you before it creates or deletes one, or gives one more access than the thread has.

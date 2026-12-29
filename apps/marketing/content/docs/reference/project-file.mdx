@@ -1,0 +1,62 @@
+---
+title: kingscode.json
+description: Share project settings and actions with everyone who opens the repository.
+icon: Braces
+---
+
+Put a `kingscode.json` file at the root of your repository. Every field is optional.
+
+```json title="kingscode.json"
+{
+  "iconPath": "assets/logo.svg",
+  "defaultThreadEnvMode": "worktree",
+  "scripts": [
+    {
+      "name": "Install",
+      "command": "npm install",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    },
+    {
+      "name": "Dev server",
+      "command": "npm run dev",
+      "icon": "play",
+      "previewUrl": "http://localhost:3000",
+      "autoOpenPreview": true,
+      "stopOnSettle": true
+    }
+  ]
+}
+```
+
+Commit the file. Scripts in it aren't added by themselves: each person imports them from the project's actions, so read the commands before you import them.
+
+## Project fields
+
+| Field | What it does |
+| --- | --- |
+| `iconPath` | The project's icon, as a path in the repository |
+| `defaultThreadEnvMode` | `worktree` or `local`, for where new threads start |
+| `worktreeSubmodules` | `recursive`, `top-level` or `none`. The default is `recursive` |
+| `worktreeSparsePatternsPath` | A sparse-checkout pattern file, so new worktrees contain only matching files |
+| `ignoreRepositories` | Paths of nested repositories to leave out |
+| `worktreeLayout` | `create` and `remove` commands, for projects that build their own worktree folders |
+| `scripts` | Up to 50 shared actions |
+
+Your own project settings in KingsCode take priority over the file.
+
+## Script fields
+
+| Field | What it does |
+| --- | --- |
+| `name`, `command` | Required. The label, and the shell command to run |
+| `icon` | `play`, `test`, `lint`, `configure`, `build` or `debug` |
+| `runOnWorktreeCreate` | Runs after a worktree is created |
+| `async` | For those scripts, `false` makes the agent wait until it finishes. The default is `true` |
+| `runOnSettle` | Runs in the thread's worktree when the thread settles |
+| `stopOnSettle` | Stops the script when the thread settles |
+| `previewUrl` | An address to open in the browser preview |
+| `autoOpenPreview` | Opens that preview as soon as the script starts |
+
+If KingsCode says the file is invalid, check for a missing comma or a trailing one. While it's invalid, KingsCode ignores all of its actions and its icon.

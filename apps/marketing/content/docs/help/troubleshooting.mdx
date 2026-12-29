@@ -1,0 +1,55 @@
+---
+title: Troubleshooting
+description: Find your problem and fix it.
+icon: Wrench
+---
+
+## An agent isn't found
+
+1. Open a **new** terminal window and run the agent's command, such as `claude --version`.
+2. If that fails, install the agent or fix your `PATH`.
+3. If it works, select the refresh button in **Settings → Providers**.
+4. If it's still missing, restart KingsCode so that it reads your shell settings again.
+
+On a server, do this on the server itself.
+
+## An agent says you're signed out
+
+Choose **Sign in** in **Settings → Providers**. If that fails, sign in from a terminal and refresh. With several accounts, check that you're signing in to the right one.
+
+## You're charged for API use instead of your subscription
+
+`ANTHROPIC_API_KEY` is probably set in your shell. See [Claude Code](/docs/agents/claude-code#make-sure-you-use-your-subscription).
+
+## The agent seems stuck
+
+1. Look for a question or approval. It may be waiting for you, or for a subagent's approval.
+2. Open the running command and check its output. Some commands never end by themselves, such as a dev server.
+3. Choose **Stop**. Choose it again if the agent doesn't respond.
+4. Check the files before you ask again. Part of the work may already be done.
+
+## A new worktree can't build
+
+It probably lacks installed packages or your `.env` file. See [What a new worktree doesn't have](/docs/threads/worktrees#what-a-new-worktree-doesnt-have).
+
+## The browser preview can't open your app
+
+- Check in the terminal that the server is still running, and on which port.
+- Open the address in your normal browser. If that fails too, the problem is the server.
+- If the project is on another computer, open the page in that environment's browser.
+
+## Pull requests don't show
+
+Run `gh auth status`. If you're signed out, run `gh auth login`, then rescan in **Settings → Source control & issues**. Check that the project has a GitHub remote.
+
+## Another computer is offline
+
+Make sure that it's on and that KingsCode is running there. Then open **Details** on it in **Settings → Environments** to see what failed. For servers, run `kingscode doctor`.
+
+## A scheduled task or message didn't run
+
+The computer was probably asleep or KingsCode was closed. Messages more than an hour late are marked as missed. See [Before you leave something running](/docs/automate#before-you-leave-something-running).
+
+## Still stuck?
+
+[Report the problem](/docs/help/report-a-problem). It helps to include what you've already tried.

@@ -1,0 +1,51 @@
+---
+title: Your other computers
+description: Use KingsCode on a server or second computer from the one in front of you.
+icon: MonitorSmartphone
+---
+
+KingsCode can connect to other computers that run it. The agent, files and terminals stay on that computer, and you see its threads in your sidebar.
+
+## Choose a connection
+
+| Your situation | Use |
+| --- | --- |
+| Reach your computers from anywhere, with little setup | [KingsCode Connect](/docs/computers/connect) |
+| You already use SSH to reach a Linux or macOS machine | [SSH](/docs/computers/ssh) |
+| Set up a machine that has no screen | [Headless server](/docs/computers/headless-server) |
+| Both computers are on your own private network | A pairing code, below |
+| Use your projects from Claude, Grok or ChatGPT | [Connect an assistant](/docs/computers/assistants) |
+
+## Pair with a code
+
+<Steps>
+<Step>
+
+On the computer you want to reach, open **Settings → Environments** and turn on network access or Tailscale HTTPS.
+
+</Step>
+<Step>
+
+Open **Settings → Sharing & access** and choose **Create link**. Pick what the other device may do.
+
+</Step>
+<Step>
+
+On the other computer, open **Settings → Environments → Add environment → Remote link**. Paste the link.
+
+</Step>
+</Steps>
+
+<Callout type="warn">
+  Connections over a local network aren't encrypted. Use them only on a network you trust, or use Tailscale or Connect.
+</Callout>
+
+## Let agents use your other machines
+
+An agent on one computer can start and read threads on another, which is useful for testing on a different system. Computers on the same Connect account link by themselves. For others, turn on **Linked environments** in **Settings → Labs** on each machine and then link them.
+
+This gives agents real access to those machines, so link only computers you trust. To cut one off, choose **Forget** on its link.
+
+## Remove a device
+
+Go to **Settings → Sharing & access** and revoke the device. If you lose a laptop, do this from another computer straight away.

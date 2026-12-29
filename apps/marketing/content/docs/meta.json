@@ -1,0 +1,14 @@
+{
+  "title": "KingsCode",
+  "pages": [
+    "index",
+    "---Get started---", "...get-started",
+    "---Agents---", "...agents",
+    "---Work with threads---", "...threads",
+    "---Review and ship---", "...code",
+    "---Automate---", "...automate",
+    "---Your other computers---", "...computers",
+    "---Reference---", "...reference",
+    "---Help---", "...help"
+  ]
+}

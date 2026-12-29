@@ -1,0 +1,47 @@
+---
+title: Move a project
+description: Copy a project to another computer, including work you haven't committed.
+icon: FolderSync
+---
+
+Open the machine picker in a thread and choose **Add to another machine**. Then pick how to copy the project:
+
+| Option | What it copies |
+| --- | --- |
+| **Move the whole folder** | Everything: Git history, branches, stashes, uncommitted changes and ignored files such as `.env` |
+| **Clone from Git** | What's in the remote repository, plus ignored files you select |
+
+Moving the whole folder also works for projects that have no Git remote. Your `.env` files go with it, so send it only to a computer that you trust.
+
+## Move the whole folder
+
+<Steps>
+<Step>
+
+Stop agents and builds in the project, so files don't change during the copy.
+
+</Step>
+<Step>
+
+Choose the destination. It must be a new or empty folder.
+
+</Step>
+<Step>
+
+Check the list of ignored folders. Ones that can be created again, such as `node_modules`, start unselected.
+
+</Step>
+<Step>
+
+Start, and keep KingsCode open and both computers connected.
+
+</Step>
+</Steps>
+
+The original stays where it is. If you ask to remove it, KingsCode waits until the copy is verified, asks you again and moves it to the trash.
+
+## Good to know
+
+- Threads and project settings don't move. They stay on the original computer.
+- KingsCode won't move a linked Git worktree, or a repository that shares its files with another folder. Move the main checkout instead.
+- Update KingsCode on both computers first for the best speed.

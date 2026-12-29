@@ -1,0 +1,37 @@
+---
+title: Terminal and project actions
+description: Run commands next to a thread, and save the ones you use often.
+icon: SquareTerminal
+---
+
+## Terminal
+
+Press <kbd>⌘</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>J</kbd> to open a terminal in the thread's folder. If the thread uses a worktree, the terminal opens there too.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| New terminal | `⌘ N` | `Ctrl N` |
+| Split | `⌘ D` | `Ctrl D` |
+| Close | `⌘ W` | `Ctrl W` |
+
+These work while the terminal is focused. Select output and choose **Add to chat** to show it to the agent.
+
+## Project actions
+
+An action is a saved command, such as starting your dev server. Add one from the actions menu at the top of a thread or in the project's settings. Each action can have its own shortcut.
+
+An action can also:
+
+- open a preview address when it runs
+- run when a worktree is created, and make the agent wait for it
+- run or stop when the thread settles
+
+To share actions with your team, put them in [`kingscode.json`](/docs/reference/project-file). KingsCode offers to import them.
+
+## Environment variables
+
+Add variables in the project's settings, or paste a whole `.env` block. Terminals, setup scripts and agents in that project all receive them.
+
+<Callout type="warn">
+  Agents can read these variables. Use test keys, not production ones.
+</Callout>

@@ -1,0 +1,63 @@
+---
+title: Scheduled tasks
+description: Run a prompt at a set time, on an interval or when a webhook is called.
+icon: CalendarClock
+---
+
+## Create a task
+
+<Steps>
+<Step>
+
+Open **Settings → Scheduled tasks** and choose **New task**.
+
+</Step>
+<Step>
+
+Pick the project and model, and write a prompt that makes sense on its own:
+
+```text
+Check for dependency updates with security fixes. Apply them one at a time, and run the tests after each.
+Stop and explain if a test fails. If there's nothing to update, say so in one line.
+```
+
+</Step>
+<Step>
+
+Choose where it runs: a new worktree, the project folder or a specific checkout. A new worktree is safest for tasks that edit files.
+
+</Step>
+<Step>
+
+Choose where the result goes: a new thread for each run, or one thread. One thread can continue the conversation or start with a fresh session each time.
+
+</Step>
+<Step>
+
+Set the schedule, save, then choose **Run now** to try it.
+
+</Step>
+</Steps>
+
+## Schedules
+
+- **At a time**, every day or on chosen days
+- **Once**, at a date and time
+- **Every interval**, of at least one minute
+- **On webhook**, when another service calls its address
+
+## Run a task from a webhook
+
+The address appears after you save. In the prompt, use placeholders to include parts of the request. Only what you name reaches the agent:
+
+```text
+A deploy finished. Check whether anything looks wrong: {body}
+```
+
+Anyone with the address can start the task, so treat it like a password. If it leaks, choose **Rotate**. For services that sign their requests, turn on **Require signature**. Filters can skip requests you don't care about.
+
+The service must be able to reach your computer. A desktop on a home network usually can't be reached from the internet, so use a [server](/docs/computers/headless-server) for public webhooks.
+
+<Callout type="warn">
+  Someone else may control what's in a webhook. Don't give such a task full access.
+</Callout>

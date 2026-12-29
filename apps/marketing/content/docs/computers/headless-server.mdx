@@ -1,0 +1,72 @@
+---
+title: Headless server
+description: Run KingsCode on a Linux or macOS machine without the desktop app.
+icon: Server
+---
+
+## Install it
+
+<Steps>
+<Step>
+
+Run this on the server. It doesn't need `sudo`.
+
+```sh
+curl -fsSL https://kingscode.dev/install.sh | sh
+```
+
+If it tells you to add a folder to your `PATH`, do that first.
+
+</Step>
+<Step>
+
+Install the background service so KingsCode keeps running:
+
+```sh
+kingscode service install
+kingscode service status
+```
+
+</Step>
+<Step>
+
+Check the setup. This looks at Git, your agents, the port and the service.
+
+```sh
+kingscode doctor
+```
+
+</Step>
+</Steps>
+
+Install at least one [agent](/docs/agents) on the server and sign in to it there.
+
+## Connect it
+
+**With KingsCode Connect**, which works from anywhere:
+
+```sh
+kingscode connect sign-in --label "Build server"
+```
+
+Compare the code with the one on your other computer, and approve it there. When a new device later asks to join, run `kingscode connect status` to see its ID, then accept it with the code it shows:
+
+```sh
+kingscode connect accept DEVICE_ID 1234 5678
+```
+
+**With SSH**, follow [the SSH guide](/docs/computers/ssh) from your desktop.
+
+**With a pairing code**, if the server is already reachable:
+
+```sh
+kingscode pair --label "My laptop" --ttl 10m
+```
+
+The code gives full control by default. Add `--scopes readonly` or `--scopes operator` for less.
+
+## Keep it private
+
+KingsCode listens only on the server itself by default, on port 3773. Don't open that port to the internet. Use Connect, SSH or Tailscale instead.
+
+See every option in the [command-line reference](/docs/reference/cli).
