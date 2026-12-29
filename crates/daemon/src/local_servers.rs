@@ -51,8 +51,9 @@ pub(crate) const CAN_STOP_SERVERS: bool = cfg!(any(target_os = "macos", target_o
 /// How long a server gets to shut down cleanly before it is killed.
 #[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(3);
-#[cfg(unix)]
 const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+/// How many times to look for a stopped server's listener before reporting that it is still open.
+const CLOSE_CHECKS: usize = 10;
 
 /// Why a discovered local server could not be stopped (`local_servers.stop`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,8 @@ pub struct LocalServerMonitor {
     wake: Arc<Notify>,
     tx: broadcast::Sender<LocalServersListResult>,
     latest: Arc<Mutex<LocalServersListResult>>,
+    /// Held for a whole scan, so an older scan never publishes over a newer one.
+    scanning: tokio::sync::Mutex<()>,
 }
 
 impl Default for LocalServerMonitor {
@@ -114,6 +117,7 @@ impl LocalServerMonitor {
             wake: Arc::new(Notify::new()),
             tx,
             latest: Arc::new(Mutex::new(initial)),
+            scanning: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -164,7 +168,11 @@ impl LocalServerMonitor {
         if !is_listed {
             return Err(StopServerError::NotFound);
         }
-        let roots = collect_attribution_roots(state).await;
+        let (roots, has_every_agent) = collect_attribution_roots(state).await;
+        // Without every agent, the check below could miss that the server shares an agent's group.
+        if !has_every_agent {
+            return Err(StopServerError::SignalFailed);
+        }
         let ps_table = read_process_table().await;
         let group = match stoppable_group(pid, &ps_table, &roots, std::process::id()) {
             Ok(group) => group,
@@ -173,8 +181,29 @@ impl LocalServerMonitor {
         if let Err(error) = terminate_group(group).await {
             return Err(error);
         }
+        let is_closed = Self::wait_until_closed(pid, port).await;
         self.poll_once(state).await;
-        Ok(())
+        if is_closed {
+            Ok(())
+        } else {
+            Err(StopServerError::SignalFailed)
+        }
+    }
+
+    /// Waits briefly for `pid` to stop listening on `port`. A process that left its group before
+    /// the kill can keep the port open.
+    async fn wait_until_closed(pid: u32, port: u16) -> bool {
+        let ipv4 = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+        let ipv6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+        for _ in 0..CLOSE_CHECKS {
+            let is_listening = Self::confirm_listener(ipv4, pid).await
+                || Self::confirm_listener(ipv6, pid).await;
+            if !is_listening {
+                return true;
+            }
+            tokio::time::sleep(STOP_CHECK_INTERVAL).await;
+        }
+        false
     }
 
     /// Confirms the process a preview was opened for still owns its listener. Only that process is
@@ -208,6 +237,7 @@ impl LocalServerMonitor {
         &self,
         state: &DaemonState,
     ) -> (LocalServersListResult, bool, bool) {
+        let _scanning = self.scanning.lock().await;
         let (servers, has_roots) = scan_attributed_local_servers(state).await;
         let snapshot = LocalServersListResult {
             servers,
@@ -803,8 +833,6 @@ async fn terminate_group(group: u32) -> Result<(), StopServerError> {
         tokio::time::sleep(STOP_CHECK_INTERVAL).await;
     }
     let _ = killpg(target, Signal::SIGKILL);
-    // Give the kernel a moment to close the listener before the list is read again.
-    tokio::time::sleep(STOP_CHECK_INTERVAL).await;
     Ok(())
 }
 
@@ -948,7 +976,8 @@ async fn run_command_with_timeout(program: &str, args: &[&str]) -> Option<String
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
+/// Collects the tracked roots, and whether every agent could be read.
+async fn collect_attribution_roots(state: &DaemonState) -> (AttributionRoots, bool) {
     let mut roots = AttributionRoots::default();
 
     for summary in state.pty_manager.list_summaries() {
@@ -961,7 +990,9 @@ async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
         }
     }
 
-    if let Ok(processes) = state.store.list_processes().await {
+    let processes = state.store.list_processes().await;
+    let has_every_agent = processes.is_ok();
+    if let Ok(processes) = processes {
         for row in processes {
             if row.kind != "agent" {
                 continue;
@@ -989,7 +1020,7 @@ async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
         roots.setup_by_pgid.insert(pgid, thread_id);
     }
 
-    roots
+    (roots, has_every_agent)
 }
 
 /// Formats a slice of PIDs as a comma-separated list for `lsof -p`.
@@ -1181,7 +1212,7 @@ async fn read_process_table() -> HashMap<u32, ProcessLink> {
 async fn scan_attributed_local_servers(
     state: &DaemonState,
 ) -> (Vec<DiscoveredLocalServerInfo>, bool) {
-    let roots = collect_attribution_roots(state).await;
+    let (roots, _) = collect_attribution_roots(state).await;
     if roots.is_empty() {
         return (Vec::new(), false);
     }
