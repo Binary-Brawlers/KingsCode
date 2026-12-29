@@ -5,7 +5,6 @@ import {
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
 import type { OrchestrationV2ThreadTranscript, ScopedThreadRef } from "@kingscode/contracts";
-import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
@@ -14,36 +13,34 @@ import { m } from "./i18n/messages";
 import { saveTextFile } from "./lib/saveTextFile";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentThreadDetails, threadEnvironment } from "./state/threads";
-import { loadWholeThread, threadMarkdown, threadMarkdownFilename } from "./threadExport.logic";
+import {
+  loadWholeThread,
+  threadMarkdown,
+  threadMarkdownFilename,
+  threadRead,
+  type LoadedThread,
+  type ThreadRead,
+} from "./threadExport.logic";
 
 const LOAD_TIMEOUT_MS = 30_000;
 
-type LoadedThread = OrchestrationV2ThreadTranscript & { readonly hasMoreHistory: boolean };
-type ThreadRead = LoadedThread | "unavailable" | null;
-
-/** Reads every turn of a thread on any connected machine, also when it is not open. */
+/**
+ * Reads every turn of a thread on any connected machine, also when it is not open. Stops between
+ * pages once `isActive` says the result is no longer wanted.
+ */
 export async function readWholeThread(
   ref: ScopedThreadRef,
+  isActive?: () => boolean,
 ): Promise<OrchestrationV2ThreadTranscript> {
   // Not the "quiet" thread: that one leaves out text an agent is still writing.
-  const snapshotAtom = Atom.make((get): ThreadRead => {
-    const state = get(environmentThreadDetails.stateAtom(ref));
-    const thread = Option.getOrNull(state.data);
-    if (state.status === "deleted") return "unavailable";
-    if (thread === null) return Option.isNone(state.error) ? null : "unavailable";
-    if (state.history.loading) return null;
-    return {
-      threadId: ref.threadId,
-      title: thread.thread.title,
-      updatedAt: thread.updatedAt,
-      items: thread.visibleTurnItems,
-      hasMoreHistory: state.history.hasMoreHistory,
-    };
-  });
+  const snapshotAtom = Atom.make((get) =>
+    threadRead(ref.threadId, get(environmentThreadDetails.stateAtom(ref))),
+  );
   // Keeps the thread open between pages, also when it is not the one on screen.
   const unmount = appAtomRegistry.mount(snapshotAtom);
   try {
     return await loadWholeThread({
+      isActive,
       readThread: () => settledThread(snapshotAtom),
       loadEarlier: async () => {
         const result = await runAtomCommand(

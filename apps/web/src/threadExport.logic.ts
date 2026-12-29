@@ -1,7 +1,13 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@kingscode/contracts";
+import type { EnvironmentThreadState } from "@kingscode/client-runtime/state/threads";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadTranscript,
+  ThreadId,
+} from "@kingscode/contracts";
 import { splitsSurrogatePair } from "@kingscode/shared/assistantCitations";
 import { sentMessageFromToolItem } from "@kingscode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
@@ -70,18 +76,40 @@ export function threadMarkdown(thread: ExportedThread, resolve: MessageResolver 
   return `${[`# ${thread.title}`, ...sections].join("\n\n")}\n`;
 }
 
+export type LoadedThread = OrchestrationV2ThreadTranscript & { readonly hasMoreHistory: boolean };
+export type ThreadRead = LoadedThread | "unavailable" | null;
+
+/**
+ * The thread as its machine has it now, or null while that is still loading. A thread opens with
+ * the copy saved on this device, which can miss newer turns, so only a synchronized one counts.
+ */
+export function threadRead(threadId: ThreadId, state: EnvironmentThreadState): ThreadRead {
+  if (state.status === "deleted") return "unavailable";
+  if (state.status !== "live") return Option.isNone(state.error) ? null : "unavailable";
+  if (Option.isNone(state.data) || state.history.loading) return null;
+  const thread = state.data.value;
+  return {
+    threadId,
+    title: thread.thread.title,
+    updatedAt: thread.updatedAt,
+    items: thread.visibleTurnItems,
+    hasMoreHistory: state.history.hasMoreHistory,
+  };
+}
+
 /**
  * Pages back until the whole thread is loaded. A thread opens with only its recent turns, so
  * without this the file would silently miss its start. `readThread` resolves once no page is
- * loading, and rejects when the thread cannot be read.
+ * loading, and rejects when the thread cannot be read. A read that is no longer active ends early.
  */
 export async function loadWholeThread<Thread extends { readonly hasMoreHistory: boolean }>(input: {
   readonly readThread: () => Promise<Thread>;
+  readonly isActive?: (() => boolean) | undefined;
   readonly loadEarlier: () => Promise<"loaded" | "noop" | "busy" | "error">;
 }): Promise<Thread> {
   for (;;) {
     const thread = await input.readThread();
-    if (!thread.hasMoreHistory) return thread;
+    if (!thread.hasMoreHistory || input.isActive?.() === false) return thread;
     const result = await input.loadEarlier();
     // "noop" with history left means nothing more can be read, which would cut the file short.
     if (result === "noop" && (await input.readThread()).hasMoreHistory) {

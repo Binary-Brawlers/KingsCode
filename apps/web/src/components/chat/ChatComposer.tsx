@@ -3440,7 +3440,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           targetKey,
           pendingImports: pendingThreadImportsRef.current,
           countReservedAttachments: countReservedAttachmentsStable,
-          load: async () => threadContextAttachment(ref.environmentId, await readWholeThread(ref)),
+          load: async () =>
+            threadContextAttachment(ref.environmentId, await readWholeThread(ref, isActive)),
           isActive,
           attach: attachDroppedThreadFile,
           onLimitReached: () => {

@@ -1,8 +1,18 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@kingscode/contracts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "@kingscode/client-runtime/state/threads";
+import { ThreadId, type OrchestrationV2ProjectedTurnItem } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { loadWholeThread, threadMarkdown, threadMarkdownFilename } from "./threadExport.logic";
+import {
+  loadWholeThread,
+  threadMarkdown,
+  threadMarkdownFilename,
+  threadRead,
+} from "./threadExport.logic";
 
 const at = DateTime.makeUnsafe("2026-12-28T10:32:00.000Z");
 const row = (item: Record<string, unknown>) =>
@@ -51,6 +61,28 @@ describe("threadMarkdown", () => {
   });
 });
 
+describe("threadRead", () => {
+  const threadId = ThreadId.make("thread-1");
+  const state = (status: EnvironmentThreadState["status"], error?: string) =>
+    ({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      status,
+      error: Option.fromUndefinedOr(error),
+      data: Option.some({ thread: { title: "T" }, updatedAt: at, visibleTurnItems: [] }),
+    }) as unknown as EnvironmentThreadState;
+
+  it("waits for the machine's own copy instead of using the one saved here", () => {
+    expect(threadRead(threadId, state("cached"))).toBeNull();
+    expect(threadRead(threadId, state("synchronizing"))).toBeNull();
+    expect(threadRead(threadId, state("live"))).toMatchObject({ threadId, title: "T" });
+  });
+
+  it("gives up on a thread that is deleted or cannot synchronize", () => {
+    expect(threadRead(threadId, state("deleted"))).toBe("unavailable");
+    expect(threadRead(threadId, state("cached", "offline"))).toBe("unavailable");
+  });
+});
+
 describe("loadWholeThread", () => {
   const pages = (count: number) => {
     let left = count;
@@ -69,6 +101,13 @@ describe("loadWholeThread", () => {
 
   it("loads every earlier page first", async () => {
     expect((await loadWholeThread(pages(3))).items).toHaveLength(4);
+  });
+
+  it("stops paging once the result is no longer wanted", async () => {
+    let checks = 0;
+    const loaded = await loadWholeThread({ ...pages(3), isActive: () => ++checks < 2 });
+    expect(loaded.hasMoreHistory).toBe(true);
+    expect(checks).toBe(2);
   });
 
   it.each(["error", "noop"] as const)(
