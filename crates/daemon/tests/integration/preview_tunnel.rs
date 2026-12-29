@@ -516,6 +516,105 @@ async fn read_json_response(response: Response) -> Value {
     ok_or_panic(serde_json::from_slice(&bytes), "decode HTTP response")
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() {
+    let (_data_dir, handle) = start_test_daemon().await;
+    let listener = ok_or_panic(
+        std::net::TcpListener::bind("127.0.0.1:0"),
+        "bind dev server",
+    );
+    let port = ok_or_panic(listener.local_addr(), "read dev server address").port();
+    let socket = std::os::fd::OwnedFd::from(listener);
+    // Bash stands in for the agent. Job control puts the background job, which holds the
+    // listening socket, in its own process group, as an agent's command runner does.
+    let mut agent = ok_or_panic(
+        tokio::process::Command::new("bash")
+            .args([
+                "-c",
+                "exec 3<&0 </dev/null; set -m; sleep 60 <&3 3<&- & exec 3<&-; wait; exec sleep 60",
+            ])
+            .stdin(std::process::Stdio::from(socket))
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn(),
+        "start agent",
+    );
+    let agent_pid = i64::from(some_or_panic(agent.id(), "agent pid"));
+    let state = handle.state();
+    let project_root = ok_or_panic(tempfile::tempdir(), "create project folder");
+    let project_params = ok_or_panic(
+        serde_json::from_value(json!({ "rootPath": project_root.path() })),
+        "decode project",
+    );
+    let project = ok_or_panic(
+        state.store.add_project(project_params).await,
+        "add project",
+    );
+    let thread_params = ok_or_panic(
+        serde_json::from_value(json!({ "projectId": project.id })),
+        "decode thread",
+    );
+    let thread = ok_or_panic(
+        state.store.create_thread(thread_params, "claude-code").await,
+        "create thread",
+    );
+    ok_or_panic(
+        state
+            .store
+            .register_process(Some(&thread.id), "agent", agent_pid, agent_pid, 0)
+            .await,
+        "register agent",
+    );
+
+    let mut owner = connect_rpc(&handle, state.token.as_str()).await;
+    let preview_token = insert_paired_client(&handle, "preview-client", "preview:operate").await;
+    let mut preview_only = connect_rpc(&handle, &preview_token).await;
+
+    let mut server_pid = None;
+    for _ in 0..50 {
+        let list = state.local_servers.poll_once(state).await;
+        server_pid = list
+            .servers
+            .iter()
+            .find(|server| server.port == port)
+            .and_then(|server| server.pid);
+        if server_pid.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let server_pid = some_or_panic(server_pid, "discover dev server");
+    let params = json!({ "pid": server_pid, "port": port });
+
+    assert_rpc_error(
+        preview_rpc(&mut preview_only, "local_servers.stop", params.clone()).await,
+        "forbidden",
+    );
+    // The agent runs, but it does not own this port, so its PID is refused.
+    assert_rpc_error(
+        preview_rpc(
+            &mut owner,
+            "local_servers.stop",
+            json!({ "pid": agent_pid, "port": port }),
+        )
+        .await,
+        "local_server_not_found",
+    );
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+
+    ok_or_panic(
+        preview_rpc(&mut owner, "local_servers.stop", params.clone()).await,
+        "stop dev server",
+    );
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    assert!(ok_or_panic(agent.try_wait(), "read agent status").is_none());
+    assert_rpc_error(
+        preview_rpc(&mut owner, "local_servers.stop", params).await,
+        "local_server_not_found",
+    );
+}
+
 #[tokio::test]
 async fn preview_rpcs_require_scope_and_a_discovered_port() {
     let (_data_dir, handle) = start_test_daemon().await;

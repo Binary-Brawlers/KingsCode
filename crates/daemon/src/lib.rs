@@ -323,6 +323,7 @@ impl DaemonState {
     pub fn system_info(&self) -> SystemInfo {
         SystemInfo {
             project_transfer: Some(true),
+            local_server_stop: Some(local_servers::CAN_STOP_SERVERS),
             environment_id: self.environment_id.clone(),
             app_name: "KingsCode".to_string(),
             version: self.app_version.clone(),

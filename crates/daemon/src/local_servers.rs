@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use kingscode_protocol::{
     DiscoveredLocalServerInfo, LocalServerAgentAttribution, LocalServerTerminalAttribution,
-    LocalServersListResult,
+    LocalServersListResult, RpcError,
 };
 use parking_lot::Mutex;
 #[cfg(target_os = "macos")]
@@ -46,6 +46,47 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 const LSOF_PID_BATCH_SIZE: usize = 200;
 const MAX_ANCESTRY_DEPTH: usize = 64;
+/// Whether this platform can stop a discovered server. Matches the platforms that discover them.
+pub(crate) const CAN_STOP_SERVERS: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+/// How long a server gets to shut down cleanly before it is killed.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(3);
+#[cfg(unix)]
+const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Why a discovered local server could not be stopped (`local_servers.stop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopServerError {
+    NotFound,
+    /// Its process group also holds KingsCode, an agent, a terminal shell, or a setup script.
+    SharedGroup,
+    Unsupported,
+    SignalFailed,
+}
+
+impl StopServerError {
+    pub(crate) fn into_rpc_error(self) -> RpcError {
+        let (code, message) = match self {
+            Self::NotFound => ("local_server_not_found", "The server already stopped"),
+            Self::SharedGroup => (
+                "local_server_shared_group",
+                "This server can't be stopped without stopping what started it",
+            ),
+            Self::Unsupported => (
+                "local_server_stop_unsupported",
+                "Stopping servers is not supported on this platform",
+            ),
+            Self::SignalFailed => (
+                "local_server_signal_failed",
+                "The server's processes could not be signaled",
+            ),
+        };
+        RpcError {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+}
 
 /// Manages on-demand polling and change broadcasts for discovered local dev servers.
 pub struct LocalServerMonitor {
@@ -102,6 +143,38 @@ impl LocalServerMonitor {
     pub async fn poll_once(&self, state: &DaemonState) -> LocalServersListResult {
         let (snapshot, _, _) = self.poll_once_with_status(state).await;
         snapshot
+    }
+
+    /// Stops a discovered server and publishes the updated list. A fresh scan must still attribute
+    /// `port` to `pid`, so a stale or made-up PID never reaches another program.
+    pub(crate) async fn stop(
+        &self,
+        state: &DaemonState,
+        pid: u32,
+        port: u16,
+    ) -> Result<(), StopServerError> {
+        if !CAN_STOP_SERVERS {
+            return Err(StopServerError::Unsupported);
+        }
+        let snapshot = self.poll_once(state).await;
+        let is_listed = snapshot
+            .servers
+            .iter()
+            .any(|server| server.pid == Some(pid) && server.port == port);
+        if !is_listed {
+            return Err(StopServerError::NotFound);
+        }
+        let roots = collect_attribution_roots(state).await;
+        let ps_table = read_process_table().await;
+        let group = match stoppable_group(pid, &ps_table, &roots, std::process::id()) {
+            Ok(group) => group,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = terminate_group(group).await {
+            return Err(error);
+        }
+        self.poll_once(state).await;
+        Ok(())
     }
 
     /// Confirms the process a preview was opened for still owns its listener. Only that process is
@@ -683,6 +756,63 @@ fn attribute_pid(
     None
 }
 
+/// The process group to signal to stop the server `pid`, unless signaling it would also stop
+/// KingsCode or a process KingsCode tracks: an agent, a terminal shell, or a setup script.
+pub fn stoppable_group(
+    pid: u32,
+    ps_table: &HashMap<u32, ProcessLink>,
+    roots: &AttributionRoots,
+    daemon_pid: u32,
+) -> Result<u32, StopServerError> {
+    let Some(group) = ps_table.get(&pid).map(|link| link.pgid) else {
+        return Err(StopServerError::NotFound);
+    };
+    let is_shared = std::iter::once(&daemon_pid)
+        .chain(roots.pty_by_pid.keys())
+        .chain(roots.agent_by_leader_pid.keys())
+        .chain(roots.agent_by_pgid.keys())
+        .chain(roots.setup_by_pgid.keys())
+        .any(|root| *root == group || ps_table.get(root).is_some_and(|link| link.pgid == group));
+    // `killpg` reads group 0 as the caller's own group, and group 1 belongs to init.
+    if group <= 1 || is_shared {
+        return Err(StopServerError::SharedGroup);
+    }
+    Ok(group)
+}
+
+/// Asks a process group to exit, then kills whatever is left after `STOP_GRACE`.
+#[cfg(unix)]
+async fn terminate_group(group: u32) -> Result<(), StopServerError> {
+    use nix::errno::Errno;
+    use nix::sys::signal::{Signal, killpg};
+
+    let Ok(raw_group) = i32::try_from(group) else {
+        return Err(StopServerError::SignalFailed);
+    };
+    let target = nix::unistd::Pid::from_raw(raw_group);
+    match killpg(target, Signal::SIGTERM) {
+        Ok(()) => {}
+        Err(Errno::ESRCH) => return Err(StopServerError::NotFound),
+        Err(_) => return Err(StopServerError::SignalFailed),
+    }
+    let started = tokio::time::Instant::now();
+    while started.elapsed() < STOP_GRACE {
+        if killpg(target, None).is_err() {
+            return Ok(());
+        }
+        tokio::time::sleep(STOP_CHECK_INTERVAL).await;
+    }
+    let _ = killpg(target, Signal::SIGKILL);
+    // Give the kernel a moment to close the listener before the list is read again.
+    tokio::time::sleep(STOP_CHECK_INTERVAL).await;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn terminate_group(_group: u32) -> Result<(), StopServerError> {
+    Err(StopServerError::Unsupported)
+}
+
 /// Returns sorted, deduplicated PIDs belonging to KingsCode's tracked PTY, agent, or setup
 /// process trees that are eligible to own a discovered local server.
 ///
@@ -1026,6 +1156,28 @@ fn read_proc_tcp_listeners_for_pids(candidate_pids: &[u32]) -> Vec<RawTcpListene
     listeners
 }
 
+/// Reads the parent and process group of every running process.
+async fn read_process_table() -> HashMap<u32, ProcessLink> {
+    #[cfg(target_os = "macos")]
+    {
+        match run_command_with_timeout("ps", &["-ax", "-o", "pid=,ppid=,pgid="]).await {
+            Some(stdout) => parse_ps_table(&stdout),
+            None => HashMap::new(),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match tokio::task::spawn_blocking(read_proc_process_table).await {
+            Ok(table) => table,
+            Err(_) => HashMap::new(),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        HashMap::new()
+    }
+}
+
 async fn scan_attributed_local_servers(
     state: &DaemonState,
 ) -> (Vec<DiscoveredLocalServerInfo>, bool) {
@@ -1039,11 +1191,7 @@ async fn scan_attributed_local_servers(
         let daemon_pid = std::process::id();
         // Query the lightweight process table first so `lsof` only inspects KingsCode's own
         // tracked process trees instead of every process on the host.
-        let ps_out = run_command_with_timeout("ps", &["-ax", "-o", "pid=,ppid=,pgid="]).await;
-        let ps_table = match ps_out {
-            Some(stdout) => parse_ps_table(&stdout),
-            None => HashMap::new(),
-        };
+        let ps_table = read_process_table().await;
         let candidate_pids = collect_candidate_pids(&ps_table, &roots, daemon_pid);
         if candidate_pids.is_empty() {
             return (Vec::new(), true);
@@ -1099,8 +1247,9 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{
-        AttributionRoots, KINGSCODE_DEV_UI_PORT, ProcessLink, RawTcpListener, attribute_listeners,
-        parse_lsof_tcp_listeners, parse_ps_table, unescape_lsof_command,
+        AttributionRoots, KINGSCODE_DEV_UI_PORT, ProcessLink, RawTcpListener, StopServerError,
+        attribute_listeners, parse_lsof_tcp_listeners, parse_ps_table, stoppable_group,
+        unescape_lsof_command,
     };
 
     #[test]
@@ -1373,6 +1522,43 @@ nnot-a-port
         assert!(!super::LocalServerMonitor::confirm_listener(addr, 1).await);
         drop(listener);
         assert!(!super::LocalServerMonitor::confirm_listener(addr, own_pid).await);
+    }
+
+    #[test]
+    fn only_a_server_in_its_own_process_group_can_be_stopped() {
+        let daemon_pid = 10;
+        // (pid, parent, group): each tracked root, plus a server started inside its group.
+        let processes = [
+            (10, 1, 10),
+            (11, 10, 10),
+            (20, 10, 20),
+            (21, 20, 20),
+            (30, 10, 30),
+            (31, 30, 30),
+            (40, 10, 40),
+            (41, 40, 40),
+            (22, 20, 22),
+            (23, 22, 22),
+            (50, 1, 0),
+        ];
+        let mut table = HashMap::new();
+        for (pid, ppid, pgid) in processes {
+            table.insert(pid, ProcessLink { ppid, pgid });
+        }
+        let roots = AttributionRoots {
+            pty_by_pid: HashMap::from([(20, ("thread".to_string(), "terminal".to_string()))]),
+            agent_by_leader_pid: HashMap::from([(30, "thread".to_string())]),
+            agent_by_pgid: HashMap::from([(30, (30, "thread".to_string()))]),
+            setup_by_pgid: HashMap::from([(40, "thread".to_string())]),
+        };
+        let group_of = |pid| stoppable_group(pid, &table, &roots, daemon_pid);
+
+        // A terminal job: `npm run dev` (22) and the server it started (23).
+        assert_eq!(group_of(23), Ok(22));
+        for shared in [11, 21, 31, 41, 50] {
+            assert_eq!(group_of(shared), Err(StopServerError::SharedGroup));
+        }
+        assert_eq!(group_of(99), Err(StopServerError::NotFound));
     }
 
     #[test]

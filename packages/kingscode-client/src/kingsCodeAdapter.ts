@@ -353,6 +353,8 @@ import {
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewSessionSnapshot,
+  PreviewStopLocalServerError,
+  type PreviewStopLocalServerInput,
   type Project as ContractProject,
   type ProjectEnsureScratchResult,
   type ProjectListEntriesInput,
@@ -2774,6 +2776,7 @@ export function mapSystemToServerConfig(
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
+      localServerStop: info.localServerStop === true,
       storageCleanup: true,
       storageCleanupRun: true,
       projectWorktreeCleanup: true,
@@ -7779,6 +7782,15 @@ function cloudReadForbidden(error: unknown): EnvironmentAuthorizationError | nul
       })
     : null;
 }
+
+/** The daemon's `local_servers.stop` error codes, as the reasons the Stop button explains. */
+const STOP_LOCAL_SERVER_REASONS: ReadonlyMap<string, PreviewStopLocalServerError["reason"]> =
+  new Map([
+    ["local_server_not_found", "not-found"],
+    ["local_server_shared_group", "shared-group"],
+    ["local_server_stop_unsupported", "unsupported"],
+    ["local_server_signal_failed", "signal-failed"],
+  ]);
 
 function mapAuthAccessSubscribeError(error: unknown): AuthAccessStreamError {
   if (error instanceof DaemonRpcError && error.code === "forbidden") {
@@ -14784,6 +14796,19 @@ export function createKingsCodeRpcSessionLayer(
                   !input.tabId && previewRegistry ? previewRegistry.close(input) : Effect.void,
                 ),
                 Effect.asVoid,
+              );
+            }
+            case WS_METHODS.previewStopLocalServer: {
+              const input = payload as PreviewStopLocalServerInput;
+              return runDaemonRpc("local_servers.stop", input).pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => {
+                  const reason =
+                    error instanceof DaemonRpcError
+                      ? STOP_LOCAL_SERVER_REASONS.get(error.code)
+                      : undefined;
+                  return reason ? new PreviewStopLocalServerError({ reason, cause: error }) : error;
+                }),
               );
             }
             case WS_METHODS.previewList: {

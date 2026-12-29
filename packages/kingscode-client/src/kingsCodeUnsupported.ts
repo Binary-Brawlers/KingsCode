@@ -170,6 +170,7 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   WS_METHODS.previewClearProfile,
   WS_METHODS.previewReportProfiles,
   WS_METHODS.previewReportStatus,
+  WS_METHODS.previewStopLocalServer,
   WS_METHODS.subscribePreviewEvents,
   WS_METHODS.subscribeDiscoveredLocalServers,
   WS_METHODS.subscribeAuthAccess,
@@ -319,7 +320,6 @@ export const UNAVAILABLE_RPC_FEATURES: ReadonlyMap<string, string> = new Map<str
   [WS_METHODS.issueTrackersBindProject, "Connecting issue trackers"],
 
   // Previews and devices
-  [WS_METHODS.previewStopLocalServer, "Stopping local servers"],
   [WS_METHODS.deviceConfigure, "Device support"],
   [WS_METHODS.deviceList, "Device support"],
   [WS_METHODS.deviceTestHost, "Device support"],

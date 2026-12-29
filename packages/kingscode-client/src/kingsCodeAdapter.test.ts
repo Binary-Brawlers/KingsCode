@@ -770,6 +770,33 @@ describe("KingsCode adapter preview forwarding", () => {
       ["preview.close", { threadId }],
     ]);
   });
+
+  it("stops a local server and explains why one can't be stopped", async () => {
+    const input = { pid: 4242, port: 3000 };
+    const rpc = vi
+      .fn()
+      .mockReturnValueOnce({ stopped: true })
+      .mockImplementationOnce(() => {
+        throw new DaemonRpcError({ code: "local_server_shared_group", message: "shared" });
+      });
+    await runPreview(
+      remoteConnection,
+      (client) =>
+        Effect.gen(function* () {
+          yield* client[WS_METHODS.previewStopLocalServer](input);
+          const error = yield* Effect.flip(client[WS_METHODS.previewStopLocalServer](input));
+          expect(error).toMatchObject({
+            _tag: "PreviewStopLocalServerError",
+            reason: "shared-group",
+          });
+        }),
+      rpc,
+    );
+    expect(rpc.mock.calls).toEqual([
+      ["local_servers.stop", input],
+      ["local_servers.stop", input],
+    ]);
+  });
 });
 
 function sampleClaudeProbe(overrides: Partial<AgentProbe> = {}): AgentProbe {
