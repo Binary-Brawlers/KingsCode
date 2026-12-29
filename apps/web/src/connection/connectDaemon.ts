@@ -9,7 +9,7 @@ import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
 export type ConnectDaemonRequest =
-  | { readonly action: "status" | "disable" | "cloud-cancel" }
+  | { readonly action: "status" | "disable" | "cloud-cancel" | "desktop-link" }
   | {
       readonly action: "cloud-enable";
       readonly label?: string;
@@ -66,6 +66,13 @@ const ConnectDevice = Schema.Struct({
 });
 export type ConnectDevice = typeof ConnectDevice.Type;
 
+const ConnectAccountMachine = Schema.Struct({
+  environmentId: Schema.String,
+  label: Schema.String,
+  online: Schema.Boolean,
+});
+export type ConnectAccountMachine = typeof ConnectAccountMachine.Type;
+
 const ConnectPairingRequest = Schema.Struct({
   deviceId: Schema.String,
   label: Schema.String,
@@ -121,6 +128,7 @@ const ConnectDaemonResponse = Schema.Struct({
   label: Schema.optionalKey(Schema.NullOr(Schema.String)),
   routes: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   devices: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectDevice))),
+  machines: Schema.optionalKey(Schema.NullOr(Schema.Array(ConnectAccountMachine))),
   link: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -148,6 +156,7 @@ export interface ConnectHostStatus {
   readonly label: string | null;
   readonly routes: ReadonlyArray<string>;
   readonly devices: ReadonlyArray<ConnectDevice>;
+  readonly machines?: ReadonlyArray<ConnectAccountMachine>;
 }
 
 export interface ConnectDaemonResult {
@@ -250,6 +259,7 @@ export async function requestConnectDaemon(
     label,
     routes,
     devices,
+    machines,
     link,
     secret,
   } = decoded.value;
@@ -266,6 +276,7 @@ export async function requestConnectDaemon(
       label: label ?? null,
       routes: routes ?? [],
       devices: devices ?? [],
+      machines: machines ?? [],
     },
     error: error ?? null,
     join: join ?? null,

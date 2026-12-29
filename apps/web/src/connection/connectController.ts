@@ -1,9 +1,15 @@
-import type { ConnectLink, ConnectMachine } from "@kingscode/client/connect";
+import {
+  connectLinkDeviceId,
+  type ConnectLink,
+  type ConnectMachine,
+} from "@kingscode/client/connect";
 
 /** What the UI may see. The link's token and key stay inside the controller. */
 export interface ConnectState {
   readonly status: "loading" | "off" | "connecting" | "on";
   readonly origin: string | null;
+  /** Non-secret SHA-256 device ID of this app's current Connect link, if connected. */
+  readonly deviceId: string | null;
   readonly machines: ReadonlyArray<ConnectMachine>;
   /** False until the first successful sync of this link. */
   readonly synced: boolean;
@@ -13,6 +19,7 @@ export interface ConnectState {
 export const INITIAL_CONNECT_STATE: ConnectState = {
   status: "loading",
   origin: null,
+  deviceId: null,
   machines: [],
   synced: false,
   error: null,
@@ -131,7 +138,12 @@ export function createConnectController(deps: ConnectControllerDeps) {
       return;
     }
     link = saved;
-    publish({ ...INITIAL_CONNECT_STATE, status: "on", origin: saved.origin });
+    publish({
+      ...INITIAL_CONNECT_STATE,
+      status: "on",
+      origin: saved.origin,
+      deviceId: connectLinkDeviceId(saved),
+    });
     await refresh();
   };
 
@@ -141,7 +153,12 @@ export function createConnectController(deps: ConnectControllerDeps) {
     const forGeneration = ++generation;
     link = null;
     deps.clear();
-    publish({ ...INITIAL_CONNECT_STATE, status: "connecting", origin: next.origin });
+    publish({
+      ...INITIAL_CONNECT_STATE,
+      status: "connecting",
+      origin: next.origin,
+      deviceId: connectLinkDeviceId(next),
+    });
     let machines: ReadonlyArray<ConnectMachine>;
     try {
       machines = await sync(next, forGeneration);

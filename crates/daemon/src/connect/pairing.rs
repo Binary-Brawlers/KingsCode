@@ -318,7 +318,7 @@ pub(super) struct Machine {
     pub(super) environment_id: String,
     pub(super) label: String,
     pub(super) public_key: String,
-    online: bool,
+    pub(super) online: bool,
 }
 
 struct Asked {

@@ -607,7 +607,12 @@ async fn serve(
     let Some(id) = active else {
         tx.send(json!({"pending":true})).await;
         // Only a computer on the account hands out device keys, and the request was sealed with one.
-        if grant.is_none() && cfg.cloud && !cfg.denied.iter().any(|denied| denied == device) {
+        // Never self-grant this computer's own desktop client; another computer's desktop client
+        // or a Cloud device can be accepted automatically.
+        if grant.is_none()
+            && device != cfg.desktop_device(&state.environment_id)
+            && !cfg.denied.iter().any(|denied| denied == device)
+        {
             super::accept_known_device(state, device);
         }
         return;
