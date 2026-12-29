@@ -21,7 +21,7 @@ import {
   PlayIcon,
   PlusIcon,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
 import { isElectron } from "~/env";
@@ -36,16 +36,19 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { BotAvatar } from "./BotAvatar";
+import { KnightFigure } from "../knights/KnightFigure";
+import { knightLook } from "../knights/knightLook.logic";
+import { useKnightLive } from "../knights/useKnightLive";
 import { BotCompanionControls } from "./BotCompanionControls";
 import { BotChatTab } from "./BotChatTab";
-import { taskModelSelection } from "./BotModelPicker";
+import { taskModelSelection } from "./botModel.logic";
 import { BotOverviewTab } from "./BotOverviewTab";
 import { BotQuickModelButton } from "./BotQuickModelButton";
-import { BotSetupTab } from "./BotSetupTab";
 import { BotsHome } from "./BotsHome";
+import { KnightEditor } from "./KnightEditor";
 import { NewBotDialog } from "./NewBotDialog";
 import type { BotAvatarReaction, BotMood } from "./botAvatar.logic";
+import type { KingsBotActivity } from "./kingsBot.logic";
 import {
   activeBotRun,
   botMood,
@@ -97,11 +100,11 @@ export function BotsPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
-          <WorkspaceBreadcrumb ariaLabel={gt("Bots breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt("Knights breadcrumb")}>
             {selected === null ? (
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
-                  <T>Agents</T>
+                  <T>Knights</T>
                 </h1>
               </WorkspaceBreadcrumbItem>
             ) : (
@@ -112,7 +115,7 @@ export function BotsPage() {
                     className="truncate hover:text-foreground"
                     onClick={() => void navigate({ to: "/bots", search: {} })}
                   >
-                    {gt("Agents")}
+                    {gt("Knights")}
                   </button>
                 </WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbItem current>
@@ -128,13 +131,13 @@ export function BotsPage() {
           {selected === null && daemonActive && bots.length > 0 ? (
             <Button size="sm" onClick={() => setNewBot({})}>
               <PlusIcon className="size-3.5" />
-              {gt("New agent")}
+              {gt("New knight")}
             </Button>
           ) : null}
         </WorkspacePageHeader>
         {!daemonActive ? (
           <p className="p-6 text-sm text-muted-foreground">
-            {gt("Bots run in the KingsCode app.")}
+            {gt("Knights run in the KingsCode app.")}
           </p>
         ) : error !== null ? (
           <p role="alert" className="p-6 text-sm text-destructive">
@@ -142,7 +145,7 @@ export function BotsPage() {
           </p>
         ) : !loaded ? (
           <p className="p-6 text-sm text-muted-foreground" role="status">
-            {gt("Loading bots…")}
+            {gt("Loading knights…")}
           </p>
         ) : selected === null ? (
           <BotsHome
@@ -282,56 +285,15 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-4 px-4 py-4 sm:px-6">
-          <button
-            type="button"
-            aria-label={gt("Customize {bot} appearance", { bot: bot.name })}
-            title={gt("Customize appearance")}
-            className="rounded-2xl transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() =>
-              void navigate({
-                to: "/bots",
-                search: { bot: bot.id, tab: "setup", section: "profile" },
-              })
-            }
-          >
-            <BotAvatar
-              avatar={bot.avatar}
-              avatarKey={bot.id}
-              size="xl"
-              className="size-24"
-              activity={activity}
-              mood={effectiveMood}
-              reaction={reaction}
-              interactive
-            />
-          </button>
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <h2 className="truncate text-lg font-semibold">{bot.name}</h2>
-            <p
-              className={cn(
-                "text-sm",
-                mood === "needs-you"
-                  ? "text-warning-foreground"
-                  : mood === "failing"
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-              )}
-            >
-              {offline
-                ? gt("Offline")
-                : waking
-                  ? gt("Waking up…")
-                  : botStatusLine(bot, summary, nowMs, messages)}
-            </p>
-            {bot.purpose.length === 0 ? null : (
-              <p className="line-clamp-2 text-xs text-muted-foreground">{bot.purpose}</p>
-            )}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <Button
-                size="xs"
-                variant="ghost"
-                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+        {/* The edit screen has the knight, its name and its buttons itself. */}
+        {tab === "setup" ? null : (
+          <>
+            <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-4 px-4 py-4 sm:px-6">
+              <button
+                type="button"
+                aria-label={gt("Customize {bot} appearance", { bot: bot.name })}
+                title={gt("Customize appearance")}
+                className="rounded-2xl transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() =>
                   void navigate({
                     to: "/bots",
@@ -339,171 +301,208 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
                   })
                 }
               >
-                <PaletteIcon className="size-3" />
-                {gt("Edit look")}
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
-                onClick={() =>
-                  void navigate({
-                    to: "/bots",
-                    search: { bot: bot.id, tab: "setup", section: "knowledge" },
-                  })
-                }
-              >
-                <BookOpenIcon className="size-3" />
-                {gt("Knowledge & skills")}
-              </Button>
-              <BotQuickModelButton bot={bot} mode="default" size="xs" />
+                <AgentKnight bot={bot} activity={activity} reaction={reaction} />
+              </button>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <h2 className="truncate text-lg font-semibold">{bot.name}</h2>
+                <p
+                  className={cn(
+                    "text-sm",
+                    mood === "needs-you"
+                      ? "text-warning-foreground"
+                      : mood === "failing"
+                        ? "text-destructive"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {offline
+                    ? gt("Offline")
+                    : waking
+                      ? gt("Waking up…")
+                      : botStatusLine(bot, summary, nowMs, messages)}
+                </p>
+                {bot.purpose.length === 0 ? null : (
+                  <p className="line-clamp-2 text-xs text-muted-foreground">{bot.purpose}</p>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      void navigate({
+                        to: "/bots",
+                        search: { bot: bot.id, tab: "setup", section: "profile" },
+                      })
+                    }
+                  >
+                    <PaletteIcon className="size-3" />
+                    {gt("Edit look")}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      void navigate({
+                        to: "/bots",
+                        search: { bot: bot.id, tab: "setup", section: "knowledge" },
+                      })
+                    }
+                  >
+                    <BookOpenIcon className="size-3" />
+                    {gt("Knowledge & skills")}
+                  </Button>
+                  <BotQuickModelButton bot={bot} mode="default" size="xs" />
+                </div>
+                {actionError === null ? null : (
+                  <p role="alert" className="text-xs text-destructive">
+                    {actionError}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Group aria-label={gt("Run {bot}", { bot: bot.name })}>
+                  <Button
+                    size="sm"
+                    disabled={!canRun}
+                    onPointerEnter={() => setReaction("eager")}
+                    onPointerLeave={() => setReaction("none")}
+                    onFocus={() => setReaction("eager")}
+                    onBlur={() => setReaction("none")}
+                    onClick={() => void runNow()}
+                  >
+                    <PlayIcon className="size-3.5" />
+                    {gt("Run now")}
+                  </Button>
+                  <GroupSeparator />
+                  <Popover open={promptOpen} onOpenChange={setPromptOpen}>
+                    <PopoverTrigger
+                      disabled={!canRun}
+                      render={
+                        <Button
+                          size="icon-sm"
+                          aria-label={gt("Give a one-time task…")}
+                          title={gt("Give a one-time task…")}
+                        />
+                      }
+                    >
+                      <ChevronDownIcon className="size-3.5" />
+                    </PopoverTrigger>
+                    <PopoverPopup align="end" width="md">
+                      <form className="grid gap-2" onSubmit={(event) => void submitCustomPrompt(event)}>
+                        <label className="grid gap-1.5" htmlFor="bot-run-prompt">
+                          <span className="text-sm font-medium">{gt("Give a one-time task")}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {gt(
+                              "Ask for something specific right now. Its regular routine stays the same.",
+                            )}
+                          </span>
+                        </label>
+                        <Textarea
+                          id="bot-run-prompt"
+                          rows={3}
+                          autoFocus
+                          value={customPrompt}
+                          placeholder={gt(
+                            "e.g. Give me a quick summary of what's most important today",
+                          )}
+                          onChange={(event) => setCustomPrompt(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                              event.preventDefault();
+                              event.currentTarget.form?.requestSubmit();
+                            }
+                          }}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                            <span>{gt("Model")}</span>
+                            <BotQuickModelButton
+                              bot={bot}
+                              mode="override"
+                              size="xs"
+                              override={runModelOverride}
+                              overrideSource={runModelOverride ? "manual" : null}
+                              onOverrideChange={setRunModelOverride}
+                            />
+                          </div>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={customPrompt.trim().length === 0}
+                          >
+                            <PlayIcon className="size-3.5" />
+                            {gt("Run")}
+                          </Button>
+                        </div>
+                      </form>
+                    </PopoverPopup>
+                  </Popover>
+                </Group>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onPointerEnter={() => setReaction(bot.paused ? "eager" : "sleepy")}
+                  onPointerLeave={() => setReaction("none")}
+                  onFocus={() => setReaction(bot.paused ? "eager" : "sleepy")}
+                  onBlur={() => setReaction("none")}
+                  onClick={() => {
+                    setReaction("none");
+                    void act(() => setBotPaused(bot.id, !bot.paused));
+                  }}
+                >
+                  {bot.paused ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
+                  {bot.paused ? gt("Resume") : gt("Pause")}
+                </Button>
+              </div>
             </div>
-            {actionError === null ? null : (
-              <p role="alert" className="text-xs text-destructive">
-                {actionError}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <Group aria-label={gt("Run {bot}", { bot: bot.name })}>
-              <Button
-                size="sm"
-                disabled={!canRun}
-                onPointerEnter={() => setReaction("eager")}
-                onPointerLeave={() => setReaction("none")}
-                onFocus={() => setReaction("eager")}
-                onBlur={() => setReaction("none")}
-                onClick={() => void runNow()}
-              >
-                <PlayIcon className="size-3.5" />
-                {gt("Run now")}
-              </Button>
-              <GroupSeparator />
-              <Popover open={promptOpen} onOpenChange={setPromptOpen}>
-                <PopoverTrigger
-                  disabled={!canRun}
-                  render={
-                    <Button
-                      size="icon-sm"
-                      aria-label={gt("Give a one-time task…")}
-                      title={gt("Give a one-time task…")}
-                    />
+            {bot.firstRun && tab !== "chat" ? (
+              <div className="mx-auto w-full max-w-5xl px-4 pb-3 sm:px-6">
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2.5">
+                  <MessageCircleIcon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{gt("Say hello to {bot}", { bot: bot.name })}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {gt(
+                        "Have a quick chat so it learns what you want and how you like your updates.",
+                      )}
+                    </p>
+                  </div>
+                  <Button size="xs" onClick={() => select("chat")}>
+                    {gt("Open chat")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {unscheduled ? (
+              <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-2 px-4 pb-3 text-xs text-muted-foreground sm:px-6">
+                <CalendarPlusIcon aria-hidden="true" className="size-3.5" />
+                <span className="min-w-0 flex-1">
+                  {gt("{bot} only checks in when you ask. Want it to run on a schedule?", {
+                    bot: bot.name,
+                  })}
+                </span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    void navigate({
+                      to: "/bots",
+                      search: { bot: bot.id, tab: "setup", section: "schedule" },
+                    })
                   }
                 >
-                  <ChevronDownIcon className="size-3.5" />
-                </PopoverTrigger>
-                <PopoverPopup align="end" width="md">
-                  <form className="grid gap-2" onSubmit={(event) => void submitCustomPrompt(event)}>
-                    <label className="grid gap-1.5" htmlFor="bot-run-prompt">
-                      <span className="text-sm font-medium">{gt("Give a one-time task")}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {gt(
-                          "Ask for something specific right now. Its regular routine stays the same.",
-                        )}
-                      </span>
-                    </label>
-                    <Textarea
-                      id="bot-run-prompt"
-                      rows={3}
-                      autoFocus
-                      value={customPrompt}
-                      placeholder={gt(
-                        "e.g. Give me a quick summary of what's most important today",
-                      )}
-                      onChange={(event) => setCustomPrompt(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                          event.preventDefault();
-                          event.currentTarget.form?.requestSubmit();
-                        }
-                      }}
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                        <span>{gt("Model")}</span>
-                        <BotQuickModelButton
-                          bot={bot}
-                          mode="override"
-                          size="xs"
-                          override={runModelOverride}
-                          overrideSource={runModelOverride ? "manual" : null}
-                          onOverrideChange={setRunModelOverride}
-                        />
-                      </div>
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={customPrompt.trim().length === 0}
-                      >
-                        <PlayIcon className="size-3.5" />
-                        {gt("Run")}
-                      </Button>
-                    </div>
-                  </form>
-                </PopoverPopup>
-              </Popover>
-            </Group>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onPointerEnter={() => setReaction(bot.paused ? "eager" : "sleepy")}
-              onPointerLeave={() => setReaction("none")}
-              onFocus={() => setReaction(bot.paused ? "eager" : "sleepy")}
-              onBlur={() => setReaction("none")}
-              onClick={() => {
-                setReaction("none");
-                void act(() => setBotPaused(bot.id, !bot.paused));
-              }}
-            >
-              {bot.paused ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
-              {bot.paused ? gt("Resume") : gt("Pause")}
-            </Button>
-          </div>
-        </div>
-        {bot.firstRun && tab !== "chat" ? (
-          <div className="mx-auto w-full max-w-5xl px-4 pb-3 sm:px-6">
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2.5">
-              <MessageCircleIcon aria-hidden="true" className="size-4 shrink-0 text-primary" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{gt("Say hello to {bot}", { bot: bot.name })}</p>
-                <p className="text-xs text-muted-foreground">
-                  {gt(
-                    "Have a quick chat so it learns what you want and how you like your updates.",
-                  )}
-                </p>
+                  {gt("Set a schedule")}
+                </Button>
               </div>
-              <Button size="xs" onClick={() => select("chat")}>
-                {gt("Open chat")}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-        {unscheduled ? (
-          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-2 px-4 pb-3 text-xs text-muted-foreground sm:px-6">
-            <CalendarPlusIcon aria-hidden="true" className="size-3.5" />
-            <span className="min-w-0 flex-1">
-              {gt("{bot} only checks in when you ask. Want it to run on a schedule?", {
-                bot: bot.name,
-              })}
-            </span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                void navigate({
-                  to: "/bots",
-                  search: { bot: bot.id, tab: "setup", section: "schedule" },
-                })
-              }
-            >
-              {gt("Set a schedule")}
-            </Button>
-          </div>
-        ) : null}
-        <div className="mx-auto w-full max-w-5xl px-4 pb-2 sm:px-6">
+            ) : null}
+          </>
+        )}
+        <div className={cn("mx-auto w-full max-w-5xl px-4 pb-2 sm:px-6", tab === "setup" && "pt-2")}>
           <ToggleGroup
-            aria-label={gt("Bot sections")}
+            aria-label={gt("Knight sections")}
             variant="segmented"
             value={[tab]}
             onValueChange={(next) => {
@@ -529,8 +528,44 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
       ) : tab === "chat" ? (
         <BotChatTab bot={bot} />
       ) : (
-        <BotSetupTab bot={bot} bots={bots} onReaction={setReaction} />
+        <KnightEditor
+          bot={bot}
+          bots={bots}
+          summary={summary}
+          section={search.section}
+          reaction={reaction}
+          onReaction={setReaction}
+        />
       )}
     </div>
+  );
+}
+
+/** The agent's knight, alive and doing what the agent is doing. */
+function AgentKnight({
+  bot,
+  activity,
+  reaction,
+}: {
+  readonly bot: Bot;
+  /** What happens in the open chat, for when no run of its own is going. */
+  readonly activity: KingsBotActivity | undefined;
+  readonly reaction: BotAvatarReaction;
+}) {
+  const { state: run, writtenLength } = useKnightLive(bot);
+  const state = useMemo(
+    () => (activity && run.activity === "Idle" ? { ...run, activity } : run),
+    [run, activity],
+  );
+  const { avatar, id, purpose } = bot;
+  const look = useMemo(() => knightLook({ avatar, id, purpose }), [avatar, id, purpose]);
+  return (
+    <KnightFigure
+      look={look}
+      state={state}
+      reaction={reaction}
+      writtenLength={writtenLength}
+      className="size-28"
+    />
   );
 }

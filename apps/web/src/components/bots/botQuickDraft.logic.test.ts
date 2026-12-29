@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { BOT_AVATAR_COLORS } from "./botAvatar.logic";
-import { draftBotFromPrompt, inferScheduleFromPrompt } from "./botQuickDraft.logic";
+import {
+  appendInstructionRule,
+  draftBotFromPrompt,
+  inferScheduleFromPrompt,
+  QUICK_RULE_CHIPS,
+  sharpenInstructions,
+} from "./botQuickDraft.logic";
 
 describe("draftBotFromPrompt", () => {
   it("returns null for an empty or blank sentence", () => {
@@ -98,5 +104,45 @@ describe("draftBotFromPrompt", () => {
     expect(hourly?.schedule).toEqual({ type: "interval", everyMs: 3_600_000 });
 
     expect(inferScheduleFromPrompt("Keep my notes organized")).toBeNull();
+  });
+});
+
+describe("sharpenInstructions & appendInstructionRule", () => {
+  it("detects UX researcher role and generates structured instructions when soul is empty", () => {
+    const soul = sharpenInstructions({
+      name: "Interview synth",
+      purpose: "Synthesize UX interviews and flag friction points",
+      existingSoul: "",
+    });
+    expect(soul).toContain("# Interview synth");
+    expect(soul).toContain("## Purpose\nSynthesize UX interviews and flag friction points.");
+    expect(soul).toContain("Share sources when citing facts or quotes.");
+  });
+
+  it("fills only empty sections while preserving user notes and custom headings", () => {
+    const existing = "# Custom Agent\n\n## Rules\n- Always double check.\n\n## References\nInternal wiki.";
+    const sharpened = sharpenInstructions({
+      name: "Custom Agent",
+      purpose: "Keep docs tidy",
+      existingSoul: existing,
+    });
+    expect(sharpened).toContain("- Always double check.");
+    expect(sharpened).toContain("## References\nInternal wiki.");
+    expect(sharpened).toContain("## Purpose\n\nKeep docs tidy.");
+    expect(sharpened).toContain("## How I work");
+    expect(sharpened).toContain("## Style");
+  });
+
+  it("appends quick rule chips under Rules and avoids duplicates case-insensitively", () => {
+    const rule = QUICK_RULE_CHIPS[0]!;
+    const once = appendInstructionRule("# Helper\n\n## Rules\n- Existing rule.", rule);
+    expect(once).toContain("- Existing rule.\n- " + rule);
+    const twice = appendInstructionRule(once, rule.toUpperCase());
+    expect(twice).toBe(once);
+  });
+
+  it("creates a Rules section if missing when appending a rule", () => {
+    const updated = appendInstructionRule("", "Keep updates brief.");
+    expect(updated).toContain("## Rules\n\n- Keep updates brief.");
   });
 });

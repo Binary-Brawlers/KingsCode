@@ -50,7 +50,7 @@ impl EventKind {
             Self::SecretRequested => ("secret_requested", "Secret needed"),
             Self::TurnCompleted => ("turn_completed", "Run finished"),
             Self::TurnFailed => ("turn_failed", "Run failed"),
-            Self::BotNotification => ("bot_notification", "Bot notification"),
+            Self::BotNotification => ("bot_notification", "Knight notification"),
         }
     }
 

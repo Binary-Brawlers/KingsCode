@@ -282,7 +282,7 @@ describe("validateScheduleDraft", () => {
   it("asks for a title and a prompt", () => {
     expect(validateScheduleDraft(emptyScheduleDraft(), NOW)).toBe("Give the schedule a title.");
     expect(validateScheduleDraft({ ...emptyScheduleDraft(), title: "Brief" }, NOW)).toBe(
-      "Tell the bot what to do when this fires.",
+      "Tell the knight what to do when this fires.",
     );
   });
 
@@ -470,7 +470,7 @@ describe("validateEventTriggerDraft", () => {
   it("asks for a name and a prompt", () => {
     expect(validateEventTriggerDraft(emptyEventTriggerDraft())).toBe("Give the trigger a name.");
     expect(validateEventTriggerDraft({ ...emptyEventTriggerDraft(), name: "Watch" })).toBe(
-      "Tell the bot what to do when this happens.",
+      "Tell the knight what to do when this happens.",
     );
     expect(
       validateEventTriggerDraft({

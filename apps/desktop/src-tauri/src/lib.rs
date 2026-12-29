@@ -1,4 +1,5 @@
 mod app_nap;
+mod bot_companion;
 mod bot_pet;
 mod computer_use_cursor;
 mod computer_use_indicator;
@@ -188,7 +189,6 @@ fn set_web_links_ready(app: tauri::AppHandle, ready: bool) {
 
 const DEFAULT_MAIN_INNER_SIZE: (f64, f64) = (1280.0, 820.0);
 const MIN_MAIN_INNER_SIZE: (f64, f64) = (900.0, 600.0);
-const BOT_COMPANION_LABEL: &str = "bot-companion";
 
 struct DesktopDaemonState {
     /// Filled once the embedded daemon is up. It starts while the window loads, so commands wait
@@ -214,87 +214,6 @@ pub struct AppInfo {
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
-}
-
-/// Opens or reuses the companion window. Monitor indices match Tauri's availableMonitors order.
-#[tauri::command]
-async fn open_bot_companion(
-    app: tauri::AppHandle,
-    monitor_index: Option<usize>,
-) -> Result<(), String> {
-    let monitor_position = if let Some(index) = monitor_index {
-        let monitors = match app.available_monitors() {
-            Ok(monitors) => monitors,
-            Err(err) => return Err(format!("Failed to list monitors: {err}")),
-        };
-        match monitors.get(index) {
-            Some(monitor) => {
-                let position = monitor.position();
-                Some(tauri::PhysicalPosition::new(
-                    f64::from(position.x),
-                    f64::from(position.y),
-                ))
-            }
-            None => return Err(format!("Monitor index {index} is unavailable")),
-        }
-    } else {
-        None
-    };
-
-    let (window, is_new) = if let Some(window) = app.get_webview_window(BOT_COMPANION_LABEL) {
-        (window, false)
-    } else {
-        let builder = WebviewWindowBuilder::new(
-            &app,
-            BOT_COMPANION_LABEL,
-            WebviewUrl::App(PathBuf::from("index.html")),
-        )
-        .title("KingsCode Companion")
-        .decorations(true)
-        .resizable(true)
-        .inner_size(900.0, 650.0)
-        .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
-        .on_new_window(|_url, _features| NewWindowResponse::Deny);
-        #[cfg(target_os = "windows")]
-        let builder = builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
-        let builder = graphics::describe_to_page(builder);
-        match builder.build() {
-            Ok(window) => (window, true),
-            Err(err) => return Err(format!("Failed to open companion window: {err}")),
-        }
-    };
-
-    window_bounds::sync_webview_bounds(&window);
-    if is_new {
-        let window_for_events = window.clone();
-        window.on_window_event(move |event| match event {
-            tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                window_bounds::sync_webview_bounds(&window_for_events);
-            }
-            tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                window_bounds::sync_webview_bounds(&window_for_events);
-            }
-            _ => {}
-        });
-    }
-
-    let fullscreen_result = match monitor_position {
-        Some(position) => window.set_fullscreen_on_monitor(position),
-        None => window.set_fullscreen(false),
-    };
-    if let Err(err) = fullscreen_result {
-        return Err(format!("Failed to set companion fullscreen state: {err}"));
-    }
-    if let Err(err) = window.unminimize() {
-        return Err(format!("Failed to restore companion window: {err}"));
-    }
-    if let Err(err) = window.show() {
-        return Err(format!("Failed to show companion window: {err}"));
-    }
-    match window.set_focus() {
-        Ok(()) => Ok(()),
-        Err(err) => Err(format!("Failed to focus companion window: {err}")),
-    }
 }
 
 #[tauri::command]
@@ -1496,7 +1415,8 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
     tauri::generate_handler![
         get_app_info,
         quit_app,
-        open_bot_companion,
+        bot_companion::open_bot_companion,
+        bot_companion::close_bot_companion,
         bot_pet::open_bot_pet,
         bot_pet::close_bot_pet,
         bot_pet::set_bot_stage_hit_rects,
@@ -1625,7 +1545,7 @@ pub fn run() {
             tauri_plugin_window_state::Builder::default()
                 .skip_initial_state(preview::MAIN_WEBVIEW_LABEL)
                 .with_denylist(&[
-                    BOT_COMPANION_LABEL,
+                    bot_companion::BOT_COMPANION_LABEL,
                     bot_pet::BOT_PET_LABEL,
                     computer_use_cursor::WINDOW_LABEL,
                     computer_use_indicator::WINDOW_LABEL,
@@ -1942,7 +1862,7 @@ pub fn run() {
             window.on_window_event(move |event| match event {
                 tauri::WindowEvent::Destroyed => {
                     let app = window_for_events.app_handle();
-                    for label in [BOT_COMPANION_LABEL, bot_pet::BOT_PET_LABEL] {
+                    for label in [bot_companion::BOT_COMPANION_LABEL, bot_pet::BOT_PET_LABEL] {
                         if let Some(display) = app.get_webview_window(label) {
                             let _ = display.close();
                         }

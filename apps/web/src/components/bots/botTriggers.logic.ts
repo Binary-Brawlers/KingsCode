@@ -362,7 +362,7 @@ export function validateScheduleDraft(
 ): string | null {
   if (draft.title.trim().length === 0) return m(msg("Give the schedule a title."));
   if (draft.prompt.trim().length === 0) {
-    return m(msg("Tell the bot what to do when this fires."));
+    return m(msg("Tell the knight what to do when this fires."));
   }
   switch (draft.kind) {
     case "interval": {
@@ -629,7 +629,7 @@ export function eventTriggerDescription(
 export function validateEventTriggerDraft(draft: EventTriggerDraft): string | null {
   if (draft.name.trim().length === 0) return m(msg("Give the trigger a name."));
   if (draft.prompt.trim().length === 0) {
-    return m(msg("Tell the bot what to do when this happens."));
+    return m(msg("Tell the knight what to do when this happens."));
   }
   return null;
 }

@@ -228,9 +228,10 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
-import { BotAvatar } from "../bots/BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
 import { useBotDirectory } from "../bots/BotDirectory";
-import { taskModelSelection, useBotModelChoices } from "../bots/BotModelPicker";
+import { useBotModelChoices } from "../bots/BotModelPicker";
+import { taskModelSelection } from "../bots/botModel.logic";
 import { BotQuickModelButton } from "../bots/BotQuickModelButton";
 import { runBotNow } from "../bots/useBots";
 import {
@@ -2583,7 +2584,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ) {
         toastManager.add({
           type: "info",
-          title: gt("Agents can't be sent attachments yet"),
+          title: gt("Knights can't be sent attachments yet"),
           description: gt(
             "Remove what is attached to summon them, or choose Dismiss to send this as a normal message.",
           ),
@@ -2656,7 +2657,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               title:
                 started.length === 1
                   ? gt("Summoned {name}", { name: started[0]!.name })
-                  : gt("Summoned {count} agents", { count: started.length }),
+                  : gt("Summoned {count} knights", { count: started.length }),
               description: stageAutoFloat
                 ? gt("They are floating onto your desktop stage.")
                 : gt("Working in the background. Enable Desktop stage to watch live."),
@@ -2668,7 +2669,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               title:
                 failed.length === 1
                   ? gt("Could not summon {name}", { name: failed[0]!.name })
-                  : gt("Could not summon {count} agents", { count: failed.length }),
+                  : gt("Could not summon {count} knights", { count: failed.length }),
               description:
                 firstErr.reason instanceof Error
                   ? firstErr.reason.message
@@ -4189,7 +4190,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ? gt("Summoning…")
                         : summonedBots.length === 1
                           ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
-                          : gt("Send to summon {count} specialists", {
+                          : gt("Send to summon {count} knights", {
                               count: summonedBots.length,
                             })}
                       {summonCleanedPrompt.length === 0 ? (
@@ -4215,14 +4216,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           key={bot.id}
                           className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-background/85 py-0.5 pr-1 pl-1"
                         >
-                          <BotAvatar
-                            avatar={bot.avatar}
-                            avatarKey={bot.id}
-                            size="xs"
-                            still
-                            badges={false}
-                            className="rounded-full"
-                          />
+                          <BotKnight bot={bot} className="size-5" />
                           <span className="max-w-32 truncate text-[11px] font-medium">
                             {bot.name}
                           </span>

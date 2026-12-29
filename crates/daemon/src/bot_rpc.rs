@@ -93,7 +93,7 @@ const MAX_BACKUP_MODELS: usize = 3;
 fn validate_fallback(fallback: BotFallback) -> Result<BotFallback, RpcError> {
     if fallback.models.len() > MAX_BACKUP_MODELS {
         return Err(invalid_params(format!(
-            "A bot can keep at most {MAX_BACKUP_MODELS} backup models."
+            "A knight can keep at most {MAX_BACKUP_MODELS} backup models."
         )));
     }
     if fallback
@@ -124,7 +124,7 @@ pub fn handles(method: &str) -> bool {
 }
 
 /// Reads a bot, or the RPC error its missing row maps to.
-async fn get_bot(state: &Arc<DaemonState>, id: &str) -> Result<Bot, RpcError> {
+pub(crate) async fn get_bot(state: &Arc<DaemonState>, id: &str) -> Result<Bot, RpcError> {
     match state.store.get_bot(id, &home_root(state)).await {
         Ok(bot) => Ok(bot),
         Err(err) => Err(map_core_error(err)),
@@ -190,7 +190,7 @@ pub(crate) async fn open_bot_chat(
         Ok(thread) => thread,
         Err(err) => return Err(err),
     };
-    let preamble = match bot_preamble_text(bot, &home).await {
+    let preamble = match bot_preamble_text(state, bot, &home).await {
         Ok(preamble) => preamble,
         Err(err) => return Err(internal_error(err)),
     };
@@ -204,9 +204,25 @@ pub(crate) async fn open_bot_chat(
     }
 }
 
+/// Whether the owner lets `bot` work in a project. No chosen projects means all of them.
+pub(crate) fn works_in(bot: &Bot, project_id: &str) -> bool {
+    bot.project_ids.is_empty() || bot.project_ids.iter().any(|id| id == project_id)
+}
+
 /// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md,
 /// MEMORY.md, guides in `skills/`, and references in `knowledge.json`.
-pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, String> {
+pub(crate) async fn bot_preamble_text(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    home: &Path,
+) -> Result<String, String> {
+    let mut allowed_projects = Vec::with_capacity(bot.project_ids.len());
+    for id in &bot.project_ids {
+        // A project that was removed since has nothing left to work in.
+        if let Ok(project) = state.store.get_project(id).await {
+            allowed_projects.push(format!("{} ({})", project.name, project.root_path));
+        }
+    }
     let soul = match crate::bot_home::read_home_file(home, BotHomeFile::Soul).await {
         Ok(soul) => soul,
         Err(err) => return Err(err),
@@ -224,7 +240,12 @@ pub(crate) async fn bot_preamble_text(bot: &Bot, home: &Path) -> Result<String, 
         Err(_) => Vec::new(),
     };
     Ok(crate::bot_preamble::build_preamble(
-        bot, &soul, &memory, &skills, &knowledge,
+        bot,
+        &allowed_projects,
+        &soul,
+        &memory,
+        &skills,
+        &knowledge,
     ))
 }
 
@@ -333,7 +354,7 @@ async fn create_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
     let template = match input.template_id.as_deref() {
         Some(id) => match crate::bot_templates::find_template(id) {
             Some(template) => Some(template),
-            None => return Err(invalid_params(format!("Unknown bot template '{id}'."))),
+            None => return Err(invalid_params(format!("Unknown knight template '{id}'."))),
         },
         None => None,
     };
@@ -1046,7 +1067,7 @@ fn to_title_case(input: &str) -> String {
         })
         .collect();
     if words.is_empty() {
-        "Custom Specialist".to_string()
+        "Custom knight".to_string()
     } else {
         words.join(" ")
     }
@@ -1135,7 +1156,7 @@ fn parse_skill_markdown(
             Some(h) => h,
             None => match fallback_stem {
                 Some(stem) => to_title_case(stem.trim_end_matches(".md")),
-                None => "Custom Specialist".to_string(),
+                None => "Custom knight".to_string(),
             },
         },
     };
@@ -1143,7 +1164,7 @@ fn parse_skill_markdown(
         Some(desc) => desc.chars().take(240).collect(),
         None => match first_paragraph(&body) {
             Some(p) => p,
-            None => format!("Specialist powered by the {base_name} skill."),
+            None => format!("Works with the {base_name} skill."),
         },
     };
     let skill_stem = match fm_name {
@@ -2099,7 +2120,7 @@ pub(crate) async fn save_bot_schedule(
             _ => {
                 return Err(RpcError {
                     code: "invalid_params".to_string(),
-                    message: "That schedule does not belong to this bot.".to_string(),
+                    message: "That schedule does not belong to this knight.".to_string(),
                 });
             }
         }
@@ -2185,7 +2206,7 @@ pub(crate) async fn delete_bot_schedule(
         None => {
             return Err(RpcError {
                 code: "invalid_params".to_string(),
-                message: "That task is not a bot schedule.".to_string(),
+                message: "That task is not a knight's schedule.".to_string(),
             });
         }
     };
@@ -2194,7 +2215,7 @@ pub(crate) async fn delete_bot_schedule(
     {
         return Err(RpcError {
             code: "invalid_params".to_string(),
-            message: "That schedule does not belong to this bot.".to_string(),
+            message: "That schedule does not belong to this knight.".to_string(),
         });
     }
     match state.store.delete_scheduled_task(task_id).await {
@@ -2235,7 +2256,7 @@ async fn run_schedule_now(state: &Arc<DaemonState>, params: Value) -> Result<Val
     if record.bot_id.is_none() {
         return Err(RpcError {
             code: "invalid_params".to_string(),
-            message: "That task is not a bot schedule.".to_string(),
+            message: "That task is not a knight's schedule.".to_string(),
         });
     }
     match crate::automation_rpc::run_task_now(state, &input.id).await {
@@ -2260,6 +2281,18 @@ async fn run_now(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcEr
         Some(prompt) if !prompt.trim().is_empty() => prompt,
         _ => DEFAULT_RUN_NOW_PROMPT.to_string(),
     };
+    if let Some(project_id) = input.project_id.as_ref() {
+        let bot = match get_bot(state, &input.id).await {
+            Ok(bot) => bot,
+            Err(err) => return Err(err),
+        };
+        if !works_in(&bot, project_id) {
+            return Err(invalid_params(format!(
+                "{} only works in the projects you chose for it. Add this project in its setup to use it here.",
+                bot.name
+            )));
+        }
+    }
     let project_context = match input.project_id.as_deref() {
         Some(project_id) => state
             .store
@@ -2391,7 +2424,7 @@ async fn upsert_event_trigger(state: &Arc<DaemonState>, params: Value) -> Result
             Some(owner) if owner == bot.id.as_str() => {}
             _ => {
                 return Err(invalid_params(
-                    "That event trigger does not belong to this bot.",
+                    "That event trigger does not belong to this knight.",
                 ));
             }
         }
@@ -2460,7 +2493,7 @@ async fn delete_event_trigger(state: &Arc<DaemonState>, params: Value) -> Result
     };
     if record.bot_id.is_none() {
         return Err(invalid_params(
-            "That automation is not a bot event trigger.",
+            "That automation is not a knight's event trigger.",
         ));
     }
     match state.store.delete_automation(&input.id).await {
@@ -2489,7 +2522,7 @@ async fn run_event_trigger_now(state: &Arc<DaemonState>, params: Value) -> Resul
     };
     if record.bot_id.is_none() {
         return Err(invalid_params(
-            "That automation is not a bot event trigger.",
+            "That automation is not a knight's event trigger.",
         ));
     }
     match crate::automation_rpc::run_automation_now(

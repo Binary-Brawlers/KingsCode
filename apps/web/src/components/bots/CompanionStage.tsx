@@ -1,96 +1,161 @@
-// Standalone display. No daemon connection, routing, notifications or speech playback here.
+// The knights' window. No daemon connection, routing, notifications or speech playback here.
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState } from "react";
 import { useGT } from "gt-react";
-import { AudioLinesIcon } from "lucide-react";
+import { Maximize2Icon, Minimize2Icon, PinIcon, PinOffIcon, XIcon } from "lucide-react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import * as Schema from "effect/Schema";
 
-import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
-import { BotAvatar } from "./BotAvatar";
+import { isTauriRuntime } from "../../bridge/tauriNative";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import type { KnightsTableState } from "../knights/KnightsHall";
+import { KnightsHallStage } from "../knights/KnightsHallStage";
+import type { KnightScene } from "../knights/knightScenes.logic";
+import { Button } from "../ui/button";
+import { COMPANION_CHANNEL, type CompanionRequest, type CompanionUpdate } from "./companion";
 
-/** Show one bot or the team, updating on the main window's snapshots. */
+const NO_SCENES: ReadonlyArray<KnightScene> = [];
+
+/** The hall, filling a window that is moved by dragging the picture. */
 export function CompanionStage() {
   const gt = useGT();
-  const [bots, setBots] = useState<readonly CompanionBot[] | null>(null);
-
-  const [error, setError] = useState(false);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const [table, setTable] = useState<KnightsTableState | null>(null);
+  const [scenes, setScenes] = useState(NO_SCENES);
 
   useEffect(() => {
-    const channel = new BroadcastChannel(COMPANION_CHANNEL);
-    channel.onmessage = (event: MessageEvent<readonly CompanionBot[]>) => {
-      if (Array.isArray(event.data)) setBots(event.data);
+    const opened = new BroadcastChannel(COMPANION_CHANNEL);
+    channel.current = opened;
+    const ready = () => opened.postMessage({ type: "ready" } satisfies CompanionRequest);
+    opened.onmessage = ({ data }: MessageEvent<CompanionUpdate>) => {
+      if (data.type === "table") setTable(data.table);
+      else if (data.type === "scenes") setScenes(data.scenes);
+      else ready();
     };
-    channel.postMessage("ready");
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        void getCurrentWindow()
-          .setFullscreen(false)
-          .catch(() => setError(true));
-      }
-    }
-    window.addEventListener("keydown", escape);
+    ready();
     return () => {
-      window.removeEventListener("keydown", escape);
-      channel.close();
+      channel.current = null;
+      opened.close();
     };
   }, []);
 
-  const count = bots?.length ?? 0;
-  const columns = Math.min(4, Math.ceil(Math.sqrt(count * 1.4)), count);
+  const knights = table?.seats.filter((knight) => knight !== null) ?? [];
   return (
-    <main className="h-dvh overflow-auto bg-[radial-gradient(ellipse_at_center,#233555,#10192a_80%)] text-[#edf4ff]">
-      {error && (
-        <p role="alert" className="text-center">
-          {gt("Use the window controls to exit fullscreen.")}
-        </p>
-      )}
-      {!bots?.length ? (
-        <p role="status" className="grid h-full place-items-center">
-          {bots ? gt("No bots to display") : gt("Connecting to KingsCode…")}
-        </p>
+    <main className="group relative h-dvh overflow-hidden bg-[#10192a] text-[#edf4ff] select-none">
+      {knights.length > 0 && table ? (
+        <KnightsHallStage
+          {...table}
+          scenes={scenes}
+          className="size-full"
+          onOpen={(botId) =>
+            channel.current?.postMessage({ type: "open", botId } satisfies CompanionRequest)
+          }
+          onDrag={() => void getCurrentWindow().startDragging().catch(() => undefined)}
+          fallback={
+            <Notice>{knights.map((knight) => `${knight.name}: ${knight.status}`).join("\n")}</Notice>
+          }
+        />
       ) : (
-        <div
-          className="grid min-h-full auto-rows-fr place-content-center gap-4 p-[4vmin]"
-          style={{
-            gridTemplateColumns: `repeat(auto-fit,minmax(min(100%,max(13rem,calc((100% - ${columns - 1}rem) / ${columns}))),1fr))`,
-          }}
-        >
-          {bots.map((bot) => (
-            <section
-              key={bot.id}
-              className="flex min-w-0 flex-col items-center justify-center text-center [container-type:inline-size]"
-            >
-              <div
-                className="relative aspect-square w-[min(90cqw,62dvh)]"
-                style={
-                  count > 1
-                    ? { maxWidth: `max(8rem,calc(88dvh / ${Math.ceil(count / columns)} - 5rem))` }
-                    : undefined
-                }
-              >
-                <div className="absolute inset-x-[20%] bottom-0 h-[5%] rounded-[100%] bg-black/40 blur-md" />
-                <BotAvatar
-                  avatar={bot.avatar}
-                  avatarKey={bot.id}
-                  className="absolute inset-0 size-full"
-                  mood={bot.mood}
-                  reaction="none"
-                  activity={bot.activity}
-                  welcome
-                />
-              </div>
-              <h2 className="mt-3 max-w-full truncate text-[clamp(1.1rem,5cqw,2.5rem)] font-semibold tracking-tight">
-                {bot.name}
-              </h2>
-              <p className="flex max-w-full items-center gap-2 text-[clamp(0.9rem,3cqw,1.35rem)] text-[#aebfd4]">
-                {bot.activity === "Speaking" && (
-                  <AudioLinesIcon aria-hidden className="size-5 text-[#7ee2ca]" />
-                )}
-                <span className="truncate">{bot.status}</span>
-              </p>
-            </section>
-          ))}
-        </div>
+        <Notice>{table ? gt("No knights yet") : gt("Connecting to KingsCode…")}</Notice>
       )}
+      {isTauriRuntime() ? <WindowControls /> : null}
     </main>
+  );
+}
+
+function Notice({ children }: { readonly children: ReactNode }) {
+  return (
+    <p
+      role="status"
+      data-tauri-drag-region
+      className="absolute inset-0 grid place-items-center px-6 text-center text-sm whitespace-pre-line"
+    >
+      {children}
+    </p>
+  );
+}
+
+/** Shown while the pointer is over the window, or the keyboard is on them. */
+function WindowControls() {
+  const gt = useGT();
+  const [onTop, setOnTop] = useLocalStorage("kingscode:knights:onTop", false, Schema.Boolean);
+  const [filled, setFilled] = useState(false);
+
+  useEffect(() => {
+    void getCurrentWindow()
+      .setAlwaysOnTop(onTop)
+      .catch(() => undefined);
+  }, [onTop]);
+
+  const fill = useEffectEvent((next: boolean) => {
+    void getCurrentWindow()
+      .setFullscreen(next)
+      .catch(() => undefined);
+  });
+  useEffect(() => {
+    const check = () =>
+      void getCurrentWindow()
+        .isFullscreen()
+        .then(setFilled)
+        .catch(() => undefined);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") fill(false);
+    };
+    check();
+    window.addEventListener("resize", check);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("resize", check);
+      window.removeEventListener("keydown", escape);
+    };
+  }, []);
+
+  return (
+    <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-[#10192a]/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <Control
+        label={onTop ? gt("Stop keeping on top") : gt("Keep on top")}
+        onClick={() => setOnTop(!onTop)}
+      >
+        {onTop ? <PinOffIcon /> : <PinIcon />}
+      </Control>
+      <Control
+        label={filled ? gt("Leave full screen") : gt("Full screen")}
+        onClick={() => fill(!filled)}
+      >
+        {filled ? <Minimize2Icon /> : <Maximize2Icon />}
+      </Control>
+      <Control
+        label={gt("Close")}
+        onClick={() =>
+          void getCurrentWindow()
+            .close()
+            .catch(() => undefined)
+        }
+      >
+        <XIcon />
+      </Control>
+    </div>
+  );
+}
+
+function Control({
+  label,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      className="text-[#edf4ff] hover:bg-white/15 hover:text-white"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
   );
 }

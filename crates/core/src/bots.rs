@@ -245,12 +245,12 @@ fn validate_bot_name(name: &str) -> Result<String, CoreError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(CoreError::InvalidInput(
-            "bot name cannot be empty".to_string(),
+            "A knight needs a name".to_string(),
         ));
     }
     if trimmed.chars().count() > 80 {
         return Err(CoreError::InvalidInput(
-            "bot name must be 80 characters or fewer".to_string(),
+            "A knight's name can have at most 80 characters".to_string(),
         ));
     }
     Ok(trimmed.to_string())

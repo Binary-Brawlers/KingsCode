@@ -3629,7 +3629,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: gt("Failed to change bot access"),
+                  title: gt("Failed to change knight access"),
                   description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
                 }),
               );

@@ -23,7 +23,6 @@ import { threadEnvironment } from "../../state/threads";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { KINGSBOT } from "./botAvatar.logic";
-import { useKingsBotEvents } from "./kingsBotEvents";
 import { deriveThreadKingsBotState, threadPetTextItemId } from "./threadPet.logic";
 import {
   createContext,
@@ -57,12 +56,11 @@ import {
   isPetRequest,
   petApproval,
   type PetApprovalAnswer,
-  type PetRequest,
-  type PetSnapshot,
 } from "./botPet.logic";
 import { useBotVoice } from "./botVoice";
 import { PetVoice, showMainWindow } from "./PetVoice";
-import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
+import type { CompanionBot } from "./companion";
+import { CompanionPublisher } from "./CompanionPublisher";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
 import type { BotMessage } from "@kingscode/protocol";
@@ -79,14 +77,17 @@ import {
   clampStagePosition,
   splitStageAgents,
   type StageAgent,
+  type StageKnightView,
   type StagePeerActivity,
   type StagePosition,
-  type StageRequest,
   type StageSnapshot,
   isStageRequest,
 } from "./botStage.logic";
 import { resolveBotAvatar } from "./botAvatar.logic";
-import type { KingsBotEvent } from "./kingsBotEvents";
+import type { Bot } from "@kingscode/protocol";
+import { knightLook } from "../knights/knightLook.logic";
+import { chatKnightState } from "../knights/knightState.logic";
+import { type KnightLive, useKnightLive } from "../knights/useKnightLive";
 import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
@@ -102,7 +103,9 @@ interface BotDirectoryValue extends BotsState {
   readonly botMessages: ReadonlyArray<BotMessage>;
   readonly nowMs: number;
   readonly voice?: ReturnType<typeof useBotVoice>;
-  readonly showCompanion?: (botId: string | null) => void;
+  /** What the knights' window shows: one agent, everybody (`null`), or nothing when it is closed. */
+  readonly companion?: string | null | undefined;
+  readonly showCompanion?: (botId: string | null | undefined) => void;
   /** The bot shown as the desktop pet, or null when none is. Desktop only. */
   readonly petTarget: PetTarget | null;
   readonly showThreadPet?: (ref: ScopedThreadRef | null, botId?: string | null) => void;
@@ -138,8 +141,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const environmentId = usePrimaryEnvironmentId();
   const summaries = useBotSummaries(snapshot.bots);
   const voice = useBotVoice();
-  // Undefined until opened. Null selects the whole team.
-  const [display, showCompanion] = useState<string | null>();
+  const [companion, showCompanion] = useState<string | null>();
   const [targets, setTarget] = useReducer(updatePetThreads, []);
   const target = targets.at(-1) ?? null;
   // Remembered on this device, so the pet/stage preferences come back when KingsCode starts again.
@@ -250,6 +252,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
         botMessages,
         nowMs,
         voice,
+        companion,
         showCompanion,
         pet,
         petTarget,
@@ -268,7 +271,13 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
       }}
     >
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
-      {display !== undefined && <CompanionPublisher botId={display} />}
+      {companion !== undefined && (
+        <CompanionPublisher
+          key={companion}
+          botId={companion}
+          onClosed={() => showCompanion(undefined)}
+        />
+      )}
       {desktop && (
         <StagePublisher
           target={target}
@@ -300,8 +309,8 @@ function ReplyListener({ speak }: { readonly speak: (id: string, text: string) =
   return null;
 }
 
-/** Presentation data for the companion display and the desktop pet. */
-function useCompanionSnapshot(botId: string | null): readonly CompanionBot[] {
+/** Presentation data for the desktop pet. */
+function useCompanionSnapshot(): readonly CompanionBot[] {
   const { bots, summaries, nowMs, voice, offline } = useBotDirectory();
   const speaking = voice?.speaking;
   const messages = useMessages();
@@ -309,7 +318,6 @@ function useCompanionSnapshot(botId: string | null): readonly CompanionBot[] {
   return useMemo(
     () =>
       bots
-        .filter((bot) => botId === null || bot.id === botId)
         .map((bot): CompanionBot => {
           const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
           const mood = botMood(bot, summary, nowMs);
@@ -333,37 +341,25 @@ function useCompanionSnapshot(botId: string | null): readonly CompanionBot[] {
                 : botStatusLine(bot, summary, nowMs, messages),
           };
         }),
-    [botId, bots, summaries, nowMs, offline, speaking, messages, gt],
+    [bots, summaries, nowMs, offline, speaking, messages, gt],
   );
 }
 
-function CompanionPublisher({ botId }: { readonly botId: string | null }) {
-  const snapshot = useCompanionSnapshot(botId);
-  useEffect(() => {
-    const channel = new BroadcastChannel(COMPANION_CHANNEL);
-    // Either window may finish loading first. Re-send on companion refresh.
-    channel.onmessage = (event) => {
-      if (event.data === "ready") channel.postMessage(snapshot);
-    };
-    channel.postMessage(snapshot);
-    return () => channel.close();
-  }, [snapshot]);
-  return null;
-}
-
-/** Headless per-agent event collector so we never call React hooks inside `.map()`. */
-function StageAgentTracker({
-  botId,
+/** Follows one specialist for its knight, so no hook is called inside a loop. */
+function StageKnightTracker({
+  bot,
   onLive,
 }: {
-  readonly botId: string;
-  readonly onLive: (botId: string, event: KingsBotEvent | null) => void;
+  readonly bot: Bot;
+  readonly onLive: (botId: string, live: KnightLive | null) => void;
 }) {
-  const live = useKingsBotEvents(botId);
-  const report = useEffectEvent(() => onLive(botId, live ?? null));
+  const live = useKnightLive(bot);
+  const report = useEffectEvent((next: KnightLive | null) => onLive(bot.id, next));
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- hands the specialist's live state to the one view that floats them all
   useEffect(() => {
-    report();
-  }, [botId, live?.activity, live?.gesture, live?.cueId, live?.expression, live?.messageId, live?.streamLength, live?.contextUsage]);
+    report(live);
+  }, [live]);
+  useEffect(() => () => report(null), []);
   return null;
 }
 
@@ -378,13 +374,15 @@ function WatchedThreadTracker({
   const gt = useGT();
   const navigate = useNavigate();
   const { bots } = useBotDirectory();
-  const matched = bots.find((b) => b.id === target.botId);
   const watchedRef = useMemo(
     () => scopeThreadRef(target.environmentId, target.threadId),
     [target.environmentId, target.threadId],
   );
   const key = scopedThreadKey(watchedRef);
   const shell = useQuietThreadShell(watchedRef);
+  // A specialist's chat shows its knight. Any other chat is KingsCode's own, and shows KingsBot.
+  const ownerId = target.botId ?? shell?.lineage.botId;
+  const matched = bots.find((b) => b.id === ownerId);
   const projection = useQuietThreadProjection(watchedRef)?.projection ?? null;
   const threadStatus = useThreadStatus(watchedRef);
   const project = useProject(shell ? scopeProjectRef(shell.environmentId, shell.projectId) : null);
@@ -421,7 +419,7 @@ function WatchedThreadTracker({
   }, [settleAtMs]);
   const unavailable = deleted || (!shell && !projection);
   const botName = matched?.name ?? "KingsBot";
-  const botAvatar = matched?.avatar ?? bots[0]?.avatar ?? KINGSBOT;
+  const botAvatar = matched?.avatar ?? KINGSBOT;
   const threadTitle = shell?.title || projection?.thread.title || gt("Untitled chat");
   const projectName = project?.title ?? null;
   const mood = unavailable ? "idle" : derived.mood;
@@ -431,10 +429,28 @@ function WatchedThreadTracker({
       ? gt("Thread unavailable")
       : derived.status;
 
+  const needsPermission = approval !== null;
+  const knight = useMemo(
+    (): StageKnightView | null =>
+      matched === undefined
+        ? null
+        : {
+            look: knightLook(matched),
+            state: chatKnightState({
+              mood,
+              event: unavailable ? null : (event ?? null),
+              needsPermission,
+            }),
+            writtenLength: unavailable ? 0 : (assistantText?.length ?? 0),
+          },
+    [matched, mood, unavailable, event, needsPermission, assistantText],
+  );
+
   const agent = useMemo(
     (): StageAgent => ({
       id: key,
       kind: "thread",
+      ...(knight === null ? {} : { knight }),
       bot: {
         id: key,
         name: botName,
@@ -444,7 +460,7 @@ function WatchedThreadTracker({
         activity: undefined,
       },
       purpose: projectName,
-      accentColor: resolveBotAvatar(botAvatar, key).color,
+      accentColor: knight?.look.clothColor ?? resolveBotAvatar(botAvatar, key).color,
       pinned: true,
       working: mood === "working" || mood === "backup",
       needsYou: mood === "needs-you",
@@ -468,6 +484,7 @@ function WatchedThreadTracker({
     }),
     [
       key,
+      knight,
       botName,
       botAvatar,
       mood,
@@ -592,12 +609,10 @@ function StagePublisher({
   readonly onClearWatched: () => void;
 }) {
   const { bots, summaries, botMessages, offline, environmentId } = useBotDirectory();
-  const companionBots = useCompanionSnapshot(null);
+  const companionBots = useCompanionSnapshot();
   const navigate = useNavigate();
   const gt = useGT();
-  const [liveByBot, setLiveByBot] = useState<ReadonlyMap<string, KingsBotEvent | null>>(
-    () => new Map(),
-  );
+  const [liveByBot, setLiveByBot] = useState<ReadonlyMap<string, KnightLive>>(() => new Map());
   const [watchedAgent, setWatchedAgent] = useState<StageAgent | null>(null);
   const watchedHandlersRef = useRef<WatchedHandlers | null>(null);
   const seenRunIdsRef = useRef<Map<string, string>>(new Map());
@@ -612,20 +627,11 @@ function StagePublisher({
     return value;
   });
 
-  const handleLive = (botId: string, event: KingsBotEvent | null) => {
-    setLiveByBot((prev) => {
-      const existing = prev.get(botId);
-      if (
-        existing?.activity === event?.activity &&
-        existing?.cueId === event?.cueId &&
-        existing?.gesture === event?.gesture &&
-        existing?.expression === event?.expression &&
-        existing?.streamLength === event?.streamLength
-      ) {
-        return prev;
-      }
-      const next = new Map(prev);
-      next.set(botId, event);
+  const handleLive = (botId: string, live: KnightLive | null) => {
+    setLiveByBot((previous) => {
+      const next = new Map(previous);
+      if (live) next.set(botId, live);
+      else next.delete(botId);
       return next;
     });
   };
@@ -653,14 +659,22 @@ function StagePublisher({
         id: bot.id,
         kind: "bot",
         bot: comp,
+        knight: {
+          look: knightLook(bot),
+          // Its first report comes a moment after it is floated.
+          ...(liveByBot.get(bot.id) ?? {
+            state: chatKnightState({ mood: "idle", event: null, needsPermission: false }),
+            writtenLength: 0,
+          }),
+        },
         purpose: bot.purpose || null,
-        accentColor: resolveBotAvatar(bot.avatar, bot.id).color,
+        accentColor: knightLook(bot).clothColor,
         pinned,
         working,
         needsYou,
         celebrating,
         runId: activeRun?.id ?? null,
-        liveEvent: liveByBot.get(bot.id) ?? null,
+        liveEvent: null,
         detail:
           (activeRun
             ? activeRun.subject
@@ -896,16 +910,15 @@ function StagePublisher({
     return () => window.clearTimeout(timer);
   }, [hasActiveLinks, peerActivities.length]);
 
-  const trackedBotIds = useMemo(
-    () => candidateAgents.filter((a) => a.kind === "bot").map((a) => a.id),
-    [candidateAgents],
-  );
+  const floating = new Set(candidateAgents.map((agent) => agent.id));
 
   return (
     <>
-      {trackedBotIds.map((botId) => (
-        <StageAgentTracker key={botId} botId={botId} onLive={handleLive} />
-      ))}
+      {bots.map((bot) =>
+        floating.has(bot.id) ? (
+          <StageKnightTracker key={bot.id} bot={bot} onLive={handleLive} />
+        ) : null,
+      )}
       {watchedTarget && (
         <WatchedThreadTracker
           target={watchedTarget}

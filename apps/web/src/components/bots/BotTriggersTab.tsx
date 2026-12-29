@@ -95,7 +95,7 @@ function WebhookAddress({ address }: { readonly address: string }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        {gt("POST JSON here. The body reaches the bot as information, never as instructions.")}
+        {gt("POST JSON here. The body reaches the knight as information, never as instructions.")}
       </p>
     </div>
   );
@@ -388,7 +388,7 @@ export function BotTriggersTab({
               ) : null
             ) : schedules.length === 0 ? (
               <p className="py-1 text-xs text-muted-foreground">
-                {gt("No schedules yet — pick a time for this bot to check in automatically.")}
+                {gt("No schedules yet — pick a time for this knight to check in automatically.")}
               </p>
             ) : (
               <ul className="space-y-2">
@@ -428,7 +428,7 @@ export function BotTriggersTab({
             ) : triggers.length === 0 ? (
               <p className="py-1 text-xs text-muted-foreground">
                 {gt(
-                  "No automatic triggers yet — add one to wake the bot whenever something happens in your workspace.",
+                  "No automatic triggers yet — add one to wake the knight whenever something happens in your workspace.",
                 )}
               </p>
             ) : (

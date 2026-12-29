@@ -410,6 +410,70 @@ async fn bot_run_now_finishes_done() {
 }
 
 #[tokio::test]
+async fn a_bot_works_in_every_project_unless_limited_to_some() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+    let mut projects = Vec::new();
+    let mut roots = Vec::new();
+    for name in ["Shop", "Blog"] {
+        let root = ok_or_panic(tempfile::tempdir(), "project folder");
+        let added = call_ok(
+            &mut ws,
+            "project.add",
+            json!({ "rootPath": root.path().to_string_lossy(), "name": name }),
+        )
+        .await;
+        let project = some_or_panic(added.get("project"), "added project");
+        projects.push(str_field(project, "id", "project").to_string());
+        roots.push(root);
+    }
+    let [shop, blog] = projects.as_slice() else {
+        panic!("two projects");
+    };
+
+    // A new bot has no limit, so either project may call it.
+    for project in [shop, blog] {
+        let started = call_ok(
+            &mut ws,
+            "bots.runNow",
+            json!({ "id": bot_id, "projectId": project }),
+        )
+        .await;
+        let run = some_or_panic(started.get("run"), "started run");
+        let run_id = str_field(run, "id", "run").to_string();
+        let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+        assert_eq!(str_field(&finished, "status", "run"), "done");
+    }
+
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [shop] }),
+    )
+    .await;
+    match call(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "projectId": blog }),
+    )
+    .await
+    {
+        Ok(value) => panic!("a project the bot may not use must be refused, got {value}"),
+        Err((code, message)) => {
+            assert_eq!(code, "invalid_params");
+            assert!(message.contains("only works in the projects"), "{message}");
+        }
+    }
+    call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "projectId": shop }),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn bot_run_quiet_and_paused_limits() {
     let (_data_dir, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
@@ -1109,6 +1173,48 @@ async fn bot_event_trigger_wakes_on_turn_end() {
     assert!(
         reply.contains("kind: turn_ended"),
         "the run should name the trigger kind: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn an_event_in_another_project_does_not_wake_a_limited_bot() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+    save_event_trigger(&mut ws, &bot_id, "Review what happened.").await;
+    let other = ok_or_panic(tempfile::tempdir(), "project folder");
+    let added = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": other.path().to_string_lossy(), "name": "Shop" }),
+    )
+    .await;
+    let project = some_or_panic(added.get("project"), "added project");
+    let shop = str_field(project, "id", "project").to_string();
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [shop] }),
+    )
+    .await;
+
+    let thread_id = add_normal_thread(&handle, data_dir.path()).await;
+    call_ok(
+        &mut ws,
+        "turn.send",
+        json!({ "threadId": thread_id, "text": "Hello" }),
+    )
+    .await;
+    assert_eq!(
+        wait_for_turn_end(&handle, &thread_id).await,
+        TurnStatus::Completed
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let runs = call_ok(&mut ws, "bots.runs.list", json!({ "id": bot_id })).await;
+    assert_eq!(
+        runs.get("runs").and_then(Value::as_array).map(Vec::len),
+        Some(0),
+        "{runs}"
     );
 }
 

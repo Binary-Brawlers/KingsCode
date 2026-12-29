@@ -204,7 +204,7 @@ async fn drive_run(state: Arc<DaemonState>, bot: Bot, request: BotRunRequest, ru
                     level: NotificationLevel::Attention,
                     title: format!("{} was paused", bot.name),
                     body: Some(format!(
-                        "It failed {} runs in a row. Open the bot to resume it.",
+                        "It failed {} runs in a row. Open the knight to resume it.",
                         failure.consecutive_failures
                     )),
                     actions: vec![NotificationAction::OpenBot {
@@ -410,7 +410,7 @@ async fn run_turn(
 
     let chain = model_chain(bot, request.model_override.as_ref());
     if chain.is_empty() {
-        return RunOutcome::Failed("The bot has no model to run on.".to_string());
+        return RunOutcome::Failed("The knight has no model to run on.".to_string());
     }
     let mut prompt = build_run_prompt(&request.prompt, request.event.as_ref());
     if let Some((project_name, workspace_path)) = &request.project_context {
@@ -481,7 +481,7 @@ async fn run_turn(
         let Some(reset_at_ms) = earliest_reset else {
             return RunOutcome::Failed(match last_failure {
                 Some(message) => message,
-                None => "The bot's models could not run.".to_string(),
+                None => "The knight's models could not run.".to_string(),
             });
         };
         let wait_ms = reset_at_ms
@@ -624,7 +624,7 @@ pub(crate) async fn collab_depth_of_thread(
 /// Primes the chat's next turn with the bot's preamble again, logging when it cannot.
 pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
     let home = std::path::Path::new(&bot.home_path);
-    let preamble = match crate::bot_rpc::bot_preamble_text(bot, home).await {
+    let preamble = match crate::bot_rpc::bot_preamble_text(state, bot, home).await {
         Ok(preamble) => preamble,
         Err(err) => {
             tracing::warn!(error = %err, bot_id = %bot.id, "could not read a bot's preamble");
@@ -679,10 +679,10 @@ fn limited_message(model_count: usize, reset_at_ms: i64) -> String {
         Err(_) => "later".to_string(),
     };
     if model_count > 1 {
-        format!("Every model this bot can use is at its usage limit. The first resets at {when}.")
+        format!("Every model this knight can use is at its usage limit. The first resets at {when}.")
     } else {
         format!(
-            "The bot's model is at its usage limit until {when}. Add a backup model to keep it working."
+            "The knight's model is at its usage limit until {when}. Add a backup model to keep it working."
         )
     }
 }

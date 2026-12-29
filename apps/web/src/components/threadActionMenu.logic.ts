@@ -236,8 +236,8 @@ export function buildThreadActionMenuItems(
           {
             id: "toggle-pet" as const,
             label: state.pet.active
-              ? resolve(msg("Hide floating bot"))
-              : resolve(msg("Float bot on desktop")),
+              ? resolve(msg("Hide KingsBot"))
+              : resolve(msg("Float KingsBot on desktop")),
           },
         ]
       : []),
@@ -338,12 +338,12 @@ export function buildThreadActionMenuItems(
           state.canManageBots
             ? {
                 id: "disallow-bots" as const,
-                label: resolve(msg("Stop managing bots")),
+                label: resolve(msg("Stop managing knights")),
                 icon: "bot",
               }
             : {
                 id: "allow-bots" as const,
-                label: resolve(msg("Allow managing bots")),
+                label: resolve(msg("Allow managing knights")),
                 icon: "bot",
               },
         ]),
