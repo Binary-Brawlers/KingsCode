@@ -2774,6 +2774,7 @@ export function mapSystemToServerConfig(
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
+      usageBudget: info.usageBudget === true,
       storageCleanup: true,
       storageCleanupRun: true,
       projectWorktreeCleanup: true,

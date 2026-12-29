@@ -77,6 +77,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { UsageBudget } from "./UsageBudget";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -727,6 +728,13 @@ function UsageOverview({
                 </Popover>
               )}
             </p>
+            {metric === "cost" ? (
+              <UsageBudget
+                environmentIds={
+                  new Set(selectedEnvironments.map((environment) => environment.environmentId))
+                }
+              />
+            ) : null}
           </div>
 
           {showChatGptSharing ? (

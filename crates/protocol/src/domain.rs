@@ -667,6 +667,10 @@ pub struct SystemInfo {
     #[serde(default)]
     #[ts(optional)]
     pub project_transfer: Option<bool>,
+    /// Warns when the month's estimated cost nears `usageMonthlyBudgetUsd`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usage_budget: Option<bool>,
     pub environment_id: String,
     pub app_name: String,
     pub version: String,

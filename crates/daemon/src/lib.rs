@@ -60,6 +60,7 @@ pub mod storage_cleanup;
 pub mod subagent_completion;
 pub mod telemetry;
 pub mod turn_wait;
+mod usage_budget;
 pub mod usage_limit_resume;
 pub mod web_ui;
 pub mod webhooks;
@@ -261,6 +262,8 @@ pub struct DaemonState {
     /// Holds back a resent thread or message until the first copy of it is recorded.
     pub(crate) request_locks: request_locks::RequestLocks,
     pub(crate) settings_sync: settings_sync::SettingsSync,
+    /// Wakes the monthly budget check when the budget changes.
+    pub(crate) usage_budget_changed: tokio::sync::Notify,
     /// Coordinates concurrent auto-grouping when a thread launches child threads.
     pub(crate) spawn_groups: spawn_group::SpawnGroupRegistry,
     /// Scheduled tasks and workflows, installed just after the state is built, since they hold
@@ -323,6 +326,7 @@ impl DaemonState {
     pub fn system_info(&self) -> SystemInfo {
         SystemInfo {
             project_transfer: Some(true),
+            usage_budget: Some(true),
             environment_id: self.environment_id.clone(),
             app_name: "KingsCode".to_string(),
             version: self.app_version.clone(),
@@ -810,6 +814,7 @@ impl DaemonHandle {
             shutting_down: AtomicBool::new(false),
             request_locks: request_locks::RequestLocks::default(),
             settings_sync: settings_sync::SettingsSync::default(),
+            usage_budget_changed: tokio::sync::Notify::new(),
             sleep_inhibitor,
             background: background::BackgroundState::default(),
             fetch_pauses: fetch_pause::FetchPauses::default(),
@@ -878,6 +883,7 @@ impl DaemonHandle {
         storage_cleanup::spawn_daily_cleanup(Arc::clone(&state));
         background::spawn_restart_continuation(Arc::clone(&state), threads_to_continue);
         usage_limit_resume::spawn_usage_limit_resume_loop(Arc::clone(&state));
+        usage_budget::spawn_budget_loop(Arc::clone(&state));
         let router = build_router(Arc::clone(&state));
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 

@@ -652,6 +652,9 @@ export const UsageModelPriceOverride = Schema.Struct({
 });
 export type UsageModelPriceOverride = typeof UsageModelPriceOverride.Type;
 
+/** USD; above zero, since clearing the budget is `null`. */
+const UsageMonthlyBudgetUsd = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0));
+
 export const makeBinaryPathSetting = (fallback: string) =>
   TrimmedString.pipe(
     Schema.decodeTo(
@@ -1687,6 +1690,11 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
 
+  /** The server warns at 80% and 100% of it; `null` is off. */
+  usageMonthlyBudgetUsd: Schema.NullOr(UsageMonthlyBudgetUsd).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
 });
@@ -2095,6 +2103,8 @@ export const ServerSettingsPatch = Schema.Struct({
   usageModelAliases: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
   ),
+
+  usageMonthlyBudgetUsd: Schema.optionalKey(Schema.NullOr(UsageMonthlyBudgetUsd)),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
