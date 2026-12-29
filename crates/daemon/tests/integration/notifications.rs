@@ -309,22 +309,30 @@ async fn committed_turn_alert_retries_ntfy_with_only_generic_metadata() {
     ntfy_task.abort();
 }
 
-/// Writes this month's only usage: one provider-reported cost, priced without any download. The
-/// amounts are huge so real usage on a developer's computer cannot reach them.
+/// Writes this month's usage: a provider-reported cost, priced without any download, and a far
+/// larger one for the model `hidden-1`. The amounts are huge so real usage on a developer's
+/// computer cannot reach them.
 fn write_month_cost(data_dir: &std::path::Path, cost_usd: f64) {
     let now = jiff::Timestamp::now();
     let ledger_dir = data_dir.join("kingscode-cloud-usage");
     ok_or_panic(std::fs::create_dir_all(&ledger_dir), "ledger dir");
-    let line = json!({
-        "timestamp": now.to_string(),
-        "model": "orbit-1",
-        "request_id": "req-1",
-        "prompt_tokens": 1000,
-        "completion_tokens": 100,
-        "cost_usd": cost_usd,
-    });
+    let line = |model: &str, cost_usd: f64| {
+        json!({
+            "timestamp": now.to_string(),
+            "model": model,
+            "request_id": model,
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "cost_usd": cost_usd,
+        })
+    };
+    let ledger = format!(
+        "{}\n{}\n",
+        line("orbit-1", cost_usd),
+        line("hidden-1", 90_000_000.0)
+    );
     ok_or_panic(
-        std::fs::write(ledger_dir.join("session.jsonl"), format!("{line}\n")),
+        std::fs::write(ledger_dir.join("session.jsonl"), ledger),
         "write ledger",
     );
     let rates = json!({
@@ -368,7 +376,14 @@ async fn setting_a_monthly_budget_warns_when_the_month_is_near_or_over_it() {
     let (data_dir, handle) = start_daemon().await;
     write_month_cost(data_dir.path(), 8_500_000.0);
     let mut ws = connect(&handle).await;
-    let set_budget = |budget: Value| json!({ "settings": { "usageMonthlyBudgetUsd": budget } });
+    let set_budget = |budget: Value| {
+        json!({
+            "settings": {
+                "usageMonthlyBudgetUsd": budget,
+                "usageModelFilter": { "exclude": [{ "model": "hidden-1" }] }
+            }
+        })
+    };
 
     call_ok(
         &mut ws,

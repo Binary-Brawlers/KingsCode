@@ -8,7 +8,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use kingscode_core::NewNotification;
-use kingscode_protocol::{NotificationLevel, NotificationSourceKind, UsageSummaryParams};
+use kingscode_protocol::{
+    NotificationLevel, NotificationSourceKind, UsageModelFilter, UsageSummaryParams,
+};
 use kingscode_usage::UsageDirectories;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -75,6 +77,27 @@ fn parsed_map<T: DeserializeOwned>(view: &UiSettingsView, key: &str) -> BTreeMap
     }
 }
 
+/// The models the Usage page leaves out. Like there, a filter with a blank entry is ignored.
+fn model_filter(view: &UiSettingsView) -> Option<UsageModelFilter> {
+    let filter = view
+        .value("usageModelFilter")
+        .and_then(|value| serde_json::from_value::<UsageModelFilter>(value.clone()).ok());
+    filter.filter(|filter| {
+        !filter
+            .include
+            .iter()
+            .chain(&filter.exclude)
+            .flatten()
+            .any(|selector| {
+                selector.model.trim().is_empty()
+                    || selector
+                        .provider
+                        .as_ref()
+                        .is_some_and(|provider| provider.trim().is_empty())
+            })
+    })
+}
+
 /// Must match what the Usage page asks for, because a summary also drops older history.
 fn retention_days(view: &UiSettingsView) -> Option<u32> {
     let value = view.value("usageHistoryRetentionDays");
@@ -106,7 +129,7 @@ async fn spent_this_month(
         resolution: None,
         since_time: None,
         until_time: None,
-        model_filter: None,
+        model_filter: model_filter(view),
         price_overrides: parsed_map(view, "usagePriceOverrides"),
         model_aliases: parsed_map(view, "usageModelAliases"),
         retention_days: retention_days(view),
@@ -132,13 +155,16 @@ async fn check(state: &Arc<DaemonState>) {
         return;
     };
     let month = now.strftime("%Y-%m").to_string();
-    let sent = match state.store.get_setting_value(SENT_ALERT_KEY).await {
-        Ok(sent) => sent.and_then(|sent| serde_json::from_value::<SentAlert>(sent).ok()),
+    let recorded = match state.store.get_setting_value(SENT_ALERT_KEY).await {
+        Ok(recorded) => recorded,
         Err(err) => {
             warn!(error = %err, "could not read the last budget alert");
             return;
         }
     };
+    let sent = recorded
+        .as_ref()
+        .and_then(|sent| serde_json::from_value::<SentAlert>(sent.clone()).ok());
     let Some(percent) = alert_due(spent_usd, budget_usd, &month, sent.as_ref()) else {
         return;
     };
@@ -179,6 +205,14 @@ async fn check(state: &Arc<DaemonState>) {
     .await
     {
         warn!(error = %err, "could not notify about the monthly budget");
+        // Put the old record back, so the next check tries again.
+        if let Err(err) = state
+            .store
+            .set_setting_value(SENT_ALERT_KEY, recorded.as_ref())
+            .await
+        {
+            warn!(error = %err, "could not undo the record of a budget alert");
+        }
     }
 }
 
