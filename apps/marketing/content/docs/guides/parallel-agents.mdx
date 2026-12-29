@@ -1,0 +1,59 @@
+---
+title: Run parallel agents safely
+description: Work on several tasks at once without agents overwriting each other's files or draining your focus.
+icon: Layers
+---
+
+KingsCode lets you run several agents at the same time—on different tasks, or racing the same task across models. A little setup keeps parallel work clean instead of chaotic.
+
+## 1. Put every editing thread in its own worktree
+
+Never point two editing threads at the same local checkout. Give each task a [worktree](/docs/threads/worktrees) so every agent gets its own branch and working copy.
+
+If you work on a Mac with large repositories, turn on **Fast worktree checkout** in [Settings → Labs](/docs/reference/labs#speed-and-typing-helpers) so new worktrees clone from a local cache instead of copying every file from scratch.
+
+## 2. Automate worktree setup once
+
+Add a `setup` script in [kingscode.json](/docs/reference/project-file) so each new worktree installs dependencies or copies local config automatically:
+
+```json
+{
+  "scripts": [
+    {
+      "name": "Setup worktree",
+      "command": "cp \"$KINGSCODE_ROOT_WORKTREE_PATH/.env\" .env 2>/dev/null || true && pnpm install --frozen-lockfile",
+      "runOnWorktreeCreate": true
+    }
+  ]
+}
+```
+
+## 3. Split independent work, not overlapping files
+
+Parallel threads shine when tasks touch separate parts of the codebase:
+
+- **Good split:** Thread A builds a new API endpoint; Thread B writes an unrelated UI component; Thread C audits docs or tests.
+- **Bad split:** Two threads refactoring the same shared types file at the same time.
+
+When one task naturally breaks into independent pieces, you can also let an agent [delegate subtasks](/docs/threads/delegation) or summon a [specialist agent](/docs/automate/bots) with `@name`.
+
+## 4. Compare models on hard problems
+
+When you aren't sure which model or design will produce the cleanest result, [compare models](/docs/threads/compare-models):
+
+1. Open a new thread and **Shift-click** two or more models in the model picker.
+2. Send your prompt once. Each model runs in its own worktree.
+3. Open **Compare results** to inspect replies, diffs, time and cost side by side.
+4. Keep the best branch and archive the rest.
+
+## 5. Stay on top of approvals without tab-switching
+
+When three agents are working, the bottleneck is noticing when one pauses to ask a question:
+
+- Open **Companion** from **Bots** to keep up to six active agents on the [Desktop Companion](/docs/automate/companion) stage while you work in another window. You can reply and approve requests directly from the floating stage.
+- Turn on **Thread notifications** in **Settings → General** for desktop alerts or sounds.
+- Set a **Fallback model** in **Settings → Threads** and turn on **Snooze until limits reset** in [Usage and limits](/docs/threads/usage-limits) so rate limits don't stall your queue.
+
+## 6. Clean up automatically
+
+Turn on **Auto-settle merged threads** in **Settings → Threads** and configure **Worktree cleanup** in **Settings → Worktrees** so finished branches don't pile up on disk.

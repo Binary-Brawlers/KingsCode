@@ -1,0 +1,41 @@
+---
+title: Workflows
+description: Run durable multi-step JSON workflows that resume across restarts and can pause for human answers.
+icon: GitFork
+---
+
+<Callout type="info" title="Labs feature">
+  Workflows are in **Settings → Labs** and still settling in. Turn on **Workflows** per machine before using them.
+</Callout>
+
+A **workflow** is a durable, multi-step run defined as a JSON file on your KingsCode server. After every step, KingsCode saves the run's full state—variables, step results and current step—so a run resumes where it left off even if KingsCode or the computer restarts.
+
+## Turn on Workflows
+
+1. Open **Settings → Labs** with the target computer selected.
+2. Turn on **Workflows**.
+3. Open **Workflows** from the command palette (<kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>).
+
+While **Workflows** is turned off, nothing in the workflows folder runs; waiting runs pause until you turn it back on.
+
+## Where workflow files live
+
+Definitions are JSON files (`{"name", "version", "steps": [...]}`) stored in the `workflows/` folder inside that server's KingsCode home directory (by default `~/.kingscode/workflows`).
+
+- You can browse and edit definition files directly in the **Workflows** view.
+- If a file has a syntax or validation error, KingsCode flags the problem and keeps the last valid version active instead of breaking existing runs.
+
+## How steps behave
+
+- **Agent steps** run through normal KingsCode threads and turns (with a 6-hour per-step timeout). You can inspect the underlying thread straight from the workflow run view.
+- **Shell steps** run commands with up to a 10-minute timeout and capture up to 64 KB per output stream.
+- **Ask steps** pause the run and show a question until a person submits an answer in the Workflows view.
+- **Sleep steps** can wait up to 7 days in a single step.
+
+## History and skipped runs
+
+Runs that perform work are always kept in your history. To keep noisy triggers from filling up the list, adjust **Skipped runs kept** under **Settings → Labs → Workflows**—older skipped runs beyond that count are automatically deleted.
+
+## When to use something simpler
+
+If you only need a prompt on a timer or webhook, start with a [Scheduled task](/docs/automate/scheduled-tasks). If you want to react to a PR merge or finished thread, use an [Automation](/docs/automate/automations). Use **Workflows** when you need multi-step branching or durable runs that survive restarts.

@@ -35,3 +35,14 @@ test("every docs page is also exported as Markdown", () => {
     assert.ok(read(join("docs-md", file)).startsWith("# "), file);
   }
 });
+
+test("every local image in the docs exists in out/", () => {
+  const missing = new Set();
+  for (const page of pages) {
+    for (const [, src] of read(page).matchAll(/<img\b[^>]*?src="(\/[^"]*)"/g)) {
+      const path = src.split("?")[0].slice(1);
+      if (!existsSync(join(out, path))) missing.add(`${page} → ${src}`);
+    }
+  }
+  assert.deepEqual([...missing], []);
+});

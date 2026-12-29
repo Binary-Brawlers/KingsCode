@@ -1,1 +1,1 @@
-{ "pages": ["keyboard-shortcuts", "slash-commands", "settings", "cli", "project-file", "data-and-privacy"] }
+{ "pages": ["keyboard-shortcuts", "slash-commands", "settings", "appearance-and-accessibility", "secrets", "labs", "maintenance", "cli", "project-file", "data-and-privacy"] }

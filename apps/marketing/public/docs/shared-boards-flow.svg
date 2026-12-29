@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 250" fill="none" role="img" aria-label="How you and your agents collaborate on a shared Excalidraw board">
+  <rect width="860" height="250" rx="14" fill="#0f172a"/>
+  <rect x="1" y="1" width="858" height="248" rx="13" stroke="#334155" stroke-width="2"/>
+
+  <!-- You -->
+  <rect x="28" y="44" width="224" height="162" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="46" y="72" fill="#38bdf8" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">YOU</text>
+  <text x="46" y="98" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Sketch &amp; link</text>
+  <text x="46" y="122" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Draw flows or wireframes</text>
+  <text x="46" y="142" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Link shapes to files/threads</text>
+  <text x="46" y="162" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Send selection to chat</text>
+  <text x="46" y="182" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Start a new thread from it</text>
+
+  <!-- Center Board -->
+  <rect x="310" y="34" width="240" height="182" rx="10" fill="#0b1220" stroke="#a78bfa" stroke-width="2"/>
+  <text x="430" y="62" text-anchor="middle" fill="#c4b5fd" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">SHARED BOARD</text>
+  <rect x="334" y="78" width="84" height="44" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+  <text x="376" y="104" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11">UI Flow</text>
+  <path d="M418 100 H442" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="442" y="78" width="84" height="44" rx="6" fill="#1e293b" stroke="#22c55e"/>
+  <text x="484" y="104" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11">API Spec</text>
+  <text x="430" y="152" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">Saved with project or thread</text>
+  <text x="430" y="172" text-anchor="middle" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11">Detects simultaneous edits</text>
+  <text x="430" y="192" text-anchor="middle" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11">Export .excalidraw to repo</text>
+
+  <!-- Agent -->
+  <rect x="608" y="44" width="224" height="162" rx="10" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="626" y="72" fill="#86efac" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">YOUR AGENT</text>
+  <text x="626" y="98" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Read &amp; update</text>
+  <text x="626" y="122" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Reads elements &amp; links</text>
+  <text x="626" y="142" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Creates or updates boards</text>
+  <text x="626" y="162" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Proposes architecture</text>
+  <text x="626" y="182" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">• Exports file into codebase</text>
+
+  <!-- Arrows -->
+  <path d="M254 125 H306" stroke="#38bdf8" stroke-width="2"/>
+  <path d="M554 125 H606" stroke="#22c55e" stroke-width="2"/>
+</svg>

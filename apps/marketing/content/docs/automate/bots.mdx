@@ -1,57 +1,79 @@
 ---
-title: Bots
-description: Create a helper with one job, its own memory and a schedule.
+title: Specialist agents and bots
+description: Build specialist agents from skills and knowledge, summon them with @ in any chat, and run them on schedules.
 icon: Bot
 ---
 
-A bot is a helper that keeps its own instructions, notes and chats. It can work on a schedule, react to events or wait until you ask.
+A specialist agent (or bot) is a reusable helper with its own instructions, playbooks, knowledge pack, persistent memory and optional schedule. You can summon it from any thread with `@name`, let it collaborate with other specialists, or keep it floating on your [Desktop Companion](/docs/automate/companion) stage.
 
-## Create a bot
+## Create a specialist agent
 
 <Steps>
 <Step>
 
-Open **Bots** in the sidebar and choose **New agent**. Describe the job, or open **KingsCode default specialists** for a ready-made one such as a morning briefing, CI watch or release notes.
+Open **Bots** in the sidebar and choose **New agent**. Pick how to start:
+
+- **Describe what you need** in a sentence and let KingsCode draft its setup.
+- **Convert from a Skill:** turn an installed local `SKILL.md`, a GitHub or raw URL, or an uploaded file into a specialist (companion files in the skill folder come along into Knowledge).
+- **Start from scratch:** build one step by step with your own instructions and knowledge.
+- **KingsCode default specialists:** open the optional built-in packs for ready-made specialists such as design, morning briefings, CI triage, PR review or release notes.
 
 </Step>
 <Step>
 
-Give it a name and choose when it checks in: only when you ask, on weekday mornings or on Friday afternoon. You can set any other schedule later.
+Customize its name, avatar, instructions and optional **Knowledge** pack (you can edit everything later in **Setup**).
 
 </Step>
 <Step>
 
-Open **More options** to pick its AI model, a backup model and how independent it is.
+Choose its AI model, a backup model (for when the main one hits a usage limit) and how independent it is.
 
 </Step>
 <Step>
 
-Choose **Run now**. Read what it did, then tell it in the chat what to do differently.
+Pick when it runs: only when you ask, on weekday mornings, on Friday afternoon or a custom schedule—then choose **Run now** to test it.
 
 </Step>
 </Steps>
 
-A narrow job works best. "Each morning, list pull requests that have waited more than two days for me" is easier to get right than "help with GitHub".
+A narrow job works best. "Review new UI changes against our design tokens and flag contrast or spacing issues" is easier to get right than "help with frontend".
+
+## Give it Knowledge and playbooks
+
+Open a specialist and go to **Setup** to attach context that is indexed automatically:
+
+- **Knowledge & references:**
+  - **Files:** drop PDFs, docs or data files.
+  - **Images:** upload reference screenshots or mockups with custom tags.
+  - **Links:** save reference URLs with an optional cached Markdown snapshot for fast, offline reads.
+  - **Folders:** mount a read-only live workspace folder on disk (unlinking never modifies or deletes your files).
+- **Skills & playbooks:** import installed [SKILL.md skills](/docs/agents/skills), paste a skill URL, or drop `.md` / `.txt` checklists and templates.
+
+## Summon a specialist from any chat
+
+In any project thread, type `@` and the specialist's name to hand it a task right from the composer.
+
+- You can pick a **one-off model override** for just that run without changing the specialist's default model.
+- Specialists can also **message each other** to share work and review findings. When you use [Desktop Companion](/docs/automate/companion), their collaborations appear in the **Huddles** view.
 
 ## Set its limits
 
-Open the bot and choose **Setup**.
+Open the specialist and choose **Setup**:
 
 | Section | What you control |
 | --- | --- |
 | **Instructions** | What it does, how it works and what it must not do |
 | **Schedule** | Times, events and webhooks that wake it |
-| **Memory** | The notes it keeps. Remove any that are wrong |
-| **Skills & guides** | Skills, checklists and templates it can follow |
+| **Memory** | The notes it keeps between runs. Remove any that are wrong |
+| **Skills & playbooks** | Imported `SKILL.md` packs, checklists and templates |
+| **Knowledge & references** | Attached files, tagged images, links and live folders |
 | **Access** | Projects, internet, GitHub and connected tools |
 | **Safety** | Runs per hour, longest run and when to pause after failures |
 
-A backup model takes over when the main one reaches its limit.
+## Where a specialist keeps its files
 
-## Where a bot keeps its files
-
-Each bot has a folder in `~/.kingscode/bots` with its instructions, memory and reports. You can edit them. When you delete a bot, KingsCode moves its folder to `~/.kingscode/bots/.deleted`.
+Each agent has a folder in `~/.kingscode/bots` with its instructions, skills, knowledge, memory and reports. You can inspect or edit them directly. When you delete one, KingsCode moves its folder to `~/.kingscode/bots/.deleted`.
 
 ## Let a thread manage your bots
 
-Right-click a thread and choose **Allow managing bots**. Its agent can then create, change and run them. It asks you before it creates or deletes one, or gives one more access than the thread has.
+Right-click a local thread and choose **Allow managing bots**. Its agent can then create, change, schedule and run bots. It asks you before creating or deleting one, or giving one more access than the thread has.

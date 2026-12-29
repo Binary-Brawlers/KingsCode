@@ -1,1 +1,1 @@
-{ "pages": ["index", "bots", "scheduled-tasks", "automations", "computer-use"] }
+{ "pages": ["index", "bots", "companion", "scheduled-tasks", "automations", "computer-use", "workflows"] }

@@ -1,0 +1,50 @@
+---
+title: Built-in agent tools
+description: Extra capabilities KingsCode gives every agent automatically—inline HTML visuals, media updates, boards, browser control and more.
+icon: Wrench
+---
+
+Whenever you run an agent inside KingsCode, KingsCode connects it to a built-in set of local tools (over MCP). You don't need to install plugins or write config files—just ask in plain language.
+
+## Inline HTML visuals (`html_render`)
+
+Agents can render self-contained HTML diagrams, charts, tables and interactive previews directly inside the thread timeline.
+
+- Rendered pages automatically inherit KingsCode's active light or dark theme variables.
+- The frame is sandboxed and blocks external network requests, while supporting inline styles, inline scripts, SVG and Canvas.
+- Ask for one directly when a visual helps:
+
+```text
+Inspect our test run timings and render an interactive HTML breakdown chart in this thread.
+```
+
+To give rendered charts and dashboards more breathing room on large monitors while keeping text centered, adjust **Settings → Appearance → HTML preview width**.
+
+## Images, videos and live check-ins (`send_to_user`)
+
+While working on a long task, an agent can post progress updates—including up to 8 local images (`PNG`, `JPEG`, `GIF`, `WebP`) or short video clips (`MP4`, `WebM`, `MOV`) with optional captions—without stopping its turn.
+
+- Images an agent creates, opens or sends appear as thumbnails in the thread.
+- Click any thumbnail to open the **media viewer** and step through all images and videos in the loaded thread.
+- Media sent this way is snapshotted into the thread, so it stays visible even if the file on disk is later overwritten or removed.
+
+## Other built-in tools
+
+| Capability | What the agent can do | Learn more |
+| --- | --- | --- |
+| **Shared boards** | List, read, create, update and export Excalidraw boards (`board_*`) | [Boards and sketching](/docs/threads/boards-and-sketching) |
+| **Browser preview** | Open pages, navigate, click, type, resize, toggle light/dark mode and take screenshots (`preview_*`) | [Browser preview](/docs/code/browser) |
+| **Desktop control** | Inspect open apps, capture the screen and drive mouse/keyboard when enabled (`computer_*`) | [Computer use](/docs/automate/computer-use) |
+| **Delegation & threads** | List projects/threads, delegate subtasks, launch or message other threads and group them (`delegate_task`, `thread_*`) | [Delegate work](/docs/threads/delegation) |
+| **Cross-machine work** | Start, read and message threads on your other linked computers (`peer_*`, `machine_*`) | [Your other computers](/docs/computers) |
+| **KingsCode Cloud** | Deploy static sites or server apps, check logs, set addresses and configure custom domains (`deploy_project`, `cloud_call`) | [Deploy a project](/docs/code/deploy) |
+| **Private secret prompts** | Ask you for a password or API key on a secure card without exposing it in chat (`request_secret`) | [Secrets and 1Password](/docs/reference/secrets) |
+| **Background work bar** | Report long-running watches, builds or subagents so they stay visible above the composer (`report_background_task`) | [Delegate work](/docs/threads/delegation#stay-in-control) |
+
+## Permissions still apply
+
+Built-in tools obey your thread's [permission mode](/docs/threads/permissions), saved approval rules and feature toggles:
+
+- Desktop control stays off until you enable **Settings → Computer use**.
+- Paid KingsCode Cloud deployments always show a price approval card first.
+- Agents cannot message threads on other projects or machines that have higher permissions than their own.

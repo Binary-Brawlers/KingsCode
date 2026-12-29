@@ -1,0 +1,59 @@
+---
+title: Skills
+description: Teach agents repeatable procedures with SKILL.md folders, invoke them with $, or turn them into specialist agents.
+icon: BookOpenCheck
+---
+
+A **skill** is a folder containing a `SKILL.md` file (and any helper scripts or reference files alongside it) that teaches an agent how to follow a specific workflow, checklist or format.
+
+KingsCode discovers skills automatically from both your personal folders and the current project.
+
+## Use a skill in a thread
+
+Type `$` in the composer to search available skills and attach one to your message. KingsCode shows whether each skill comes from the project, your user folder, the agent or the system.
+
+If you prefer finding skills alongside slash commands, turn on **Show skills in slash menu** in **Settings → Chat**.
+
+## Where KingsCode looks for skills
+
+Each agent family checks its own standard folders, in user scope (your home directory) and project scope (the current repository root). When two folders define a skill with the same name, the earlier folder wins.
+
+| Agent family | User folders (`~/...`) | Project folders (`<repo>/...`) |
+| --- | --- | --- |
+| **Claude Code** | `.claude/skills` | `.claude/skills` |
+| **Codex** | `.codex/skills`, `.agents/skills` | `.codex/skills`, `.agents/skills` |
+| **OpenCode** | `.config/opencode/skill`, `.config/opencode/skills`, `.claude/skills` | `.opencode/skill`, `.opencode/skills`, `.claude/skills` |
+| **Other agents** | `.agents/skills` | `.agents/skills` |
+
+Inside each folder, put each skill in its own subfolder with a `SKILL.md` file:
+
+```text
+.agents/skills/
+  release-checklist/
+    SKILL.md
+    template.md
+```
+
+## Write a `SKILL.md` file
+
+Start the file with YAML frontmatter defining its `name` and `description`, followed by clear instructions:
+
+```markdown
+---
+name: release-checklist
+description: Verify tests, changelog entries and version bumps before tagging a release.
+---
+
+Before tagging a release:
+1. Confirm the working tree is clean and on `main`.
+2. Check that release notes match every merged PR since the previous tag.
+3. Run the affected package's build and unit tests.
+4. Report any blockers before suggesting a tag command.
+```
+
+Keep each skill focused on one job. Files up to 256 KB are read, and companion files in the same skill folder stay available for the agent to read when needed.
+
+## Skill vs. specialist agent
+
+- Use **`$skill` in a chat** when you want any agent in any thread to follow a playbook for one task.
+- **Convert a skill into a [specialist agent](/docs/automate/bots)** when you want that skill to have its own persistent memory, extra knowledge files, schedule, dedicated model and `@name` shortcut across chats. You can convert an installed local `SKILL.md`, paste a GitHub or raw URL, or upload a file from **Bots → New agent → Convert from a Skill**.

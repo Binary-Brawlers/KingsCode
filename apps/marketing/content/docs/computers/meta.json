@@ -1,1 +1,1 @@
-{ "pages": ["index", "connect", "ssh", "headless-server", "assistants", "move-projects"] }
+{ "pages": ["index", "connect", "ssh", "headless-server", "networking-and-routing", "notifications", "assistants", "move-projects"] }
