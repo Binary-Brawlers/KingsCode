@@ -75,7 +75,7 @@ describe("deriveKingsBotEvent", () => {
     expect(event).toMatchObject({
       activity: "Listening",
       gesture: "PermissionCheck",
-      expression: "Patient",
+      expression: "Focused",
     });
     expect(event?.cueId).toContain("approval");
   });

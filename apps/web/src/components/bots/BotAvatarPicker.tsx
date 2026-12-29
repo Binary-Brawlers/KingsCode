@@ -2,7 +2,7 @@
 import type { BotAvatar as BotAvatarValue } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
 import type { ViewModelInstance } from "@rive-app/webgl2";
-import { BOT_FINISHES, BOT_SHAPES } from "./kingsBotSettings";
+import { BOT_FINISHES, BOT_SHAPES, resolveBotShape } from "./kingsBotSettings";
 import { requestKingsBotGesture } from "./kingsBotInputs";
 import { useState } from "react";
 
@@ -137,13 +137,13 @@ export function BotAvatarPicker({
         <div className="grid min-w-0 flex-1 gap-3">
           <fieldset disabled={disabled}>
             <legend className="mb-1.5 text-xs font-medium">{gt("Character")}</legend>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {BOT_SHAPES.map((botShape) => (
                 <button
                   key={botShape}
                   type="button"
                   className="flex min-w-0 flex-col items-center rounded-xl border px-0.5 py-1.5 text-2xs hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-accent/40"
-                  aria-pressed={(value.botShape ?? BOT_SHAPES[0]) === botShape}
+                  aria-pressed={resolveBotShape(value.botShape) === botShape}
                   onClick={() => onChange({ ...value, botShape })}
                 >
                   <BotAvatar avatar={{ ...value, botShape }} size="lg" still />

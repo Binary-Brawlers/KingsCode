@@ -4,8 +4,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { KINGSBOT } from "./botAvatar.logic";
 import { botDock, EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 import { kingsBotGesture, kingsBotPose } from "./kingsBot.logic";
+import { BOT_SHAPES, BOT_SPRITE_COLUMNS, resolveBotShape } from "./kingsBotSettings";
 
 describe("KingsBot", () => {
+  it("uses ClassicPod for retired shapes and keeps the original poster columns", () => {
+    expect(resolveBotShape("AegisMech")).toBe("ClassicPod");
+    expect(BOT_SHAPES.map((shape) => BOT_SPRITE_COLUMNS[resolveBotShape(shape)])).toEqual([
+      0, 1, 3, 4,
+    ]);
+  });
+
   it("keeps the run active during hover and restores its expression on leave", () => {
     expect(kingsBotPose("working", "sleepy")).toEqual({ activity: "Coding", expression: "Sleepy" });
     expect(kingsBotPose("working", "none")).toEqual({ activity: "Coding", expression: "Auto" });

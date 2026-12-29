@@ -1,8 +1,14 @@
-/** The sprite uses one column per chassis and one row per finish in signed asset order. */
 import * as Schema from "effect/Schema";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { readLocalStorageValue, useLocalStorage } from "../../hooks/useLocalStorage";
 
-export const BOT_SHAPES = ["ClassicPod", "ByteBox", "AegisMech", "NekoCore", "OrbiHalo"] as const;
+export const BOT_SHAPES = ["ClassicPod", "ByteBox", "NekoCore", "OrbiHalo"] as const;
+// The fallback sprite still has a retired Aegis column between ByteBox and NekoCore.
+export const BOT_SPRITE_COLUMNS = { ClassicPod: 0, ByteBox: 1, NekoCore: 3, OrbiHalo: 4 } as const;
+
+export function resolveBotShape(shape: string | undefined) {
+  return BOT_SHAPES.find((name) => name === shape) ?? BOT_SHAPES[0];
+}
+
 export const BOT_FINISHES = [
   "SatinGraphite",
   "PearlWhite",
@@ -12,10 +18,18 @@ export const BOT_FINISHES = [
 ] as const;
 
 const Motion = Schema.Literals(["system", "full", "gentle", "reduced"]);
+const motionKey = "kingscode:bots:motion";
+
+export function shouldPreloadKingsBot() {
+  const motion = readLocalStorageValue(motionKey, "system", Motion);
+  return motion === "system"
+    ? !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : motion !== "reduced";
+}
 
 /** Motion follows this device, independently of the bot's shared profile. */
 export function useKingsBotMotion() {
-  return useLocalStorage("kingscode:bots:motion", "system", Motion);
+  return useLocalStorage(motionKey, "system", Motion);
 }
 
 /** Only the shortcuts above threads. The Bots button stays available in the sidebar. */

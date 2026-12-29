@@ -36,7 +36,7 @@ it("prioritizes pending approval and ignores resolved requests and old work", ()
     event: {
       cueId: "run:approval:item",
       gesture: "PermissionCheck",
-      expression: "ShieldAsk",
+      expression: "Curious",
       activity: "Listening",
     },
   });
@@ -64,7 +64,7 @@ it.each(["user_input_request", "secret_request", "link_request", "feedback_reque
       ]),
     ).toMatchObject({
       status: "Waiting for your input",
-      event: { expression: "Patient", cueId: "run:input:item" },
+      event: { expression: "Focused", cueId: "run:input:item" },
     });
   },
 );

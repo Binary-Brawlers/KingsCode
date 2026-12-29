@@ -601,7 +601,7 @@ fn raw_templates() -> Vec<Template> {
                 name: "Senior Product Designer".to_string(),
                 category: BotTemplateCategory::Design,
                 summary: "Default specialist pack: 5-axis design critique, product tradeoffs, edge-case audits, and cross-team review briefs.".to_string(),
-                avatar: avatar_with_style("#F59E0B", 103, BotAvatarShape::AegisMech, BotAvatarFinish::RoyalGold),
+                avatar: avatar_with_style("#F59E0B", 103, BotAvatarShape::ClassicPod, BotAvatarFinish::RoyalGold),
                 wakes_on: "Whenever you summon".to_string(),
                 skill_names: Vec::new(),
                 schedules: Vec::new(),

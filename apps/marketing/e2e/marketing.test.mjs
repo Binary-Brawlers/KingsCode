@@ -23,6 +23,7 @@ for (const width of [320, 390, 1440]) {
     const page = await browser.newPage({
       viewport: { width, height: 900 },
       reducedMotion: "reduce",
+      hasTouch: liveBot,
     });
     page.setDefaultTimeout(5000);
     const errors = [];
@@ -394,6 +395,18 @@ for (const width of [320, 390, 1440]) {
       await page.mouse.move(10, 100);
       await page.locator('.bot-companion[data-hovered="false"]').waitFor();
       assert.equal(await companion.locator("canvas").getAttribute("data-gesture"), gesture);
+      // Both inputs can end between animation ticks. The rig must see the
+      // press, and tapping the character must not follow the tour link.
+      const canvas = companion.locator("canvas");
+      for (const [fraction, interaction] of [[0.18, "CrownClick"], [0.39, "VisorBoop"]]) {
+        const box = await canvas.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height * fraction;
+        if (interaction === "CrownClick") await page.mouse.click(x, y);
+        else await page.touchscreen.tap(x, y);
+        await companion.locator(`canvas[data-interaction="${interaction}"]`).waitFor();
+        assert.equal(await page.evaluate(() => location.hash), "");
+      }
     } else {
       assert.equal(await companion.isVisible(), false);
       assert.equal(await shortcut.count(), 0);
