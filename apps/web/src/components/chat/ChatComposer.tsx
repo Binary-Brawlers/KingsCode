@@ -45,7 +45,6 @@ import type {
   ThreadId,
 } from "@kingscode/contracts";
 import {
-  EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
@@ -54,9 +53,8 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@kingscode/contracts";
 import type { EnvironmentConnectionPresentation } from "@kingscode/client-runtime/connection";
-import { settlePromise, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import type { ContextWindowSnapshot } from "@kingscode/client-runtime/state/context-window";
-import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@kingscode/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@kingscode/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@kingscode/client-runtime/environment";
@@ -228,6 +226,7 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { readWholeThread } from "~/threadExport";
 import { BotAvatar } from "../bots/BotAvatar";
 import { useBotDirectory } from "../bots/BotDirectory";
 import { taskModelSelection, useBotModelChoices } from "../bots/BotModelPicker";
@@ -277,7 +276,6 @@ import { pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
-const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
@@ -1604,7 +1602,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
-    loadThreadTranscript,
     countReservedAttachments,
     countReservedAttachmentsStable,
     importContextRecords,
@@ -3443,16 +3440,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           targetKey,
           pendingImports: pendingThreadImportsRef.current,
           countReservedAttachments: countReservedAttachmentsStable,
-          load: async () => {
-            const result = await loadThreadTranscript({
-              environmentId: ref.environmentId,
-              input: { threadId: ref.threadId },
-            });
-            if (result._tag !== "Success") {
-              throw squashAtomCommandFailure(result);
-            }
-            return threadContextAttachment(ref.environmentId, result.value);
-          },
+          load: async () => threadContextAttachment(ref.environmentId, await readWholeThread(ref)),
           isActive,
           attach: attachDroppedThreadFile,
           onLimitReached: () => {
@@ -3471,15 +3459,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       );
       if (importResult._tag === "Failure" && isActive()) {
-        const error = squashAtomCommandFailure(importResult);
         toastManager.add({
           type: "error",
           title: gt("Unable to read the dropped thread"),
-          description:
-            isEnvironmentRequestInvalidError(error) &&
-            error.reason === "thread_transcript_too_large"
-              ? gt("This thread exceeds the attachment size limit. Try a shorter thread.")
-              : gt("Check that its environment is connected and up to date, then try again."),
+          description: gt(
+            "Check that its environment is connected and up to date, then try again.",
+          ),
         });
       }
       toastManager.close(loadingToast);

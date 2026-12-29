@@ -2,12 +2,7 @@ import type { OrchestrationV2ProjectedTurnItem } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  loadWholeThread,
-  threadMarkdown,
-  threadMarkdownFilename,
-  type ThreadExportSnapshot,
-} from "./threadExport.logic";
+import { loadWholeThread, threadMarkdown, threadMarkdownFilename } from "./threadExport.logic";
 
 const at = DateTime.makeUnsafe("2026-12-28T10:32:00.000Z");
 const row = (item: Record<string, unknown>) =>
@@ -60,7 +55,7 @@ describe("loadWholeThread", () => {
   const pages = (count: number) => {
     let left = count;
     return {
-      readThread: async (): Promise<ThreadExportSnapshot> => ({
+      readThread: async () => ({
         title: "T",
         items: Array.from({ length: count - left + 1 }, () => row({ type: "reasoning" })),
         hasMoreHistory: left > 0,

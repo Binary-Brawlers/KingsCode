@@ -13,10 +13,6 @@ export interface ExportedThread {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
 }
 
-export interface ThreadExportSnapshot extends ExportedThread {
-  readonly hasMoreHistory: boolean;
-}
-
 /** Keeps letters of any script, and drops what a file name cannot hold on some systems. */
 export function threadMarkdownFilename(title: string): string {
   const name = title.replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
@@ -79,10 +75,10 @@ export function threadMarkdown(thread: ExportedThread, resolve: MessageResolver 
  * without this the file would silently miss its start. `readThread` resolves once no page is
  * loading, and rejects when the thread cannot be read.
  */
-export async function loadWholeThread(input: {
-  readonly readThread: () => Promise<ThreadExportSnapshot>;
+export async function loadWholeThread<Thread extends { readonly hasMoreHistory: boolean }>(input: {
+  readonly readThread: () => Promise<Thread>;
   readonly loadEarlier: () => Promise<"loaded" | "noop" | "busy" | "error">;
-}): Promise<ExportedThread> {
+}): Promise<Thread> {
   for (;;) {
     const thread = await input.readThread();
     if (!thread.hasMoreHistory) return thread;
