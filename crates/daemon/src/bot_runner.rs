@@ -16,7 +16,7 @@ use std::time::Duration;
 use kingscode_core::NewNotification;
 use kingscode_protocol::{
     Bot, BotResultsTo, BotRun, BotRunStatus, BotRunsIn, NotificationAction, NotificationLevel,
-    NotificationSourceKind, TaskModelSelection, Thread, ThreadStatus,
+    NotificationSourceKind, TaskModelSelection, Thread, ThreadStatus, TurnStatus,
 };
 
 use crate::DaemonState;
@@ -31,6 +31,13 @@ pub(crate) struct BotRunRequest {
     pub results_to: BotResultsTo,
     pub automation_id: Option<String>,
     pub event: Option<BotEvent>,
+    pub subject: Option<String>,
+    pub summoned_by_bot_id: Option<String>,
+    pub collab_depth: i64,
+    /// Optional `(project_name, workspace_path)` injected as `<kingscode-context>`.
+    pub project_context: Option<(String, String)>,
+    /// Optional provider/model override for this single run (leaves saved default unchanged).
+    pub model_override: Option<TaskModelSelection>,
 }
 
 /// How the turn part of a run ended, before the run row is finished.
@@ -78,12 +85,18 @@ pub(crate) async fn start_bot_run(
     }
 
     let subject = request
-        .event
-        .as_ref()
-        .and_then(|event| event.subject.as_deref());
+        .subject
+        .as_deref()
+        .or_else(|| request.event.as_ref().and_then(|event| event.subject.as_deref()));
     let run = match state
         .store
-        .begin_bot_run(&bot.id, request.automation_id.as_deref(), subject)
+        .begin_bot_run_with_collab(
+            &bot.id,
+            request.automation_id.as_deref(),
+            subject,
+            request.summoned_by_bot_id.as_deref(),
+            request.collab_depth,
+        )
         .await
     {
         Ok(run) => run,
@@ -234,6 +247,10 @@ async fn open_run_chat(
     if let Err(err) = state.store.set_bot_run_thread(&run.id, &thread.id).await {
         return Err(err.to_string());
     }
+    if request.summoned_by_bot_id.is_some() {
+        // The message that woke this run now names its chat.
+        state.automation_hub.publish(HubEvent::BotMessagesChanged);
+    }
     if !bot_had_home && let Err(err) = state.store.set_bot_home_thread(&bot.id, &thread.id).await {
         return Err(err.to_string());
     }
@@ -277,16 +294,31 @@ struct Candidate<'a> {
     backup: bool,
 }
 
-/// The models a run tries, in order: the main model, then each backup. A backup that repeats an
-/// earlier agent and model is left out, since it would hit the same limit.
-fn model_chain(bot: &Bot) -> Vec<Candidate<'_>> {
-    let mut chain: Vec<Candidate<'_>> = Vec::new();
-    let all = std::iter::once((&bot.model_selection, false)).chain(
-        bot.fallback
-            .models
-            .iter()
-            .map(|selection| (selection, true)),
-    );
+/// The models a run tries, in order: the temporary override (if given), then the bot's saved
+/// main model, then each backup. Repeats of an earlier agent and model are left out.
+fn model_chain<'a>(
+    bot: &'a Bot,
+    model_override: Option<&'a TaskModelSelection>,
+) -> Vec<Candidate<'a>> {
+    let mut chain: Vec<Candidate<'a>> = Vec::new();
+    let has_override = match model_override {
+        Some(selection) => !selection.resolved_agent_id().trim().is_empty(),
+        None => false,
+    };
+    let primary: Option<(&'a TaskModelSelection, bool)> = if has_override {
+        model_override.map(|selection| (selection, false))
+    } else {
+        None
+    };
+    let all = primary
+        .into_iter()
+        .chain(std::iter::once((&bot.model_selection, has_override)))
+        .chain(
+            bot.fallback
+                .models
+                .iter()
+                .map(|selection| (selection, true)),
+        );
     for (selection, backup) in all {
         let agent_id = selection.resolved_agent_id();
         if agent_id.trim().is_empty() {
@@ -376,11 +408,19 @@ async fn run_turn(
         return RunOutcome::Failed("The chat is busy.".to_string());
     }
 
-    let chain = model_chain(bot);
+    let chain = model_chain(bot, request.model_override.as_ref());
     if chain.is_empty() {
         return RunOutcome::Failed("The bot has no model to run on.".to_string());
     }
     let mut prompt = build_run_prompt(&request.prompt, request.event.as_ref());
+    if let Some((project_name, workspace_path)) = &request.project_context {
+        prompt.push_str(&format!(
+            "\n\n<kingscode-context>\nproject: {}\nworkspace: {}\nYou were summoned from this project. You may read or create artifacts in `{}` when relevant to the task, while keeping your own notes and guides in your home folder.\n</kingscode-context>",
+            project_name.replace(['\n', '\r'], " "),
+            workspace_path.replace(['\n', '\r'], " "),
+            workspace_path.replace(['\n', '\r'], " "),
+        ));
+    }
     let mut current_agent = thread.provider_agent_id.clone();
     let mut waited = false;
     loop {
@@ -409,7 +449,15 @@ async fn run_turn(
                 tracing::warn!(error = %err, run_id = %run.id, "could not record a bot run's model");
             }
             state.automation_hub.publish(HubEvent::BotsChanged);
-            let attempt = attempt_turn(state, bot, &thread.id, prompt.clone(), candidate).await;
+            let attempt = attempt_turn(
+                state,
+                bot,
+                &thread.id,
+                prompt.clone(),
+                candidate,
+                run.collab_depth,
+            )
+            .await;
             current_agent = candidate.agent_id.clone();
             match attempt {
                 Attempt::Replied(text) => return RunOutcome::Replied(text),
@@ -462,6 +510,7 @@ async fn attempt_turn(
     thread_id: &str,
     prompt: String,
     candidate: &Candidate<'_>,
+    collab_depth: i64,
 ) -> Attempt {
     // Subscribe before the turn starts, so its end cannot be missed.
     let ends = crate::turn_wait::subscribe(&state.store);
@@ -485,6 +534,7 @@ async fn attempt_turn(
     let turn_id = match sent {
         Ok(turn) => {
             state.automation_hub.note_caused_turn(&turn.id);
+            note_turn_depth(state, thread_id, &turn.id, collab_depth);
             turn.id
         }
         Err(err) => {
@@ -531,8 +581,48 @@ async fn usage_limit_of(
     }
 }
 
+/// Remembers how many hops deep the turn now running on `thread_id` is.
+fn note_turn_depth(state: &DaemonState, thread_id: &str, turn_id: &str, collab_depth: i64) {
+    let mut depths = state.bot_turn_depths.lock();
+    if collab_depth > 0 {
+        depths.insert(thread_id.to_string(), (turn_id.to_string(), collab_depth));
+    } else {
+        depths.remove(thread_id);
+    }
+}
+
+/// How many agent-to-agent hops led to the work now running on `thread_id`; 0 when a person
+/// started it. A summoned turn keeps its depth until it ends, even after its run timed out.
+pub(crate) async fn collab_depth_of_thread(
+    state: &Arc<DaemonState>,
+    thread_id: &str,
+) -> Result<i64, String> {
+    let run_depth = match state.store.active_bot_run_for_thread(thread_id).await {
+        Ok(Some(run)) => run.collab_depth,
+        Ok(None) => 0,
+        Err(err) => return Err(err.to_string()),
+    };
+    let noted = state.bot_turn_depths.lock().get(thread_id).cloned();
+    let Some((turn_id, turn_depth)) = noted else {
+        return Ok(run_depth);
+    };
+    let running = match state.store.get_turn(&turn_id).await {
+        Ok(Some(turn)) => turn.status == TurnStatus::Running,
+        Ok(None) => false,
+        Err(err) => return Err(err.to_string()),
+    };
+    if running {
+        return Ok(run_depth.max(turn_depth));
+    }
+    let mut depths = state.bot_turn_depths.lock();
+    if depths.get(thread_id).is_some_and(|(noted, _)| *noted == turn_id) {
+        depths.remove(thread_id);
+    }
+    Ok(run_depth)
+}
+
 /// Primes the chat's next turn with the bot's preamble again, logging when it cannot.
-async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
+pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
     let home = std::path::Path::new(&bot.home_path);
     let preamble = match crate::bot_rpc::bot_preamble_text(bot, home).await {
         Ok(preamble) => preamble,
@@ -650,7 +740,7 @@ mod tests {
     }
 
     fn chain_of(bot: &Bot) -> Vec<(String, Option<String>, bool)> {
-        model_chain(bot)
+        model_chain(bot, None)
             .iter()
             .map(|candidate| {
                 (
@@ -660,6 +750,53 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_run_override_leads_the_chain_and_keeps_saved_model_as_backup() {
+        let mut bot = crate::bot_preamble::tests::sample_bot();
+        bot.fallback.models = vec![selection("opencode", None)];
+        let override_sel = selection("codex", Some("gpt-5"));
+        let result: Vec<_> = model_chain(&bot, Some(&override_sel))
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.agent_id.clone(),
+                    candidate.selection.model.clone(),
+                    candidate.backup,
+                )
+            })
+            .collect();
+        assert_eq!(
+            result,
+            vec![
+                ("codex".to_string(), Some("gpt-5".to_string()), false),
+                ("claude".to_string(), None, true),
+                ("opencode".to_string(), None, true),
+            ]
+        );
+        // Same model as default deduplicates cleanly.
+        let same_sel = selection("claude", None);
+        let deduped: Vec<_> = model_chain(&bot, Some(&same_sel))
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.agent_id.clone(),
+                    candidate.selection.model.clone(),
+                    candidate.backup,
+                )
+            })
+            .collect();
+        assert_eq!(
+            deduped,
+            vec![
+                ("claude".to_string(), None, false),
+                ("opencode".to_string(), None, true),
+            ]
+        );
+        // Saved bot model is unchanged.
+        assert_eq!(bot.model_selection.agent_id, "claude");
+        assert_eq!(bot.model_selection.model, None);
     }
 
     #[test]

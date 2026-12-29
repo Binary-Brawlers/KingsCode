@@ -1,0 +1,163 @@
+/* ─── Compare models on the same task ──────────────────────────────────────
+   Three copies of one island stand behind the app's Compare page, each over
+   its own column. --c is an art square on screen (see lib/isles.ts). */
+.block-section.isles {
+  --ink: #0c1933;
+  --soft: #33496b;
+  position: relative;
+  overflow: clip;
+  padding: 0;
+  color: var(--ink);
+}
+.dark .block-section.isles { --ink: #f6f8ff; --soft: #cfd8f8; }
+.isles-track { position: relative; height: calc(100svh + 120svh); }
+.isles-stage {
+  --c: 2;
+  --bot: 112px;
+  --edge: max(var(--gutter), (100% - 1680px) / 2);
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  min-height: 600px;
+  overflow: clip;
+  background: linear-gradient(var(--page-bg), #b2d6fc 16%, #dcedff 66%);
+}
+.dark .isles-stage { background: linear-gradient(var(--page-bg), #0b1145 18%, #262d8c 85%); }
+@media (width >= 100rem) and (height >= 920px) {
+  .isles-stage { --c: 3; --bot: 150px; }
+}
+@media (64rem <= width < 80rem), (width >= 64rem) and (height < 800px) {
+  .isles-stage { --c: 1.5; --bot: 84px; }
+}
+@media (width >= 64rem) and (height < 700px) {
+  .isles-stage { --c: 1.25; --bot: 72px; }
+}
+.isles-scene { position: absolute; inset: 0; overflow: clip; }
+.isles-stage i { display: block; background-size: 100% 100%; image-rendering: pixelated; }
+.isles-sky { position: absolute; inset: 0 auto auto 0; will-change: transform; }
+.isles-sky i { position: absolute; background-repeat: no-repeat; }
+.isles-sky i:nth-child(1) { left: 84vw; top: 12svh; width: calc(var(--c) * 125px); aspect-ratio: 752 / 240; }
+.isles-sky i:nth-child(2) { left: -3vw; top: 26svh; width: calc(var(--c) * 80px); aspect-ratio: 392 / 136; }
+.isles-sky i:nth-child(3) { left: 108vw; top: 34svh; width: calc(var(--c) * 90px); aspect-ratio: 528 / 184; }
+.dark .isles-sky { opacity: 0.16; }
+@media (width < 100rem) {
+  .isles-sky i:nth-child(1) { left: 72vw; top: 24svh; }
+  .isles-sky i:nth-child(2) { top: 31svh; }
+}
+.isles-stage .isles-stars { display: none; position: absolute; inset: 0 0 auto; height: calc(var(--c) * 200px); background-size: calc(var(--c) * 640px) 100%; }
+.dark .isles-stage .isles-stars { display: block; }
+.isles-stage .isles-sea {
+  position: absolute;
+  left: 0;
+  bottom: calc(var(--c) * -18px);
+  width: calc(100% + var(--c) * 80px);
+  height: calc(var(--c) * 118px);
+  background-size: calc(var(--c) * 640px) 100%;
+  will-change: transform;
+}
+
+.isles-copy { position: absolute; top: clamp(72px, 10svh, 108px); left: var(--edge); right: var(--edge); z-index: 2; pointer-events: none; }
+.isles-copy h2 { margin-left: -0.05em; }
+.isles .isles-copy p { margin-top: clamp(8px, 1.4svh, 16px); font-size: var(--lede); line-height: 1.45; color: var(--soft); }
+.isles-bot { position: absolute; z-index: 3; width: var(--bot); aspect-ratio: 1; top: 0; left: 0; }
+
+/* The islands stand on the window's upper edge, with their feet behind it. */
+.isles-scroll { position: absolute; inset: 0; overflow: clip; }
+.isles-board { position: absolute; left: var(--edge); right: var(--edge); bottom: clamp(8px, 1.2svh, 20px); }
+.isles-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: calc(var(--c) * 134px); padding-inline: 7px; }
+.isle { position: relative; justify-self: center; width: calc(var(--c) * 172px); height: calc(var(--c) * 200px); transition: transform 0.9s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.9s; }
+.isle[data-away="true"] { transform: translateY(calc(var(--c) * 38px)); opacity: 0.42; }
+.isle-float { position: absolute; inset: 0; will-change: transform; }
+.isle-float i { position: absolute; }
+.isle-land { inset: 0; }
+.isle-plan, .isle-bridge { left: calc(var(--c) * 36px); top: calc(var(--c) * 40px); width: calc(var(--c) * 100px); height: calc(var(--c) * 76px); }
+.isle-hoist { left: calc(var(--c) * 36px); top: calc(var(--c) * 38px); width: calc(var(--c) * 37px); height: calc(var(--c) * 46px); opacity: 0; transition: opacity 0.3s; }
+/* Clouds close over the islands you leave. */
+.isles-stage .isles-sea.front { bottom: auto; left: -20vw; width: calc(100% + 40vw + var(--c) * 80px); top: calc(var(--c) * 118px); opacity: 0; transition: opacity 0.9s; pointer-events: none; }
+[data-kept] .isles-sea.front { opacity: 1; mask-image: linear-gradient(#000, #000); }
+
+.isles[data-near="true"] .isles-sky i:nth-child(1) { background-image: url("/cloud/cloud-1-day.webp"); }
+.isles[data-near="true"] .isles-sky i:nth-child(2) { background-image: url("/cloud/cloud-3-day.webp"); }
+.isles[data-near="true"] .isles-sky i:nth-child(3) { background-image: url("/cloud/cloud-2-day.webp"); }
+.dark .isles[data-near="true"] .isles-stars { background-image: url("/ridge/stars.webp"); }
+.isles[data-near="true"] .isles-sea { background-image: url("/isles/clouds-day.webp"); }
+.isles[data-near="true"] .isle-land { background-image: url("/isles/isle-day.webp"); }
+.isles[data-near="true"] .isle-plan { background-image: url("/isles/plan-day.webp"); }
+.isles[data-near="true"] .isle-hoist { background-image: url("/isles/hoist-day.webp"); }
+.isles[data-near="true"] .isle-bridge { background-image: var(--art); }
+.dark .isles[data-near="true"] .isles-sea { background-image: url("/isles/clouds-night.webp"); }
+.dark .isles[data-near="true"] .isle-land { background-image: url("/isles/isle-night.webp"); }
+.dark .isles[data-near="true"] .isle-plan { background-image: url("/isles/plan-night.webp"); }
+.dark .isles[data-near="true"] .isle-hoist { background-image: url("/isles/hoist-night.webp"); }
+.dark .isles[data-near="true"] .isle-bridge { background-image: var(--art-night); }
+
+/* The app's Compare page. */
+.kc-app.isles-app { position: relative; display: block; height: auto; box-shadow: 0 26px 60px -14px #04102fa8; }
+.isles .isles-task { padding: 11px 20px; border-bottom: 1px solid var(--kc-border); font-size: 15px; font-weight: 500; color: var(--kc-fg); }
+.isles-app ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px; }
+.isles-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 15px 18px; border: 1px solid var(--kc-border); border-radius: 12px; background: var(--kc-card); transition: opacity 0.6s, border-color 0.4s; }
+.isles-card[data-state="away"] { opacity: 0.4; }
+.isles-card[data-state="kept"] { border-color: #ffd257; }
+.isles-name { display: flex; align-items: center; gap: 9px; }
+.isles-name img[data-flip="true"] { filter: invert(1); }
+.isles-name h3 { font-size: 16px; font-weight: 500; }
+.isles-name span { margin-left: auto; font-size: 14px; color: var(--kc-muted); }
+.isles-name span.busy { color: var(--kc-link); }
+.isles-card:not([data-done]) .done, .isles-card[data-done] .busy { display: none; }
+.isles-card dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.isles-card dt, .isles-reply span { font-size: 13px; color: var(--kc-muted); }
+.isles-card [data-fact="added"] { color: var(--kc-success); }
+.isles-card [data-fact="removed"] { color: var(--kc-error); }
+.isles .isles-reply p { min-height: 2.84em; font-size: 15px; line-height: 1.42; color: #e8e8e8; }
+.isles-card button { display: inline-flex; align-items: center; align-self: flex-start; gap: 6px; height: 34px; margin-top: auto; padding: 0 13px; border: 1px solid transparent; border-radius: 8px; font-size: 14px; font-weight: 500; color: #fff; background: #2f62ee; transition: background-color 0.18s, opacity 0.3s; }
+.isles-card button:not(:disabled):hover { background: #4a78f5; }
+.isles-card button:disabled { opacity: 0.4; }
+.isles-card button.quiet { border-color: #ffffff2e; background: none; }
+.isles-card button.quiet:hover { background: #ffffff14; }
+@media (width >= 64rem) and (width < 100rem), (width >= 64rem) and (height < 800px) {
+  .isles .isles-task { padding-block: 8px; font-size: 14px; }
+  .isles-app ul { gap: 10px; padding: 10px; }
+  .isles-card { gap: 8px; padding: 12px 14px; }
+  .isles-card dl, .isles-name h3 { font-size: 14.5px; }
+  .isles .isles-reply p { font-size: 13.5px; }
+  .isles-card button { height: 32px; font-size: 13.5px; }
+}
+@media (width >= 64rem) and (width < 80rem) {
+  .isles .isles-reply p { min-height: 4.26em; }
+}
+
+/* Small screens show one island at a time and slide to the next. */
+@media (width < 64rem) {
+  .isles-stage { --c: 2; --bot: 92px; --column: min(80vw, 380px); display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding-top: 72px; }
+  .isles-copy { position: relative; top: 0; left: 0; margin-inline: var(--gutter); }
+  .isles .isles-copy p { max-width: calc(100% - var(--bot) - 12px); }
+  .isles-bot { top: 112px; left: auto; right: var(--gutter); }
+  .isles-copy + * { flex: none; }
+  .isles-scroll { position: relative; inset: auto; overflow: auto hidden; scroll-snap-type: x mandatory; scroll-padding-inline: var(--gutter); scrollbar-width: none; padding-bottom: 14px; }
+  .isles-scroll::-webkit-scrollbar { display: none; }
+  .isles-board { position: relative; inset: auto; width: calc(var(--column) * 3 + 52px); margin-inline: var(--gutter); }
+  .isles-board::after { content: ""; position: absolute; left: 100%; width: var(--gutter); height: 1px; }
+  .isles-task span { position: sticky; left: calc(var(--gutter) + 6px); }
+  .isles-card { scroll-snap-align: center; }
+  .isles .isles-reply p { min-height: 4.26em; }
+  .isles-stage .isles-sea.front { left: 0; width: 100%; }
+}
+@media (width < 40rem) {
+  .isles-stage { --c: 1.6667; --bot: 68px; padding-top: 60px; }
+  .isles-bot { top: 146px; }
+}
+@media (width < 24rem), (width < 64rem) and (height < 760px) {
+  .isles-stage { --c: 1.3333; --bot: 56px; padding-top: 48px; gap: 4px; }
+  .isles-bot { top: 126px; }
+}
+@media (width < 64rem) and (height < 700px) {
+  .isles-stage { --c: 1; --bot: 48px; }
+  .isles .isles-copy p { font-size: 15px; }
+  .isles-card { gap: 8px; padding: 12px 14px; }
+  .isles .isles-task { padding-block: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .isles-track { height: auto; }
+  .isles-stage { position: relative; }
+  .isle { transition: none; }
+}

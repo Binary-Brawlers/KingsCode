@@ -45,7 +45,10 @@ function readDataUrlBlob(src: string): Blob {
 }
 
 async function fetchMediaBlob(src: string): Promise<Blob> {
-  const response = await fetch(src).catch(() => null);
+  // An <img> may have cached this without the CORS headers fetch() needs, so ask again before failing.
+  const response = await fetch(src)
+    .catch(() => fetch(src, { cache: "reload" }))
+    .catch(() => null);
   if (response?.ok) return response.blob();
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;

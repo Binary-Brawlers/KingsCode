@@ -3,7 +3,8 @@
 //! One process per thread. The actor opens (or resumes) a Codex thread, starts a Codex turn per
 //! KingsCode turn, and turns the server's item notifications into the timeline's durable events.
 //! Approvals go through KingsCode's approval rules and cards; questions from Codex's
-//! `request_user_input` tool become user-input cards. Input sent while a turn runs is steered
+//! `request_user_input` tool become user-input cards, and so do the ones it asks without waiting
+//! (see [`crate::async_questions`]). Input sent while a turn runs is steered
 //! into it with `turn/steer` instead of waiting in the queue.
 
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +32,7 @@ use crate::acp::{
     RunningProcess, SecretReplyError, SessionCommand, TurnEndedHook, TurnOutcome,
     format_prompt_with_attachments, now_epoch_ms, spawn_acp_process,
 };
+use crate::async_questions;
 use crate::mcp_access::{MCP_SERVER_NAME, McpGrant, McpSessionProvider, lease_for_native};
 use crate::probe::{SPEED_CONFIG_ID, STANDARD_SPEED, speed_option, wait_for_cancel};
 use crate::tool_output::{StreamedOutput, truncate_middle};
@@ -72,6 +74,18 @@ pub fn app_server_args(extra_args: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_string()];
     args.extend(extra_args.iter().cloned());
     args
+}
+
+/// Codex offers `request_user_input` only in plan mode unless this feature is on. KingsCode shows
+/// its questions in every mode.
+const DEFAULT_MODE_QUESTIONS: &str = "features.default_mode_request_user_input=true";
+
+/// [`app_server_args`] for a thread's session. The agent's own arguments come last, so an
+/// override of the same key there wins.
+fn session_args(extra_args: &[String]) -> Vec<String> {
+    let mut args = vec!["-c".to_string(), DEFAULT_MODE_QUESTIONS.to_string()];
+    args.extend(extra_args.iter().cloned());
+    app_server_args(&args)
 }
 
 /// `initialize` params: who is connecting. The driver uses experimental fields
@@ -1294,7 +1308,7 @@ impl CodexActor {
     }
 
     async fn spawn_process(&mut self) {
-        let args = app_server_args(&self.config.args);
+        let args = session_args(&self.config.args);
         match spawn_acp_process(
             &self.config.command,
             &args,
@@ -1865,6 +1879,59 @@ impl CodexActor {
         .await;
     }
 
+    /// Shows the questions of an `agentMessage` item as a card and returns whether it did. Codex
+    /// carries on without the answer, so the turn keeps running and the card is not one of
+    /// `pending_inputs`: it stays open when the turn ends, and `AgentManager` delivers the answer.
+    async fn show_async_questions(&self, turn: &mut TurnState, item: &Value) -> bool {
+        let questions = async_questions::questions_of(item);
+        let message = match questions.as_slice() {
+            [] => return false,
+            [only] => match string_field(only, "question") {
+                Some(text) => text,
+                None => return false,
+            },
+            _ => "Codex has some questions.".to_string(),
+        };
+        let pending = match self
+            .store
+            .insert_pending_user_input(
+                &self.config.thread_id,
+                Some(&turn.turn_id),
+                &message,
+                async_questions::mark_async(questions_schema(&questions)),
+            )
+            .await
+        {
+            Ok(pending) => pending,
+            Err(err) => {
+                warn!(error = %err, "failed to persist Codex's questions; showing them as text");
+                return false;
+            }
+        };
+        // The completed text is authoritative for a message that was already streaming.
+        if let Some(text) = str_field(item, "text")
+            && let Some(buffer) = turn
+                .message
+                .as_mut()
+                .filter(|buffer| Some(buffer.item_id.as_str()) == str_field(item, "id"))
+        {
+            buffer.text = text.to_string();
+        }
+        self.flush_buffers(turn).await;
+        self.append_event(
+            Some(&turn.turn_id),
+            DurableEvent::UserInputRequested {
+                thread_id: self.config.thread_id.clone(),
+                turn_id: Some(turn.turn_id.clone()),
+                request_id: pending.id,
+                message: pending.message,
+                requested_schema: pending.requested_schema,
+            },
+        )
+        .await;
+        true
+    }
+
     /// Answers a secret card: the values go to Codex and nowhere else.
     async fn respond_secret(
         &mut self,
@@ -2377,6 +2444,9 @@ impl CodexActor {
         };
         match str_field(item, "type") {
             Some("agentMessage") => {
+                if self.show_async_questions(turn, item).await {
+                    return;
+                }
                 // The completed text is authoritative; deltas may have been dropped.
                 if let Some(text) = str_field(item, "text") {
                     let streamed = turn
@@ -3324,6 +3394,11 @@ mod tests {
         assert_eq!(
             app_server_args(&["-c".to_string(), "a=1".to_string()]),
             vec!["app-server", "-c", "a=1"]
+        );
+        // The agent's own arguments come last, so they can turn default-mode questions off.
+        assert_eq!(
+            session_args(&["-c".to_string(), "a=1".to_string()]),
+            vec!["app-server", "-c", DEFAULT_MODE_QUESTIONS, "-c", "a=1"]
         );
     }
 

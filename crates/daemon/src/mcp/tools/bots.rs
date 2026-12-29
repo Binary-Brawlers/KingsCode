@@ -7,11 +7,11 @@
 use std::path::Path;
 
 use kingscode_core::automation::{iso_from_ms, ms_from_iso};
-use kingscode_core::{BotItemPatch, NewBotItem, NewNotification};
+use kingscode_core::{BotItemPatch, NewBotItem, NewBotMessage, NewNotification};
 use kingscode_protocol::{
-    Bot, BotItem, BotItemLink, BotItemQuestion, BotItemStatus, BotResultsTo, BotRunsIn,
-    BotScheduleUpsertInput, NotificationAction, NotificationLevel, NotificationSourceKind,
-    ScheduledTaskUpsertSchedule,
+    Bot, BotItem, BotItemLink, BotItemQuestion, BotItemStatus, BotMessageKind, BotResultsTo,
+    BotRunsIn, BotScheduleUpsertInput, NotificationAction, NotificationLevel,
+    NotificationSourceKind, ScheduledTaskUpsertSchedule, TaskModelSelection,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,15 @@ const MAX_EVERY_MINUTES: i64 = 10_080;
 const MAX_REMIND_MINUTES: i64 = 527_040;
 /// How far in the future a one-time schedule may fall.
 const MAX_SCHEDULE_HORIZON_MS: i64 = 366 * 24 * 60 * 60 * 1_000;
+
+/// Maximum inter-agent collaboration hop depth before refusing further wakes.
+pub(super) const MAX_COLLAB_DEPTH: i64 = 4;
+/// Maximum non-status-check messages one agent may send in [`PEER_MESSAGE_WINDOW_MS`].
+pub(super) const MAX_PEER_MESSAGES_PER_WINDOW: i64 = 12;
+/// Rolling window (10 minutes) for inter-agent message rate limiting.
+pub(super) const PEER_MESSAGE_WINDOW_MS: i64 = 10 * 60 * 1_000;
+/// Minimum interval (30 seconds) between recorded `status_check` events for the same pair.
+const STATUS_CHECK_RECORD_COOLDOWN_MS: i64 = 30_000;
 
 const ONLY_IN_BOT_CHAT: &str = "This tool only works in a bot's chat.";
 
@@ -366,10 +375,69 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "bot_list",
-            description: "List every KingsCode bot: its name, slug, purpose and whether it is paused.",
+            description: "List every KingsCode agent: its id, name, slug, purpose, live status, active subject, open needs-you count, and whether it is paused.",
             input_schema: json!({
                 "type": "object",
                 "properties": {},
+            }),
+        },
+        ToolSpec {
+            name: "bot_check_peer",
+            description: "Check another agent's live status, active run, last 3 runs, open work items, and recent messages between you two.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bot": {
+                        "type": "string",
+                        "description": "The peer agent's id, slug, or name.",
+                        "maxLength": MAX_ID_CHARS,
+                    },
+                },
+                "required": ["bot"],
+            }),
+        },
+        ToolSpec {
+            name: "bot_message_peer",
+            description: "Send a message, handoff, or reply to another KingsCode agent. By default wakes the target agent to respond or continue work (subject to loop-depth and rate limits).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bot": {
+                        "type": "string",
+                        "description": "The peer agent's id, slug, or name.",
+                        "maxLength": MAX_ID_CHARS,
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Concise message, handoff brief, or reply (up to 4000 characters).",
+                        "maxLength": MAX_BODY_CHARS,
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["message", "handoff", "reply"],
+                        "description": "Collaboration message type; defaults to message.",
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "Optional short topic line (up to 200 characters).",
+                        "maxLength": MAX_TITLE_CHARS,
+                    },
+                    "wake": {
+                        "type": "boolean",
+                        "description": "Whether to wake the peer agent right away; defaults to true.",
+                    },
+                    "provider": {
+                        "type": "string",
+                        "description": "Optional provider/agent id or name to run the peer on for this wake-up only (e.g. 'claude', 'codex', 'opencode'). Leaves the peer's saved default unchanged.",
+                        "maxLength": MAX_ID_CHARS,
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional model slug to run the peer on for this wake-up only (e.g. 'claude-sonnet-4-5', 'gpt-5'). Leaves the peer's saved default unchanged.",
+                        "maxLength": MAX_ID_CHARS,
+                    },
+                },
+                "required": ["bot", "message"],
             }),
         },
         ToolSpec {
@@ -1080,19 +1148,448 @@ pub(super) async fn bot_list(ctx: &ToolContext, _args: &Value) -> ToolResult {
         Ok(bots) => bots,
         Err(err) => return ToolResult::Err(format!("Could not list the bots: {err}")),
     };
-    let entries = bots
-        .iter()
-        .map(|each| {
-            json!({
-                "name": &each.name,
-                "slug": &each.slug,
-                "purpose": &each.purpose,
-                "paused": each.paused,
-                "isYou": each.id == bot.id,
-            })
-        })
-        .collect();
+    let mut entries = Vec::with_capacity(bots.len());
+    for each in &bots {
+        let active_run = ctx
+            .state
+            .store
+            .latest_active_run_for_bot(&each.id)
+            .await
+            .ok()
+            .flatten();
+        let needs_you = match ctx
+            .state
+            .store
+            .count_bot_items_needing_you(&each.id)
+            .await
+        {
+            Ok(count) => count,
+            Err(_) => 0,
+        };
+        let status = if each.paused {
+            "paused"
+        } else if active_run.is_some() {
+            "working"
+        } else {
+            "idle"
+        };
+        entries.push(json!({
+            "id": &each.id,
+            "name": &each.name,
+            "slug": &each.slug,
+            "purpose": &each.purpose,
+            "paused": each.paused,
+            "status": status,
+            "provider": each.model_selection.resolved_agent_id(),
+            "model": &each.model_selection.model,
+            "activeSubject": active_run.and_then(|run| run.subject),
+            "needsYouCount": needs_you,
+            "isYou": each.id == bot.id,
+        }));
+    }
     ToolResult::Ok(Value::Array(entries))
+}
+
+async fn resolve_peer_bot(
+    ctx: &ToolContext,
+    caller: &Bot,
+    target: &str,
+) -> Result<Bot, String> {
+    let wanted = target.trim();
+    if wanted.is_empty() {
+        return Err("`bot` is required".to_string());
+    }
+    let bots = match ctx
+        .state
+        .store
+        .list_bots(&bot_home::bots_root(ctx.state.store.data_dir()))
+        .await
+    {
+        Ok(bots) => bots,
+        Err(err) => return Err(format!("Could not look up agents: {err}")),
+    };
+    let lowered = wanted.to_lowercase();
+    let Some(matched) = bots.into_iter().find(|candidate| {
+        candidate.id == wanted
+            || candidate.slug.eq_ignore_ascii_case(wanted)
+            || candidate.name.to_lowercase() == lowered
+    }) else {
+        return Err(format!(
+            "No agent found matching '{wanted}'. Use bot_list to see available agents."
+        ));
+    };
+    if matched.id == caller.id {
+        return Err("You cannot target yourself with this tool.".to_string());
+    }
+    Ok(matched)
+}
+
+pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = match calling_bot(ctx).await {
+        Ok(bot) => bot,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let target_ref = match required_text(args, "bot", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let peer = match resolve_peer_bot(ctx, &caller, &target_ref).await {
+        Ok(peer) => peer,
+        Err(message) => return ToolResult::Err(message),
+    };
+
+    let active_run = ctx
+        .state
+        .store
+        .latest_active_run_for_bot(&peer.id)
+        .await
+        .ok()
+        .flatten();
+    let recent_runs = match ctx.state.store.list_bot_runs(&peer.id, 3).await {
+        Ok(runs) => runs,
+        Err(_) => Vec::new(),
+    };
+    let open_items = match ctx.state.store.list_bot_items(&peer.id, false).await {
+        Ok(items) => items,
+        Err(_) => Vec::new(),
+    };
+    let recent_messages = match ctx
+        .state
+        .store
+        .list_bot_messages_between(&caller.id, &peer.id, 6)
+        .await
+    {
+        Ok(messages) => messages,
+        Err(_) => Vec::new(),
+    };
+
+    let status = if peer.paused {
+        "paused"
+    } else if active_run.is_some() {
+        "working"
+    } else {
+        "idle"
+    };
+
+    // Record a lightweight status_check event for live UI awareness, throttled per pair. The lock
+    // keeps two checks at once from both finding the pair unchecked.
+    let check_key = format!("bot-status-check:{}:{}", caller.id, peer.id);
+    let check_guard = ctx.state.request_locks.lock(&check_key).await;
+    let since_ms = now_ms() - STATUS_CHECK_RECORD_COOLDOWN_MS;
+    let recent_checks = match ctx
+        .state
+        .store
+        .count_bot_status_checks_since(&caller.id, &peer.id, since_ms)
+        .await
+    {
+        Ok(count) => count,
+        Err(_) => 0,
+    };
+    if recent_checks == 0 {
+        let depth =
+            match crate::bot_runner::collab_depth_of_thread(&ctx.state, &ctx.session.thread_id)
+                .await
+            {
+                Ok(depth) => depth,
+                Err(_) => 0,
+            };
+        if ctx
+            .state
+            .store
+            .record_bot_message(NewBotMessage {
+                from_bot_id: caller.id.clone(),
+                to_bot_id: peer.id.clone(),
+                kind: BotMessageKind::StatusCheck,
+                subject: None,
+                body: format!("Checked {}'s progress ({status})", peer.name),
+                from_thread_id: Some(ctx.session.thread_id.clone()),
+                to_thread_id: active_run.as_ref().and_then(|run| run.thread_id.clone()),
+                to_run_id: active_run.as_ref().map(|run| run.id.clone()),
+                depth,
+            })
+            .await
+            .is_ok()
+        {
+            ctx.state
+                .automation_hub
+                .publish(HubEvent::BotMessagesChanged);
+        }
+    }
+    drop(check_guard);
+
+    ToolResult::Ok(json!({
+        "id": peer.id,
+        "name": peer.name,
+        "slug": peer.slug,
+        "purpose": peer.purpose,
+        "paused": peer.paused,
+        "status": status,
+        "activeRun": active_run.map(|run| json!({
+            "id": run.id,
+            "subject": run.subject,
+            "startedAt": run.started_at,
+        })),
+        "recentRuns": recent_runs.iter().map(|run| json!({
+            "id": run.id,
+            "status": run.status,
+            "subject": run.subject,
+            "summary": run.summary,
+            "error": run.error,
+            "startedAt": run.started_at,
+            "finishedAt": run.finished_at,
+        })).collect::<Vec<_>>(),
+        "openItems": open_items.iter().map(item_summary).collect::<Vec<_>>(),
+        "recentMessages": recent_messages,
+    }))
+}
+
+pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = match calling_bot(ctx).await {
+        Ok(bot) => bot,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let target_ref = match required_text(args, "bot", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let message = match required_text(args, "message", MAX_BODY_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let subject = match optional_text(args, "subject", MAX_TITLE_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let kind = match optional_text(args, "kind", 32) {
+        Ok(None) => BotMessageKind::Message,
+        Ok(Some(raw)) => match raw.to_lowercase().as_str() {
+            "message" => BotMessageKind::Message,
+            "handoff" => BotMessageKind::Handoff,
+            "reply" => BotMessageKind::Reply,
+            other => {
+                return ToolResult::Err(format!(
+                    "`kind` must be message, handoff, or reply (got '{other}')"
+                ));
+            }
+        },
+        Err(message) => return ToolResult::Err(message),
+    };
+    let wake = match args.get("wake") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return ToolResult::Err("`wake` must be true or false".to_string()),
+    };
+    let provider_arg = match optional_text(args, "provider", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+    let model_arg = match optional_text(args, "model", MAX_ID_CHARS) {
+        Ok(value) => value,
+        Err(message) => return ToolResult::Err(message),
+    };
+
+    let peer = match resolve_peer_bot(ctx, &caller, &target_ref).await {
+        Ok(peer) => peer,
+        Err(err) => return ToolResult::Err(err),
+    };
+    let model_override =
+        match resolve_peer_model_override(ctx, &peer, provider_arg, model_arg).await {
+            Ok(selection) => selection,
+            Err(err) => return ToolResult::Err(err),
+        };
+    if wake && peer.paused {
+        return ToolResult::Err(format!("{} is paused and cannot be woken.", peer.name));
+    }
+
+    let caller_depth =
+        match crate::bot_runner::collab_depth_of_thread(&ctx.state, &ctx.session.thread_id).await {
+            Ok(depth) => depth,
+            Err(err) => return ToolResult::Err(format!("Could not check the hop limit: {err}")),
+        };
+    let next_depth = caller_depth + 1;
+    if wake && next_depth > MAX_COLLAB_DEPTH {
+        return ToolResult::Err(format!(
+            "Collaboration hop limit reached (max depth {MAX_COLLAB_DEPTH}). Report back to the owner instead of waking another agent."
+        ));
+    }
+
+    // Held from the count to the insert, so messages sent at once cannot all pass the limit.
+    let send_key = format!("bot-peer-send:{}", caller.id);
+    let send_guard = ctx.state.request_locks.lock(&send_key).await;
+    let since_ms = now_ms() - PEER_MESSAGE_WINDOW_MS;
+    let sent_count = match ctx
+        .state
+        .store
+        .count_bot_messages_from_since(&caller.id, since_ms)
+        .await
+    {
+        Ok(count) => count,
+        Err(err) => return ToolResult::Err(format!("Could not check the message limit: {err}")),
+    };
+    if sent_count >= MAX_PEER_MESSAGES_PER_WINDOW {
+        return ToolResult::Err(format!(
+            "Rate limit reached: you have sent {sent_count} peer messages in the last 10 minutes (max {MAX_PEER_MESSAGES_PER_WINDOW}). Wait before sending more."
+        ));
+    }
+
+    let recorded = match ctx
+        .state
+        .store
+        .record_bot_message(NewBotMessage {
+            from_bot_id: caller.id.clone(),
+            to_bot_id: peer.id.clone(),
+            kind,
+            subject: subject.clone(),
+            body: message.clone(),
+            from_thread_id: Some(ctx.session.thread_id.clone()),
+            to_thread_id: None,
+            to_run_id: None,
+            depth: next_depth,
+        })
+        .await
+    {
+        Ok(msg) => msg,
+        Err(err) => return ToolResult::Err(format!("Could not record message: {err}")),
+    };
+    drop(send_guard);
+
+    let mut woke_run_id: Option<String> = None;
+    let mut wake_error: Option<String> = None;
+    if wake {
+        let kind_word = match kind {
+            BotMessageKind::Handoff => "handoff",
+            BotMessageKind::Reply => "reply",
+            _ => "message",
+        };
+        let topic = match subject.clone() {
+            Some(topic) => topic,
+            None => format!("{kind_word} from {}", caller.name),
+        };
+        let prompt = format!(
+            "You received a {kind_word} from teammate agent **{}** (`@{}`).\n\
+             Their home folder is `{}`.\n\
+             Subject: {topic}\n\n\
+             Message:\n{message}\n\n\
+             Respond concisely to the owner or use `bot_message_peer` (bot: \"{}\", kind: \"reply\") if {} needs your answer. Respect the collaboration depth limit ({next_depth}/{MAX_COLLAB_DEPTH}).",
+            caller.name, caller.slug, caller.home_path, caller.slug, caller.name
+        );
+        let request = crate::bot_runner::BotRunRequest {
+            bot_id: peer.id.clone(),
+            prompt,
+            runs_in: BotRunsIn::NewChat,
+            results_to: BotResultsTo::Chat,
+            automation_id: None,
+            event: Some(crate::bot_preamble::BotEvent {
+                source: "peer".to_string(),
+                kind: kind_word.to_string(),
+                subject: Some(topic.clone()),
+                facts: vec![
+                    ("from_bot".to_string(), caller.name.clone()),
+                    ("from_slug".to_string(), caller.slug.clone()),
+                    ("depth".to_string(), next_depth.to_string()),
+                ],
+                untrusted: None,
+            }),
+            subject: Some(topic),
+            summoned_by_bot_id: Some(caller.id.clone()),
+            collab_depth: next_depth,
+            project_context: None,
+            model_override: model_override.clone(),
+        };
+        match crate::bot_runner::start_bot_run(&ctx.state, request).await {
+            Ok(run) => {
+                let _ = ctx
+                    .state
+                    .store
+                    .set_bot_message_run(&recorded.id, &run.id, run.thread_id.as_deref())
+                    .await;
+                woke_run_id = Some(run.id);
+            }
+            Err(err) => {
+                wake_error = Some(err);
+            }
+        }
+    }
+
+    ctx.state
+        .automation_hub
+        .publish(HubEvent::BotMessagesChanged);
+    ctx.state.automation_hub.publish(HubEvent::BotsChanged);
+
+    let model_override_json = model_override.as_ref().map(|selection| {
+        json!({
+            "provider": selection.resolved_agent_id(),
+            "model": selection.model,
+        })
+    });
+
+    ToolResult::Ok(json!({
+        "messageId": recorded.id,
+        "to": peer.name,
+        "toSlug": peer.slug,
+        "woke": woke_run_id.is_some(),
+        "runId": woke_run_id,
+        "wakeError": wake_error,
+        "depth": next_depth,
+        "modelOverride": model_override_json,
+    }))
+}
+
+/// Builds a one-off `TaskModelSelection` for waking a peer without altering its saved default.
+async fn resolve_peer_model_override(
+    ctx: &ToolContext,
+    peer: &Bot,
+    provider_arg: Option<String>,
+    model_arg: Option<String>,
+) -> Result<Option<TaskModelSelection>, String> {
+    let provider_trimmed = provider_arg
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let model_trimmed = model_arg
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if provider_trimmed.is_none() && model_trimmed.is_none() {
+        return Ok(None);
+    }
+    let agent_id = match provider_trimmed {
+        Some(raw) => {
+            if raw.chars().any(|ch| ch.is_control()) {
+                return Err("`provider` cannot contain control characters.".to_string());
+            }
+            let lower = raw.to_ascii_lowercase();
+            let resolved = match ctx.state.store.get_settings().await {
+                Ok(settings) => settings
+                    .acp_agents
+                    .iter()
+                    .find(|agent| {
+                        agent.id.eq_ignore_ascii_case(&lower)
+                            || agent.display_name.eq_ignore_ascii_case(&lower)
+                            || agent.command.eq_ignore_ascii_case(&lower)
+                    })
+                    .map(|agent| agent.id.clone()),
+                Err(_) => None,
+            };
+            match resolved {
+                Some(id) => id,
+                None => {
+                    if raw.chars().any(|ch| ch.is_whitespace()) {
+                        return Err(format!("Unknown provider '{raw}'."));
+                    }
+                    raw
+                }
+            }
+        }
+        None => peer.model_selection.resolved_agent_id(),
+    };
+    if agent_id.trim().is_empty() {
+        return Err("Peer has no configured provider; pass `provider` explicitly.".to_string());
+    }
+    Ok(Some(TaskModelSelection {
+        agent_id: agent_id.clone(),
+        instance_id: Some(agent_id),
+        model: model_trimmed,
+        options: None,
+    }))
 }
 
 pub(super) async fn bot_chats(ctx: &ToolContext, _args: &Value) -> ToolResult {

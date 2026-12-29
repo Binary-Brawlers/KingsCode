@@ -32,6 +32,8 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import type { Bot } from "@kingscode/protocol";
+import { BotAvatar } from "../bots/BotAvatar";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -102,6 +104,13 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "bot";
+      bot: Bot;
       label: string;
       description: string;
     };
@@ -281,6 +290,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
           className="size-4 shrink-0"
           iconClassName="size-4"
+        />
+      ) : null}
+      {props.item.type === "bot" ? (
+        <BotAvatar
+          avatar={props.item.bot.avatar}
+          avatarKey={props.item.bot.id}
+          size="xs"
+          still
+          badges={false}
         />
       ) : null}
       {pullRequestPresentation ? (

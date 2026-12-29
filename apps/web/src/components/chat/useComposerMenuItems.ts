@@ -48,7 +48,9 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { useBotDirectory } from "../bots/BotDirectory";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { matchComposerBotItems } from "./composerBotMentions";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -129,6 +131,7 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  const { bots: directoryBots } = useBotDirectory();
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
@@ -216,6 +219,9 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...(KINGSCODE_SUPPORTS.bots && questionAttachmentTarget === null
+          ? matchComposerBotItems(directoryBots, composerTrigger.query)
+          : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

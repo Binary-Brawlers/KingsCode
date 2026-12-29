@@ -4,7 +4,7 @@
  * one tab away.
  */
 import type { Bot } from "@kingscode/protocol";
-import { ThreadId } from "@kingscode/contracts";
+import { type ModelSelection, ThreadId } from "@kingscode/contracts";
 import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { deriveThreadStructureRuntime } from "@kingscode/client-runtime/state/thread-execution";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -12,9 +12,11 @@ import { useQuietThreadProjection } from "../../state/entities";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  BookOpenIcon,
   CalendarPlusIcon,
   ChevronDownIcon,
   MessageCircleIcon,
+  PaletteIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
@@ -37,7 +39,9 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotAvatar } from "./BotAvatar";
 import { BotCompanionControls } from "./BotCompanionControls";
 import { BotChatTab } from "./BotChatTab";
+import { taskModelSelection } from "./BotModelPicker";
 import { BotOverviewTab } from "./BotOverviewTab";
+import { BotQuickModelButton } from "./BotQuickModelButton";
 import { BotSetupTab } from "./BotSetupTab";
 import { BotsHome } from "./BotsHome";
 import { NewBotDialog } from "./NewBotDialog";
@@ -82,7 +86,10 @@ export function BotsPage() {
   const gt = useGT();
   const { bots, loaded, error } = useBotDirectory();
   const daemonActive = isKingsCodeDaemonActive();
-  const [newBot, setNewBot] = useState<{ readonly templateId?: string } | null>(null);
+  const [newBot, setNewBot] = useState<{
+    readonly templateId?: string;
+    readonly mode?: "pick" | "skill";
+  } | null>(null);
   const selected =
     search.bot === undefined ? null : (bots.find((bot) => bot.id === search.bot) ?? null);
 
@@ -94,7 +101,7 @@ export function BotsPage() {
             {selected === null ? (
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
-                  <T>Bots</T>
+                  <T>Agents</T>
                 </h1>
               </WorkspaceBreadcrumbItem>
             ) : (
@@ -105,7 +112,7 @@ export function BotsPage() {
                     className="truncate hover:text-foreground"
                     onClick={() => void navigate({ to: "/bots", search: {} })}
                   >
-                    {gt("Bots")}
+                    {gt("Agents")}
                   </button>
                 </WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbItem current>
@@ -121,7 +128,7 @@ export function BotsPage() {
           {selected === null && daemonActive && bots.length > 0 ? (
             <Button size="sm" onClick={() => setNewBot({})}>
               <PlusIcon className="size-3.5" />
-              {gt("New bot")}
+              {gt("New agent")}
             </Button>
           ) : null}
         </WorkspacePageHeader>
@@ -140,7 +147,15 @@ export function BotsPage() {
         ) : selected === null ? (
           <BotsHome
             bots={bots}
-            onNewBot={(templateId) => setNewBot(templateId === undefined ? {} : { templateId })}
+            onNewBot={(options) =>
+              setNewBot(
+                typeof options === "string"
+                  ? { templateId: options }
+                  : options === undefined
+                    ? {}
+                    : options,
+              )
+            }
           />
         ) : (
           <BotDetail key={selected.id} bot={selected} bots={bots} />
@@ -149,6 +164,7 @@ export function BotsPage() {
       <NewBotDialog
         open={newBot !== null}
         {...(newBot?.templateId === undefined ? {} : { initialTemplateId: newBot.templateId })}
+        {...(newBot?.mode === undefined ? {} : { initialMode: newBot.mode })}
         onOpenChange={(open) => {
           if (!open) setNewBot(null);
         }}
@@ -171,6 +187,7 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
   const [wake, setWake] = useState<PendingWake | null>(null);
   const [promptOpen, setPromptOpen] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
+  const [runModelOverride, setRunModelOverride] = useState<ModelSelection | null>(null);
   const tab: BotTab = search.tab ?? "overview";
   const mood = botMood(bot, summary, nowMs);
   // "Waking up…" bridges the gap between pressing Run now and the run reaching the summary.
@@ -229,11 +246,22 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
     return succeeded;
   };
 
-  const runNow = async (prompt?: string): Promise<boolean> => {
+  const runNow = async (
+    prompt?: string,
+    override?: ModelSelection | null,
+  ): Promise<boolean> => {
     setReaction("none");
     setWake({ runId: null, requestedAtMs: Date.now() });
     const succeeded = await act(async () => {
-      const result = await runBotNow(bot.id, prompt);
+      const result = await runBotNow(
+        bot.id,
+        prompt === undefined && !override
+          ? undefined
+          : {
+              ...(prompt === undefined ? {} : { prompt }),
+              ...(override ? { modelOverride: taskModelSelection(override) } : {}),
+            },
+      );
       setWake((current) => (current === null ? null : { ...current, runId: result.run.id }));
     });
     if (!succeeded) setWake(null);
@@ -245,23 +273,39 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
     const prompt = customPrompt.trim();
     if (prompt.length === 0) return;
     setPromptOpen(false);
-    if (await runNow(prompt)) setCustomPrompt("");
+    if (await runNow(prompt, runModelOverride)) {
+      setCustomPrompt("");
+      setRunModelOverride(null);
+    }
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-4 px-4 py-4 sm:px-6">
-          <BotAvatar
-            avatar={bot.avatar}
-            avatarKey={bot.id}
-            size="xl"
-            className="size-24"
-            activity={activity}
-            mood={effectiveMood}
-            reaction={reaction}
-            interactive
-          />
+          <button
+            type="button"
+            aria-label={gt("Customize {bot} appearance", { bot: bot.name })}
+            title={gt("Customize appearance")}
+            className="rounded-2xl transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() =>
+              void navigate({
+                to: "/bots",
+                search: { bot: bot.id, tab: "setup", section: "profile" },
+              })
+            }
+          >
+            <BotAvatar
+              avatar={bot.avatar}
+              avatarKey={bot.id}
+              size="xl"
+              className="size-24"
+              activity={activity}
+              mood={effectiveMood}
+              reaction={reaction}
+              interactive
+            />
+          </button>
           <div className="min-w-0 flex-1 space-y-0.5">
             <h2 className="truncate text-lg font-semibold">{bot.name}</h2>
             <p
@@ -283,6 +327,37 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
             {bot.purpose.length === 0 ? null : (
               <p className="line-clamp-2 text-xs text-muted-foreground">{bot.purpose}</p>
             )}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots",
+                    search: { bot: bot.id, tab: "setup", section: "profile" },
+                  })
+                }
+              >
+                <PaletteIcon className="size-3" />
+                {gt("Edit look")}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots",
+                    search: { bot: bot.id, tab: "setup", section: "knowledge" },
+                  })
+                }
+              >
+                <BookOpenIcon className="size-3" />
+                {gt("Knowledge & skills")}
+              </Button>
+              <BotQuickModelButton bot={bot} mode="default" size="xs" />
+            </div>
             {actionError === null ? null : (
               <p role="alert" className="text-xs text-destructive">
                 {actionError}
@@ -343,15 +418,27 @@ function BotDetail({ bot, bots }: { readonly bot: Bot; readonly bots: ReadonlyAr
                         }
                       }}
                     />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      className="justify-self-end"
-                      disabled={customPrompt.trim().length === 0}
-                    >
-                      <PlayIcon className="size-3.5" />
-                      {gt("Run")}
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span>{gt("Model")}</span>
+                        <BotQuickModelButton
+                          bot={bot}
+                          mode="override"
+                          size="xs"
+                          override={runModelOverride}
+                          overrideSource={runModelOverride ? "manual" : null}
+                          onOverrideChange={setRunModelOverride}
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={customPrompt.trim().length === 0}
+                      >
+                        <PlayIcon className="size-3.5" />
+                        {gt("Run")}
+                      </Button>
+                    </div>
                   </form>
                 </PopoverPopup>
               </Popover>

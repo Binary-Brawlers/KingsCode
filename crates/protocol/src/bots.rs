@@ -351,6 +351,7 @@ pub enum BotTemplateCategory {
     Releases,
     Planning,
     Personal,
+    Design,
 }
 
 /// One trigger a template creates for its bot, saved off until the owner turns it on.
@@ -387,6 +388,9 @@ pub struct BotTemplate {
     pub avatar: BotAvatar,
     /// When the bot wakes up, in plain words.
     pub wakes_on: String,
+    /// File names of the built-in playbooks seeded into `skills/`.
+    #[serde(default)]
+    pub skill_names: Vec<String>,
     pub schedules: Vec<BotTemplateSchedule>,
     pub event_triggers: Vec<BotTemplateEventTrigger>,
 }
@@ -577,6 +581,279 @@ pub struct BotSkillDeleteResult {
     pub name: String,
 }
 
+// ---------------------------------------------------------------------------------------------
+// Specialist knowledge packs (files, images, links, live folders)
+// ---------------------------------------------------------------------------------------------
+
+/// What kind of reference item lives inside a specialist's knowledge pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BotKnowledgeKind {
+    File,
+    Image,
+    Link,
+    Folder,
+}
+
+/// One attached file, visual reference image, URL link, or live workspace folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeEntry {
+    pub id: String,
+    pub kind: BotKnowledgeKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub size_bytes: Option<i64>,
+    /// Relative path inside the bot's home for `file`/`image`; absolute path for `folder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    /// Relative path to a cached markdown snapshot inside the bot's home for `link`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub snapshot_path: Option<String>,
+    /// ISO 8601.
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeListInput {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeListResult {
+    pub entries: Vec<BotKnowledgeEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeAddFileInput {
+    pub id: String,
+    pub file_name: String,
+    pub content_base64: String,
+    pub kind: BotKnowledgeKind,
+    #[serde(default)]
+    #[ts(optional)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub note: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeAddLinkInput {
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub note: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub snapshot: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeAddFolderInput {
+    pub id: String,
+    pub path: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeUpdateInput {
+    pub id: String,
+    pub entry_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub note: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeMutationResult {
+    pub entry: BotKnowledgeEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeDeleteInput {
+    pub id: String,
+    pub entry_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeDeleteResult {
+    pub entry_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeReadPreviewInput {
+    pub id: String,
+    pub entry_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeReadPreviewResult {
+    pub entry_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text_preview: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Skill catalog & Skill-to-Specialist import
+// ---------------------------------------------------------------------------------------------
+
+/// A local `SKILL.md` discovered on this computer that can be converted into or attached to a specialist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDiscoverableSkill {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+    pub path: String,
+    /// `"user"` or `"project"`.
+    pub scope: String,
+    /// `"agents"`, `"claude"`, `"codex"`, or `"opencode"`.
+    pub family: String,
+    #[ts(type = "number")]
+    pub companion_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillCatalogInput {
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_cwd: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillCatalogResult {
+    pub skills: Vec<BotDiscoverableSkill>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillCompanionFile {
+    pub relative_path: String,
+    #[ts(type = "number")]
+    pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillPreviewImportInput {
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub raw_markdown: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub file_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillImportPreview {
+    pub suggested_name: String,
+    pub suggested_purpose: String,
+    pub skill_file_name: String,
+    pub soul_draft: String,
+    pub skill_body: String,
+    pub companion_files: Vec<BotSkillCompanionFile>,
+    pub source_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillImportToBotInput {
+    pub id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub raw_markdown: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub append_to_soul: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSkillImportToBotResult {
+    pub skill: BotSkill,
+    pub imported_companions: Vec<BotKnowledgeEntry>,
+    /// What the import left out, one plain sentence each; empty when everything was imported.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotChatsListInput {
@@ -670,6 +947,13 @@ pub struct BotRun {
     pub model: Option<String>,
     /// True when the main model was at its usage limit and the run used a backup.
     pub used_backup: bool,
+    /// The bot/agent that summoned this run via collaboration, if any.
+    #[serde(default)]
+    pub summoned_by_bot_id: Option<String>,
+    /// Collaboration hop depth (0 for user/schedule/trigger runs).
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub collab_depth: i64,
     /// ISO 8601.
     pub started_at: String,
     /// ISO 8601; null while the run is still going.
@@ -693,7 +977,7 @@ pub struct BotRunsListResult {
     pub runs: Vec<BotRun>,
 }
 
-/// `bots.runNow`: start a run at once, optionally with the prompt to use.
+/// `bots.runNow`: start a run at once, optionally with the prompt and context to use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRunNowInput {
@@ -701,12 +985,82 @@ pub struct BotRunNowInput {
     #[serde(default)]
     #[ts(optional)]
     pub prompt: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_thread_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub runs_in: Option<BotRunsIn>,
+    /// Optional provider/model override used for this single run without altering the bot's saved default.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model_override: Option<TaskModelSelection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRunNowResult {
     pub run: BotRun,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inter-agent messages & collaborations
+// ---------------------------------------------------------------------------------------------
+
+/// The kind of collaboration event exchanged between two agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BotMessageKind {
+    Message,
+    Handoff,
+    StatusCheck,
+    Reply,
+}
+
+/// One message, handoff, reply, or status check between two agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessage {
+    pub id: String,
+    pub from_bot_id: String,
+    pub from_bot_name: String,
+    pub to_bot_id: String,
+    pub to_bot_name: String,
+    pub kind: BotMessageKind,
+    pub subject: Option<String>,
+    pub body: String,
+    pub from_thread_id: Option<String>,
+    pub to_thread_id: Option<String>,
+    pub to_run_id: Option<String>,
+    #[ts(type = "number")]
+    pub depth: i64,
+    /// ISO 8601.
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessagesListInput {
+    #[serde(default)]
+    #[ts(optional)]
+    pub bot_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessagesListResult {
+    /// Recent agent-to-agent messages, newest first.
+    pub messages: Vec<BotMessage>,
 }
 
 // ---------------------------------------------------------------------------------------------

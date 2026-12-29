@@ -1,11 +1,21 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import {
+  GITHUB_ORG_URL,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  ORG_NAME,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 import "./hero.css";
 import "./bots.css";
 import "./features.css";
 import "./sections.css";
+import "./isles.css";
+import "./harbour.css";
 import "./motion.css";
 
 const geist = Geist({
@@ -21,11 +31,14 @@ const mono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://kingscode.dev"),
-  alternates: { canonical: "/" },
-  title: "KingsCode: run every coding agent in one workspace",
-  description:
-    "Use Claude Code, Codex, Antigravity, OpenCode and others at the same time in one desktop app. Review changes, approve commands and merge pull requests. Free and open source.",
+  metadataBase: new URL(SITE_URL),
+  applicationName: SITE_NAME,
+  authors: [{ name: ORG_NAME, url: GITHUB_ORG_URL }],
+  creator: ORG_NAME,
+  publisher: ORG_NAME,
+  category: "Developer Tools",
+  title: HOME_TITLE,
+  description: HOME_DESCRIPTION,
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
@@ -35,12 +48,17 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
   openGraph: {
-    title: "KingsCode: run every coding agent in one workspace",
-    description:
-      "Use Claude Code, Codex, Antigravity, OpenCode and others at the same time in one desktop app. Review changes, approve commands and merge pull requests. Free and open source.",
+    title: HOME_TITLE,
+    description: HOME_DESCRIPTION,
     type: "website",
-    url: "https://kingscode.dev",
-    siteName: "KingsCode",
+    locale: "en_US",
+    url: SITE_URL,
+    siteName: SITE_NAME,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: HOME_TITLE,
+    description: HOME_DESCRIPTION,
   },
 };
 

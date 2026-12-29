@@ -90,6 +90,11 @@ export type KingsCodeMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
+  | "board-list"
+  | "board-read"
+  | "board-create"
+  | "board-update"
+  | "board-export"
   | "send-to-user";
 
 export interface KingsCodeMcpToolDefinition {
@@ -467,6 +472,11 @@ const KINGSCODE_MCP_TOOLS: Readonly<Record<string, KingsCodeMcpToolDefinition>> 
   kingscode_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  board_list: tool(["List", "Listing", "Listed", "boards"], "board-list"),
+  board_read: tool(["Read", "Reading", "Read", "a board"], "board-read"),
+  board_create: tool(["Create", "Creating", "Created", "a board"], "board-create"),
+  board_update: tool(["Update", "Updating", "Updated", "a board"], "board-update"),
+  board_export_file: tool(["Export", "Exporting", "Exported", "a board file"], "board-export"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 

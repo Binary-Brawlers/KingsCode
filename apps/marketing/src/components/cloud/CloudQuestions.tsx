@@ -1,43 +1,13 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
+import { CLOUD_QUESTIONS as QUESTIONS } from "@/lib/cloud";
 
 /*
  * Questions at a crossroads. Each arm of the signpost is a question, and its
  * answer goes up on the notice board while the town crier rings the bell.
  * The meadow is the top of an island whose rocks hang into the closing sky.
  */
-const QUESTIONS = [
-  {
-    emblem: "lock",
-    question: "Can agents see my Cloud login?",
-    answer:
-      "No. They can ask to deploy, but they never see how you sign in.",
-  },
-  {
-    emblem: "coins",
-    question: "How do I pay?",
-    answer:
-      "Top up in naira by card, bank transfer or USSD, from ₦2,000 to ₦500,000 at a time. Your balance is kept in dollars at that day’s rate. The card fee is added at checkout.",
-  },
-  {
-    emblem: "laptop",
-    question: "Do I need the desktop app?",
-    answer: "No. You can also deploy from a Git repository in the Cloud dashboard.",
-  },
-  {
-    emblem: "globe",
-    question: "Where do my apps run?",
-    answer:
-      "In Germany or New York. You choose for each app.",
-  },
-  {
-    emblem: "sign",
-    question: "What address will my project get?",
-    answer:
-      "One ending in kingscode.site.",
-  },
-] as const;
 
 export function CloudQuestions() {
   const [open, setOpen] = useState(0);

@@ -10,6 +10,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 
 /** The gallery's categories, in the order it shows them — everyday helpers first. */
 export const TEMPLATE_CATEGORY_ORDER: ReadonlyArray<BotTemplateCategory> = [
+  "design",
   "personal",
   "planning",
   "coding",
@@ -28,6 +29,8 @@ export function templateCategoryLabel(
   resolve: MessageResolver = m,
 ): string {
   switch (category) {
+    case "design":
+      return resolve(msg("Design", { $context: "a group of bot templates" }));
     case "coding":
       return resolve(msg("Coding", { $context: "a group of bot templates" }));
     case "releases":

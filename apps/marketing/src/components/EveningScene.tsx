@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { setSiteAct } from "@/lib/bot-act";
 import { layoutAt, momentAt, readEvening } from "@/lib/evening";
 import { glide } from "@/lib/glide";
+import { useNear } from "@/lib/near";
 import { KINGSCODE_LOGO_DOT, KINGSCODE_LOGO_LETTERS } from "./kingscodeLogo";
 
 /*
@@ -120,7 +121,7 @@ export function EveningScene({ home, cargo, still, children }: {
   const track = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const repaint = useRef<(swap?: number) => void>(null);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [dark, setDark] = useState(still === "night");
   const [shown, setShown] = useState(cargo);
   const delivery = !!cargo;

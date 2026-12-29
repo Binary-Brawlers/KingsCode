@@ -254,12 +254,53 @@ html[data-live-bot] .build-pose { display: none; }
 .build-screen[data-frame="panel"] .kc-main { display: none; }
 
 .build-more { padding-block: clamp(64px, 8vw, 128px) clamp(120px, 11vw, 190px); }
-.build-more ul {
+.more-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: clamp(28px, 3vw, 56px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.52fr);
+  gap: clamp(32px, 5vw, 96px);
   margin-top: clamp(32px, 4vw, 64px);
 }
+.build-more ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(28px, 2.6vw, 48px) clamp(24px, 3vw, 56px);
+}
+.desk-picture {
+  position: relative;
+  height: clamp(350px, 22vw, 420px);
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--landscape) 62% 88% / auto 230%;
+}
+.desk-bot {
+  position: absolute;
+  bottom: 6%;
+  left: 50%;
+  width: 150px;
+  height: 150px;
+  margin-left: -75px;
+  background-size: 100% 100%;
+}
+.desk-card {
+  position: absolute;
+  top: 11%;
+  left: 50%;
+  width: min(350px, 86%);
+  translate: -50%;
+  padding: 15px 17px;
+  border-radius: 16px;
+  font-size: 15px;
+  color: #f5f5f5;
+  background: #151515;
+  box-shadow: 0 18px 40px -12px #04102fa8;
+}
+.desk-card b { font-weight: 500; }
+.desk-card code { display: block; margin-top: 5px; font-family: var(--font-code), monospace; font-size: 13.5px; color: #c9c9c9; }
+.desk-card div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+.desk-card button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 1px solid #ffffff2b; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.desk-card button:hover { background: #ffffff14; }
+.desk-card button.strong { border-color: transparent; background: #2f62ee; }
+.desk-card button.strong:hover { background: #4a78f5; }
 .build-more i { width: 60px; height: 60px; }
 .build-more h4 {
   margin-top: 18px;
@@ -269,7 +310,7 @@ html[data-live-bot] .build-pose { display: none; }
 }
 .build .build-more p {
   margin-top: 8px;
-  max-width: 34ch;
+  max-width: 40ch;
   color: var(--text-secondary);
 }
 /* Night falls: a pixel treeline leads into the agents section below. */
@@ -290,7 +331,9 @@ html[data-live-bot] .build-pose { display: none; }
   .build-stage { --u: 1.75px; }
 }
 @media (width < 80rem) {
-  .build-more ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .more-grid { grid-template-columns: minmax(0, 1fr); }
+  .desk { max-width: 560px; }
+  .desk-picture { height: 320px; }
 }
 @media (width < 64rem) {
   .build-clouds { display: none; }

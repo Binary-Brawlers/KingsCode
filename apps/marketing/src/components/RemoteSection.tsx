@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setSiteAct } from "@/lib/bot-act";
 import { glide } from "@/lib/glide";
+import { useNear } from "@/lib/near";
 import { approvedAt, castlesAt, MOMENTS, momentAt, passedAt, progressOf, readRide, rideAt, riderAt, scanAt, screenAt, wordsAt } from "@/lib/ride";
 import type { BotAct } from "./KingsBot";
 import { PhoneMock } from "./PhoneMock";
@@ -16,8 +17,9 @@ const moments = [
   { name: "Scan to connect", detail: "KingsCode opens in your phone’s browser." },
   { name: "Approve requests", detail: "Tap to approve or decline. Your computer needs to stay on." },
   { name: "Switch between computers", detail: "Connect over Wi-Fi, or through Tailscale when you’re away." },
+  { name: "Ask from Claude", detail: "Start a thread on your computer, or check how one is going." },
 ];
-const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"]];
+const acts: readonly (readonly [BotAct, BotAct])[] = [["Saluting", "Nodding"], ["Relaying", "Nodding"], ["Relaying", "Presenting"], ["Relaying", "Nodding"]];
 
 const at = (x: number, y: number, w: number, h: number) => ({ "--x": x, "--y": y, "--w": w, "--h": h }) as CSSProperties;
 
@@ -45,6 +47,7 @@ function painter(stage: HTMLElement) {
   const letter = one(".ride-letter");
   const phone = one(".ride-phone");
   const pages = all(".phone-page");
+  const status = one(".phone-status");
   const words = all(".ride-words");
   const tickets = all(".ride-tickets button");
   let view = readRide(stage);
@@ -101,6 +104,13 @@ function painter(stage: HTMLElement) {
       page.style.opacity = (1 - covered * 0.6).toFixed(3);
       page.style.visibility = risen > 0 && covered < 1 ? "visible" : "hidden";
     });
+    // Claude’s own app is light, so what lies over it turns dark: the bar at the foot as the
+    // page slides in under it, and the clock once the page reaches the top.
+    const under = `${screen > MOMENTS - 0.96} ${screen > MOMENTS - 0.05}`;
+    if (changed(status, under)) {
+      phone.toggleAttribute("data-light-home", screen > MOMENTS - 0.96);
+      phone.toggleAttribute("data-light", screen > MOMENTS - 0.05);
+    }
     const scan = scanAt(progress).toFixed(3);
     if (changed(pages[0].firstElementChild as HTMLElement, scan)) pages[0].style.setProperty("--scan", scan);
     const approved = approvedAt(progress);
@@ -130,7 +140,7 @@ export function RemoteSection() {
   const [still, setStill] = useState(0);
   const [moment, setMoment] = useState(0);
   const [seen, setSeen] = useState(false);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useNear();
   const [beat, setBeat] = useState(0);
 
   useEffect(() => {

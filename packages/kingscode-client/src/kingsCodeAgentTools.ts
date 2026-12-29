@@ -18,6 +18,19 @@ import { DaemonRpcError } from "./daemonClient.ts";
 /** Key the daemon stores a secret card under in a user-input request's schema. */
 export const SECRET_SCHEMA_MARKER = "x-kingscode-secret";
 
+/** Key the daemon marks a question with when its agent carries on without the answer. */
+const ASYNC_QUESTION_SCHEMA_MARKER = "x-kingscode-async-question";
+
+/**
+ * How a question is answered: one the agent does not wait on takes its answer as a message, so
+ * the user can also dismiss it.
+ */
+export function questionResponseMode(requestedSchema: unknown): { responseMode?: "message" } {
+  return isRecord(requestedSchema) && requestedSchema[ASYNC_QUESTION_SCHEMA_MARKER] === true
+    ? { responseMode: "message" }
+    : {};
+}
+
 const SECRET_ITEM_PREFIX = "item-secret-";
 const isSecretRequestError = Schema.is(Schema.instanceOf(SecretRequestError));
 

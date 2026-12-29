@@ -73,6 +73,7 @@ import type { ToolCallVisibility } from "@kingscode/contracts/settings";
 import { resolveKingsCodeMcpToolDefinition } from "@kingscode/shared/kingsCodeMcpToolPresentation";
 import { compactDynamicToolOutput, type SentMediaReference } from "@kingscode/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@kingscode/shared/htmlRender";
+import { boardToolReferencesEqual, type BoardToolReference } from "@kingscode/shared/boardRef";
 import { mcpAppReferencesEqual, type McpAppReference } from "@kingscode/shared/mcpApp";
 import { formatDuration } from "@kingscode/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
@@ -92,7 +93,12 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "proposed-plan") {
     return entry.proposedPlan.runId;
   }
-  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
+  if (
+    entry.kind === "html-render" ||
+    entry.kind === "board-render" ||
+    entry.kind === "mcp-app" ||
+    entry.kind === "sent-message"
+  ) {
     return entry.runId;
   }
   return entry.kind === "work" ? (entry.entry.runId ?? null) : null;
@@ -682,6 +688,12 @@ type MessagesTimelineRowContent =
       htmlRender: HtmlRenderReference;
     }
   | {
+      kind: "board-render";
+      id: string;
+      createdAt: string;
+      board: BoardToolReference;
+    }
+  | {
       kind: "sent-message";
       id: string;
       createdAt: string;
@@ -864,6 +876,7 @@ function deriveSupersededAttemptFolds(
       (entry.kind === "message" && entry.message.role === "user") ||
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
+      entry.kind === "board-render" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
@@ -1646,7 +1659,12 @@ export function deriveMessagesTimelineRows(
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
-    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
+    if (
+      (entry.kind === "html-render" ||
+        entry.kind === "board-render" ||
+        entry.kind === "mcp-app") &&
+      entry.runId !== null
+    ) {
       embeddedResultRunIds.add(entry.runId);
     }
   }
@@ -2223,6 +2241,16 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         htmlRender: timelineEntry.htmlRender,
+      });
+      continue;
+    }
+
+    if (timelineEntry.kind === "board-render") {
+      nextRows.push({
+        kind: "board-render",
+        id: timelineEntry.id,
+        createdAt: timelineEntry.createdAt,
+        board: timelineEntry.board,
       });
       continue;
     }
@@ -2892,6 +2920,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       // Tool updates rebuild entries; preserve frames for unchanged pages.
       const bh = b as typeof a;
       return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
+    }
+
+    case "board-render": {
+      const bb = b as typeof a;
+      return a.createdAt === bb.createdAt && boardToolReferencesEqual(a.board, bb.board);
     }
 
     case "sent-message": {

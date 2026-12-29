@@ -42,17 +42,19 @@ function template(
     summary: `${id} summary`,
     avatar: { style: "orb", color: "#4F86C6", seed: 1 },
     wakesOn: "Weekdays at 09:00",
+    skillNames: [],
     schedules: [...schedules],
     eventTriggers: [...eventTriggers],
   };
 }
 
 describe("groupBotTemplates", () => {
-  it("orders the groups personal, planning, coding, releases", () => {
+  it("orders the groups design, personal, planning, coding, releases", () => {
     const groups = groupBotTemplates([
       template("personal-1", "personal"),
       template("planning-1", "planning"),
       template("releases-1", "releases"),
+      template("design-1", "design"),
       template("coding-1", "coding"),
     ]);
     expect(groups.map((group) => group.category)).toEqual([...TEMPLATE_CATEGORY_ORDER]);
@@ -81,6 +83,7 @@ describe("groupBotTemplates", () => {
 describe("templateCategoryLabel", () => {
   it("names every category in gallery order", () => {
     expect(TEMPLATE_CATEGORY_ORDER.map((category) => templateCategoryLabel(category))).toEqual([
+      "Design",
       "Personal",
       "Planning",
       "Coding",

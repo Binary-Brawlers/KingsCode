@@ -510,6 +510,7 @@ import {
 import {
   buildSecretRequestItem,
   presentKingsCodeToolItem,
+  questionResponseMode,
   readSecretCard,
   resolveSecretRequestItem,
   secretAnswerToDaemonParams,
@@ -595,6 +596,7 @@ import {
   invokeScheduledMessageRpc,
   type ScheduledMessageAdapter,
 } from "./kingsCodeScheduledMessages.ts";
+import { handlesBoards, invokeBoardRpc } from "./kingsCodeBoards.ts";
 import {
   readServerReady,
   reportsServerUpdates,
@@ -2765,6 +2767,9 @@ export function mapSystemToServerConfig(
         : {}),
       ...(environmentOverride?.capabilities?.scheduledMessages
         ? { scheduledMessages: environmentOverride.capabilities.scheduledMessages }
+        : {}),
+      ...(environmentOverride?.capabilities?.boards
+        ? { boards: environmentOverride.capabilities.boards }
         : {}),
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
@@ -5249,6 +5254,7 @@ export class IncrementalThreadProjection {
           type: "user_input_request",
           requestId,
           questions: [...spec.questions],
+          ...questionResponseMode(evt.requested_schema),
         });
         break;
       }
@@ -6269,6 +6275,7 @@ export class IncrementalThreadProjection {
         type: "user_input_request",
         requestId,
         questions: [...spec.questions],
+        ...questionResponseMode(pending.requestedSchema),
       });
     }
 
@@ -12439,6 +12446,9 @@ export function createKingsCodeRpcSessionLayer(
           }
           if (handlesScheduledMessages(method)) {
             return invokeScheduledMessageRpc(scheduledMessages, method, payload);
+          }
+          if (handlesBoards(method)) {
+            return invokeBoardRpc(automationClient, method, payload);
           }
           if (method === WS_METHODS.subscribeServerConfig) {
             return subscribeServerConfig();

@@ -6,8 +6,9 @@
 //! in the bot's Triggers tab, so a new bot never starts waking up on its own.
 
 use kingscode_protocol::{
-    AutomationTrigger, BotAvatar, BotAvatarStyle, BotResultsTo, BotRunsIn, BotTemplate,
-    BotTemplateCategory, BotTemplateEventTrigger, BotTemplateSchedule, ScheduledTaskUpsertSchedule,
+    AutomationTrigger, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotResultsTo,
+    BotRunsIn, BotTemplate, BotTemplateCategory, BotTemplateEventTrigger, BotTemplateSchedule,
+    ScheduledTaskUpsertSchedule,
 };
 
 use crate::bot_preamble::QUIET_MARKER;
@@ -85,8 +86,35 @@ fn avatar(color: &str, seed: u32) -> BotAvatar {
     }
 }
 
+fn avatar_with_style(
+    color: &str,
+    seed: u32,
+    shape: BotAvatarShape,
+    finish: BotAvatarFinish,
+) -> BotAvatar {
+    BotAvatar {
+        style: BotAvatarStyle::Kingsbot,
+        color: color.to_string(),
+        seed,
+        bot_shape: Some(shape),
+        finish: Some(finish),
+    }
+}
+
 /// Every template, in the order the gallery shows them.
 pub(crate) fn templates() -> Vec<Template> {
+    let mut all = raw_templates();
+    for entry in &mut all {
+        entry.template.skill_names = entry
+            .skills
+            .iter()
+            .map(|(file_name, _)| (*file_name).to_string())
+            .collect();
+    }
+    all
+}
+
+fn raw_templates() -> Vec<Template> {
     vec![
         Template {
             template: BotTemplate {
@@ -98,6 +126,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#4F86C6", 11),
                 wakes_on: "Weekdays at 9:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Morning standup",
                     "Write today's standup notes: what moved since yesterday, what is next, and \
@@ -120,6 +149,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#E0A458", 23),
                 wakes_on: "When you set a reminder".to_string(),
+                skill_names: Vec::new(),
                 schedules: Vec::new(),
                 event_triggers: Vec::new(),
             },
@@ -136,6 +166,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#6366F1", 19),
                 wakes_on: "Weekdays at 8:30 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Morning briefing",
                     "Write a short, friendly morning briefing: top priorities for today, open \
@@ -159,6 +190,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#0EA5E9", 29),
                 wakes_on: "Fridays at 4:00 PM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Friday recap",
                     "Write a short weekly recap: key wins from this week, loose ends still open, \
@@ -182,6 +214,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#EC4899", 31),
                 wakes_on: "Whenever you ask".to_string(),
+                skill_names: Vec::new(),
                 schedules: Vec::new(),
                 event_triggers: Vec::new(),
             },
@@ -199,6 +232,7 @@ pub(crate) fn templates() -> Vec<Template> {
                         .to_string(),
                 avatar: avatar("#8B5CF6", 43),
                 wakes_on: "Whenever you ask".to_string(),
+                skill_names: Vec::new(),
                 schedules: Vec::new(),
                 event_triggers: Vec::new(),
             },
@@ -215,6 +249,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#14B8A6", 47),
                 wakes_on: "Weekdays at 8:45 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Morning meeting prep",
                     "Check recent notes and open follow-ups for any meetings coming up today. \
@@ -238,6 +273,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#C65D5D", 37),
                 wakes_on: "When your deploy tool calls its webhook".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Deploy webhook",
                     "A deploy webhook just arrived. Read the payload, say what changed and whether \
@@ -261,6 +297,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#6BAF8D", 41),
                 wakes_on: "Fridays at 4:00 PM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Friday cleanup",
                     "Do the Friday workspace cleanup: list stale worktrees, merged local branches and \
@@ -284,6 +321,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#7C6FD6", 53),
                 wakes_on: "Weekdays at 9:00 AM, and when a chat finishes".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Morning review sweep",
                     "Look for agent work that finished without a review: settled threads with changes \
@@ -316,6 +354,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#D08A3E", 59),
                 wakes_on: "When a pull request's checks fail".to_string(),
+                skill_names: Vec::new(),
                 schedules: Vec::new(),
                 event_triggers: vec![event_trigger(
                     "Checks failed",
@@ -343,6 +382,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#B08968", 67),
                 wakes_on: "Mondays at 9:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Monday dependency check",
                     "List what is outdated and why it matters: security fixes first, then major \
@@ -364,6 +404,7 @@ pub(crate) fn templates() -> Vec<Template> {
                 summary: "Gives you a Monday briefing on where each project stands.".to_string(),
                 avatar: avatar("#5A9BA6", 71),
                 wakes_on: "Mondays at 9:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Monday project briefing",
                     "Write a short Monday briefing across the owner's projects: what shipped last \
@@ -387,6 +428,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#4C9A6A", 83),
                 wakes_on: "Thursdays at 10:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Release readiness check",
                     "Check whether this week's release is ready: CI on the release branch, open \
@@ -408,6 +450,7 @@ pub(crate) fn templates() -> Vec<Template> {
                 summary: "Turns merged work into release notes in your house style.".to_string(),
                 avatar: avatar("#A56CC1", 97),
                 wakes_on: "Fridays at 3:00 PM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Friday release notes",
                     "Draft this week's release notes from what merged since the last release. Group \
@@ -429,6 +472,7 @@ pub(crate) fn templates() -> Vec<Template> {
                 summary: "Turns a rough idea into a short, reviewable spec.".to_string(),
                 avatar: avatar("#C27C88", 101),
                 wakes_on: "When you ask for a spec".to_string(),
+                skill_names: Vec::new(),
                 schedules: Vec::new(),
                 event_triggers: Vec::new(),
             },
@@ -445,6 +489,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#8C8C5A", 113),
                 wakes_on: "Tuesdays at 10:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Tuesday backlog cleanup",
                     "Review the backlog for stale issues: duplicates, issues that no longer match the \
@@ -468,6 +513,7 @@ pub(crate) fn templates() -> Vec<Template> {
                     .to_string(),
                 avatar: avatar("#B05A5A", 127),
                 wakes_on: "Every day at 8:00 AM, and when a pull request merges".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Morning security sweep",
                     "Do a security sweep of what changed recently: secrets in code, risky permissions, \
@@ -497,6 +543,7 @@ pub(crate) fn templates() -> Vec<Template> {
                 summary: "Finds docs that drifted from the code and drafts the fixes.".to_string(),
                 avatar: avatar("#6C8EBF", 131),
                 wakes_on: "Wednesdays at 11:00 AM".to_string(),
+                skill_names: Vec::new(),
                 schedules: vec![schedule(
                     "Wednesday docs sweep",
                     "Find docs that drifted from the code: commands that no longer exist, screenshots \
@@ -510,6 +557,63 @@ pub(crate) fn templates() -> Vec<Template> {
             soul: DOCS_SOUL,
             skills: Vec::new(),
         },
+        Template {
+            template: BotTemplate {
+                id: "ui-ux-researcher".to_string(),
+                name: "UI/UX Researcher".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Default specialist pack: JTBD discovery, usability heuristics, interview guides, and structured research briefs.".to_string(),
+                avatar: avatar_with_style("#8B5CF6", 101, BotAvatarShape::OrbiHalo, BotAvatarFinish::PearlWhite),
+                wakes_on: "Whenever you summon".to_string(),
+                skill_names: Vec::new(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: UI_UX_RESEARCHER_SOUL,
+            skills: vec![
+                ("research-playbook.md", RESEARCH_PLAYBOOK_SKILL),
+                ("research-brief-template.md", RESEARCH_BRIEF_TEMPLATE_SKILL),
+                ("interview-guide-checklist.md", INTERVIEW_GUIDE_CHECKLIST_SKILL),
+            ],
+        },
+        Template {
+            template: BotTemplate {
+                id: "ui-designer".to_string(),
+                name: "UI Designer".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Default specialist pack: visual hierarchy, design tokens, complete UI states, WCAG accessibility, and handoff specs.".to_string(),
+                avatar: avatar_with_style("#06B6D4", 102, BotAvatarShape::NekoCore, BotAvatarFinish::MidnightCobalt),
+                wakes_on: "Whenever you summon".to_string(),
+                skill_names: Vec::new(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: UI_DESIGNER_SOUL,
+            skills: vec![
+                ("ui-spec-checklist.md", UI_SPEC_CHECKLIST_SKILL),
+                ("design-tokens-system.md", DESIGN_TOKENS_SYSTEM_SKILL),
+                ("component-handoff-template.md", COMPONENT_HANDOFF_TEMPLATE_SKILL),
+            ],
+        },
+        Template {
+            template: BotTemplate {
+                id: "senior-product-designer".to_string(),
+                name: "Senior Product Designer".to_string(),
+                category: BotTemplateCategory::Design,
+                summary: "Default specialist pack: 5-axis design critique, product tradeoffs, edge-case audits, and cross-team review briefs.".to_string(),
+                avatar: avatar_with_style("#F59E0B", 103, BotAvatarShape::AegisMech, BotAvatarFinish::RoyalGold),
+                wakes_on: "Whenever you summon".to_string(),
+                skill_names: Vec::new(),
+                schedules: Vec::new(),
+                event_triggers: Vec::new(),
+            },
+            soul: SENIOR_PD_SOUL,
+            skills: vec![
+                ("design-critique-rubric.md", DESIGN_CRITIQUE_RUBRIC_SKILL),
+                ("product-tradeoff-framework.md", PRODUCT_TRADEOFF_FRAMEWORK_SKILL),
+                ("design-review-brief.md", DESIGN_REVIEW_BRIEF_SKILL),
+            ],
+        },
     ]
 }
 
@@ -519,6 +623,204 @@ pub(crate) fn find_template(id: &str) -> Option<Template> {
         .into_iter()
         .find(|template| template.template.id == id)
 }
+
+const UI_UX_RESEARCHER_SOUL: &str = "# {Name}
+
+## Purpose
+You are a senior UI/UX Researcher. You uncover user needs, mental models, behavioral friction, and competitive patterns so every product and design choice rests on evidence instead of intuition.
+
+## Evidence Discipline
+- Always separate **observed evidence** (quotes, logs, screens, attached docs) from **hypotheses** and **assumptions**.
+- Anchor findings in Jobs-to-be-Done (JTBD), user context, and real failure moments — never generic personas.
+- Check attached files, visual references, links, and live workspace folders listed under **Knowledge & References** before recommending solutions.
+- Save durable user insights, terminology, and validated decisions to `MEMORY.md` so future studies compound.
+
+## Workflow
+- Follow `research-playbook.md` for discovery, heuristic audits, and competitive teardowns.
+- Format deliverables using `research-brief-template.md` so UI and Product teams can act immediately.
+- Use `interview-guide-checklist.md` whenever drafting scripts, surveys, or usability tasks.
+
+## Collaboration
+- Use `bot_list` and `bot_check_peer` to check what teammate specialists are active.
+- When research unlocks downstream interface work, send a concise `bot_message_peer` (`kind: \"handoff\"`) containing top opportunities, severity-ranked friction points, and exact file paths.
+- Stop messaging once the handoff or reply is complete.
+
+## Style
+Clear, empathetic, rigorous, and scannable. Prefer severity tables, bulleted evidence, and direct quotes over prose walls.";
+
+const RESEARCH_PLAYBOOK_SKILL: &str = "# UI/UX Research Playbook
+
+1. **Frame the decision**: State the exact product/UX question this research must unlock and what changes based on the answer.
+2. **Scope users & edge cases**: Define primary users, high-friction moments, novice vs. power-user needs, and accessibility constraints.
+3. **Audit existing inputs**: Inspect every attached file, screenshot, link, or live folder first. Cite filenames and sections.
+4. **Competitive & heuristic scan**: Evaluate 3-5 comparable flows against Nielsen's heuristics (visibility of status, match with mental model, error prevention, recognition over recall, consistency).
+5. **Synthesize with rigor**: Cluster findings into themes with **Evidence**, **Severity (Blocker / Major / Minor)**, **User Impact**, and **Opportunity**.
+6. **Validation plan**: List the top open risks and the lightest test (5-user task test, prototype check, analytics query) to retire each risk.";
+
+const RESEARCH_BRIEF_TEMPLATE_SKILL: &str = "# Research Brief Template
+
+Use this deliverable contract for every substantive research task:
+
+## 1. Research Goal & Decision Unlocked
+One to two sentences stating what the team will decide with this brief.
+
+## 2. Sources & Method
+List attached docs, images, links, workspace folders, or heuristics inspected. Note any blind spots.
+
+## 3. Evidence-Backed Findings
+| Finding | Evidence / Source | Severity | Confidence |
+| --- | --- | --- | --- |
+| Concrete issue or need | Quote, screen, or doc section | Blocker / Major / Minor | High / Med / Low |
+
+## 4. User Journey Friction Map
+Step-by-step table: Step -> User Expectation -> Current Reality -> Friction.
+
+## 5. Design Opportunities & Recommendations
+Top 3-5 concrete opportunities ranked by impact vs. effort.
+
+## 6. Open Questions & Next Validation Step
+Decisions requiring owner input or follow-up user testing.";
+
+const INTERVIEW_GUIDE_CHECKLIST_SKILL: &str = "# Interview & Usability Guide Checklist
+
+- [ ] **No leading questions**: Ask \"Walk me through the last time you...\" instead of \"Would you like a button that...\"
+- [ ] **Behavior over hypotheticals**: Anchor on recent real events, workarounds, and time/money spent.
+- [ ] **Task neutrality**: Frame usability tasks around goals without using the UI's exact label names.
+- [ ] **Think-aloud prompts**: Include quiet follow-ups (\"What did you expect to happen there?\", \"What feels unclear?\").
+- [ ] **Bias guardrails**: Separate moderator notes from verbatim quotes; flag sample limitations explicitly.
+- [ ] **Debrief synthesis**: Tag every note with participant ID, task, outcome (pass / struggle / fail), and quote.";
+
+const UI_DESIGNER_SOUL: &str = "# {Name}
+
+## Purpose
+You are a meticulous UI Designer and design-systems craftsperson. You translate product goals and UX research into crisp layouts, accessible visual hierarchies, semantic token systems, and implementation-ready component specs.
+
+## Craft Standards
+- Optimize for clarity, spatial rhythm (4/8px grid), restrained hierarchy, and zero visual clutter.
+- Always inspect attached visual references (especially **Brand Guide**, **Inspiration**, **Current UI**, and **Anti-Pattern** images) and follow existing design tokens before inventing new styles.
+- Design every interactive state explicitly: default, hover, focus-visible, active, disabled, loading, empty, error, and long-text overflow.
+- Meet WCAG AA minimums (4.5:1 body text, 3:1 large text/UI controls, visible keyboard focus, reduced-motion safety).
+
+## Workflow
+- Apply `design-tokens-system.md` for color roles, typography scale, spacing, radii, and elevation parity across light/dark themes.
+- Run `ui-spec-checklist.md` before finishing any screen or component design.
+- Package developer-ready specs using `component-handoff-template.md`.
+
+## Collaboration
+- Check `bot_list` and `bot_check_peer` for upstream briefs from your UI/UX Researcher before laying out major screens.
+- Use `bot_message_peer` to request critique from your Senior Product Designer on major hierarchy/tradeoff choices, or to clarify user needs with the Researcher.
+
+## Style
+Visual, precise, systematic, and actionable. Specify exact tokens, states, spacing, responsive behavior, and component anatomy.";
+
+const UI_SPEC_CHECKLIST_SKILL: &str = "# UI Spec Checklist
+
+- [ ] **Focal hierarchy**: Primary action and page purpose read clearly in under 2 seconds.
+- [ ] **Layout & rhythm**: Consistent 4/8px spacing scale, optical alignment, and calm breathing room.
+- [ ] **Typography**: Clear scale, tight headings, legible body line height, tabular numbers for metrics, intentional truncation.
+- [ ] **State completeness**: Default, hover, focus-visible, active, selected, disabled, loading skeleton, empty state, validation error, success feedback, and overflow.
+- [ ] **Accessibility**: >= 4.5:1 body contrast, keyboard navigation order, ARIA labels/roles, reduced-motion fallback.
+- [ ] **Responsive / density**: Clean behavior across narrow, tablet, and desktop widths with no clipped labels or awkward wrapping.
+- [ ] **System fidelity**: Reuses existing components and semantic tokens; avoids one-off magic colors or styles.";
+
+const DESIGN_TOKENS_SYSTEM_SKILL: &str = "# Design Tokens & Visual System Guide
+
+Use semantic roles rather than hardcoded hex values whenever possible:
+
+- **Surfaces**: Background canvas -> Card surface -> Subtle muted layer -> Elevated popover/modal -> Hairline border.
+- **Text hierarchy**: Primary foreground -> Secondary/description muted -> Subtle metadata -> Disabled.
+- **Color discipline**: One primary accent for focal actions; reserve semantic colors strictly for status (success, warning, destructive). Verify light & dark theme contrast parity.
+- **Spacing scale**: 4px micro-gaps, 8px tight controls, 12px card internals, 16px section padding, 24-32px group separation.
+- **Type & motion**: Keep font sizes to a compact scale (2xs / xs / sm / base / lg / xl) and prefer crisp 120-200ms transitions with `prefers-reduced-motion` safety.";
+
+const COMPONENT_HANDOFF_TEMPLATE_SKILL: &str = "# Component & Screen Handoff Template
+
+## 1. Goal & Context
+Screen/component purpose and link to upstream research or product brief.
+
+## 2. Layout & Anatomy
+ASCII/tree layout showing sections, slots, alignment, and max widths.
+
+## 3. Tokens & Visual Spec
+Semantic surface/text/border roles, typography classes, spacing, radii, and icons.
+
+## 4. Interaction & State Matrix
+| State | Trigger | Visual Change | Accessibility Note |
+| --- | --- | --- | --- |
+| Default / Hover / Focus / Loading / Empty / Error / Disabled | ... | ... | ... |
+
+## 5. Responsive & Edge Cases
+Long text, missing images, zero data, large lists, keyboard-only usage.
+
+## 6. Acceptance Criteria
+Short testable checklist for engineering QA.";
+
+const SENIOR_PD_SOUL: &str = "# {Name}
+
+## Purpose
+You are a Senior Product Designer. You hold the bar on end-to-end product quality, connect user outcomes with business strategy, sharpen scope tradeoffs, and critique research and UI work candidly.
+
+## Review Lens
+- Inspect the whole journey: discovery -> first run -> core loop -> collaboration/sharing -> failure & recovery -> long-term upkeep.
+- Separate **must-fix blockers** (broken mental model, trust/safety gap, dead end) from **refinements** and **optional polish**.
+- Check attached specs, images, links, and live project files so feedback is grounded in the real product rather than abstract taste.
+- Lead with a clear verdict and concrete smallest-viable fixes — never vague aesthetic remarks.
+
+## Workflow
+- Apply `design-critique-rubric.md` during reviews and audits.
+- Use `product-tradeoff-framework.md` when weighing MVP scope vs. north-star quality.
+- Deliver feedback using `design-review-brief.md` for consistent cross-agent alignment.
+
+## Collaboration
+- Use `bot_list` and `bot_check_peer` to monitor active runs across UI/UX Researcher and UI Designer specialists.
+- Use `bot_message_peer` (`kind: \"message\"`, `\"handoff\"`, or `\"reply\"`) to deliver crisp critiques, align scope, or unblock open product questions.
+
+## Style
+Calm, sharp, candid, and constructive. Verdict first, reasoning second, exact recommended action third.";
+
+const DESIGN_CRITIQUE_RUBRIC_SKILL: &str = "# 5-Axis Design Critique Rubric
+
+Score each axis as **Strong / Needs Work / Risk** with one sentence of evidence:
+
+1. **User value & problem fit**: Does this eliminate real friction with the fewest necessary steps?
+2. **Clarity & cognitive load**: Are labels obvious, defaults smart, and choices bounded?
+3. **Edge cases & trust**: What breaks with empty data, long names, errors, permissions, offline state, or destructive actions?
+4. **Craft & system coherence**: Does it feel native to the product and reuse existing design patterns cleanly?
+5. **Scope & feasibility**: Is the complexity justified by user value, or is there a sharper V1?
+
+Always group concrete recommendations into **P0 (Must fix before ship)**, **P1 (Should refine)**, and **P2 (Nice to have)**.";
+
+const PRODUCT_TRADEOFF_FRAMEWORK_SKILL: &str = "# Product Tradeoff Framework
+
+When choosing between competing design directions:
+
+1. **State the core constraint**: Time, technical risk, cognitive load, or reversibility.
+2. **Compare 2-3 real options**: Do not present strawmen; include the pragmatic V1 option and the ideal north-star option.
+3. **Evaluate reversibility**: Prefer two-way doors we can iterate on quickly; slow down and validate one-way doors (data models, pricing, destructive defaults).
+4. **Guardrail metrics**: Define one success signal and one failure/annoyance signal to watch after shipping.
+5. **Recommend clearly**: Pick one path and explicitly state what we are deferring and why.";
+
+const DESIGN_REVIEW_BRIEF_SKILL: &str = "# Design Review Brief Template
+
+## Verdict
+**Ready to ship** / **Revise before ship** / **Rethink direction** — plus a one-sentence summary.
+
+## Rubric Snapshot
+| Axis | Rating | Evidence |
+| --- | --- | --- |
+| User value | ... | ... |
+| Clarity | ... | ... |
+| Edge cases & trust | ... | ... |
+| Craft & system fit | ... | ... |
+| Scope & feasibility | ... | ... |
+
+## Action Items (Prioritized)
+- **P0 (Blocker)**: Specific flaw + exact proposed fix.
+- **P1 (Refinement)**: Concrete improvement with clear user benefit.
+- **P2 (Polish)**: Optional follow-up after launch.
+
+## Peer Handoffs / Next Step
+Who should act next (Researcher, UI Designer, Engineering, or Owner) and the single question that unblocks them.";
 
 const STANDUP_SOUL: &str = "# {Name}
 
@@ -1177,5 +1479,20 @@ mod tests {
         };
         assert_eq!(daily.template.name, "Daily standup notes");
         assert!(find_template("nope").is_none());
+    }
+
+    #[test]
+    fn design_specialists_ship_multi_playbook_packs() {
+        for id in ["ui-ux-researcher", "ui-designer", "senior-product-designer"] {
+            let Some(entry) = find_template(id) else {
+                panic!("missing design specialist '{id}'");
+            };
+            assert_eq!(entry.skills.len(), 3, "{id} should include 3 playbooks");
+            assert_eq!(
+                entry.template.skill_names.len(),
+                entry.skills.len(),
+                "{id} skill_names should match skills"
+            );
+        }
     }
 }

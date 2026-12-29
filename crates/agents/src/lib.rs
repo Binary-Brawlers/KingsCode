@@ -3,6 +3,7 @@
 
 pub mod acp;
 mod antigravity_usage;
+pub mod async_questions;
 pub mod claude;
 pub mod cloud_ai;
 pub mod codex;

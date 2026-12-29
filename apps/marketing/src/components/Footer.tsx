@@ -3,6 +3,7 @@
 import { ArrowUpRight } from "./LineIcons";
 import { useEffect, useState } from "react";
 import { GITHUB_REPO_URL, RELEASES_ALL_URL } from "@/lib/kingscode-data";
+import { STATS_URL } from "@/lib/seo";
 import { EveningScene } from "./EveningScene";
 
 const project = [
@@ -41,13 +42,17 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
             <a href="/">Desktop</a>
             <a href="/cloud">Cloud</a>
             <a href="/docs">Docs</a>
+            <a href={STATS_URL}>Stats<ArrowUpRight size={14} aria-hidden="true" /></a>
           </nav>
           <nav aria-label="Features" className="site-footer-tour">
             <strong>Features</strong>
             <a href={`${home}#bots`}>Bots</a>
             <a href={`${home}#workflows`}>Tasks</a>
             <a href={`${home}#agents`}>Agents</a>
+            <a href={`${home}#compare`}>Compare models</a>
             <a href={`${home}#architecture`}>Your computer</a>
+            <a href={`${home}#computer-use`}>Computer use</a>
+            <a href={`${home}#anywhere`}>Your phone</a>
           </nav>
           <nav aria-label="Project">
             <strong>Project</strong>

@@ -188,6 +188,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectCloneTracking: Schema.optionalKey(Schema.Boolean),
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
+  /** Server supports persistent Excalidraw boards (`boards.*`). */
+  boards: Schema.optionalKey(Schema.Boolean),
   /** Both ends of the verified folder transfer protocol. */
   projectTransfer: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */

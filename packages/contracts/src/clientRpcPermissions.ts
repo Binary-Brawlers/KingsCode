@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -111,6 +112,17 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledMessagesCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledMessagesSendNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledMessagesDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardsPreviewUrl]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsSetPreview]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsAckShared]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsRevertToAgentBaseline]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.boardsExportFile]: AuthFilesystemWriteScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
@@ -159,6 +171,10 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
+  }
+  // Writes a file with what the board holds, so it takes reading the board too.
+  if (method === WS_METHODS.boardsExportFile) {
+    return [AuthFilesystemWriteScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];

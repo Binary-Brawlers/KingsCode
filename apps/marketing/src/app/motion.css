@@ -37,7 +37,7 @@
   /* ── Scroll-triggered section reveals ────────────────────────────────────── */
   html.motion-ready [data-reveal="ready"][data-revealed="false"] {
     opacity: 0;
-    transform: translate3d(0, 18px, 0);
+    transform: translate3d(0, 24px, 0);
   }
   html.motion-ready [data-reveal="ready"] {
     transition:
@@ -49,9 +49,72 @@
     transform: translate3d(0, 0, 0);
   }
 
-  /* Slight stagger for secondary stage beside an intro */
-  html.motion-ready .bot-demo[data-reveal="ready"] {
+  /* ── More in KingsCode ───────────────────────────────────────────────────── */
+  /* The second of each pair follows the first, and its picture is drawn in from the ground up. */
+  html.motion-ready .build-more li:nth-child(even)[data-reveal="ready"] {
     transition-delay: 80ms;
+  }
+  .build-more li i {
+    transition:
+      clip-path 0.5s steps(8) 0.16s,
+      transform 0.3s steps(4);
+  }
+  html.motion-ready .build-more li[data-revealed="false"] i {
+    clip-path: inset(100% 0 0);
+  }
+  html.motion-ready .build-more li[data-revealed="true"] i {
+    clip-path: inset(-20%);
+  }
+  /* KingsBot glides up, then brings you the request. */
+  .desk-bot {
+    transition: transform 0.9s var(--ease-out-expo) 0.15s;
+  }
+  .desk-card {
+    transform-origin: 50% 120%;
+    transition:
+      opacity 0.35s ease 0.55s,
+      transform 0.5s var(--ease-out-expo) 0.55s;
+  }
+  html.motion-ready .desk[data-revealed="false"] .desk-bot {
+    transform: translateY(34px);
+  }
+  html.motion-ready .desk[data-revealed="false"] .desk-card {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  .desk-card b {
+    display: block;
+    animation: arrive 0.32s var(--ease-out-expo);
+  }
+
+  /* Each picture answers the pointer once, in whole steps like the rest of the pixel art. */
+  @media (hover: hover) {
+    .build-more li:hover i[data-icon="key"] { transform: rotate(-24deg); }
+    .build-more li:hover i[data-icon="hourglass"] { transform: rotate(180deg); }
+    .build-more li:hover i[data-icon="later"] { transform: translate(6px, -4px); }
+    .build-more li:hover i[data-icon="crate"] { transform: translateY(-6px); }
+    .build-more li:hover i[data-icon="fork"] { transform: scaleX(-1); }
+    .build-more li:hover i[data-icon="picture"] { transform: rotate(-8deg); }
+
+    /* A result you point at lifts its island. */
+    .isles-stage:not([data-kept]) .isles-board:has(.isles-card:nth-child(1)[data-done]:hover) .isle:nth-child(1),
+    .isles-stage:not([data-kept]) .isles-board:has(.isles-card:nth-child(2)[data-done]:hover) .isle:nth-child(2),
+    .isles-stage:not([data-kept]) .isles-board:has(.isles-card:nth-child(3)[data-done]:hover) .isle:nth-child(3) {
+      transform: translateY(calc(var(--c) * -4px));
+      transition-duration: 0.45s;
+    }
+    .isles-stage:not([data-kept]) .isles-card[data-done]:hover { border-color: #ffffff3d; }
+    /* The pictures that show where you are lift a little: they are buttons. */
+    :is(.build-stones, .keep-steps, .harbour-flags, .ride-tickets) button:hover { translate: 0 -2px; }
+  }
+  :is(.build-stones, .keep-steps, .harbour-flags, .ride-tickets) button {
+    transition: translate 0.2s var(--ease-out-expo), color 0.2s, filter 0.2s;
+  }
+  :is(.isles-card, .desk-card, .stop-bar, .kc-app, .live-buttons) button {
+    transition: background-color 0.18s, opacity 0.3s, scale 0.18s var(--ease-out-expo);
+  }
+  :is(.isles-card, .desk-card, .stop-bar, .kc-app, .live-buttons, .harbour-flags, .ride-tickets, .build-stones, .keep-steps) button:active:not(:disabled) {
+    scale: 0.95;
   }
 
 

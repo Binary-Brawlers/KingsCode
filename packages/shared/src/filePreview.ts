@@ -20,6 +20,7 @@ export type FilePreviewKind =
   | "html"
   | "markdown"
   | "mermaid"
+  | "excalidraw"
   | "font"
   | "archive"
   | "sqlite"
@@ -52,6 +53,8 @@ export function filePreviewKind(
   if (mime === "text/html") return "html";
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
+  if (richDocuments && mime === "application/vnd.excalidraw+json") return "excalidraw";
+  if (richDocuments && isWorkspaceExcalidrawPreviewPath(name)) return "excalidraw";
   if (richDocuments && mime.startsWith("font/")) return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
@@ -182,8 +185,12 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   return null;
 }
 
-export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
-  const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
+export function decodeFilePreviewText(
+  bytes: Uint8Array,
+  truncated = false,
+  maxBytes = FILE_TEXT_PREVIEW_MAX_BYTES,
+) {
+  const bounded = bytes.subarray(0, maxBytes);
   if (bounded.some((byte) => byte === 0))
     throw new Error("This file contains binary data and cannot be shown as text.");
   const isTruncated = truncated || bytes.length > bounded.length;
@@ -210,6 +217,10 @@ const FONT_MIME_TYPE_BY_EXTENSION = new Map([
 
 export function isWorkspaceFontPreviewPath(path: string): boolean {
   return /\.(ttf|otf|woff2?)$/i.test(path);
+}
+
+export function isWorkspaceExcalidrawPreviewPath(path: string): boolean {
+  return /\.excalidraw(?:\.json)?$/i.test(path);
 }
 
 export function hostPreviewMimeTypeFromExtension(extension: string): string | null {

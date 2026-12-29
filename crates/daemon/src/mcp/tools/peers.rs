@@ -46,6 +46,7 @@ const OTHER_CREDENTIAL: &str = "This peer credential did not create the thread."
 const MODE_ABOVE_GRANT: &str = "That permission mode is above what this connection may use. Pick a mode listed as allowed by machine_list, or ask the user to grant more access.";
 const MODE_ABOVE_ORIGIN: &str =
     "That permission mode is above the limit this thread was started with.";
+const MODE_QUEUE_WAITING: &str = "Messages are waiting in this thread, and a higher permission mode would apply to them too. Raise it once they have run.";
 /// A refusal starts with this; the machine adds which agent and which ones are enabled.
 pub(crate) const AGENT_NOT_ENABLED: &str = "The requested agent is not enabled.";
 const INVALID_PERMISSION_MODE: &str = "`permissionMode` must be one of \"approval-required\", \"auto-accept-edits\", \"auto\" or \"full-access\".";
@@ -61,6 +62,7 @@ pub(crate) const THREAD_REFUSALS: &[&str] = &[
     OTHER_CREDENTIAL,
     MODE_ABOVE_GRANT,
     MODE_ABOVE_ORIGIN,
+    MODE_QUEUE_WAITING,
     AGENT_NOT_ENABLED,
     INVALID_PERMISSION_MODE,
     "This peer link is read-only.",
@@ -326,6 +328,12 @@ async fn interrupt_thread(
     }
 }
 
+/// Held while a link's message is checked against the thread's mode and queued, and while a link
+/// changes that mode, so neither acts on what the other is about to change.
+fn mode_lock_key(thread_id: &str) -> String {
+    format!("peer-thread-mode:{thread_id}")
+}
+
 async fn set_thread_permission(
     state: &Arc<DaemonState>,
     principal: &PeerPrincipal,
@@ -333,6 +341,7 @@ async fn set_thread_permission(
     requested: RuntimeMode,
     mode: RuntimeMode,
 ) -> ToolResult {
+    let _guard = state.request_locks.lock(&mode_lock_key(thread_id)).await;
     let thread = match require_peer_thread(state, principal, thread_id).await {
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
@@ -349,6 +358,15 @@ async fn set_thread_permission(
         }
         Ok(_) => {}
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+    }
+    // A waiting message runs in the mode the thread has by then, which may be more than whoever
+    // sent it may use. That includes the first prompt while a worktree is being set up.
+    if runtime_mode_rank(requested) > runtime_mode_rank(thread.runtime_mode) {
+        match state.store.list_queued_messages(&thread.id).await {
+            Ok(waiting) if waiting.is_empty() => {}
+            Ok(_) => return ToolResult::Err(MODE_QUEUE_WAITING.to_string()),
+            Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
+        }
     }
     let params = json!({"threadId": thread.id, "runtimeMode": requested});
     match super::threads::rpc(state, "thread.set_runtime_mode", params).await {
@@ -654,6 +672,8 @@ async fn launch_thread(
     if !workspace_allowed(principal, args.workspace) {
         return ToolResult::Err(WORKTREE_REQUIRED.to_string());
     }
+    // The thread starts in the requested mode, but the caller may raise it up to its own limit.
+    let limit = mode;
     let mode = match args.permission_mode {
         Some(requested) if runtime_mode_rank(requested) > runtime_mode_rank(mode) => {
             return ToolResult::Err(MODE_ABOVE_GRANT.to_string());
@@ -716,7 +736,7 @@ async fn launch_thread(
     };
     let origin = PeerThreadOrigin {
         client_id: principal.client_id.clone(),
-        runtime_ceiling: mode,
+        runtime_ceiling: limit,
         worktree_only: principal.grant.workspace == PeerWorkspace::WorktreeOnly,
     };
     let thread = match crate::ws::create_peer_thread_internal(state, create, origin).await {
@@ -748,6 +768,7 @@ async fn send_thread(
     message: String,
     mode: RuntimeMode,
 ) -> ToolResult {
+    let _guard = state.request_locks.lock(&mode_lock_key(thread_id)).await;
     let thread = match require_peer_thread(state, principal, thread_id).await {
         Ok(thread) => thread,
         Err(_) => return ToolResult::Err(THREAD_MISSING.to_string()),
@@ -755,35 +776,25 @@ async fn send_thread(
     if thread.archived {
         return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
     }
-    // A thread this credential started keeps the rules it was started under. Any other thread in
-    // an allowed project may be messaged when it runs with no more permission than the caller
-    // may use, so a message never borrows permission the grant does not give.
-    match state.store.get_peer_thread_origin(&thread.id).await {
-        Ok(Some(origin)) if origin.client_id == principal.client_id => {
-            if !workspace_allowed(principal, thread.workspace_mode) {
-                return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
-            }
-            if runtime_mode_rank(origin.runtime_ceiling) > runtime_mode_rank(mode)
-                || runtime_mode_rank(thread.runtime_mode)
-                    > runtime_mode_rank(origin.runtime_ceiling)
-            {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
-        Ok(Some(origin)) => {
-            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode)
-                || runtime_mode_rank(thread.runtime_mode)
-                    > runtime_mode_rank(origin.runtime_ceiling)
-            {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
-        Ok(None) => {
-            if runtime_mode_rank(thread.runtime_mode) > runtime_mode_rank(mode) {
-                return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
-            }
-        }
+    // Any thread in an allowed project may be messaged when it runs with no more permission than
+    // the caller may use, so a message never borrows permission the grant does not give. A thread
+    // a link started also stays within the limit it was started with.
+    let origin = match state.store.get_peer_thread_origin(&thread.id).await {
+        Ok(origin) => origin,
         Err(_) => return ToolResult::Err(OTHER_CREDENTIAL.to_string()),
+    };
+    if origin
+        .as_ref()
+        .is_some_and(|origin| origin.client_id == principal.client_id)
+        && !workspace_allowed(principal, thread.workspace_mode)
+    {
+        return ToolResult::Err(ARCHIVED_OR_WORKSPACE.to_string());
+    }
+    let rank = runtime_mode_rank(thread.runtime_mode);
+    if rank > runtime_mode_rank(mode)
+        || origin.is_some_and(|origin| rank > runtime_mode_rank(origin.runtime_ceiling))
+    {
+        return ToolResult::Err(MODE_EXCEEDS_LIMIT.to_string());
     }
     state.computer_use.note_untrusted_message(&thread.id);
     match state

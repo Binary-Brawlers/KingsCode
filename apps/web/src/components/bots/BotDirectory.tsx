@@ -38,7 +38,7 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react";
 
-import type { EnvironmentId } from "@kingscode/contracts";
+import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -65,13 +65,41 @@ import { PetVoice, showMainWindow } from "./PetVoice";
 import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
-import { runBotNow, type BotsState, useBots } from "./useBots";
+import type { BotMessage } from "@kingscode/protocol";
+import * as Schema from "effect/Schema";
+import {
+  answerBotItem,
+  runBotNow,
+  type BotsState,
+  useBotMessages,
+  useBots,
+} from "./useBots";
+import {
+  activePeerLinks,
+  clampStagePosition,
+  splitStageAgents,
+  type StageAgent,
+  type StagePeerActivity,
+  type StagePosition,
+  type StageRequest,
+  type StageSnapshot,
+  isStageRequest,
+} from "./botStage.logic";
+import { resolveBotAvatar } from "./botAvatar.logic";
+import type { KingsBotEvent } from "./kingsBotEvents";
 import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
+
+const PinnedIdsSchema = Schema.Array(Schema.String);
+const PositionsSchema = Schema.Record(
+  Schema.String,
+  Schema.Struct({ x: Schema.Number, y: Schema.Number }),
+);
 
 interface BotDirectoryValue extends BotsState {
   readonly environmentId: EnvironmentId | null;
   readonly summaries: ReadonlyMap<string, BotSummary>;
+  readonly botMessages: ReadonlyArray<BotMessage>;
   readonly nowMs: number;
   readonly voice?: ReturnType<typeof useBotVoice>;
   readonly showCompanion?: (botId: string | null) => void;
@@ -80,6 +108,12 @@ interface BotDirectoryValue extends BotsState {
   readonly showThreadPet?: (ref: ScopedThreadRef | null, botId?: string | null) => void;
   readonly pet?: string | null;
   readonly showPet?: (botId: string | null) => void;
+  readonly autoFloat: boolean;
+  readonly setAutoFloat?: (enabled: boolean) => void;
+  readonly pinnedBotIds: ReadonlyArray<string>;
+  readonly togglePinAgent?: (botId: string) => void;
+  readonly zenMode: boolean;
+  readonly setZenMode?: (enabled: boolean) => void;
 }
 
 const BotDirectory = createContext<BotDirectoryValue>({
@@ -88,14 +122,19 @@ const BotDirectory = createContext<BotDirectoryValue>({
   offline: false,
   environmentId: null,
   summaries: new Map(),
+  botMessages: [],
   nowMs: 0,
   loaded: false,
   error: null,
+  autoFloat: false,
+  pinnedBotIds: [],
+  zenMode: false,
 });
 
-/** Keep live updates and speech running when navigating away from Bots. */
+/** Keep live updates and speech running when navigating away from Agents. */
 export function BotDirectoryProvider({ children }: { readonly children: ReactNode }) {
   const snapshot = useBots();
+  const botMessages = useBotMessages(40);
   const environmentId = usePrimaryEnvironmentId();
   const summaries = useBotSummaries(snapshot.bots);
   const voice = useBotVoice();
@@ -103,21 +142,91 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const [display, showCompanion] = useState<string | null>();
   const [targets, setTarget] = useReducer(updatePetThreads, []);
   const target = targets.at(-1) ?? null;
-  // Remembered on this device, so the pet comes back when KingsCode starts again.
+  // Remembered on this device, so the pet/stage preferences come back when KingsCode starts again.
   const [savedPet, setSavedPet] = useLocalStorage("kingscode:bots:pet", null, PetSetting);
+  const [autoFloat, setAutoFloat] = useLocalStorage(
+    "kingscode:bots:autoFloat",
+    false,
+    Schema.Boolean,
+  );
+  const [pinnedBotIds, setPinnedBotIds] = useLocalStorage(
+    "kingscode:bots:pinnedStage",
+    [],
+    PinnedIdsSchema,
+  );
+  const [stagePositions, setStagePositions] = useLocalStorage(
+    "kingscode:bots:stagePositions",
+    {},
+    PositionsSchema,
+  );
+  const [zenMode, setZenMode] = useState(false);
+  const [hiddenAgentIds, setHiddenAgentIds] = useState<ReadonlySet<string>>(() => new Set());
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
-  // A deleted bot takes its pet with it. Until bots load, keep the saved choice.
   const saved = desktop ? decodePetTarget(savedPet) : null;
   const missing =
-    saved?.kind === "bot" && snapshot.loaded && !snapshot.bots.some((b) => b.id === saved.botId);
+    saved?.kind === "bot" &&
+    snapshot.loaded &&
+    snapshot.error === null &&
+    !snapshot.bots.some((b) => b.id === saved.botId);
   const petTarget = missing ? null : saved;
-  const pet = petTarget?.kind === "bot" ? petTarget.botId : null;
+  const pet =
+    petTarget?.kind === "bot"
+      ? petTarget.botId
+      : (pinnedBotIds.at(0) ?? null);
+
+  // One-time migration: fold a legacy single bot pet into pinnedBotIds.
+  const migrateLegacyPet = useEffectEvent(() => {
+    if (saved?.kind === "bot" && !pinnedBotIds.includes(saved.botId)) {
+      setPinnedBotIds([...pinnedBotIds, saved.botId]);
+      setSavedPet(null);
+    }
+  });
+  useEffect(() => {
+    if (desktop && saved?.kind === "bot") migrateLegacyPet();
+  }, [desktop, saved?.kind]);
+
+  // Prune deleted bots from pinnedBotIds once the directory has loaded. A failed load has no
+  // bots either, and must not forget every pin.
+  const pruneDeletedPins = useEffectEvent(() => {
+    const validIds = new Set(snapshot.bots.map((b) => b.id));
+    const filtered = pinnedBotIds.filter((id) => validIds.has(id));
+    if (filtered.length !== pinnedBotIds.length) setPinnedBotIds(filtered);
+  });
+  useEffect(() => {
+    if (snapshot.loaded && snapshot.error === null && pinnedBotIds.length > 0) pruneDeletedPins();
+  }, [snapshot.loaded, snapshot.error, snapshot.bots, pinnedBotIds.length]);
+
   function selectPet(next: PetTarget | null) {
     setSavedPet(next);
-    if (!next) void invoke("close_bot_pet").catch(() => undefined);
+    if (!next && pinnedBotIds.length === 0) void invoke("close_bot_pet").catch(() => undefined);
   }
   function showPet(botId: string | null) {
-    selectPet(botId === null ? null : { kind: "bot", botId });
+    if (botId === null) {
+      setPinnedBotIds([]);
+      setSavedPet(null);
+      return;
+    }
+    setPinnedBotIds(pinnedBotIds.includes(botId) ? pinnedBotIds : [...pinnedBotIds, botId]);
+    setHiddenAgentIds((prev) => {
+      if (!prev.has(botId)) return prev;
+      const next = new Set(prev);
+      next.delete(botId);
+      return next;
+    });
+    setZenMode(false);
+  }
+  function togglePinAgent(botId: string) {
+    if (pinnedBotIds.includes(botId)) {
+      setPinnedBotIds(pinnedBotIds.filter((id) => id !== botId));
+    } else {
+      setPinnedBotIds([...pinnedBotIds, botId]);
+      setHiddenAgentIds((prev) => {
+        if (!prev.has(botId)) return prev;
+        const next = new Set(prev);
+        next.delete(botId);
+        return next;
+      });
+    }
   }
   function showThreadPet(ref: ScopedThreadRef | null, botId: string | null = null) {
     selectPet(
@@ -138,21 +247,45 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
         ...snapshot,
         environmentId,
         summaries,
+        botMessages,
         nowMs,
         voice,
         showCompanion,
         pet,
         petTarget,
-        ...(desktop ? { showPet, showThreadPet } : {}),
+        autoFloat,
+        pinnedBotIds,
+        zenMode,
+        ...(desktop
+          ? {
+              showPet,
+              showThreadPet,
+              setAutoFloat,
+              togglePinAgent,
+              setZenMode,
+            }
+          : {}),
       }}
     >
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
       {display !== undefined && <CompanionPublisher botId={display} />}
-      {petTarget?.kind === "thread" && (
-        <ThreadPetPublisher target={petTarget} onHide={() => selectPet(null)} />
+      {desktop && (
+        <StagePublisher
+          target={target}
+          watchedTarget={petTarget?.kind === "thread" ? petTarget : null}
+          autoFloat={autoFloat}
+          pinnedBotIds={pinnedBotIds}
+          hiddenAgentIds={hiddenAgentIds}
+          setHiddenAgentIds={setHiddenAgentIds}
+          stagePositions={stagePositions}
+          setStagePositions={setStagePositions}
+          zenMode={zenMode}
+          setZenMode={setZenMode}
+          onTogglePin={togglePinAgent}
+          onClearWatched={() => selectPet(null)}
+        />
       )}
-      {pet !== null && <BotPetPublisher botId={pet} target={target} onHide={() => showPet(null)} />}
-      <PetThreadContext value={petTarget?.kind === "bot" ? setTarget : null}>
+      <PetThreadContext value={pinnedBotIds.length > 0 || petTarget?.kind === "bot" ? setTarget : null}>
         {children}
       </PetThreadContext>
     </BotDirectory>
@@ -218,65 +351,29 @@ function CompanionPublisher({ botId }: { readonly botId: string | null }) {
   return null;
 }
 
-/** Opens the desktop pet, feeds it `botId`'s state and acts on its clicks. */
-function BotPetPublisher({
+/** Headless per-agent event collector so we never call React hooks inside `.map()`. */
+function StageAgentTracker({
   botId,
-  target,
-  onHide,
+  onLive,
 }: {
   readonly botId: string;
-  readonly target: PetThreadTarget | null;
-  readonly onHide: () => void;
+  readonly onLive: (botId: string, event: KingsBotEvent | null) => void;
 }) {
-  const bots = useCompanionSnapshot(botId);
-  const { summaries, offline, bots: directory, environmentId } = useBotDirectory();
-  const gt = useGT();
   const live = useKingsBotEvents(botId);
-  const summary = summaries.get(botId);
-  const run = summary && activeBotRun(summary);
-  const canSend =
-    !!summary && !offline && !run && directory.some((bot) => bot.id === botId && !bot.paused);
-  const snapshot = useMemo(
-    (): PetSnapshot => ({
-      type: "snapshot",
-      mode: "bot",
-      live: live ?? null,
-      bot: bots[0] ?? null,
-      ...(target ? { thread: target.thread } : {}),
-      canSend,
-      detail:
-        (run ? run.subject : summary?.runs[0]?.error || summary?.runs[0]?.summary)?.slice(0, 320) ??
-        null,
-    }),
-    [bots, summary, target, canSend, run, live],
-  );
-  const navigate = useNavigate();
-  const channel = usePetChannel(
-    snapshot,
-    onHide,
-    () => {
-      void navigate({ to: "/bots", search: { bot: botId } });
-    },
-    async (request) => {
-      if (request.threadKey !== null) {
-        if (!target || request.threadKey !== target.thread.key)
-          throw new Error(gt("Choose a chat again"));
-        await target.send(request.threadKey, request.text.trim());
-      } else {
-        if (!canSend) throw new Error(gt("This bot is unavailable"));
-        await runBotNow(botId, request.text.trim());
-      }
-    },
-  );
-  return environmentId && <PetVoice channel={channel} environmentId={environmentId} />;
+  const report = useEffectEvent(() => onLive(botId, live ?? null));
+  useEffect(() => {
+    report();
+  }, [botId, live?.activity, live?.gesture, live?.cueId, live?.expression, live?.messageId, live?.streamLength, live?.contextUsage]);
+  return null;
 }
 
-function ThreadPetPublisher({
+/** Collects a watched thread's live state for the shared transparent stage. */
+function WatchedThreadTracker({
   target,
-  onHide,
+  onState,
 }: {
-  target: Extract<PetTarget, { kind: "thread" }>;
-  onHide: () => void;
+  readonly target: Extract<PetTarget, { kind: "thread" }>;
+  readonly onState: (agent: StageAgent | null, handlers: WatchedHandlers | null) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -323,23 +420,21 @@ function ThreadPetPublisher({
     return () => window.clearTimeout(timer);
   }, [settleAtMs]);
   const unavailable = deleted || (!shell && !projection);
-  const live = unavailable ? null : (event ?? null);
+  const botName = matched?.name ?? "KingsBot";
+  const botAvatar = matched?.avatar ?? bots[0]?.avatar ?? KINGSBOT;
+  const threadTitle = shell?.title || projection?.thread.title || gt("Untitled chat");
+  const projectName = project?.title ?? null;
+  const mood = unavailable ? "idle" : derived.mood;
   const status = deleted
     ? gt("Thread deleted")
     : unavailable
       ? gt("Thread unavailable")
       : derived.status;
-  const mood = unavailable ? "idle" : derived.mood;
-  const botName = matched?.name ?? "KingsBot";
-  const botAvatar = matched?.avatar ?? bots[0]?.avatar ?? KINGSBOT;
-  const threadTitle = shell?.title || projection?.thread.title || gt("Untitled chat");
-  const projectName = project?.title ?? null;
-  const snapshot = useMemo(
-    (): PetSnapshot => ({
-      type: "snapshot",
-      mode: "thread",
-      live,
-      canSend,
+
+  const agent = useMemo(
+    (): StageAgent => ({
+      id: key,
+      kind: "thread",
       bot: {
         id: key,
         name: botName,
@@ -348,6 +443,16 @@ function ThreadPetPublisher({
         status,
         activity: undefined,
       },
+      purpose: projectName,
+      accentColor: resolveBotAvatar(botAvatar, key).color,
+      pinned: true,
+      working: mood === "working" || mood === "backup",
+      needsYou: mood === "needs-you",
+      celebrating: mood === "celebrating",
+      liveEvent: unavailable ? null : (event ?? null),
+      detail: unavailable ? null : derived.detail,
+      canSend,
+      approval,
       watchedThread: {
         key,
         environmentId: target.environmentId,
@@ -367,145 +472,459 @@ function ThreadPetPublisher({
       botAvatar,
       mood,
       status,
-      live,
+      projectName,
+      unavailable,
+      event,
+      derived.detail,
       canSend,
+      approval,
       target.environmentId,
       target.threadId,
       threadTitle,
-      projectName,
-      unavailable,
-      derived.detail,
-      approval,
     ],
   );
-  const channel = usePetChannel(
-    snapshot,
-    onHide,
-    () => {
-      if (!deleted)
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(watchedRef),
-        });
-    },
-    async (request) => {
-      const current = readThreadShell(watchedRef);
-      if (
-        request.threadKey !== key ||
-        deleted ||
-        !current ||
-        current.deletedAt ||
-        !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
-      )
-        throw new Error(gt("Destination unavailable"));
-      const result = await startTurn({
-        environmentId: watchedRef.environmentId,
-        input: {
-          threadId: watchedRef.threadId,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: request.text.trim(),
-            attachments: [],
+
+  const report = useEffectEvent(() => {
+    onState(agent, {
+      key,
+      environmentId: target.environmentId,
+      projectId: shell?.projectId,
+      projectName,
+      open: () => {
+        if (!deleted) {
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(watchedRef),
+          });
+        }
+      },
+      send: async (text) => {
+        const current = readThreadShell(watchedRef);
+        if (
+          deleted ||
+          !current ||
+          current.deletedAt ||
+          !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
+        )
+          throw new Error(gt("Destination unavailable"));
+        const result = await startTurn({
+          environmentId: watchedRef.environmentId,
+          input: {
+            threadId: watchedRef.threadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: text.trim(),
+              attachments: [],
+            },
+            runtimeMode: current.runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            dispatchMode: "queue",
           },
-          runtimeMode: current.runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          dispatchMode: "queue",
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    },
-    async ({ approvalId, decision }) => {
-      // Answer only the request the pet is showing, and only while it is still waiting.
-      if (
-        !approval?.details ||
-        approval.requestId !== approvalId ||
-        !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
-      )
-        throw new Error(gt("This request is no longer waiting"));
-      const result = await respondToApproval({
-        environmentId: watchedRef.environmentId,
-        input: { threadId: watchedRef.threadId, requestId: approvalId, decision },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    },
-  );
-  return (
-    <PetVoice
-      channel={channel}
-      environmentId={target.environmentId}
-      projectId={shell?.projectId}
-      projectName={projectName}
-    />
-  );
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+      approve: async (approvalId, decision) => {
+        if (
+          !approval?.details ||
+          approval.requestId !== approvalId ||
+          !readEnvironmentScope(watchedRef.environmentId, AuthOrchestrationOperateScope)
+        )
+          throw new Error(gt("This request is no longer waiting"));
+        const result = await respondToApproval({
+          environmentId: watchedRef.environmentId,
+          input: { threadId: watchedRef.threadId, requestId: approvalId, decision },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+    });
+  });
+
+  useEffect(() => {
+    report();
+    return () => onState(null, null);
+  }, [agent, deleted, shell?.projectId, projectName]);
+
+  return null;
 }
 
-// Keep one listener through streaming updates. Only the main window executes commands.
-function usePetChannel(
-  data: PetSnapshot,
-  onHide: () => void,
-  onOpen: () => void,
-  onSend: (request: Extract<PetRequest, { type: "send" }>) => Promise<void>,
-  onApproval?: (answer: PetApprovalAnswer) => Promise<void>,
-) {
+interface WatchedHandlers {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
+  readonly projectName: string | null;
+  readonly open: () => void;
+  readonly send: (text: string) => Promise<void>;
+  readonly approve: (approvalId: PetApprovalAnswer["approvalId"], decision: PetApprovalAnswer["decision"]) => Promise<void>;
+}
+
+/** How long an agent celebrates a finished run on the stage. */
+const CELEBRATION_MS = 6_000;
+
+/** Coordinates the shared transparent desktop stage window and all active/pinned agents. */
+function StagePublisher({
+  target,
+  watchedTarget,
+  autoFloat,
+  pinnedBotIds,
+  hiddenAgentIds,
+  setHiddenAgentIds,
+  stagePositions,
+  setStagePositions,
+  zenMode,
+  setZenMode,
+  onTogglePin,
+  onClearWatched,
+}: {
+  readonly target: PetThreadTarget | null;
+  readonly watchedTarget: Extract<PetTarget, { kind: "thread" }> | null;
+  readonly autoFloat: boolean;
+  readonly pinnedBotIds: ReadonlyArray<string>;
+  readonly hiddenAgentIds: ReadonlySet<string>;
+  readonly setHiddenAgentIds: (
+    next: ReadonlySet<string> | ((prev: ReadonlySet<string>) => ReadonlySet<string>),
+  ) => void;
+  readonly stagePositions: Readonly<Record<string, StagePosition>>;
+  readonly setStagePositions: (next: Readonly<Record<string, StagePosition>>) => void;
+  readonly zenMode: boolean;
+  readonly setZenMode: (enabled: boolean) => void;
+  readonly onTogglePin: (botId: string) => void;
+  readonly onClearWatched: () => void;
+}) {
+  const { bots, summaries, botMessages, offline, environmentId } = useBotDirectory();
+  const companionBots = useCompanionSnapshot(null);
+  const navigate = useNavigate();
   const gt = useGT();
-  const busy = useRef(false);
+  const [liveByBot, setLiveByBot] = useState<ReadonlyMap<string, KingsBotEvent | null>>(
+    () => new Map(),
+  );
+  const [watchedAgent, setWatchedAgent] = useState<StageAgent | null>(null);
+  const watchedHandlersRef = useRef<WatchedHandlers | null>(null);
+  const seenRunIdsRef = useRef<Map<string, string>>(new Map());
+  /** Agents the user asked to show, newest first; they are placed before the others. */
+  const [shownFirst, setShownFirst] = useState<ReadonlyArray<string>>([]);
+  const [, refreshStage] = useReducer((count: number) => count + 1, 0);
   const [publisherId] = useState(() => randomUUID());
-  const snapshot = useMemo(() => ({ ...data, publisherId }), [data, publisherId]);
-  const [key] = useState(() => {
+  const [channelKey] = useState(() => {
     const name = "kingscode.petChannel";
     const value = sessionStorage.getItem(name) ?? randomUUID();
     sessionStorage.setItem(name, value);
     return value;
   });
-  useEffect(() => {
-    void invoke("open_bot_pet", { channel: key }).catch(() => undefined);
-  }, [key]);
-  const open = useEffectEvent(() => {
-    onOpen();
-    showMainWindow();
-  });
-  const hide = useEffectEvent(onHide);
-  type Submission = Extract<PetRequest, { type: "send" | "approval" }>;
-  const submit = useEffectEvent(async (request: Submission) => {
-    if (busy.current || request.id !== snapshot.bot?.id) return gt("Destination unavailable");
-    busy.current = true;
-    let error: string | null = null;
-    try {
-      if (request.type === "send") await onSend(request);
-      else if (onApproval) await onApproval(request);
-      else error = gt("Destination unavailable");
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+
+  const handleLive = (botId: string, event: KingsBotEvent | null) => {
+    setLiveByBot((prev) => {
+      const existing = prev.get(botId);
+      if (
+        existing?.activity === event?.activity &&
+        existing?.cueId === event?.cueId &&
+        existing?.gesture === event?.gesture &&
+        existing?.expression === event?.expression &&
+        existing?.streamLength === event?.streamLength
+      ) {
+        return prev;
+      }
+      const next = new Map(prev);
+      next.set(botId, event);
+      return next;
+    });
+  };
+
+  const nowMs = Date.now();
+  const candidateAgents = useMemo(() => {
+    const result: StageAgent[] = [];
+    const compMap = new Map(companionBots.map((c) => [c.id, c]));
+    for (const bot of bots) {
+      const comp = compMap.get(bot.id);
+      if (!comp) continue;
+      const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+      const activeRun = activeBotRun(summary);
+      const latestRun = summary.runs[0] ?? null;
+      const pinned = pinnedBotIds.includes(bot.id);
+      const working = !!activeRun || comp.mood === "working" || comp.mood === "backup";
+      const needsYou = comp.mood === "needs-you";
+      const finishedMs = latestRun?.finishedAt ? Date.parse(latestRun.finishedAt) : 0;
+      const celebrating =
+        latestRun?.status === "done" && finishedMs > 0 && nowMs - finishedMs < CELEBRATION_MS;
+      const shouldSurface = pinned || (autoFloat && (working || needsYou || celebrating));
+      if (!shouldSurface) continue;
+      const questionItem = summary.items.find((item) => item.status === "needs_you") ?? null;
+      result.push({
+        id: bot.id,
+        kind: "bot",
+        bot: comp,
+        purpose: bot.purpose || null,
+        accentColor: resolveBotAvatar(bot.avatar, bot.id).color,
+        pinned,
+        working,
+        needsYou,
+        celebrating,
+        runId: activeRun?.id ?? null,
+        liveEvent: liveByBot.get(bot.id) ?? null,
+        detail:
+          (activeRun
+            ? activeRun.subject
+            : latestRun?.error || latestRun?.summary
+          )?.slice(0, 320) ?? null,
+        canSend: !offline && !activeRun && !bot.paused,
+        ...(target ? { thread: target.thread } : {}),
+        pendingQuestion: questionItem,
+      });
     }
-    busy.current = false;
-    return error;
-  });
-  const current = useEffectEvent(() => snapshot);
-  const port = useRef<BroadcastChannel | null>(null);
+    if (watchedAgent) result.push(watchedAgent);
+    return result;
+  }, [
+    bots,
+    companionBots,
+    summaries,
+    pinnedBotIds,
+    autoFloat,
+    nowMs,
+    liveByBot,
+    offline,
+    target,
+    watchedAgent,
+  ]);
+
+  // Nothing else renders this at the moment a celebration ends, so an agent that is only here to
+  // celebrate would stay.
+  const celebrationEndsMs = candidateAgents.reduce<number | null>((earliest, agent) => {
+    if (!agent.celebrating) return earliest;
+    const finishedAt = summaries.get(agent.id)?.runs[0]?.finishedAt;
+    if (!finishedAt) return earliest;
+    const ends = Date.parse(finishedAt) + CELEBRATION_MS;
+    return earliest === null ? ends : Math.min(earliest, ends);
+  }, null);
   useEffect(() => {
-    const channel = new BroadcastChannel(key);
-    port.current = channel;
-    channel.onmessage = (event: MessageEvent<unknown>) => {
-      const request = event.data;
-      if (!isPetRequest(request)) return;
-      if (request.type === "send" || request.type === "approval") {
-        void submit(request).then((error) =>
-          port.current?.postMessage({ type: "result", requestId: request.requestId, error }),
+    if (celebrationEndsMs === null) return;
+    const timer = window.setTimeout(refreshStage, Math.max(0, celebrationEndsMs - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [celebrationEndsMs]);
+
+  // Auto-unhide an agent when a brand-new run starts on it.
+  const unhideOnNewRun = useEffectEvent(() => {
+    let toUnhide: string[] = [];
+    for (const agent of candidateAgents) {
+      if (agent.kind !== "bot" || !agent.runId) continue;
+      const previous = seenRunIdsRef.current.get(agent.id);
+      if (previous !== agent.runId) {
+        seenRunIdsRef.current.set(agent.id, agent.runId);
+        if (hiddenAgentIds.has(agent.id)) toUnhide.push(agent.id);
+      }
+    }
+    if (toUnhide.length > 0) {
+      setHiddenAgentIds((prev) => {
+        const next = new Set(prev);
+        for (const id of toUnhide) next.delete(id);
+        return next;
+      });
+    }
+  });
+  useEffect(() => {
+    unhideOnNewRun();
+  }, [candidateAgents]);
+
+  const { visible: visibleAgents, hidden: hiddenAgents } = useMemo(
+    () => splitStageAgents(candidateAgents, { zenMode, hiddenIds: hiddenAgentIds, shownFirst }),
+    [candidateAgents, zenMode, hiddenAgentIds, shownFirst],
+  );
+
+  const peerActivities = useMemo((): ReadonlyArray<StagePeerActivity> => {
+    return botMessages.map((msg) => ({
+      id: msg.id,
+      fromBotId: msg.fromBotId,
+      fromBotName: msg.fromBotName,
+      toBotId: msg.toBotId,
+      toBotName: msg.toBotName,
+      kind: msg.kind,
+      summary: (msg.subject || msg.body).slice(0, 140),
+      createdAtMs: Date.parse(msg.createdAt) || 0,
+    }));
+  }, [botMessages]);
+
+  const shouldOpenWindow = candidateAgents.length > 0;
+  useEffect(() => {
+    if (shouldOpenWindow) {
+      void invoke("open_bot_pet", { channel: channelKey }).catch(() => undefined);
+    } else {
+      void invoke("close_bot_pet").catch(() => undefined);
+    }
+  }, [shouldOpenWindow, channelKey]);
+
+  const snapshot = useMemo(
+    (): StageSnapshot => ({
+      type: "stage-snapshot",
+      publisherId,
+      agents: visibleAgents,
+      hiddenAgents,
+      peerActivities,
+      positions: stagePositions,
+      zenMode,
+      autoFloat,
+    }),
+    [publisherId, visibleAgents, hiddenAgents, peerActivities, stagePositions, zenMode, autoFloat],
+  );
+
+  const portRef = useRef<BroadcastChannel | null>(null);
+  const currentSnapshot = useEffectEvent(() => snapshot);
+  const handleRequest = useEffectEvent(async (raw: unknown) => {
+    if (isStageRequest(raw)) {
+      if (raw.type === "hide-agent") {
+        if (watchedHandlersRef.current?.key === raw.id) {
+          onClearWatched();
+          return;
+        }
+        setHiddenAgentIds((prev) => new Set([...prev, raw.id]));
+        setShownFirst((prev) => prev.filter((id) => id !== raw.id));
+        return;
+      }
+      if (raw.type === "show-agent") {
+        setHiddenAgentIds((prev) => {
+          const next = new Set(prev);
+          next.delete(raw.id);
+          return next;
+        });
+        setShownFirst((prev) => [raw.id, ...prev.filter((id) => id !== raw.id)]);
+        setZenMode(false);
+        return;
+      }
+      if (raw.type === "show-all") {
+        setHiddenAgentIds(new Set());
+        setShownFirst([]);
+        setZenMode(false);
+        return;
+      }
+      if (raw.type === "set-zen") {
+        setZenMode(raw.enabled);
+        return;
+      }
+      if (raw.type === "toggle-pin") {
+        onTogglePin(raw.id);
+        return;
+      }
+      if (raw.type === "move-agent") {
+        const clamped = clampStagePosition(
+          { x: raw.x, y: raw.y },
+          { width: window.screen.availWidth || 1440, height: window.screen.availHeight || 900 },
         );
-      } else if (request.type === "ready") channel.postMessage(current());
-      else if (request.type === "hide") hide();
-      else if (request.type === "open") open();
+        setStagePositions({ ...stagePositions, [raw.id]: clamped });
+        return;
+      }
+      if (raw.type === "open-agent") {
+        const watched = watchedHandlersRef.current;
+        if (watched && watched.key === raw.id) watched.open();
+        else void navigate({ to: "/bots", search: { bot: raw.id } });
+        showMainWindow();
+        return;
+      }
+      if (raw.type === "answer-item") {
+        let error: string | null = null;
+        try {
+          await answerBotItem(raw.itemId, raw.answer.trim());
+        } catch (cause) {
+          error = cause instanceof Error ? cause.message : String(cause);
+        }
+        portRef.current?.postMessage({ type: "result", requestId: raw.requestId, error });
+        return;
+      }
+      return;
+    }
+
+    if (!isPetRequest(raw)) return;
+    if (raw.type === "ready") {
+      portRef.current?.postMessage(currentSnapshot());
+    } else if (raw.type === "hide") {
+      setZenMode(true);
+    } else if (raw.type === "open") {
+      const watched = watchedHandlersRef.current;
+      if (watched) watched.open();
+      else if (visibleAgents[0]) void navigate({ to: "/bots", search: { bot: visibleAgents[0].id } });
+      showMainWindow();
+    } else if (raw.type === "send") {
+      let error: string | null = null;
+      try {
+        const watched = watchedHandlersRef.current;
+        if (watched && raw.id === watched.key) {
+          await watched.send(raw.text);
+        } else if (raw.threadKey !== null && target && raw.threadKey === target.thread.key) {
+          await target.send(raw.threadKey, raw.text.trim());
+        } else {
+          await runBotNow(raw.id, raw.text.trim());
+        }
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+      portRef.current?.postMessage({ type: "result", requestId: raw.requestId, error });
+    } else if (raw.type === "approval") {
+      let error: string | null = null;
+      try {
+        const watched = watchedHandlersRef.current;
+        if (!watched || raw.id !== watched.key) throw new Error(gt("Destination unavailable"));
+        await watched.approve(raw.approvalId, raw.decision);
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+      portRef.current?.postMessage({ type: "result", requestId: raw.requestId, error });
+    }
+  });
+
+  useEffect(() => {
+    const channel = new BroadcastChannel(channelKey);
+    portRef.current = channel;
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+      void handleRequest(event.data);
     };
     return () => {
-      port.current = null;
+      portRef.current = null;
       channel.close();
     };
-  }, [key]);
+  }, [channelKey]);
+
   useEffect(() => {
-    port.current?.postMessage(snapshot);
-  }, [snapshot]);
-  return key;
+    if (shouldOpenWindow) portRef.current?.postMessage(snapshot);
+  }, [snapshot, shouldOpenWindow]);
+
+  // Periodically re-broadcast when peer links are expiring so arcs/gaze fade cleanly.
+  const hasActiveLinks = activePeerLinks(
+    peerActivities,
+    new Set(visibleAgents.map((a) => a.id)),
+    nowMs,
+  ).length > 0;
+  useEffect(() => {
+    if (!hasActiveLinks) return;
+    const timer = window.setTimeout(() => portRef.current?.postMessage(currentSnapshot()), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [hasActiveLinks, peerActivities.length]);
+
+  const trackedBotIds = useMemo(
+    () => candidateAgents.filter((a) => a.kind === "bot").map((a) => a.id),
+    [candidateAgents],
+  );
+
+  return (
+    <>
+      {trackedBotIds.map((botId) => (
+        <StageAgentTracker key={botId} botId={botId} onLive={handleLive} />
+      ))}
+      {watchedTarget && (
+        <WatchedThreadTracker
+          target={watchedTarget}
+          onState={(agent, handlers) => {
+            watchedHandlersRef.current = handlers;
+            setWatchedAgent(agent);
+          }}
+        />
+      )}
+      {environmentId && shouldOpenWindow && (
+        <PetVoice
+          channel={channelKey}
+          environmentId={watchedTarget?.environmentId ?? environmentId}
+          projectId={watchedHandlersRef.current?.projectId}
+          projectName={watchedHandlersRef.current?.projectName ?? null}
+        />
+      )}
+    </>
+  );
 }
 
 /** The shared bot snapshot, empty outside the workspace. */

@@ -66,7 +66,7 @@ interface MultipleModelSendInput {
 /**
  * Starts one background thread per selected model, each in its own worktree. Failed models
  * stay selected and the prompt comes back, either straight into this composer or, when the
- * user has moved on, through a "Restore prompt" toast.
+ * user has moved on, through a "Restore prompt" toast. Returns whether any model got it.
  */
 export function useMultipleModelSend(input: MultipleModelSendInput) {
   const {
@@ -351,5 +351,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       sendInFlightRef.current = false;
       resetLocalDispatch();
     }
+    return failedSelections.length < selections.length;
   };
 }

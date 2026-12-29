@@ -30,6 +30,14 @@ model: string | null,
  */
 usedBackup: boolean, 
 /**
+ * The bot/agent that summoned this run via collaboration, if any.
+ */
+summonedByBotId: string | null, 
+/**
+ * Collaboration hop depth (0 for user/schedule/trigger runs).
+ */
+collabDepth: number, 
+/**
  * ISO 8601.
  */
 startedAt: string, 
