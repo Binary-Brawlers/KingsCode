@@ -24,6 +24,11 @@ test("every link in the docs leads to a page and heading that exist", () => {
   assert.deepEqual([...broken], []);
 });
 
+test("every docs page is in the sitemap", () => {
+  const listed = [...read("sitemap.xml").matchAll(/<loc>https:\/\/kingscode\.dev\/(docs[^<]*)<\/loc>/g)].map(([, path]) => `${path}.html`);
+  assert.deepEqual(listed.sort(), pages.map((page) => page.replaceAll("\\", "/")).sort());
+});
+
 test("every docs page is also exported as Markdown", () => {
   for (const page of pages) {
     const file = page === "docs.html" ? "index.md" : page.slice("docs/".length).replace(/\.html$/, ".md");

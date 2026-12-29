@@ -2,6 +2,7 @@ import { llms, loader, type InferPageType } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { GITHUB_REPO_URL } from "./kingscode-data";
+import { SITE_URL } from "./seo";
 
 const docs = defineDocs({ dir: "content/docs" });
 
@@ -13,8 +14,6 @@ export const docsSource = loader({
 
 export type DocsPageData = InferPageType<typeof docsSource>;
 
-export const SITE_ORIGIN = "https://kingscode.dev";
-
 /** Each page is also exported as Markdown, for the copy button and for agents. */
 export const markdownSlug = (page: DocsPageData) =>
   page.slugs.length === 0 ? ["index.md"] : [...page.slugs.slice(0, -1), `${page.slugs.at(-1)}.md`];
@@ -25,9 +24,9 @@ export const editUrl = (page: DocsPageData) =>
 
 export async function pageMarkdown(page: DocsPageData) {
   const body = await page.data.getText("processed");
-  return `# ${page.data.title}\n\n${page.data.description ?? ""}\n\nURL: ${SITE_ORIGIN}${page.url}\n\n${body.trim()}\n`;
+  return `# ${page.data.title}\n\n${page.data.description ?? ""}\n\nURL: ${SITE_URL}${page.url}\n\n${body.trim()}\n`;
 }
 
 export const docsIndex = llms(docsSource, {
-  renderUrl: (item) => (item.url.startsWith("/") ? `${SITE_ORIGIN}${item.url}` : item.url),
+  renderUrl: (item) => (item.url.startsWith("/") ? `${SITE_URL}${item.url}` : item.url),
 });

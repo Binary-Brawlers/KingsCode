@@ -13,7 +13,8 @@ import {
   ViewOptionsPopover,
 } from "fumadocs-ui/layouts/docs/page";
 import defaultMdxComponents from "fumadocs-ui/mdx";
-import { docsSource, editUrl, markdownUrl, SITE_ORIGIN } from "@/lib/docs";
+import { docsSource, editUrl, markdownUrl } from "@/lib/docs";
+import { INDEX_ROBOTS, OG_IMAGE_ALT, OG_IMAGE_PATH, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 interface Props {
   readonly params: Promise<{ slug?: string[] }>;
@@ -35,7 +36,7 @@ export default async function Page({ params }: Props) {
         <ViewOptionsPopover
           markdownUrl={markdownUrl(page)}
           githubUrl={editUrl(page)}
-          pageUrl={`${SITE_ORIGIN}${page.url}`}
+          pageUrl={`${SITE_URL}${page.url}`}
         />
       </div>
       <DocsBody>
@@ -61,6 +62,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title,
     description,
     alternates: { canonical: page.url },
-    openGraph: { title, description, type: "article", url: page.url, siteName: "KingsCode" },
+    robots: INDEX_ROBOTS,
+    openGraph: {
+      title,
+      description,
+      type: "article",
+      locale: "en_US",
+      url: page.url,
+      siteName: SITE_NAME,
+      images: [{ url: OG_IMAGE_PATH, width: 1200, height: 630, alt: OG_IMAGE_ALT }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [{ url: OG_IMAGE_PATH, alt: OG_IMAGE_ALT }],
+    },
   };
 }
