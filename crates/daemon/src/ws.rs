@@ -3434,6 +3434,60 @@ async fn dispatch_rpc_inner(
                     "attachment.bin".to_string(),
                     None,
                 )
+            } else if parsed.allow_host_media == Some(true)
+                && let Some(path) = parsed
+                    .path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                if !auth.is_owner() && !auth.has(crate::auth_scope::AuthScope::FilesystemRead) {
+                    return Err(RpcError {
+                        code: "forbidden".to_string(),
+                        message: format!(
+                            "This client lacks the {} permission",
+                            crate::auth_scope::AuthScope::FilesystemRead.as_str()
+                        ),
+                    });
+                }
+                let cwd_owned = parsed
+                    .cwd
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let path_owned = path.to_string();
+                let cwd_for_check = cwd_owned.clone();
+                let path_for_check = path_owned.clone();
+                let validate_res = tokio::task::spawn_blocking(move || {
+                    kingscode_git::workspace_fs::read_host_media_asset_file_bytes(
+                        cwd_for_check.as_deref(),
+                        &path_for_check,
+                    )
+                })
+                .await;
+                let (abs_path, _, _) = match validate_res {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(err)) => return Err(crate::git_rpc::map_git_error(err)),
+                    Err(err) => {
+                        return Err(RpcError {
+                            code: "internal_error".to_string(),
+                            message: format!("asset check failed: {err}"),
+                        });
+                    }
+                };
+                let fallback_name = match abs_path.file_name().and_then(|n| n.to_str()) {
+                    Some(n) if !n.is_empty() => n.to_string(),
+                    _ => "asset.bin".to_string(),
+                };
+                (
+                    crate::http::AssetTarget::HostMediaFile {
+                        cwd: cwd_owned,
+                        path: path_owned,
+                    },
+                    fallback_name,
+                    Some(abs_path.to_string_lossy().into_owned()),
+                )
             } else if let (Some(cwd), Some(path)) = (
                 parsed
                     .cwd
