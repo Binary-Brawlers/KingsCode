@@ -70,10 +70,11 @@ const LIVE_STATES: [&str; 2] = ["deployed", "live"];
 
 /// Cloud tools that can charge the wallet. Each is quoted first; calls with a charge (`> $0`)
 /// show their price on a card and wait for approval, while `$0` calls proceed with a `$0` cap.
-const PAID_TOOLS: [&str; 13] = [
+const PAID_TOOLS: [&str; 14] = [
     "backup_service_volume",
     "create_app",
     "create_service_operation",
+    "deploy_from_image",
     "deploy_from_repo",
     "deploy_from_zip",
     "deploy_service",
@@ -2297,6 +2298,7 @@ mod tests {
     #[test]
     fn paid_tool_classification_identifies_billable_calls() {
         for tool in [
+            "deploy_from_image",
             "deploy_from_repo",
             "restart_service",
             "backup_service_volume",
