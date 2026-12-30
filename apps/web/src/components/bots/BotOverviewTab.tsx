@@ -6,7 +6,7 @@ import type { Bot, BotRun } from "@kingscode/protocol";
 import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, MessageSquareIcon } from "lucide-react";
+import { CaretDownIcon, ChatIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -78,7 +78,7 @@ function Folded({
   return (
     <details open={open} className="group/fold">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden="true"
           className="size-4 -rotate-90 text-muted-foreground transition-transform group-open/fold:rotate-0"
         />
@@ -129,7 +129,7 @@ function LiveRunCard({ bot, run }: { readonly bot: Bot; readonly run: BotRun }) 
             void navigate({ to: "/bots", search: { bot: bot.id, tab: "chat", chat: threadId } });
           }}
         >
-          <MessageSquareIcon className="size-3.5" />
+          <ChatIcon className="size-3.5" />
           {gt("Watch")}
         </Button>
       </div>

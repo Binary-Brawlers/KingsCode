@@ -1,14 +1,14 @@
 import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@kingscode/contracts";
 import {
   ArrowLeftIcon,
-  ChevronRightIcon,
-  EllipsisIcon,
-  ExternalLinkIcon,
-  PanelRightIcon,
+  CaretRightIcon,
+  DotsThreeIcon,
+  ArrowSquareOutIcon,
+  SidebarSimpleIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 import {
@@ -181,7 +181,7 @@ export function PullRequestDetailGhost({
                   )}
                 >
                   <span className={statePresentation?.toneClassName}>#{seed.number}</span>
-                  <ExternalLinkIcon aria-hidden className="size-2.5" />
+                  <ArrowSquareOutIcon aria-hidden className="size-2.5" />
                 </InlineButton>
               </>
             ) : (
@@ -205,7 +205,7 @@ export function PullRequestDetailGhost({
               },
             )}
           >
-            <EllipsisIcon aria-hidden className="size-4" />
+            <DotsThreeIcon aria-hidden className="size-4" />
           </Button>
           {onClose ? (
             <Button
@@ -217,7 +217,7 @@ export function PullRequestDetailGhost({
               )}
               onClick={onClose}
             >
-              <PanelRightIcon aria-hidden className="size-3.5" />
+              <SidebarSimpleIcon mirrored aria-hidden className="size-3.5" />
             </Button>
           ) : null}
         </div>
@@ -422,7 +422,7 @@ export function PullRequestDetailGhost({
               <span>
                 <T>Description</T>
               </span>
-              <ChevronRightIcon
+              <CaretRightIcon
                 aria-hidden
                 className="size-3.5 rotate-90 text-muted-foreground/60"
               />

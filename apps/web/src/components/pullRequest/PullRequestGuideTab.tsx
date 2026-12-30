@@ -1,6 +1,6 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuideStop } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
+import { ScrollIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useEffectEvent } from "react";
 
 import type { ReviewCommentContext } from "~/reviewCommentContext";
@@ -97,7 +97,7 @@ export function PullRequestGuideTab({
   const writeButton = (label: string, size: "sm" | "xs") =>
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
-        {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
+        {running ? <Spinner /> : <ScrollIcon aria-hidden className="size-3.5" />}
         {running ? gt("Reading the change...") : label}
       </Button>
     ) : null;
@@ -148,7 +148,7 @@ export function PullRequestGuideTab({
   const banner =
     stale || failure !== null || running ? (
       <Alert variant={running ? "info" : "warning"}>
-        {running ? <Spinner /> : <TriangleAlertIcon />}
+        {running ? <Spinner /> : <WarningIcon />}
         <AlertDescription>
           {running ? (
             gt("Rewriting this guide. You will be told when the new one is ready.")

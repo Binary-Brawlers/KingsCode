@@ -1,7 +1,7 @@
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ArrowsInLineVerticalIcon, CaretUpDownIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -219,9 +219,9 @@ export function DiffFileTree({
             label={allDirectoriesExpanded ? gt("Collapse all folders") : gt("Expand all folders")}
           >
             {allDirectoriesExpanded ? (
-              <ChevronsDownUpIcon className="size-3.5" />
+              <ArrowsInLineVerticalIcon className="size-3.5" />
             ) : (
-              <ChevronsUpDownIcon className="size-3.5" />
+              <CaretUpDownIcon className="size-3.5" />
             )}
           </SharedTooltipTrigger>
         ) : null}

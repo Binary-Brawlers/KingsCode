@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
+import { QuotesIcon } from "@phosphor-icons/react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -211,7 +211,7 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      <QuoteIcon aria-hidden="true" className="size-3.5" />
+      <QuotesIcon aria-hidden="true" className="size-3.5" />
       {tooLong
         ? gt("Shorten selection")
         : gt("Cite", { $context: "verb, button that quotes the selected text" })}

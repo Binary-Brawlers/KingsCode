@@ -22,7 +22,7 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { CaretDownIcon, ArrowSquareOutIcon } from "@phosphor-icons/react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -268,7 +268,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         )}
         <MenuSub>
           <MenuSubTrigger density="touch" disabled={isMenuDisabled}>
-            <SquareArrowOutUpRightIcon className="size-4" />
+            <ArrowSquareOutIcon className="size-4" />
             <MenuItemLabel>
               <T>Open in…</T>
             </MenuItemLabel>
@@ -310,7 +310,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           )}
         />
       ) : isPanel ? (
-        <SquareArrowOutUpRightIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+        <ArrowSquareOutIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
       ) : null}
       <span
         className={cn(
@@ -369,7 +369,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             )
           }
         >
-          <ChevronDownIcon
+          <CaretDownIcon
             aria-hidden="true"
             className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
           />

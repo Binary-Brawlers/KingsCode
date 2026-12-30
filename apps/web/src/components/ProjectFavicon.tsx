@@ -4,7 +4,7 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@kingscode/shared/projectFavicon";
 import type { ProjectIconOverride, ThreadGroup } from "@kingscode/contracts";
-import { FolderCodeIcon, ListTreeIcon } from "lucide-react";
+import { FolderIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -19,7 +19,7 @@ import { AssetImage } from "./media/MediaElements";
 const LucideProjectIcon = lazy(() =>
   import("../lib/lucideIconByName").then(({ lucideIconByName }) => ({
     default: function LucideProjectIcon(props: { name: string; className: string }) {
-      return createElement(lucideIconByName(props.name) ?? FolderCodeIcon, {
+      return createElement(lucideIconByName(props.name) ?? FolderIcon, {
         className: props.className,
       });
     },
@@ -27,7 +27,7 @@ const LucideProjectIcon = lazy(() =>
 );
 
 function DynamicProjectIconFallback() {
-  return <FolderCodeIcon className="size-full text-inherit" />;
+  return <FolderIcon className="size-full text-inherit" />;
 }
 
 export type ProjectFaviconProject = Pick<
@@ -43,7 +43,7 @@ function renderExplicitProjectIcon(
   }
   if (icon?.kind === "emoji") {
     return (
-      <ProjectFaviconFallback className={className} icon={FolderCodeIcon} emoji={icon.emoji} />
+      <ProjectFaviconFallback className={className} icon={FolderIcon} emoji={icon.emoji} />
     );
   }
   if (icon?.kind === "lucide") {
@@ -82,7 +82,7 @@ function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {
     faviconPath: project.faviconPath,
   };
   const src = useAtomValue(projectFaviconUrlAtom(target));
-  const FallbackIcon = input.fallbackIcon ?? FolderCodeIcon;
+  const FallbackIcon = input.fallbackIcon ?? FolderIcon;
 
   if (!src || isProjectFaviconFallbackUrl(src)) {
     return (
@@ -215,6 +215,6 @@ export function ThreadGroupIcon(props: { icon: ThreadGroup["icon"]; className: s
   return props.icon ? (
     <ProjectIconGlyph icon={props.icon} className={props.className} />
   ) : (
-    <ListTreeIcon className={props.className} />
+    <TreeStructureIcon className={props.className} />
   );
 }

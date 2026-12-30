@@ -12,7 +12,7 @@ import type {
   EnvironmentSpeechStatus,
 } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
+import { WarningCircleIcon, MicrophoneIcon, ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -171,7 +171,7 @@ export function VoiceInputSetup(props: {
               ) : null}
               {props.error ? (
                 <p role="alert" className="flex items-start gap-1.5 text-destructive">
-                  <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                  <WarningCircleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                   {props.error}
                 </p>
               ) : null}
@@ -206,7 +206,7 @@ export function VoiceInputSetup(props: {
                     aria-label={gt("Microphone")}
                     className="min-w-0 flex-1"
                   >
-                    <MicIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <MicrophoneIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                     <SelectValue>{selectedMicrophoneLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -233,7 +233,7 @@ export function VoiceInputSetup(props: {
                   aria-label={gt("Refresh microphones")}
                   onClick={() => void refreshMicrophones()}
                 >
-                  <RefreshCwIcon className="size-3.5" />
+                  <ArrowsClockwiseIcon className="size-3.5" />
                 </Button>
               </div>
               {selectedIsUnavailable ? (
@@ -291,7 +291,7 @@ export function VoiceInputSetup(props: {
             }
           >
             <Button onClick={props.onStartRecording}>
-              <MicIcon />
+              <MicrophoneIcon />
               <T>Start dictating</T>
             </Button>
           </WizardFooter>

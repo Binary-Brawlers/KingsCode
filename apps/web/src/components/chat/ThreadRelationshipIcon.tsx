@@ -1,6 +1,6 @@
 import type { ProviderDriverKind, ServerProvider } from "@kingscode/contracts";
 import { msg } from "gt-react";
-import { BotIcon, type LucideIcon } from "lucide-react";
+import { RobotIcon, type Icon } from "@phosphor-icons/react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import {
@@ -58,7 +58,7 @@ export function ThreadRelationshipIcon({
   providerEntries = [],
   anyInstanceBadge = hasInstanceBadge(providerEntries),
   status,
-  fallbackIcon: FallbackIcon = BotIcon,
+  fallbackIcon: FallbackIcon = RobotIcon,
 }: {
   driver?: ProviderDriverKind | undefined;
   provider?: ServerProvider | undefined;
@@ -66,7 +66,7 @@ export function ThreadRelationshipIcon({
   /** For rows that can't take `providerEntries` but sit in the same list as rows that do. */
   anyInstanceBadge?: boolean;
   status: string | null;
-  fallbackIcon?: LucideIcon;
+  fallbackIcon?: Icon;
 }) {
   const iconClassName = "size-4 shrink-0 text-muted-foreground";
   const entry = driver

@@ -1,6 +1,6 @@
 import { UserButton, useAuth } from "@clerk/react";
 import { T, useMessages } from "gt-react";
-import { LogInIcon, RotateCwIcon } from "lucide-react";
+import { SignInIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
@@ -61,7 +61,7 @@ function ConfiguredKingsCodeConnectSidebarSignIn() {
       <SidebarMenu>
         <SidebarMenuItem>
           <SidebarMenuButton onClick={retryClerkLoad}>
-            <RotateCwIcon />
+            <ArrowClockwiseIcon />
             <span>
               <T>Retry KingsCode Connect</T>
             </span>
@@ -76,7 +76,7 @@ function ConfiguredKingsCodeConnectSidebarSignIn() {
     <SidebarMenu>
       <SidebarMenuItem>
         <SidebarMenuButton onClick={openAuthPrompt}>
-          <LogInIcon />
+          <SignInIcon />
           <span>
             <T>Sign in to KingsCode Connect</T>
           </span>

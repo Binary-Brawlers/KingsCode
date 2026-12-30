@@ -12,7 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, CheckIcon, KeyRoundIcon, RefreshCwIcon, TypeIcon } from "lucide-react";
+import { WarningIcon, CheckIcon, KeyIcon, ArrowsClockwiseIcon, TextTIcon } from "@phosphor-icons/react";
 import { useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -98,13 +98,13 @@ export function SecretSourceSelect(props: {
         title={title}
       >
         <SelectValue>
-          <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
+          <SourceIcon icon={value === null ? TextTIcon : known ? OnePasswordIcon : KeyIcon} />
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
           <SourceLabel
-            icon={TypeIcon}
+            icon={TextTIcon}
             label={gt("Value", { $context: "secret source: a value typed in directly" })}
           />
         </SelectItem>
@@ -115,7 +115,7 @@ export function SecretSourceSelect(props: {
         ))}
         {known ? null : (
           <SelectItem value={value}>
-            <SourceLabel icon={KeyRoundIcon} label={value} />
+            <SourceLabel icon={KeyIcon} label={value} />
           </SelectItem>
         )}
       </SelectPopup>
@@ -196,9 +196,9 @@ function SecretCheckButton(props: {
             ) : state?.status === "resolved" ? (
               <CheckIcon className="text-success-foreground" />
             ) : state?.status === "failed" ? (
-              <AlertTriangleIcon className="text-destructive" />
+              <WarningIcon className="text-destructive" />
             ) : (
-              <RefreshCwIcon />
+              <ArrowsClockwiseIcon />
             )}
           </Button>
         </span>

@@ -1,7 +1,7 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
 import { useRef, useState, type MouseEvent } from "react";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CaretDownIcon, CaretUpIcon } from "@phosphor-icons/react";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHeightStyle,
@@ -281,7 +281,7 @@ function TimelineMinimapNavigationButton({
   const gt = useGT();
   const previous = direction === "previous";
   const label = previous ? gt("Previous turn") : gt("Next turn");
-  const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
+  const Icon = previous ? CaretUpIcon : CaretDownIcon;
 
   return (
     <Tooltip>

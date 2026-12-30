@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import { CaretDownIcon, CaretUpIcon, XIcon } from "@phosphor-icons/react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { cn } from "~/lib/utils";
@@ -130,7 +130,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
             disabled={navigationDisabled}
             onClick={props.onPrevious}
           >
-            <ChevronUpIcon />
+            <CaretUpIcon />
           </Button>
           <Button
             size="icon-xs"
@@ -139,7 +139,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
             disabled={navigationDisabled}
             onClick={props.onNext}
           >
-            <ChevronDownIcon />
+            <CaretDownIcon />
           </Button>
           <Button
             size="icon-xs"

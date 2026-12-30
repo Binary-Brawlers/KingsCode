@@ -6,7 +6,7 @@ import type {
   PullRequestRef,
 } from "@kingscode/contracts";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { SmilePlusIcon } from "lucide-react";
+import { SmileyIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -118,7 +118,7 @@ export function ReactionBar({
               />
             }
           >
-            <SmilePlusIcon aria-hidden className="size-3.5" />
+            <SmileyIcon aria-hidden className="size-3.5" />
           </PopoverTrigger>
           <PopoverPopup align="start" side="top" padding="compact">
             <div className="flex items-center gap-0.5">

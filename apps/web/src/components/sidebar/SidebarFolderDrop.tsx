@@ -3,7 +3,7 @@ import {
   DesktopAppActivationPlatform,
 } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
-import { FolderPlusIcon } from "lucide-react";
+import { FolderPlusIcon } from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 import { useState, type DragEvent, type ReactNode } from "react";
 

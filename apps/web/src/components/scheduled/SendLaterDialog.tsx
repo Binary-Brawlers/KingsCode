@@ -8,7 +8,7 @@ import {
 } from "@kingscode/client-runtime/send-later-time";
 import type { ScheduledMessageTrigger, ThreadId, TurnId } from "@kingscode/contracts";
 import { T, useGT } from "gt-react";
-import { CalendarIcon } from "lucide-react";
+import { CalendarBlankIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -401,7 +401,7 @@ function useDateChoice(
                   day: "numeric",
                   year: "numeric",
                 })}
-                <CalendarIcon className="size-4 text-muted-foreground" />
+                <CalendarBlankIcon className="size-4 text-muted-foreground" />
               </PopoverTrigger>
               <PopoverPopup align="start" aria-label={gt("Choose the date to send")}>
                 <Calendar

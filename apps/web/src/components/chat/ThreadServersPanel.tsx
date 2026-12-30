@@ -15,7 +15,7 @@ import {
 import { isLoopbackHost } from "@kingscode/shared/preview";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { PlugsConnectedIcon, GlobeIcon, SquareIcon, CaretDownIcon, CaretUpIcon } from "@phosphor-icons/react";
 import { type MouseEvent, useState } from "react";
 
 import {
@@ -287,7 +287,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       {forwardingPort === server.port ? (
                         <Spinner aria-hidden size="xs" />
                       ) : (
-                        <CableIcon
+                        <PlugsConnectedIcon
                           aria-hidden
                           className={cn("size-3.5", forward && "text-primary")}
                         />
@@ -317,7 +317,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       {stoppingKey === key ? (
                         <Spinner aria-hidden size="xs" />
                       ) : (
-                        <SquareIcon aria-hidden className="size-3 fill-current" />
+                        <SquareIcon aria-hidden weight="fill" className="size-3" />
                       )}
                     </SharedTooltipTrigger>
                   ) : null}
@@ -339,9 +339,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           className="w-full active:scale-100"
         >
           {hiddenCount > 0 ? (
-            <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+            <CaretDownIcon aria-hidden className="size-4 shrink-0" />
           ) : (
-            <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
+            <CaretUpIcon aria-hidden className="size-4 shrink-0" />
           )}
           {hiddenCount > 0 ? (
             <T>

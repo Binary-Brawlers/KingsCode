@@ -6,7 +6,7 @@
 
 import type { EnvironmentId } from "@kingscode/contracts";
 import type { ProjectListResult, ProjectUpdateResult } from "@kingscode/protocol";
-import { ClipboardPasteIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ClipboardTextIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -228,7 +228,7 @@ export function ProjectEnvVarsSection({
                   disabled={saving}
                   onClick={() => removeRow(row.id)}
                 >
-                  <Trash2Icon className="size-3.5 text-muted-foreground" />
+                  <TrashIcon className="size-3.5 text-muted-foreground" />
                 </Button>
               </div>
             ))}
@@ -295,7 +295,7 @@ export function ProjectEnvVarsSection({
               disabled={loading || saving}
               onClick={() => setPasteOpen((open) => !open)}
             >
-              <ClipboardPasteIcon className="size-3" />
+              <ClipboardTextIcon className="size-3" />
               <T>Paste .env</T>
             </Button>
           </div>

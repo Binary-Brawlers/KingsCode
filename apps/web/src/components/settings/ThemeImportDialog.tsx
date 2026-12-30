@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
-import { DownloadIcon, PlusIcon } from "lucide-react";
+import { DownloadSimpleIcon, PlusIcon } from "@phosphor-icons/react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
@@ -482,7 +482,7 @@ function ThemeImportBody({
         );
         const chooseButton = (label = gt("Choose files")) => (
           <Button disabled={isReading} size="sm" variant="outline" onClick={openFilePicker}>
-            <DownloadIcon />
+            <DownloadSimpleIcon />
             {isReading ? gt("Reading…") : label}
           </Button>
         );

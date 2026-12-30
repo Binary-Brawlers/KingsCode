@@ -1,6 +1,6 @@
 import type { ProviderDriverKind } from "@kingscode/contracts";
 import { T } from "gt-react";
-import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
+import { FolderDashedIcon, FolderIcon, GitBranchIcon } from "@phosphor-icons/react";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
@@ -22,7 +22,7 @@ export function CommandPaletteMetaDot() {
 
 function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktree: boolean }) {
   if (props.isWorktree) {
-    return <FolderGit2Icon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
+    return <FolderDashedIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
   }
   if (props.variant === "favicon-branch-harness") {
     return <GitBranchIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;

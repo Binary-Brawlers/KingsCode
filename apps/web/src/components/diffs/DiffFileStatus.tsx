@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { InfoIcon, RotateCwIcon } from "lucide-react";
+import { InfoIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -33,7 +33,7 @@ export function DiffFileStatus({
           : gt("This file is too large to show in full. Counts include all changes.")
       }
     >
-      {error ? <RotateCwIcon className="size-3" /> : <InfoIcon className="size-3" />}
+      {error ? <ArrowClockwiseIcon className="size-3" /> : <InfoIcon className="size-3" />}
     </SharedTooltipTrigger>
   );
 }

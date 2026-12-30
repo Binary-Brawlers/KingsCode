@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@kingscode/contracts";
 import { summarizeExcalidrawScene, type ExcalidrawSceneFile } from "@kingscode/shared/excalidraw";
 import { T, useGT } from "gt-react";
-import { LayoutDashboardIcon, PaperclipIcon, PencilIcon, XIcon } from "lucide-react";
+import { SquaresFourIcon, PaperclipIcon, PencilSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -147,7 +147,7 @@ export function ExcalidrawSketchDialogHost(props: {
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <PencilIcon className="size-4 shrink-0 text-muted-foreground" />
+            <PencilSimpleIcon className="size-4 shrink-0 text-muted-foreground" />
             <Input
               size="sm"
               className="max-w-xs"
@@ -159,7 +159,7 @@ export function ExcalidrawSketchDialogHost(props: {
           <div className="flex items-center gap-2">
             {props.boardsSupported && props.projectId && props.threadRef ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleSaveAsBoard()}>
-                <LayoutDashboardIcon className="size-3.5" />
+                <SquaresFourIcon className="size-3.5" />
                 <T>Save as Board</T>
               </Button>
             ) : null}

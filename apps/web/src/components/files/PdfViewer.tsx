@@ -12,7 +12,7 @@ import {
 import { TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import { msg, useGT } from "gt-react";
 import { m } from "~/i18n/messages";
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
+import { CaretDownIcon, CaretUpIcon, MinusIcon, PlusIcon, ScanIcon } from "@phosphor-icons/react";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
 import { FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -486,14 +486,14 @@ export default function PdfViewer(props: {
           disabled={!pdf || current === 0}
           onPress={() => showPage(current - 1)}
         >
-          <ChevronUpIcon className="size-3.5" />
+          <CaretUpIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt("Next page")}
           disabled={!pdf || current + 1 >= pdf.numPages}
           onPress={() => showPage(current + 1)}
         >
-          <ChevronDownIcon className="size-3.5" />
+          <CaretDownIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt("Zoom out")}
@@ -561,7 +561,7 @@ export default function PdfViewer(props: {
                 showPage(matches[next]!);
               }}
             >
-              <ChevronDownIcon className="size-3.5" />
+              <CaretDownIcon className="size-3.5" />
             </FileSurfaceAction>
           </>
         ) : null}

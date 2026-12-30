@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
+import { ChatCenteredDotsIcon, PlusIcon } from "@phosphor-icons/react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -49,7 +49,7 @@ export function NoProjectsHero() {
                     variant="outline"
                     onClick={() => void startScratchThread(scratchTargetEnvironmentId)}
                   >
-                    <MessageSquareDashedIcon className="size-4" />
+                    <ChatCenteredDotsIcon className="size-4" />
                     <T>Start without a project</T>
                   </Button>
                 )}

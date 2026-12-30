@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- Read-only cells retain their database row and column positions. */
 import { decodeFilePreviewText, filePreviewKind } from "@kingscode/shared/filePreview";
 import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachments";
-import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
+import { CaretLeftIcon, CaretRightIcon, FileIcon, FolderIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
@@ -232,7 +232,7 @@ export default function BinaryViewer(props: {
               else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}
           >
-            <ChevronLeftIcon className="size-3.5" />
+            <CaretLeftIcon className="size-3.5" />
           </FileSurfaceAction>
           <span className="min-w-0 flex-1 truncate">
             {selectedPath ?? (folder || gt("Archive contents"))}
@@ -277,7 +277,7 @@ export default function BinaryViewer(props: {
               disabled={busy || page === 0}
               onPress={() => selectPage(page - 1)}
             >
-              <ChevronLeftIcon className="size-3.5" />
+              <CaretLeftIcon className="size-3.5" />
             </FileSurfaceAction>
             <span className="shrink-0 tabular-nums" aria-live="polite">
               {table.count === 0
@@ -293,7 +293,7 @@ export default function BinaryViewer(props: {
               disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
               onPress={() => selectPage(page + 1)}
             >
-              <ChevronRightIcon className="size-3.5" />
+              <CaretRightIcon className="size-3.5" />
             </FileSurfaceAction>
           </div>
           <div

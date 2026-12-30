@@ -8,7 +8,7 @@ import {
 } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, ClockCountdownIcon, PlusIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -99,7 +99,7 @@ export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   const tone = healthTone(health);
   if (health.kind === "expired") return <XIcon aria-hidden className={cn("size-3", tone)} />;
   if (health.kind === "failing") {
-    return <TriangleAlertIcon aria-hidden className={cn("size-3", tone)} />;
+    return <WarningIcon aria-hidden className={cn("size-3", tone)} />;
   }
   if (health.kind === "unreachable") {
     return <span aria-hidden className="size-2 rounded-full border border-muted-foreground" />;
@@ -107,7 +107,7 @@ export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   return health.expiresInDays === null ? (
     <span aria-hidden className="size-2 rounded-full bg-success forced-colors:border-4" />
   ) : (
-    <ClockAlertIcon aria-hidden className={cn("size-3", tone)} />
+    <ClockCountdownIcon aria-hidden className={cn("size-3", tone)} />
   );
 }
 

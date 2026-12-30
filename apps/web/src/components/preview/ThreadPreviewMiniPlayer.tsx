@@ -3,7 +3,7 @@ import { m } from "~/i18n/messages";
 import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@kingscode/contracts";
 import { previewPdfAssetUrl } from "@kingscode/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { SidebarSimpleIcon, PictureInPictureIcon, XIcon } from "@phosphor-icons/react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -308,7 +308,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
             }
             label={poppedOut ? gt("Close separate window") : gt("Pop into separate window")}
           >
-            <PictureInPicture2 />
+            <PictureInPictureIcon />
           </SharedTooltipTrigger>
         ) : null
       }
@@ -659,7 +659,7 @@ function MiniPlayerShell({
                   </>
                 }
               >
-                <PanelRightIcon />
+                <SidebarSimpleIcon mirrored />
               </SharedTooltipTrigger>
               {pillActions}
               <SharedTooltipTrigger

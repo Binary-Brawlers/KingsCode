@@ -3,7 +3,7 @@
  * notifications from the daemon's inbox, each row following its first action.
  */
 import type { Notification, NotificationAction } from "@kingscode/protocol";
-import { BellIcon } from "lucide-react";
+import { BellIcon } from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

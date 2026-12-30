@@ -13,7 +13,7 @@ import {
 } from "@kingscode/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { useBotDirectory } from "../bots/BotDirectory";
-import { ChevronDownIcon, PawPrintIcon } from "lucide-react";
+import { CaretDownIcon, PawPrintIcon } from "@phosphor-icons/react";
 import {
   memo,
   useEffect,
@@ -386,7 +386,7 @@ export const ChatHeader = memo(function ChatHeader({
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
-              <ChevronDownIcon
+              <CaretDownIcon
                 aria-hidden
                 data-thread-title-chevron
                 className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"

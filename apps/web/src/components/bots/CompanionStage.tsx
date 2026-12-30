@@ -1,7 +1,7 @@
 // The knights' window. No daemon connection, routing, notifications or speech playback here.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { Maximize2Icon, Minimize2Icon, PinIcon, PinOffIcon, XIcon } from "lucide-react";
+import { ArrowsOutSimpleIcon, ArrowsInSimpleIcon, PushPinIcon, PushPinSlashIcon, XIcon } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import * as Schema from "effect/Schema";
 
@@ -168,13 +168,13 @@ function WindowControls() {
         label={onTop ? gt("Stop keeping on top") : gt("Keep on top")}
         onClick={() => setOnTop(!onTop)}
       >
-        {onTop ? <PinOffIcon /> : <PinIcon />}
+        {onTop ? <PushPinSlashIcon /> : <PushPinIcon />}
       </Control>
       <Control
         label={filled ? gt("Leave full screen") : gt("Full screen")}
         onClick={() => fill(!filled)}
       >
-        {filled ? <Minimize2Icon /> : <Maximize2Icon />}
+        {filled ? <ArrowsInSimpleIcon /> : <ArrowsOutSimpleIcon />}
       </Control>
       <Control
         label={gt("Close")}

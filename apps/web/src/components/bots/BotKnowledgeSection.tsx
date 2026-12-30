@@ -2,16 +2,16 @@ import type { Bot, BotKnowledgeEntry, BotKnowledgeKind } from "@kingscode/protoc
 import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
-  ExternalLinkIcon,
+  ArrowSquareOutIcon,
   FileTextIcon,
   FolderOpenIcon,
-  ImagePlusIcon,
-  Link2Icon,
-  PencilIcon,
-  Trash2Icon,
-  UploadIcon,
+  ImagesIcon,
+  LinkSimpleIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+  UploadSimpleIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -353,7 +353,7 @@ export function BotKnowledgeSection({
             disabled={busy}
             onClick={() => fileInputRef.current?.click()}
           >
-            <UploadIcon className="size-3.5" />
+            <UploadSimpleIcon className="size-3.5" />
             {gt("Files")}
           </Button>
           <Button
@@ -362,7 +362,7 @@ export function BotKnowledgeSection({
             disabled={busy}
             onClick={() => imageInputRef.current?.click()}
           >
-            <ImagePlusIcon className="size-3.5" />
+            <ImagesIcon className="size-3.5" />
             {gt("Images")}
           </Button>
           <Button
@@ -371,7 +371,7 @@ export function BotKnowledgeSection({
             disabled={busy}
             onClick={() => setAddMode(addMode === "link" ? "none" : "link")}
           >
-            <Link2Icon className="size-3.5" />
+            <LinkSimpleIcon className="size-3.5" />
             {gt("Link")}
           </Button>
           <Button
@@ -609,7 +609,7 @@ export function BotKnowledgeSection({
                           className="size-full object-cover"
                         />
                       ) : (
-                        <ImagePlusIcon className="size-5 text-muted-foreground/60" />
+                        <ImagesIcon className="size-5 text-muted-foreground/60" />
                       )}
                     </div>
                     <div className="space-y-1.5 p-2.5">
@@ -675,7 +675,7 @@ export function BotKnowledgeSection({
                                 disabled={busy}
                                 onClick={() => startEdit(entry)}
                               >
-                                <PencilIcon className="size-3" />
+                                <PencilSimpleIcon className="size-3" />
                               </Button>
                               <Button
                                 size="icon-xs"
@@ -683,7 +683,7 @@ export function BotKnowledgeSection({
                                 aria-label={gt("Remove {name}", { name: entry.title })}
                                 onClick={() => void remove(entry)}
                               >
-                                <Trash2Icon className="size-3" />
+                                <TrashIcon className="size-3" />
                               </Button>
                             </div>
                           </div>
@@ -792,7 +792,7 @@ export function BotKnowledgeSection({
                                 disabled={busy}
                             onClick={() => startEdit(entry)}
                           >
-                            <PencilIcon className="size-3" />
+                            <PencilSimpleIcon className="size-3" />
                           </Button>
                           <Button
                             size="icon-xs"
@@ -800,7 +800,7 @@ export function BotKnowledgeSection({
                             aria-label={gt("Remove {name}", { name: entry.title })}
                             onClick={() => void remove(entry)}
                           >
-                            <Trash2Icon className="size-3" />
+                            <TrashIcon className="size-3" />
                           </Button>
                         </div>
                         {expanded && (
@@ -829,7 +829,7 @@ export function BotKnowledgeSection({
                 return (
                   <li key={entry.id} className="rounded-xl border border-border/70 p-2.5">
                     <div className="flex items-start gap-2.5">
-                      <Link2Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <LinkSimpleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <a
@@ -839,7 +839,7 @@ export function BotKnowledgeSection({
                             className="inline-flex items-center gap-1 truncate text-xs font-medium hover:underline"
                           >
                             {entry.title}
-                            <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
+                            <ArrowSquareOutIcon className="size-3 shrink-0 text-muted-foreground" />
                           </a>
                           {entry.snapshotPath && (
                             <button
@@ -868,7 +868,7 @@ export function BotKnowledgeSection({
                         aria-label={gt("Remove {name}", { name: entry.title })}
                         onClick={() => void remove(entry)}
                       >
-                        <Trash2Icon className="size-3" />
+                        <TrashIcon className="size-3" />
                       </Button>
                     </div>
                     {expanded && preview?.text && (

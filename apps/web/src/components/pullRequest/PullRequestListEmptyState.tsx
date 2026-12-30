@@ -1,7 +1,7 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { splitsSurrogatePair } from "@kingscode/shared/assistantCitations";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { PlusIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { Button } from "../ui/button";
@@ -123,7 +123,7 @@ export function PullRequestListEmptyState({
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="outline" onClick={onClearQuery}>
-            <SearchIcon className="size-3.5" />
+            <MagnifyingGlassIcon className="size-3.5" />
             <T>Clear search</T>
           </Button>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>

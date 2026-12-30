@@ -1,5 +1,5 @@
 import { KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS, type RelayKingsCodeChatLink } from "@kingscode/contracts/relay";
-import { MessageSquareIcon } from "lucide-react";
+import { ChatIcon } from "@phosphor-icons/react";
 import { T, useGT, Var } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -90,7 +90,7 @@ export function KingsCodeChatUserProfilePage() {
         </p>
       ) : (
         <ul className="border-t">
-          <ClerkUserProfileRow icon={<MessageSquareIcon className="size-4" />}>
+          <ClerkUserProfileRow icon={<ChatIcon className="size-4" />}>
             <div className="flex items-start gap-4">
               <div className="min-w-0 flex-1">
                 <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">

@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, StarIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, PencilSimpleIcon, PlusIcon, StarIcon, XIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
 import {
@@ -576,7 +576,10 @@ const ProviderModelRow = memo(function ProviderModelRow({
         }
         label={isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
       >
-        <StarIcon className={cn("size-3", isFavorite && "fill-current text-warning")} />
+        <StarIcon
+          weight={isFavorite ? "fill" : "regular"}
+          className={cn("size-3", isFavorite && "text-warning")}
+        />
       </SharedTooltipTrigger>
       <span className="flex min-w-0 items-baseline gap-2">
         <SharedTooltipTrigger
@@ -670,7 +673,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
                 </>
               }
             >
-              <PencilIcon className="size-3" />
+              <PencilSimpleIcon className="size-3" />
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
               render={

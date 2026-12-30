@@ -1,6 +1,6 @@
 import type { ResolvedKeybindingsConfig } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { PinIcon, PinOffIcon } from "lucide-react";
+import { PushPinIcon, PushPinSlashIcon } from "@phosphor-icons/react";
 import type { KeyboardEvent } from "react";
 
 import { resolveShortcutCommand } from "../keybindings";
@@ -63,11 +63,11 @@ export function ProjectPinButton(props: {
       >
         {props.pinned ? (
           <>
-            <PinIcon className="size-3.5 group-hover/pin:hidden" />
-            <PinOffIcon className="hidden size-3.5 group-hover/pin:block" />
+            <PushPinIcon className="size-3.5 group-hover/pin:hidden" />
+            <PushPinSlashIcon className="hidden size-3.5 group-hover/pin:block" />
           </>
         ) : (
-          <PinIcon className="size-3.5" />
+          <PushPinIcon className="size-3.5" />
         )}
       </Button>
     </span>

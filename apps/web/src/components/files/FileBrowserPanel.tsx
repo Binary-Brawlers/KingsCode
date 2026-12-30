@@ -13,7 +13,7 @@ import { serializeComposerFileLink } from "@kingscode/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ArrowsInLineVerticalIcon, CaretUpDownIcon } from "@phosphor-icons/react";
 import { type Ref, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -681,9 +681,9 @@ export default function FileBrowserPanel({
             }
           >
             {allDirectoriesExpanded ? (
-              <ChevronsDownUpIcon className="size-3.5" />
+              <ArrowsInLineVerticalIcon className="size-3.5" />
             ) : (
-              <ChevronsUpDownIcon className="size-3.5" />
+              <CaretUpDownIcon className="size-3.5" />
             )}
           </SharedTooltipTrigger>
         ) : null}

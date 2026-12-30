@@ -10,20 +10,20 @@ import {
   ArrowUpIcon,
   CheckIcon,
   EyeIcon,
-  EyeOffIcon,
-  HelpCircleIcon,
+  EyeSlashIcon,
+  QuestionIcon,
   KeyboardIcon,
-  type LucideIcon,
-  MessagesSquareIcon,
-  MicIcon,
-  MoveIcon,
-  PinIcon,
-  PinOffIcon,
-  ShieldQuestionIcon,
-  SparklesIcon,
+  type Icon as PhosphorIcon,
+  ChatsIcon,
+  MicrophoneIcon,
+  ArrowsOutCardinalIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  ShieldWarningIcon,
+  SparkleIcon,
   UsersIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import {
   type ReactNode,
   useCallback,
@@ -427,7 +427,7 @@ function MultiAgentStage({
             style={{ transform: `translate3d(${label.x}px, ${label.y}px, 0) translate(-50%, -50%)` }}
             className="pointer-events-auto absolute top-0 left-0 z-20 flex max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full bg-[#16171a]/92 px-2.5 py-1 text-[11px] text-white shadow-[0_6px_18px_rgb(0_0_0/0.45)] ring-1 ring-white/15 backdrop-blur-md hover:bg-[#1e2025]"
           >
-            <SparklesIcon aria-hidden className="size-3 shrink-0 text-violet-300" />
+            <SparkleIcon aria-hidden className="size-3 shrink-0 text-violet-300" />
             <span className="truncate">
               <strong className="font-medium">{link.fromBotName}</strong> →{" "}
               <strong className="font-medium">{link.toBotName}</strong>: {link.summary}
@@ -574,7 +574,7 @@ function MultiAgentStage({
                           {isHidden ? (
                             <EyeIcon aria-hidden className="size-3.5" />
                           ) : (
-                            <EyeOffIcon aria-hidden className="size-3.5" />
+                            <EyeSlashIcon aria-hidden className="size-3.5" />
                           )}
                         </button>
                         <button
@@ -1152,7 +1152,7 @@ function StageAgentNode({
             {approval && (
               <PetButton
                 label={gt("Review request")}
-                icon={ShieldQuestionIcon}
+                icon={ShieldWarningIcon}
                 primary
                 onClick={() => {
                   if (!approval.details) onSend({ type: "open-agent", id: agent.id });
@@ -1163,7 +1163,7 @@ function StageAgentNode({
             {!approval && question && (
               <PetButton
                 label={gt("Answer question")}
-                icon={HelpCircleIcon}
+                icon={QuestionIcon}
                 primary
                 onClick={() => onOpenPanel("question")}
               />
@@ -1174,7 +1174,7 @@ function StageAgentNode({
               onClick={() => onOpenPanel("compose")}
             />
             {agent.canSend && (
-              <PetButton label={gt("Voice note")} icon={MicIcon} onClick={onStartVoice} />
+              <PetButton label={gt("Voice note")} icon={MicrophoneIcon} onClick={onStartVoice} />
             )}
             <PetButton
               label={gt("Open in KingsCode")}
@@ -1184,13 +1184,13 @@ function StageAgentNode({
             {agent.kind === "bot" && (
               <PetButton
                 label={agent.pinned ? gt("Unpin") : gt("Pin")}
-                icon={agent.pinned ? PinOffIcon : PinIcon}
+                icon={agent.pinned ? PushPinSlashIcon : PushPinIcon}
                 onClick={() => onSend({ type: "toggle-pin", id: agent.id })}
               />
             )}
             <PetButton
               label={gt("Hide")}
-              icon={EyeOffIcon}
+              icon={EyeSlashIcon}
               onClick={() => onSend({ type: "hide-agent", id: agent.id })}
             />
           </div>
@@ -1577,7 +1577,7 @@ function LegacyPetStage({
                 <div className="flex items-end gap-1">
                   {!watched && (snapshot?.thread || stale) && (
                     <label className="relative grid size-8 shrink-0 place-items-center rounded-full text-white/70 focus-within:bg-white/15 hover:bg-white/10 hover:text-white">
-                      <MessagesSquareIcon aria-hidden className="size-4" />
+                      <ChatsIcon aria-hidden className="size-4" />
                       <select
                         aria-label={gt("Send to")}
                         className="absolute inset-0 cursor-pointer bg-[#1b1c1f] opacity-0"
@@ -1638,7 +1638,7 @@ function LegacyPetStage({
               <div data-stage-hit="true" className={CAPSULE}>
                 <PetButton
                   label={gt("Hide")}
-                  icon={EyeOffIcon}
+                  icon={EyeSlashIcon}
                   onClick={() => {
                     setPanel(null);
                     onSend({ type: "hide" });
@@ -1666,12 +1666,12 @@ function LegacyPetStage({
                     startDragging();
                   }}
                 >
-                  <MoveIcon aria-hidden className="size-4" />
+                  <ArrowsOutCardinalIcon aria-hidden className="size-4" />
                 </span>
                 {approval && (
                   <PetButton
                     label={gt("Review request")}
-                    icon={ShieldQuestionIcon}
+                    icon={ShieldWarningIcon}
                     primary
                     disabled={busy}
                     onClick={() => {
@@ -1692,7 +1692,7 @@ function LegacyPetStage({
                 />
                 <PetButton
                   label={gt("Send a voice note")}
-                  icon={MicIcon}
+                  icon={MicrophoneIcon}
                   disabled={busy || !available}
                   onClick={() => {
                     voiceRecipient.current = recipientKey;
@@ -1751,7 +1751,7 @@ function PetButton({
   children,
 }: {
   readonly label: string;
-  readonly icon?: LucideIcon;
+  readonly icon?: PhosphorIcon;
   readonly primary?: boolean;
   readonly type?: "button" | "submit";
   readonly disabled?: boolean;

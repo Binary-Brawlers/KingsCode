@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { CodeIcon, WorkflowIcon } from "lucide-react";
+import { CodeIcon, FlowArrowIcon } from "@phosphor-icons/react";
 import { Suspense, use, useState, type ReactNode } from "react";
 
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -56,7 +56,7 @@ export function MarkdownMermaidCodeBlock({
             }
             label={toggleLabel}
           >
-            {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
+            {showCode ? <FlowArrowIcon className="size-3" /> : <CodeIcon className="size-3" />}
           </SharedTooltipTrigger>
         )
       }

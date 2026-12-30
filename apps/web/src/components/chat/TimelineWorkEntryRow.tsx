@@ -42,12 +42,12 @@ import { McpSignInAction } from "./McpSignInAction";
 import { WorkGroupThumbnailStrip } from "./WorkGroupThumbnailStrip";
 import * as DateTime from "effect/DateTime";
 import {
-  ChevronRightIcon,
-  CircleAlertIcon,
-  ExternalLinkIcon,
+  CaretRightIcon,
+  WarningCircleIcon,
+  ArrowSquareOutIcon,
   XIcon,
-  RotateCcwIcon,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+} from "@phosphor-icons/react";
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
@@ -378,7 +378,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         data-v2-item-visibility={workEntry.projectedItem?.visibility}
         wrapLabel
         icon={
-          <CircleAlertIcon
+          <WarningCircleIcon
             className={cn("size-4", warning ? "text-warning" : "text-destructive")}
           />
         }
@@ -426,7 +426,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               render={<a href={verificationUrl} target="_blank" rel="noopener noreferrer" />}
             >
               <T>Verify Google account</T>
-              <ExternalLinkIcon aria-hidden />
+              <ArrowSquareOutIcon aria-hidden />
             </Button>
           </div>
         ) : null}
@@ -438,7 +438,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               variant="outline"
               onClick={() => onRetryWorkspacePreparation(retryRunId)}
             >
-              <RotateCcwIcon aria-hidden />
+              <ArrowCounterClockwiseIcon aria-hidden />
               <T>Retry</T>
             </Button>
           </div>
@@ -725,7 +725,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ) : null}
           {canExpandProjectedItem ? (
             <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
-              <ChevronRightIcon
+              <CaretRightIcon
                 className={cn(
                   "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
                   expanded && "rotate-90",

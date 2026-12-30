@@ -2,13 +2,13 @@ import {
   CheckIcon,
   CopyIcon,
   MoonIcon,
-  PaintbrushIcon,
-  PenLineIcon,
+  PaintBrushIcon,
+  PencilLineIcon,
   PlusIcon,
   SunIcon,
-  Trash2Icon,
-  UploadIcon,
-} from "lucide-react";
+  TrashIcon,
+  UploadSimpleIcon,
+} from "@phosphor-icons/react";
 import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
@@ -376,7 +376,7 @@ function ThemeLibraryCard({
                           onEdit();
                         }}
                       >
-                        <PenLineIcon />
+                        <PencilLineIcon />
                       </Button>
                     }
                     label={
@@ -398,7 +398,7 @@ function ThemeLibraryCard({
                           onDownload();
                         }}
                       >
-                        <UploadIcon />
+                        <UploadSimpleIcon />
                       </Button>
                     }
                     label={
@@ -426,7 +426,7 @@ function ThemeLibraryCard({
                           onRemove();
                         }}
                       >
-                        <Trash2Icon />
+                        <TrashIcon />
                       </Button>
                     }
                     label={variantNavigation ? gt("Remove themes") : gt("Remove theme")}
@@ -891,7 +891,7 @@ export function ThemeLibrary({
               })
             }
           >
-            <PaintbrushIcon />
+            <PaintBrushIcon />
             <T>Create theme</T>
           </Button>
           <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>

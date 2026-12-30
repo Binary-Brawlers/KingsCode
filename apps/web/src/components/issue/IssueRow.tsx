@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@kingscode/client-runtime/issue-list";
-import { MessageSquareIcon } from "lucide-react";
+import { ChatIcon } from "@phosphor-icons/react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
@@ -73,7 +73,7 @@ function IssueRowImpl({
               ) : null}
               {entry.commentCount > 0 ? (
                 <span className="inline-flex items-center gap-0.5 tabular-nums">
-                  <MessageSquareIcon aria-hidden className="size-3" />
+                  <ChatIcon aria-hidden className="size-3" />
                   {entry.commentCount}
                 </span>
               ) : null}

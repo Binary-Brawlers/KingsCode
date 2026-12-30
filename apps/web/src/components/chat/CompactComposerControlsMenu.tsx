@@ -1,7 +1,7 @@
 import type { RuntimeMode } from "@kingscode/contracts";
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
-import { EllipsisIcon } from "lucide-react";
+import { DotsThreeIcon } from "@phosphor-icons/react";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
@@ -40,7 +40,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
           />
         }
       >
-        <ComposerControlIcon icon={EllipsisIcon} size={size} />
+        <ComposerControlIcon icon={DotsThreeIcon} size={size} />
       </MenuTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showPermissions ? (

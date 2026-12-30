@@ -2,7 +2,7 @@ import type { EnvironmentId, ProviderThreadId, ThreadId } from "@kingscode/contr
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
-import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -159,7 +159,7 @@ export function McpSignInAction({
                     size="sm"
                     onClick={() => void ensureLocalApi().shell.openExternal(url)}
                   >
-                    <ExternalLinkIcon aria-hidden />
+                    <ArrowSquareOutIcon aria-hidden />
                     <T>Open sign-in page</T>
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => copyToClipboard(url)}>

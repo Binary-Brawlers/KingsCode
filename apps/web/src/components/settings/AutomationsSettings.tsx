@@ -12,7 +12,7 @@ import type {
   AutomationTrigger,
   ProjectListResult,
 } from "@kingscode/protocol";
-import { PlayIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon, ZapIcon } from "lucide-react";
+import { PlayIcon, PencilSimpleIcon, PlusIcon, TrashIcon, XIcon, LightningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -203,7 +203,7 @@ export function AutomationsSettings() {
         id="automations"
         title={gt("Automations")}
         variant="plain"
-        icon={<ZapIcon className="size-4 text-muted-foreground" />}
+        icon={<LightningIcon className="size-4 text-muted-foreground" />}
         headerAction={
           draft === null ? (
             <Button size="sm" onClick={() => setDraft(emptyAutomationDraft())}>
@@ -417,11 +417,11 @@ function AutomationCard({
           <span>{gt("Run now")}</span>
         </Button>
         <Button size="xs" variant="outline" disabled={busy} onClick={onEdit}>
-          <PencilIcon className="size-3" />
+          <PencilSimpleIcon className="size-3" />
           <span>{gt("Edit")}</span>
         </Button>
         <Button size="xs" variant="destructive-outline" disabled={busy} onClick={onDelete}>
-          <Trash2Icon className="size-3" />
+          <TrashIcon className="size-3" />
           <span>{gt("Delete")}</span>
         </Button>
         <button

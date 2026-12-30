@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
-import { MessageCircle, Trash2 } from "lucide-react";
+import { ChatCircleIcon, TrashIcon } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -88,7 +88,7 @@ export function DiffCommentAnnotation({
         contentEditable={false}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <MessageCircle className="size-3.5 h-5 shrink-0 text-primary/70" aria-hidden="true" />
+        <ChatCircleIcon className="size-3.5 h-5 shrink-0 text-primary/70" aria-hidden="true" />
         <p
           className="min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5"
           dir={textDirection(displayedText)}
@@ -103,7 +103,7 @@ export function DiffCommentAnnotation({
               aria-label={gt("Delete comment")}
               onClick={onDelete}
             >
-              <Trash2 className="size-3" />
+              <TrashIcon className="size-3" />
             </Button>
           </span>
         ) : null}

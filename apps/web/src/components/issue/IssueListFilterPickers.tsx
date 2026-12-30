@@ -5,7 +5,7 @@ import type {
   IssueListState,
   ProjectId,
 } from "@kingscode/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
+import { FolderDashedIcon, StackIcon, FunnelSimpleIcon, TagIcon, UserIcon } from "@phosphor-icons/react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -71,7 +71,7 @@ export function IssueFiltersMenu(props: {
   return (
     <Menu onOpenChange={setOpen}>
       <MenuTrigger render={<Button variant="outline" />}>
-        <ListFilterIcon className="size-4" />
+        <FunnelSimpleIcon className="size-4" />
         <span>
           <T>Filters</T>
         </span>
@@ -97,7 +97,7 @@ export function IssueFiltersMenu(props: {
         {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
           <MenuSub>
             <MenuSubTrigger>
-              <FolderGit2Icon aria-hidden className="size-3.5" />
+              <FolderDashedIcon aria-hidden className="size-3.5" />
               <span className="flex-1">{gt("Projects")}</span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
                 {props.hiddenProjects.size === 0
@@ -188,7 +188,7 @@ function ProjectChoices(props: {
         }
       >
         <span className="flex min-w-0 items-center gap-2">
-          <LayersIcon aria-hidden className="size-3.5" />
+          <StackIcon aria-hidden className="size-3.5" />
           <span className="min-w-0 flex-1 truncate">{gt("Show all")}</span>
         </span>
       </MenuCheckboxItem>
@@ -301,7 +301,7 @@ function AssigneeChoices(props: {
       >
         <MenuRadioItem value="">
           <span className="flex min-w-0 items-center gap-2">
-            <LayersIcon aria-hidden className="size-3.5" />
+            <StackIcon aria-hidden className="size-3.5" />
             <T context="no assignee filter">Anyone</T>
           </span>
         </MenuRadioItem>

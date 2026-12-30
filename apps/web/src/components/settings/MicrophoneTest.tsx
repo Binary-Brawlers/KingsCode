@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@kingscode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { MICROPHONE_PERMISSION_ERROR } from "@kingscode/client-runtime/voice-input";
-import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
+import { MicrophoneIcon, PauseIcon, PlayIcon, ArrowCounterClockwiseIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -215,7 +215,7 @@ export function MicrophoneTest({
       </Button>
     ) : (
       <Button size="sm" variant="outline" onClick={() => void start()}>
-        {phase === "ready" ? <RotateCcwIcon /> : <MicIcon />}
+        {phase === "ready" ? <ArrowCounterClockwiseIcon /> : <MicrophoneIcon />}
         {phase === "ready" ? gt("Record again") : gt("Record")}
       </Button>
     );

@@ -27,7 +27,7 @@ import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
-const DEFAULT_ICON = "folder-code";
+const DEFAULT_ICON = "folder";
 
 function PickerIcon({ name }: { name: string }) {
   const icon = lucideIconByName(name);
@@ -176,8 +176,8 @@ function ProjectIconPickerBody({
               type="text"
               role="searchbox"
               value={query}
-              aria-label={gt("Search Lucide icons")}
-              placeholder={gt("Search all Lucide icons")}
+              aria-label={gt("Search Phosphor icons")}
+              placeholder={gt("Search all Phosphor icons")}
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (

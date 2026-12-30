@@ -1,5 +1,6 @@
 import type { EditorId } from "@kingscode/contracts";
-import { FolderClosedIcon } from "lucide-react";
+import { FolderSimpleIcon } from "@phosphor-icons/react";
+import { createElement } from "react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -15,6 +16,9 @@ import {
   VSCodium,
   Zed,
 } from "./Icons";
+
+const GenericFileManagerIcon: Icon = ({ color, ...props }) =>
+  createElement(FolderSimpleIcon, { ...props, ...(color !== undefined ? { color } : {}) });
 import {
   AquaIcon,
   CLionIcon,
@@ -144,7 +148,7 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
         ? FinderIcon
         : isWindowsPlatform(platform)
           ? FileExplorerIcon
-          : FolderClosedIcon,
+          : GenericFileManagerIcon,
       value: "file-manager",
       kind: isMacPlatform(platform) || isWindowsPlatform(platform) ? "brand" : "generic",
     },

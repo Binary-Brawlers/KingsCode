@@ -15,7 +15,7 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { InfoIcon, TrashIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import type { ProjectListResult, ProjectUpdateResult } from "@kingscode/protocol";
@@ -899,7 +899,7 @@ function ProjectDetail({
                 disabled={!canEditGroup}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
-                <Trash2Icon />
+                <TrashIcon />
                 {hasOtherMembers
                   ? gt("Remove checkout")
                   : group.memberProjects.length > 1

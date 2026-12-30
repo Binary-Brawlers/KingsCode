@@ -8,7 +8,7 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@kingscode/contracts
 import type { EffortDisplay } from "@kingscode/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@kingscode/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, CaretRightIcon, CaretUpIcon, FlowArrowIcon } from "@phosphor-icons/react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -167,7 +167,7 @@ export function describeComposerEffort(
         ) : null}
         {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
         {display.ultracode ? (
-          <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
+          <FlowArrowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
         ) : null}
         {contextWindow ? (
           <span
@@ -444,7 +444,7 @@ function OptionMenuRow(props: {
         }
       >
         <OptionRowText label={descriptor.label} value={current} />
-        <ChevronRightIcon
+        <CaretRightIcon
           aria-hidden="true"
           className="-me-1 size-3.5 shrink-0 text-muted-foreground"
         />
@@ -669,7 +669,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
         className={FOOTER_SEGMENT}
         onClick={() => traits.changeBoolean(ultracodeToggle.id, !on)}
       >
-        <WorkflowIcon aria-hidden="true" className="size-3" />
+        <FlowArrowIcon aria-hidden="true" className="size-3" />
         {ultracodeToggle.label}
       </button>
     </div>
@@ -706,7 +706,7 @@ function PermissionsMenu(props: {
       >
         <CurrentIcon aria-hidden="true" className="size-3.5" />
         {current.label}
-        <ChevronUpIcon aria-hidden="true" className="size-3" />
+        <CaretUpIcon aria-hidden="true" className="size-3" />
       </MenuTrigger>
       <MenuPopup side="top" align="end" {...composerFloatingLayerProps}>
         <ComposerPermissionsSection

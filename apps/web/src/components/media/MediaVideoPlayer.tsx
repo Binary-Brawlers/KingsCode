@@ -1,6 +1,6 @@
 import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { PlayIcon, ArrowClockwiseIcon, WarningIcon } from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
@@ -147,7 +147,7 @@ export function MediaVideoPlayer({
           )}
         >
           <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
-            <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+            <WarningIcon aria-hidden className="size-3.5 shrink-0" />
             {[gt("Video unavailable"), label, unavailableDetail].filter(Boolean).join(" · ")}
           </span>
           <span className="flex flex-wrap items-center justify-center gap-2">
@@ -158,7 +158,7 @@ export function MediaVideoPlayer({
                 disabled={retrying}
                 onClick={() => void retry()}
               >
-                <RotateCwIcon />
+                <ArrowClockwiseIcon />
                 {retrying ? gt("Retrying…") : gt("Retry video")}
               </Button>
             ) : null}
@@ -215,7 +215,7 @@ export function MediaVideoPlayer({
           className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <span className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white">
-            <PlayIcon aria-hidden className="size-4 fill-current" />
+            <PlayIcon aria-hidden weight="fill" className="size-4" />
           </span>
         </button>
       ) : null}

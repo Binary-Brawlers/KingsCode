@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@kingscode/contracts";
-import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { CaretDownIcon, PlusIcon, ArrowCounterClockwiseIcon, XIcon } from "@phosphor-icons/react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
@@ -328,7 +328,7 @@ export function UsagePriceOverrides({
                   <span id="usage-prices-selection" className="truncate">
                     {selectionLabel}
                   </span>
-                  <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden />
+                  <CaretDownIcon className="size-3.5 shrink-0" aria-hidden />
                 </MenuTrigger>
                 <MenuPopup align="start">
                   <MenuCheckboxItem
@@ -567,7 +567,7 @@ export function UsagePriceOverrides({
                                   {row.isNew ? (
                                     <XIcon aria-hidden />
                                   ) : (
-                                    <RotateCcwIcon aria-hidden />
+                                    <ArrowCounterClockwiseIcon aria-hidden />
                                   )}
                                 </TooltipTrigger>
                                 <TooltipPopup>

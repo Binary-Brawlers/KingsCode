@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@kingscode/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@kingscode/shared/authScopeOptions";
-import { PlugIcon, PlusIcon, QrCodeIcon, SmartphoneIcon } from "lucide-react";
+import { PlugIcon, PlusIcon, QrCodeIcon, DeviceMobileIcon } from "@phosphor-icons/react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -566,7 +566,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             {deviceInfoBits.length > 0 ? (
               <>
                 {deviceType === "mobile" ? (
-                  <SmartphoneIcon aria-hidden className="mr-1 inline size-3 align-text-bottom" />
+                  <DeviceMobileIcon aria-hidden className="mr-1 inline size-3 align-text-bottom" />
                 ) : null}
                 <span>{deviceInfoBits.join(" · ")}</span>
                 <span aria-hidden> · </span>

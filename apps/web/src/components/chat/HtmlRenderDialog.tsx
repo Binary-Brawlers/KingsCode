@@ -5,7 +5,7 @@ import {
   type HtmlRenderReference,
 } from "@kingscode/shared/htmlRender";
 import { useGT } from "gt-react";
-import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { MinusIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";

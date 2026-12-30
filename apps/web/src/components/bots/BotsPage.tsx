@@ -10,7 +10,7 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";

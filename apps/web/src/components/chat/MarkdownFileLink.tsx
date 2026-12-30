@@ -9,7 +9,7 @@ import {
 import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
-import { FolderIcon } from "lucide-react";
+import { FolderIcon } from "@phosphor-icons/react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";

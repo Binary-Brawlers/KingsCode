@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 import { cn } from "../../lib/utils";
 
 const tones = {
@@ -39,7 +39,7 @@ export function CollapsibleSectionHeader({
         className={cn("h-px min-w-2 flex-1", tones[tone].line, accessory && "invisible")}
       />
       {accessory}
-      <ChevronDownIcon
+      <CaretDownIcon
         aria-hidden
         className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
       />

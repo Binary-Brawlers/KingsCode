@@ -5,7 +5,7 @@ import {
 } from "@kingscode/client-runtime/state/runtime";
 import type { EnvironmentId } from "@kingscode/contracts";
 import type { RelayClientEnvironmentRecord } from "@kingscode/contracts/relay";
-import { ServerIcon } from "lucide-react";
+import { HardDrivesIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -60,7 +60,7 @@ function KingsCodeConnectEnvironmentRow(props: {
   const gt = useGT();
   const m = useMessages();
   return (
-    <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
+    <ClerkUserProfileRow icon={<HardDrivesIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
@@ -321,7 +321,7 @@ export function KingsCodeConnectUserProfilePage() {
           <div className="border-t">
             <Empty size="compact">
               <EmptyMedia variant="icon">
-                <ServerIcon />
+                <HardDrivesIcon />
               </EmptyMedia>
               <EmptyHeader>
                 <EmptyTitle>

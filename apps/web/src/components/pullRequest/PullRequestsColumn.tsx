@@ -1,6 +1,6 @@
 import type { PullRequestInvolvement, PullRequestListState } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { Plug2Icon, SearchIcon } from "lucide-react";
+import { PlugsIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { isElectron } from "~/env";
@@ -69,7 +69,7 @@ function ExpandableSearch({
       aria-label={gt("Search pull requests")}
       onClick={() => onOpenChange(true)}
     >
-      <SearchIcon className="size-4" />
+      <MagnifyingGlassIcon className="size-4" />
     </Button>
   );
 }
@@ -260,7 +260,7 @@ export function PullRequestsColumn({
                 label={gt("Filter by provider")}
                 outlined
                 iconOnly={host !== undefined}
-                triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
+                triggerIcon={<PlugsIcon aria-hidden className="size-4" />}
                 triggerLabel={gt("All", { $context: "all providers" })}
                 value={host ?? ""}
                 options={hostMenuOptions}

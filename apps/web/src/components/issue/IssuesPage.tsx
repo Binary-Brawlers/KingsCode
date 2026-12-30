@@ -22,17 +22,17 @@ import type {
 } from "@kingscode/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
-  ArrowDownUpIcon,
-  AtSignIcon,
-  CalendarArrowDownIcon,
-  CircleCheckIcon,
+  ArrowsDownUpIcon,
+  AtIcon,
+  SortDescendingIcon,
+  CheckCircleIcon,
   ClockIcon,
-  LayersIcon,
-  PenLineIcon,
-  Plug2Icon,
+  StackIcon,
+  PencilLineIcon,
+  PlugsIcon,
   UserCheckIcon,
   UsersIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
@@ -113,15 +113,15 @@ export interface IssuesSearch extends IssueListPreferences {
 
 const STATE_TABS = [
   { value: "open", label: msg("Open", { $context: "issue state" }), Icon: IssueGlyph.issue },
-  { value: "closed", label: msg("Closed", { $context: "issue state" }), Icon: CircleCheckIcon },
-  { value: "all", label: msg("All", { $context: "issue filter" }), Icon: LayersIcon },
+  { value: "closed", label: msg("Closed", { $context: "issue state" }), Icon: CheckCircleIcon },
+  { value: "all", label: msg("All", { $context: "issue filter" }), Icon: StackIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListState>>;
 
 const INVOLVEMENT_TABS = [
   { value: "all", label: msg("Everyone", { $context: "issue filter" }), Icon: UsersIcon },
   { value: "assigned", label: msg("Assigned to me"), Icon: UserCheckIcon },
-  { value: "authored", label: msg("Opened by me"), Icon: PenLineIcon },
-  { value: "mentioned", label: msg("Mentioning me"), Icon: AtSignIcon },
+  { value: "authored", label: msg("Opened by me"), Icon: PencilLineIcon },
+  { value: "mentioned", label: msg("Mentioning me"), Icon: AtIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
 
 const SORT_OPTIONS = [
@@ -129,7 +129,7 @@ const SORT_OPTIONS = [
   {
     value: "created",
     label: msg("Newest", { $context: "sort order" }),
-    Icon: CalendarArrowDownIcon,
+    Icon: SortDescendingIcon,
   },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
@@ -165,10 +165,10 @@ function hostOptionsFor(
       hosts.set(tracker.host, tracker);
   }
   return [
-    { value: "", label: resolve(msg("All", { $context: "issue filter" })), Icon: Plug2Icon },
+    { value: "", label: resolve(msg("All", { $context: "issue filter" })), Icon: PlugsIcon },
     // A remembered host no project is on any more stays listed, so the filter can be taken off.
     ...(chosen !== undefined && !hosts.has(chosen)
-      ? [{ value: chosen, label: chosen, Icon: Plug2Icon }]
+      ? [{ value: chosen, label: chosen, Icon: PlugsIcon }]
       : []),
     ...[...hosts.values()].map((tracker) => ({
       value: tracker.host,
@@ -720,7 +720,7 @@ export function IssuesPage() {
                 </div>
                 <PullRequestCompactFilterMenu
                   label={gt("Sort issues")}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                  triggerIcon={<ArrowsDownUpIcon aria-hidden className="size-4" />}
                   triggerLabel={gt("Sort", { $context: "verb, button that sorts a list" })}
                   outlined
                   value={search.order ?? "updated"}

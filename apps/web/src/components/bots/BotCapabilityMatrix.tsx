@@ -1,6 +1,6 @@
 import type { Bot, BotTools, BotUpdateInput, ProjectListResult } from "@kingscode/protocol";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
@@ -155,7 +155,7 @@ export function BotCapabilityMatrix({
               {advancedEnabledCount}
             </Badge>
           ) : null}
-          <ChevronDownIcon className="size-3.5 transition-transform group-open:rotate-180" />
+          <CaretDownIcon className="size-3.5 transition-transform group-open:rotate-180" />
         </span>
       </summary>
       <div className="space-y-3 border-t border-border/50 px-3 py-3">

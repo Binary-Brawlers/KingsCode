@@ -1,7 +1,7 @@
 import type { VoiceInputState } from "@kingscode/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@kingscode/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { CheckIcon, MicrophoneIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
@@ -145,7 +145,7 @@ export function ComposerSpeechButton(props: {
         }}
         className="shrink-0"
       >
-        <MicIcon />
+        <MicrophoneIcon />
       </Button>
     </ShortcutTooltip>
   );

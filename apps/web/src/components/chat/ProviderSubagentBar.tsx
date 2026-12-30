@@ -4,7 +4,7 @@ import {
 } from "@kingscode/client-runtime/state/thread-execution";
 import { isOrchestrationV2WorkActive } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpLeftIcon } from "lucide-react";
+import { ArrowUpLeftIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { tickTextContent } from "~/lib/tickTextContent";

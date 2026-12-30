@@ -6,16 +6,16 @@ import type {
 } from "@kingscode/contracts";
 import {
   CheckIcon,
-  ChevronDownIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
+  CaretDownIcon,
+  ArrowsInLineVerticalIcon,
+  CaretUpDownIcon,
   CpuIcon,
   GaugeIcon,
   HardDriveIcon,
-  MemoryStickIcon,
-  TriangleAlertIcon,
-  type LucideIcon,
-} from "lucide-react";
+  MemoryIcon,
+  WarningIcon,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 import { memo, useEffect, useEffectEvent, useRef, type MouseEvent, type ReactNode } from "react";
 
@@ -72,9 +72,9 @@ export function useResourceMeterMode() {
   );
 }
 
-const METER_ICONS: Record<ResourceMeterKind, LucideIcon> = {
+const METER_ICONS: Record<ResourceMeterKind, PhosphorIcon> = {
   cpu: CpuIcon,
-  memory: MemoryStickIcon,
+  memory: MemoryIcon,
   disk: HardDriveIcon,
 };
 
@@ -330,7 +330,7 @@ function ResourceMetersPanel({
         </span>
       }
     >
-      {nextMode === "compact" ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
+      {nextMode === "compact" ? <ArrowsInLineVerticalIcon /> : <CaretUpDownIcon />}
     </SharedTooltipTrigger>
   );
 
@@ -434,7 +434,7 @@ function MachineMenu({
               <span className="shrink-0 text-muted-foreground/70">{status}</span>
             )}
             {/* Compact has no room for it: the readings would be cut short. */}
-            <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+            <CaretDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
           </>
         )}
       </SharedTooltipTrigger>
@@ -510,7 +510,7 @@ function MachineMenuItem({
         {status === null ? (
           <span className="grid grid-cols-[3fr_4fr_5fr] gap-2 text-muted-foreground text-xs tabular-nums">
             {resourceMeters(query.data).map((meter) => {
-              const Icon = meter.level === "normal" ? METER_ICONS[meter.kind] : TriangleAlertIcon;
+              const Icon = meter.level === "normal" ? METER_ICONS[meter.kind] : WarningIcon;
               return (
                 <span key={meter.kind} className="flex min-w-0 items-center gap-1">
                   <Icon aria-hidden className={cn("size-3", ICON_CLASS[meter.level])} />
@@ -541,7 +541,7 @@ function meterAriaProps(meter: ResourceMeter, label: string) {
 
 function LevelIcon({ level }: { level: ResourceMeterLevel }) {
   if (level === "normal") return null;
-  return <TriangleAlertIcon aria-hidden className={cn("size-3 shrink-0", ICON_CLASS[level])} />;
+  return <WarningIcon aria-hidden className={cn("size-3 shrink-0", ICON_CLASS[level])} />;
 }
 
 function DetailedMeterRow({
@@ -591,7 +591,7 @@ function CompactMeter({
   meter: ResourceMeter;
   tooltip: ReactNode;
 }) {
-  const Icon = meter.level === "normal" ? METER_ICONS[meter.kind] : TriangleAlertIcon;
+  const Icon = meter.level === "normal" ? METER_ICONS[meter.kind] : WarningIcon;
   return (
     <SharedTooltipTrigger
       render={

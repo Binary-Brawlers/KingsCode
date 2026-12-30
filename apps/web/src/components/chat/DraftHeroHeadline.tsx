@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@kingscode
 import { scopedProjectKey, scopeProjectRef } from "@kingscode/client-runtime/environment";
 import { isScratchProject } from "@kingscode/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { FolderPlusIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -391,7 +391,7 @@ export function DraftHeroHeadline({
       )}
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
-          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+          <TreeStructureIcon aria-hidden className="size-4 shrink-0" />
           <span className="min-w-0 truncate">{gt("In group {name}", { name: groupName })}</span>
         </p>
       )}

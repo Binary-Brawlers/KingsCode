@@ -18,7 +18,7 @@ import {
   remainingPercent,
   type ResetCreditChoice,
 } from "@kingscode/shared/usageLimits";
-import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
+import { GaugeIcon, TrendDownIcon, TrendUpIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
@@ -47,12 +47,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: {
     label: msg("Ahead of pace: spending faster than the window elapses"),
-    icon: TrendingUpIcon,
+    icon: TrendUpIcon,
   },
   on: { label: msg("On pace with the window"), icon: GaugeIcon },
   under: {
     label: msg("Under pace: headroom left for the rest of the window"),
-    icon: TrendingDownIcon,
+    icon: TrendDownIcon,
   },
 };
 

@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@kingscode/contracts";
-import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, MonitorIcon, XIcon } from "@phosphor-icons/react";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -220,7 +220,7 @@ function DeviceHostEditorForm({
                     {checkSummary}
                   </span>
                   {results ? (
-                    <ChevronDownIcon
+                    <CaretDownIcon
                       className={`size-3 shrink-0 ${checksOpen ? "rotate-180" : ""}`}
                     />
                   ) : null}

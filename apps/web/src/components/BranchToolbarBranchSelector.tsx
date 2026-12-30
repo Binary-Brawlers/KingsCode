@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { GitBranchIcon } from "lucide-react";
+import { GitBranchIcon } from "@phosphor-icons/react";
 import {
   useEffect,
   useEffectEvent,

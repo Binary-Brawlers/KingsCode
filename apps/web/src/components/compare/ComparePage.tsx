@@ -7,7 +7,7 @@ import { formatDuration } from "@kingscode/shared/orchestrationTimingCopy";
 import { formatUsd } from "@kingscode/shared/usageFormat";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, Columns2Icon } from "lucide-react";
+import { CheckIcon, ColumnsIcon } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -133,7 +133,7 @@ export function ComparePage() {
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <Columns2Icon />
+              <ColumnsIcon />
             </EmptyMedia>
             <EmptyTitle>
               <T>Nothing to compare</T>

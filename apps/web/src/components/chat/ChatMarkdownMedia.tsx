@@ -6,7 +6,7 @@ import type {
 } from "@kingscode/contracts";
 import { isHostPath } from "@kingscode/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react";
 import {
   createContext,
   memo,
@@ -149,7 +149,7 @@ function ChatMarkdownMediaUnavailableLabel(props: {
         : gt("Image unavailable");
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
-      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      <WarningIcon aria-hidden className="size-3.5 shrink-0" />
       {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
     </span>
   );

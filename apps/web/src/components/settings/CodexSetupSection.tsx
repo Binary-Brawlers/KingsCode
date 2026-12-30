@@ -16,7 +16,7 @@ import type {
   ServerProvider,
 } from "@kingscode/contracts";
 import { isLoopbackHost } from "@kingscode/shared/preview";
-import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, CaretRightIcon, ArrowSquareOutIcon } from "@phosphor-icons/react";
 import {
   Children,
   useEffect,
@@ -770,7 +770,7 @@ function ManagedCodexSetup({
               onClick={() => void ensureLocalApi().shell.openExternal(url)}
             >
               <T>Try sign-in in your browser</T>
-              <ExternalLinkIcon className="size-3.5" />
+              <ArrowSquareOutIcon className="size-3.5" />
             </Button>
           </div>
         ) : null}
@@ -1202,7 +1202,7 @@ function CodexSignInDescription({
       onClick={onToggle}
     >
       {label}
-      <ChevronRightIcon aria-hidden className={`size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} />
+      <CaretRightIcon aria-hidden className={`size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} />
     </button>
   );
 }

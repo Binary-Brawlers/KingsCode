@@ -1,6 +1,6 @@
 import type { IssueState, IssueTrackerKind } from "@kingscode/contracts";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import { CheckCircleIcon, RecordIcon, ProhibitIcon, TicketIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 import { LinearIcon, type Icon } from "~/components/Icons";
@@ -9,7 +9,7 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 
-export const IssueGlyph = { issue: CircleDotIcon } as const;
+export const IssueGlyph = { issue: RecordIcon } as const;
 
 /** Name and mark per standalone tracker kind; one missing here falls back to its kind and a ticket. */
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
@@ -35,20 +35,20 @@ export function issueStatePresentation(state: IssueState) {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
       label: state.name,
-      Icon: CircleDotIcon,
+      Icon: RecordIcon,
     };
   }
   if (state.closeReason !== undefined && state.closeReason !== "completed") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
       label: state.name,
-      Icon: CircleSlashIcon,
+      Icon: ProhibitIcon,
     };
   }
   return {
     ...PULL_REQUEST_STATE_PRESENTATION.merged,
     label: state.name,
-    Icon: CircleCheckIcon,
+    Icon: CheckCircleIcon,
   };
 }
 

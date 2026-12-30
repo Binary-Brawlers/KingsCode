@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@kingscode/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@kingscode/client-runtime/environment";
 import type { ContextMenuSource } from "@kingscode/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { CaretDownIcon, NotePencilIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -102,7 +102,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             {hiddenThreads.length}
           </span>
         ) : null}
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden
           className={cn(
             "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
@@ -130,7 +130,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </>
           }
         >
-          <SquarePenIcon aria-hidden />
+          <NotePencilIcon aria-hidden />
         </SharedTooltipTrigger>
       </span>
     </li>

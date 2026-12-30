@@ -1,11 +1,11 @@
 import { managedCapabilityDenial } from "@kingscode/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
-  ChevronRightIcon,
-  ChevronsLeftRightEllipsisIcon,
-  EllipsisIcon,
-  RouteIcon,
-} from "lucide-react";
+  CaretRightIcon,
+  NetworkIcon,
+  DotsThreeIcon,
+  PathIcon,
+} from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import {
@@ -364,7 +364,7 @@ export function SavedBackendListRow({
               : gt("{count, plural, one {{count} route} other {{count} routes}}", {
                   count: routeCount,
                 })}
-            <ChevronRightIcon
+            <CaretRightIcon
               aria-hidden
               className={cn(
                 "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
@@ -383,7 +383,7 @@ export function SavedBackendListRow({
             className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <T>Permissions</T>
-            <ChevronRightIcon
+            <CaretRightIcon
               aria-hidden
               className={cn(
                 "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
@@ -550,7 +550,7 @@ export function SavedBackendListRow({
             />
           }
         >
-          <EllipsisIcon className="size-3.5" />
+          <DotsThreeIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
           <EnvironmentIconMenu
@@ -558,7 +558,7 @@ export function SavedBackendListRow({
             serverConfig={environment.serverConfig}
           />
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
-            <RouteIcon />
+            <PathIcon />
             {routesOpen ? gt("Hide routes") : gt("Routes")}
           </MenuItem>
           {KINGSCODE_SUPPORTS.cloudRelay && mcpUrl ? (
@@ -1012,7 +1012,7 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
   return (
     <Empty className="min-h-52">
       <EmptyMedia variant="icon">
-        <ChevronsLeftRightEllipsisIcon />
+        <NetworkIcon />
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>

@@ -6,7 +6,7 @@ import {
 } from "@kingscode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
+import { PlugsConnectedIcon, ClipboardIcon, ArrowSquareOutIcon, SquareIcon } from "@phosphor-icons/react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
@@ -98,8 +98,8 @@ export function useCommandPalettePortForwardItem(input: {
       title: address,
       description: gt("Port {port} on {environment}", { port: forward.remotePort, environment }),
       searchTerms: [address, String(forward.remotePort), environment, "forwarded port"],
-      icon: <CableIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <CableIcon className={ADDON_ICON_CLASS} />,
+      icon: <PlugsConnectedIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <PlugsConnectedIcon className={ADDON_ICON_CLASS} />,
       groups: [
         {
           value: "port-forward-actions",
@@ -110,7 +110,7 @@ export function useCommandPalettePortForwardItem(input: {
               value: "port-forward:open",
               title: gt("Open in browser"),
               searchTerms: ["open", "browser"],
-              icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
+              icon: <ArrowSquareOutIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
                 await readLocalApi()?.shell.openExternal(forwardedUrl(forward));
               },
@@ -120,7 +120,7 @@ export function useCommandPalettePortForwardItem(input: {
               value: "port-forward:copy",
               title: gt("Copy address"),
               searchTerms: ["copy", "address", "url"],
-              icon: <ClipboardCopyIcon className={ITEM_ICON_CLASS} />,
+              icon: <ClipboardIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
                 await writeTextToClipboard(forwardedUrl(forward));
               },
@@ -150,7 +150,7 @@ export function useCommandPalettePortForwardItem(input: {
       title: gt("Forward localhost:{port}", { port: server.port }),
       description: [labelOf(environmentId), server.processName].filter(Boolean).join(" · "),
       searchTerms: [String(server.port), server.processName ?? "", "forward"],
-      icon: <CableIcon className={ITEM_ICON_CLASS} />,
+      icon: <PlugsConnectedIcon className={ITEM_ICON_CLASS} />,
       run: () => start(environmentId, server.port),
     });
   }
@@ -170,7 +170,7 @@ export function useCommandPalettePortForwardItem(input: {
           environment: environment.label,
         }),
         searchTerms: [String(typedPort), "forward"],
-        icon: <CableIcon className={ITEM_ICON_CLASS} />,
+        icon: <PlugsConnectedIcon className={ITEM_ICON_CLASS} />,
         run: () => start(environment.environmentId, typedPort),
       });
     }
@@ -190,7 +190,7 @@ export function useCommandPalettePortForwardItem(input: {
       value: "port-forward:hint",
       title: gt("Type a port number to forward it"),
       searchTerms: [],
-      icon: <CableIcon className={ITEM_ICON_CLASS} />,
+      icon: <PlugsConnectedIcon className={ITEM_ICON_CLASS} />,
       disabled: true,
       run: async () => {},
     });
@@ -207,8 +207,8 @@ export function useCommandPalettePortForwardItem(input: {
     value: "action:port-forwards",
     title: gt("Forwarded ports"),
     searchTerms: ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"],
-    icon: <CableIcon className={ITEM_ICON_CLASS} />,
-    addonIcon: <CableIcon className={ADDON_ICON_CLASS} />,
+    icon: <PlugsConnectedIcon className={ITEM_ICON_CLASS} />,
+    addonIcon: <PlugsConnectedIcon className={ADDON_ICON_CLASS} />,
     groups,
   };
 }

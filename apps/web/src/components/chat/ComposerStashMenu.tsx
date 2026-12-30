@@ -1,5 +1,5 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
+import { BookmarkSimpleIcon, FileIcon, FileTextIcon } from "@phosphor-icons/react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@kingscode/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@kingscode/shared/composerContextReferences";
@@ -170,7 +170,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         onClick={onClose}
       >
         <ComposerBanner.Icon>
-          <BookmarkIcon />
+          <BookmarkSimpleIcon />
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="text-muted-foreground">
           {gt("Stash", { $context: "noun, saved prompts set aside for later" })}

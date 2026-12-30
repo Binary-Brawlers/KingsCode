@@ -13,17 +13,17 @@ import {
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@kingscode/shared/filePreview";
 import {
-  ChevronRightIcon,
-  DownloadIcon,
-  Trash2Icon,
-  WrapTextIcon,
+  CaretRightIcon,
+  DownloadSimpleIcon,
+  TrashIcon,
+  KeyReturnIcon,
   XIcon,
   CheckIcon,
-  Code2Icon,
+  CodeSimpleIcon,
   CopyIcon,
   EyeIcon,
-  Table2Icon,
-} from "lucide-react";
+  TableIcon,
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -439,7 +439,7 @@ export function AttachmentFilePreview(props: {
           <span className="shrink-0 px-0.5 text-muted-foreground">
             {props.origin ?? gt("Attachment")}
           </span>
-          <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
+          <CaretRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
           <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
             {props.name}
           </span>
@@ -456,9 +456,9 @@ export function AttachmentFilePreview(props: {
             onPress={() => setRendered((value) => !value)}
           >
             {rendered ? (
-              <Code2Icon className="size-3.5" />
+              <CodeSimpleIcon className="size-3.5" />
             ) : renderedMode === "table" ? (
-              <Table2Icon className="size-3.5" />
+              <TableIcon className="size-3.5" />
             ) : (
               <EyeIcon className="size-3.5" />
             )}
@@ -470,7 +470,7 @@ export function AttachmentFilePreview(props: {
             pressed={wordWrap}
             onPress={() => setWordWrapOverride(!wordWrap)}
           >
-            <WrapTextIcon className="size-3.5" />
+            <KeyReturnIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {content || streamsText ? (
@@ -516,12 +516,12 @@ export function AttachmentFilePreview(props: {
             disabled={saving}
             onPress={save}
           >
-            <DownloadIcon className="size-3.5" />
+            <DownloadSimpleIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {props.onRemove ? (
           <FileSurfaceAction label={gt("Remove from draft")} onPress={props.onRemove}>
-            <Trash2Icon className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {props.onClose ? (

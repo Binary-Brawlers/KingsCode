@@ -1,7 +1,7 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
 import type { EnvironmentId } from "@kingscode/contracts";
-import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
@@ -188,7 +188,7 @@ function BreadcrumbMenuContent(props: {
                   onClick={() => props.onDirectoryChange(entry.path)}
                 >
                   {row}
-                  <ChevronRightIcon />
+                  <CaretRightIcon />
                 </MenuItem>
               ) : (
                 <MenuRadioItem
@@ -255,7 +255,7 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
           />
         }
       >
-        <ChevronRightIcon className="size-3.5" />
+        <CaretRightIcon className="size-3.5" />
       </MenuTrigger>
       {open ? (
         <BreadcrumbMenuContent
@@ -340,7 +340,7 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                 />
               )}
               {index === breadcrumbs.length - 1 ? null : hostPath ? (
-                <ChevronRightIcon
+                <CaretRightIcon
                   aria-hidden
                   className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
                 />

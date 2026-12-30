@@ -8,7 +8,7 @@ import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { isThreadWorking } from "@kingscode/client-runtime/state/thread-inbox";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ExternalLinkIcon, RocketIcon } from "lucide-react";
+import { ArrowSquareOutIcon, RocketLaunchIcon } from "@phosphor-icons/react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
@@ -95,7 +95,7 @@ export function ThreadDeployButton({
               )
             }
           >
-            <RocketIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+            <RocketLaunchIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
             <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "shrink-0")}>
               {app.isStatic ? gt("Update site") : gt("Update app")}
             </span>{" "}
@@ -112,7 +112,7 @@ export function ThreadDeployButton({
                 aria-label={gt("Open {name}", { name })}
                 onClick={() => void ensureLocalApi().shell.openExternal(url)}
               >
-                <ExternalLinkIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                <ArrowSquareOutIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
               </ThreadDetailsControl>
             </>
           ) : null}
@@ -130,7 +130,7 @@ export function ThreadDeployButton({
         } else void navigate({ to: "/settings/deployments" });
       }}
     >
-      <RocketIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+      <RocketLaunchIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
       <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
         {status.data?.signedIn === false
           ? gt("Set up deployments")

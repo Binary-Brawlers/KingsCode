@@ -1,7 +1,7 @@
 import type { Bot } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, MessageCircleIcon, PlayIcon } from "lucide-react";
+import { CaretDownIcon, ChatCircleIcon, PlayIcon } from "@phosphor-icons/react";
 import { type FormEvent, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -85,7 +85,7 @@ export function BotTestDrivePanel({
             {gt("Send a quick test prompt to check tone and rules.")}
           </p>
         </div>
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden="true"
           className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
         />
@@ -157,7 +157,7 @@ export function BotTestDrivePanel({
                   })
                 }
               >
-                <MessageCircleIcon aria-hidden="true" className="size-3" />
+                <ChatCircleIcon aria-hidden="true" className="size-3" />
                 {gt("Open test chat")}
               </Button>
             </div>

@@ -22,23 +22,23 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import {
-  AlertTriangleIcon,
+  WarningIcon,
   CheckIcon,
-  ChevronDownIcon,
+  CaretDownIcon,
   CopyIcon,
-  DownloadIcon,
-  FileOutputIcon,
+  DownloadSimpleIcon,
+  ExportIcon,
   FolderPlusIcon,
-  GitBranchPlusIcon,
+  GitBranchIcon,
   ImageIcon,
   PaperclipIcon,
-  PencilIcon,
+  PencilSimpleIcon,
   PlusIcon,
-  RotateCcwIcon,
-  SaveIcon,
-  SendIcon,
-  Trash2Icon,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  FloppyDiskIcon,
+  PaperPlaneTiltIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
@@ -904,7 +904,7 @@ export function BoardPanel({
                 }
               >
                 <span className="truncate">{detail?.board.title ?? gt("Boards")}</span>
-                <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
+                <CaretDownIcon className="size-3 shrink-0 opacity-60" />
               </MenuTrigger>
               <MenuPopup align="start" className="w-64">
                 {boards.map((board) => (
@@ -933,13 +933,13 @@ export function BoardPanel({
                       setRenaming(true);
                     }}
                   >
-                    <PencilIcon className="size-3.5" />
+                    <PencilSimpleIcon className="size-3.5" />
                     <T>Rename board</T>
                   </MenuItem>
                 ) : null}
                 {detail && cwd && canWriteFiles ? (
                   <MenuItem onClick={() => void handleExportToRepo()}>
-                    <FileOutputIcon className="size-3.5" />
+                    <ExportIcon className="size-3.5" />
                     <T>Save to repo (.excalidraw)</T>
                   </MenuItem>
                 ) : null}
@@ -950,7 +950,7 @@ export function BoardPanel({
                       <T>Copy PNG (for PR/Issue)</T>
                     </MenuItem>
                     <MenuItem onClick={() => void handleDownloadSvg()}>
-                      <DownloadIcon className="size-3.5" />
+                      <DownloadSimpleIcon className="size-3.5" />
                       <T>Download .excalidraw.svg</T>
                     </MenuItem>
                   </>
@@ -959,7 +959,7 @@ export function BoardPanel({
                   <>
                     <MenuSeparator />
                     <MenuItem variant="destructive" onClick={() => void handleDeleteCurrent()}>
-                      <Trash2Icon className="size-3.5" />
+                      <TrashIcon className="size-3.5" />
                       <T>Delete board</T>
                     </MenuItem>
                   </>
@@ -985,7 +985,7 @@ export function BoardPanel({
                 onClick={() => void persistCurrentScene()}
                 title={gt("Save board")}
               >
-                <SaveIcon className="size-3.5" />
+                <FloppyDiskIcon className="size-3.5" />
               </Button>
               <BoardLinkPopover
                 disabled={!canOperate}
@@ -1008,7 +1008,7 @@ export function BoardPanel({
               onClick={() => void handleStartThreadFromSelection()}
               title={gt("Create a new thread pre-seeded with the selected elements")}
             >
-              <GitBranchPlusIcon className="size-3.5" />
+              <GitBranchIcon className="size-3.5" />
               <span className="hidden sm:inline">
                 <T>Thread from selection</T>
               </span>
@@ -1029,7 +1029,7 @@ export function BoardPanel({
           ) : null}
           {detail && !canvasShown ? (
             <Button size="xs" variant="secondary" onClick={() => setNarrowPreviewOnly(false)}>
-              <PencilIcon className="size-3.5" />
+              <PencilSimpleIcon className="size-3.5" />
               <T>Edit canvas</T>
             </Button>
           ) : null}
@@ -1040,7 +1040,7 @@ export function BoardPanel({
       {conflictRevision !== null ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs">
           <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-            <AlertTriangleIcon className="size-3.5 shrink-0" />
+            <WarningIcon className="size-3.5 shrink-0" />
             <T>
               Board was updated remotely (v<Var>{conflictRevision}</Var>). Your local edits are preserved.
             </T>
@@ -1064,7 +1064,7 @@ export function BoardPanel({
 
       {undrawable ? (
         <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-700 text-xs dark:text-amber-300">
-          <AlertTriangleIcon className="size-3.5 shrink-0" />
+          <WarningIcon className="size-3.5 shrink-0" />
           <T>KingsCode can't draw this Mermaid diagram. Ask the agent to send it as a spec instead.</T>
         </div>
       ) : null}
@@ -1081,13 +1081,13 @@ export function BoardPanel({
           <div className="flex items-center gap-1.5">
             {canOperate ? (
               <Button size="xs" variant="ghost" onClick={() => void handleRevertToBaseline()}>
-                <RotateCcwIcon className="size-3" />
+                <ArrowCounterClockwiseIcon className="size-3" />
                 <T>Revert</T>
               </Button>
             ) : null}
             {canvasShown && onAttachToComposer ? (
               <Button size="xs" onClick={() => void handleSendEditsToAgent()}>
-                <SendIcon className="size-3" />
+                <PaperPlaneTiltIcon className="size-3" />
                 <T>Send edits to agent</T>
               </Button>
             ) : null}

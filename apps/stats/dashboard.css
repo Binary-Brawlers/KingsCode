@@ -137,10 +137,8 @@ ol {
 }
 .icon-button svg {
   width: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linejoin: round;
+  height: 19px;
+  fill: currentColor;
 }
 .icon-button:hover {
   background: color-mix(in srgb, currentColor 9%, transparent);

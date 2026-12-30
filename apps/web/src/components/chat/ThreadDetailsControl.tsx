@@ -16,7 +16,7 @@ import {
   THREAD_DETAILS_PANEL_SELECT_LABEL_CLASS,
   THREAD_DETAILS_PANEL_SELECT_ICON_CLASS,
 } from "./threadDetailsPanelStyles";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CaretDownIcon, CaretUpIcon } from "@phosphor-icons/react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
@@ -84,7 +84,7 @@ export function ThreadDetailsControl({
                 {children}
               </span>
               <span data-slot="select-icon" className={THREAD_DETAILS_PANEL_SELECT_ICON_CLASS}>
-                <ChevronDownIcon className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
+                <CaretDownIcon className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
               </span>
             </>
           ) : (
@@ -118,7 +118,7 @@ export function ThreadDetailsMoreButton({
   remaining: number;
   onToggle: () => void;
 }) {
-  const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
+  const Icon = expanded ? CaretUpIcon : CaretDownIcon;
   return (
     <ThreadDetailsControl
       variant="ghost"

@@ -1,7 +1,7 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@kingscode/contracts";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { CheckIcon, StarIcon } from "lucide-react";
+import { CheckIcon, StarIcon } from "@phosphor-icons/react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
@@ -125,9 +125,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
               aria-label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
             >
               <StarIcon
+                weight={props.isFavorite ? "fill" : "regular"}
                 className={cn(
                   "size-3.5 sm:size-3",
-                  props.isFavorite && "fill-current text-warning",
+                  props.isFavorite && "text-warning",
                   (!props.isFavorite || props.favoriteStarOnHover) &&
                     "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
                 )}

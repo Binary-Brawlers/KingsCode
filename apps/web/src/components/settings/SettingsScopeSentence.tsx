@@ -1,6 +1,6 @@
 import { resolveEnvironmentMachineKind } from "@kingscode/contracts";
 import { fileDisplayName } from "@kingscode/shared/path";
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, FolderIcon, StackIcon } from "@phosphor-icons/react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -202,9 +202,8 @@ function ScopeMenu({
     >
       {icon}
       <span className="min-w-0 truncate">{label}</span>
-      <ChevronDownIcon
+      <CaretDownIcon
         aria-hidden
-        strokeWidth={1.75}
         className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
       />
     </Trigger>
@@ -339,7 +338,7 @@ function EnvironmentScopeMenu({
           : {
               value: ALL_ENVIRONMENTS_VALUE,
               label: gt("All environments"),
-              icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
+              icon: <StackIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }
       options={options.map((environment) => {

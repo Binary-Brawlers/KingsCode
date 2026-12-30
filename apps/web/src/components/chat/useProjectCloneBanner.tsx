@@ -7,7 +7,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@kingscode/client-runtime/state/runtime";
-import { DownloadIcon } from "lucide-react";
+import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useRemoveClonedProject } from "../../hooks/useRemoveClonedProject";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -64,7 +64,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
       return {
         id: `project-file-copy:${activeProjectRef.projectId}`,
         variant: "error",
-        icon: <DownloadIcon />,
+        icon: <DownloadSimpleIcon />,
         title: messages(activeProjectFileCopy.title),
         description: activeProjectFileCopy.failures.join("\n"),
         onDismiss: () => dismissProjectFileCopy(activeProjectRef),
@@ -79,7 +79,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
       return {
         id: `project-clone:${projectId}`,
         variant: "info",
-        icon: <DownloadIcon />,
+        icon: <DownloadSimpleIcon />,
         title: gt("Cloning {name}", { name }),
         description: projectCloneProgressSummary(activeProjectClone, messages),
         actions: (
@@ -101,7 +101,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
     return {
       id: `project-clone:${projectId}`,
       variant: cancelled ? "warning" : "error",
-      icon: <DownloadIcon />,
+      icon: <DownloadSimpleIcon />,
       title: cancelled
         ? gt("Cancelled cloning {name}", { name })
         : gt("Failed to clone {name}", { name }),

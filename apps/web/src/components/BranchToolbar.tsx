@@ -14,7 +14,7 @@ import { scopeProjectRef, scopeThreadRef } from "@kingscode/client-runtime/envir
 import type { EnvironmentId, ProjectId, ThreadId } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import { FolderDashedIcon, FolderSimpleIcon, FolderIcon, PlusIcon, ScalesIcon } from "@phosphor-icons/react";
 import {
   type Ref,
   type MouseEvent as ReactMouseEvent,
@@ -214,9 +214,9 @@ const RunContextSelector = memo(function RunContextSelector({
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
   const WorkspaceIcon =
     effectiveEnvMode === "worktree"
-      ? FolderGit2Icon
+      ? FolderDashedIcon
       : activeWorktreePath && offersWorkspaceModes
-        ? FolderGitIcon
+        ? FolderSimpleIcon
         : FolderIcon;
   const workspaceLabel = forceNewWorktree
     ? resolveEnvModeLabel("worktree", m)
@@ -257,7 +257,7 @@ const RunContextSelector = memo(function RunContextSelector({
       label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt("Run on")}
     >
       {autoEnvironmentLabel ? (
-        <ScaleIcon
+        <ScalesIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
         />
@@ -377,7 +377,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     }}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <ScaleIcon className="size-3" aria-hidden="true" />
+                      <ScalesIcon className="size-3" aria-hidden="true" />
                       <span className="min-w-0 truncate">
                         {autoEnvironmentLabel ?? gt("Auto balance")}
                       </span>
@@ -451,7 +451,7 @@ const RunContextSelector = memo(function RunContextSelector({
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {activeWorktreePath ? (
-                    <FolderGitIcon className="size-3" />
+                    <FolderSimpleIcon className="size-3" />
                   ) : (
                     <FolderIcon className="size-3" />
                   )}
@@ -460,7 +460,7 @@ const RunContextSelector = memo(function RunContextSelector({
               </MenuRadioItem>
               <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <FolderGit2Icon className="size-3" />
+                  <FolderDashedIcon className="size-3" />
                   <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
                 </span>
               </MenuRadioItem>

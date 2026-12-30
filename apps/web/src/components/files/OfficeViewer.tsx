@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachments";
 import type { OfficePreviewKind } from "@kingscode/shared/filePreview";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
@@ -232,7 +232,7 @@ function ExtendedOfficeViewer(props: {
             disabled={page === 0}
             onPress={() => selectPage(page - 1)}
           >
-            <ChevronLeftIcon className="size-3.5" />
+            <CaretLeftIcon className="size-3.5" />
           </FileSurfaceAction>
           {workbook ? (
             <div className="min-w-0 flex-1">
@@ -292,7 +292,7 @@ function ExtendedOfficeViewer(props: {
             disabled={page + 1 === count}
             onPress={() => selectPage(page + 1)}
           >
-            <ChevronRightIcon className="size-3.5" />
+            <CaretRightIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
       ) : null}

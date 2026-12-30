@@ -4,7 +4,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, BoxArrowUpIcon, TrashIcon } from "@phosphor-icons/react";
 import { scopeThreadRef, scopedThreadKey } from "@kingscode/client-runtime/environment";
 import { presentThreadShell } from "@kingscode/client-runtime/state/shell";
 import {
@@ -35,14 +35,14 @@ const ARCHIVE_ACTIONS = [
     label: msg("Unarchive"),
     threadLabel: msg("Unarchive {title}"),
     failureTitle: msg("Failed to unarchive thread"),
-    Icon: ArchiveX,
+    Icon: BoxArrowUpIcon,
   },
   {
     action: "delete",
     label: msg("Delete", { $context: "verb, deletes a thread" }),
     threadLabel: msg("Delete {title}"),
     failureTitle: msg("Failed to delete thread"),
-    Icon: Trash2Icon,
+    Icon: TrashIcon,
   },
 ] as const;
 type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];

@@ -12,7 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
-import { AlertTriangleIcon, WifiOffIcon } from "lucide-react";
+import { WarningIcon, WifiSlashIcon } from "@phosphor-icons/react";
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
 import {
   getCachedKingsCodeEnvHealth,
@@ -269,7 +269,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
         variant: unavailableConnection.phase === "error" ? "error" : "warning",
         group: "environment",
-        icon: <WifiOffIcon />,
+        icon: <WifiSlashIcon />,
         title: awaitingApproval
           ? gt("{environment} is waiting to approve this device", {
               environment: activeEnvironmentUnavailableState.label,
@@ -372,7 +372,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         id: "kingscode-anthropic-api-key-warning",
         variant: "warning",
         group: "attention",
-        icon: <AlertTriangleIcon />,
+        icon: <WarningIcon />,
         title: gt("ANTHROPIC_API_KEY is set in your login environment"),
         description: gt("Claude Code will use API billing instead of your subscription."),
         dismissLabel: gt("Dismiss billing warning"),
@@ -391,7 +391,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         id: "kingscode-anthropic-base-url-warning",
         variant: "warning",
         group: "attention",
-        icon: <AlertTriangleIcon />,
+        icon: <WarningIcon />,
         title: anthropicBaseUrl.host
           ? gt("Claude Code is sending requests to {host}", { host: anthropicBaseUrl.host })
           : gt("ANTHROPIC_BASE_URL is not a valid URL"),

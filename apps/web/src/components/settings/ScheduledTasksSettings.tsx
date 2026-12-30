@@ -4,17 +4,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@kingscode/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
-  ChevronDownIcon,
-  Clock3Icon,
+  CaretDownIcon,
+  ClockIcon,
   CopyIcon,
-  InboxIcon,
-  MessageSquareIcon,
-  MoreHorizontalIcon,
-  PencilIcon,
+  TrayIcon,
+  ChatIcon,
+  DotsThreeIcon,
+  PencilSimpleIcon,
   PlayIcon,
   PlusIcon,
-  Trash2Icon,
-} from "lucide-react";
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
@@ -276,7 +276,7 @@ function WebhookFiltersField({
               aria-label={gt("Remove filter {number}", { number: index + 1 })}
               onClick={() => onChange(removeWebhookFilterDraft(filters, filter.id))}
             >
-              <Trash2Icon />
+              <TrashIcon />
             </Button>
           </div>
           <div className="flex items-center gap-2">
@@ -482,7 +482,7 @@ export function ScheduledTasksSettings(target: {
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
-                <Clock3Icon />
+                <ClockIcon />
               </EmptyMedia>
               <EmptyTitle>
                 <T>No environments available</T>
@@ -913,16 +913,16 @@ function ScheduledTaskRow({
                 />
               }
             >
-              <MoreHorizontalIcon className="size-4" />
+              <DotsThreeIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
               <MenuItem onClick={onEdit}>
-                <PencilIcon />
+                <PencilSimpleIcon />
                 <T>Edit</T>
               </MenuItem>
               {isWebhook ? (
                 <MenuItem onClick={() => setDeliveriesOpen(true)}>
-                  <InboxIcon />
+                  <TrayIcon />
                   <T>Deliveries</T>
                 </MenuItem>
               ) : (
@@ -933,7 +933,7 @@ function ScheduledTaskRow({
               )}
               <MenuSeparator />
               <MenuItem onClick={() => void act("delete")}>
-                <Trash2Icon />
+                <TrashIcon />
                 Delete
               </MenuItem>
             </MenuPopup>
@@ -1440,9 +1440,9 @@ function ScheduledTaskDestination({
             render={<Button variant="outline" size="sm" />}
             className="w-full justify-between"
           >
-            <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <ChatIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
-            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <CaretDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </ComboboxTrigger>
           <ComboboxPopup align="start" side="bottom" className="w-80">
             <ComboboxSearchInput

@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { NetworkIcon, PlusIcon, TerminalIcon } from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -719,7 +719,7 @@ export function AddEnvironmentDialog({
                   mode: "remote",
                   title: gt("Remote link"),
                   description: gt("Enter a backend host and pairing code."),
-                  icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+                  icon: <NetworkIcon aria-hidden className="size-4" />,
                 })}
                 {renderConnectionModeCard({
                   mode: "ssh",

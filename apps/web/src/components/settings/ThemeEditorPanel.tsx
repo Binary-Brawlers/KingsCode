@@ -1,13 +1,13 @@
 import { errorDisplayMessage } from "@kingscode/client-runtime/errors";
 import {
-  MousePointer2Icon,
-  PaintbrushIcon,
+  CursorIcon,
+  PaintBrushIcon,
   PlusIcon,
   XIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ChevronUpIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  CaretRightIcon,
+  CaretUpIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   applyThemeColorPreview,
@@ -1247,7 +1247,7 @@ export function ThemeEditorPanel({
                   setIsInspecting(true);
                 }}
               >
-                <MousePointer2Icon />
+                <CursorIcon />
                 {isInspecting ? gt("Cancel") : gt("Inspect")}
               </Button>
             }
@@ -1262,7 +1262,7 @@ export function ThemeEditorPanel({
           variant="ghost"
           onClick={() => setIsMinimized(!isMinimized)}
         >
-          {isMinimized ? <ChevronUpIcon /> : <ChevronDownIcon />}
+          {isMinimized ? <CaretUpIcon /> : <CaretDownIcon />}
         </Button>
         <Button
           aria-label={gt("Close the theme editor")}
@@ -1295,7 +1295,7 @@ export function ThemeEditorPanel({
                 variant="ghost"
                 onClick={() => setCssOpen(!cssOpen)}
               >
-                {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                {cssOpen ? <CaretDownIcon /> : <CaretRightIcon />}
                 <T>Custom CSS</T>
               </Button>
               {cssOpen ? (
@@ -1329,7 +1329,7 @@ export function ThemeEditorPanel({
                 </>
               ) : (
                 <>
-                  <PaintbrushIcon />
+                  <PaintBrushIcon />
                   <T>Create theme</T>
                 </>
               )}

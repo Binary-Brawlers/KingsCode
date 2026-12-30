@@ -18,7 +18,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
   type FallbackRefusal,
 } from "@kingscode/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";

@@ -12,16 +12,16 @@ import {
 } from "react";
 import { type ScopedThreadRef, type ThreadId } from "@kingscode/contracts";
 import {
-  CircleAlertIcon,
-  CircleCheckIcon,
+  WarningCircleIcon,
+  CheckCircleIcon,
   InfoIcon,
-  TriangleAlertIcon,
+  WarningIcon,
   XIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
+  CaretDownIcon,
+  CaretUpIcon,
   CopyIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 import { Button, buttonVariants } from "~/components/ui/button";
@@ -109,11 +109,11 @@ type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
 
 const TOAST_ICONS = {
-  error: CircleAlertIcon,
+  error: WarningCircleIcon,
   info: InfoIcon,
   loading: Spinner,
-  success: CircleCheckIcon,
-  warning: TriangleAlertIcon,
+  success: CheckCircleIcon,
+  warning: WarningIcon,
 } as const;
 
 const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
@@ -196,9 +196,9 @@ function ToastExpandableSection({
         type="button"
       >
         {open ? (
-          <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+          <CaretUpIcon className="size-3.5 shrink-0 opacity-80" weight="bold" />
         ) : (
-          <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+          <CaretDownIcon className="size-3.5 shrink-0 opacity-80" weight="bold" />
         )}
         {open ? collapseLabel : expandLabel}
       </button>
@@ -281,16 +281,16 @@ function ToastDescriptionAndExpandable({
           />
         </div>
         {open ? (
-          <ChevronUpIcon
+          <CaretUpIcon
             aria-hidden
             className="size-3.5 h-lh shrink-0 text-muted-foreground opacity-80"
-            strokeWidth={2.25}
+            weight="bold"
           />
         ) : (
-          <ChevronDownIcon
+          <CaretDownIcon
             aria-hidden
             className="size-3.5 h-lh shrink-0 text-muted-foreground opacity-80"
-            strokeWidth={2.25}
+            weight="bold"
           />
         )}
       </SharedTooltipTrigger>
@@ -688,7 +688,7 @@ function Toasts({ position }: { position: ToastPosition }) {
                   }
                   type="button"
                 >
-                  <XIcon className="size-3" strokeWidth={2.25} />
+                  <XIcon className="size-3" weight="bold" />
                 </button>
               </div>
               <Toast.Content
@@ -789,7 +789,7 @@ function AnchoredToasts() {
                           }
                           type="button"
                         >
-                          <XIcon className="size-3" strokeWidth={2.25} />
+                          <XIcon className="size-3" weight="bold" />
                         </button>
                       </div>
                       <Toast.Content

@@ -1,4 +1,4 @@
-import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
+import { WarningCircleIcon, ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
@@ -66,7 +66,7 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+      {phase === "failed" ? <WarningCircleIcon aria-hidden /> : <ArrowsClockwiseIcon aria-hidden />}
       <span className="truncate">{threadSyncLabel(phase, m)}</span>
     </div>
   );

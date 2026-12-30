@@ -13,7 +13,7 @@ import {
   type SecretReference,
 } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "@phosphor-icons/react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import {

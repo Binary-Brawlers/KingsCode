@@ -1,7 +1,7 @@
 import type { EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { MessagesSquareIcon } from "lucide-react";
+import { ChatsIcon } from "@phosphor-icons/react";
 import {
   formatHostedThreadLink,
   formatThreadLink,
@@ -126,7 +126,7 @@ export function MarkdownThreadLink(props: {
             aria-label={gt("Thread, {title}", { title })}
             data-markdown-copy={copyableThreadLink(writtenRef, title)}
           >
-            <MessagesSquareIcon />
+            <ChatsIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
           </ContextChip>
         }

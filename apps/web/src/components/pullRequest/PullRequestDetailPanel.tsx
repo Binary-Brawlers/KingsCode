@@ -29,15 +29,15 @@ import {
   type ScopedThreadRef,
 } from "@kingscode/contracts";
 import {
-  ArrowDownUpIcon,
+  ArrowsDownUpIcon,
   ArrowLeftIcon,
-  CircleDotIcon,
-  FileDiffIcon,
-  GitCommitHorizontalIcon,
-  MessageSquareIcon,
-  PanelRightIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  RecordIcon,
+  GitDiffIcon,
+  GitCommitIcon,
+  ChatIcon,
+  SidebarSimpleIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import {
   lazy,
   Suspense,
@@ -1720,7 +1720,7 @@ export function PullRequestDetailPanel({
               )}
               onClick={onClose}
             >
-              <PanelRightIcon className="size-3.5" />
+              <SidebarSimpleIcon mirrored className="size-3.5" />
             </Button>
           ) : null}
         </div>
@@ -1796,7 +1796,7 @@ export function PullRequestDetailPanel({
                         },
                       )}
                     >
-                      <FileDiffIcon aria-hidden className="size-3 self-center" />
+                      <GitDiffIcon aria-hidden className="size-3 self-center" />
                       {detail.changedFiles.toLocaleString()}
                     </span>
                     <PullRequestChangeBreakdownStat
@@ -1934,7 +1934,7 @@ export function PullRequestDetailPanel({
         {unseenHeadSha !== undefined && shownHeadSha !== undefined ? (
           <div className="col-span-2 px-4 pb-2">
             <Alert variant="warning">
-              <TriangleAlertIcon />
+              <WarningIcon />
               <AlertDescription>
                 {gt("New commits were pushed. A merge or review still applies to {sha}.", {
                   sha: shownHeadSha.slice(0, 7),
@@ -1993,7 +1993,7 @@ export function PullRequestDetailPanel({
                         threadRef={threadRef}
                       />
                     ) : (
-                      <CircleDotIcon aria-hidden className="size-3.5" />
+                      <RecordIcon aria-hidden className="size-3.5" />
                     )
                   }
                   label={checksSummary}
@@ -2021,7 +2021,7 @@ export function PullRequestDetailPanel({
                           )
                     }
                   >
-                    <MessageSquareIcon aria-hidden className="size-3" />
+                    <ChatIcon aria-hidden className="size-3" />
                     {activityError
                       ? "-"
                       : activityPending
@@ -2042,7 +2042,7 @@ export function PullRequestDetailPanel({
                           )
                     }
                   >
-                    <GitCommitHorizontalIcon aria-hidden className="size-3" />
+                    <GitCommitIcon aria-hidden className="size-3" />
                     {activityError
                       ? "-"
                       : activityPending
@@ -2079,7 +2079,7 @@ export function PullRequestDetailPanel({
                     setTimelineOrder((value) => (value === "newest" ? "oldest" : "newest"))
                   }
                 >
-                  <ArrowDownUpIcon aria-hidden className="size-3" />
+                  <ArrowsDownUpIcon aria-hidden className="size-3" />
                   {timelineOrder === "newest" ? gt("Newest first") : gt("Oldest first")}
                 </Button>
               </div>

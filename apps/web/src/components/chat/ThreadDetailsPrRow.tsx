@@ -12,11 +12,11 @@ import type { EnvironmentId, ProjectId, PullRequestRef } from "@kingscode/contra
 import {
   ArrowUpRightIcon,
   EyeIcon,
-  EyeOffIcon,
-  FileDiffIcon,
+  EyeSlashIcon,
+  GitDiffIcon,
   GitBranchIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -365,7 +365,7 @@ export function ThreadDetailsPrRow({
             ) : null}
             {detail.isDraft && conflicting ? (
               <div className="flex min-w-0 items-start gap-2 text-destructive">
-                <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
+                <WarningIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
                 <div className="min-w-0 flex-1 wrap-break-word">
                   <T>
                     Merge conflicts with <Var>{detail.baseBranch}</Var>
@@ -374,7 +374,7 @@ export function ThreadDetailsPrRow({
               </div>
             ) : null}
             <div className="flex min-w-0 items-center gap-2">
-              <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
+              <GitDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
               <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
                 {gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
                   count: detail.changedFiles,
@@ -494,7 +494,7 @@ export function ThreadDetailsPrRow({
           aria-hidden
           className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
         />
-        <EyeOffIcon
+        <EyeSlashIcon
           aria-hidden
           className={cn(part === "icon" ? "size-3.5" : "size-4", "hidden group-hover/watch:block")}
         />
