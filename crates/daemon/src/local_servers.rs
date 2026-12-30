@@ -24,6 +24,7 @@ use kingscode_protocol::{
     LocalServersListResult, RpcError,
 };
 use parking_lot::Mutex;
+use tokio::net::TcpStream;
 #[cfg(target_os = "macos")]
 use tokio::process::Command;
 use tokio::sync::{Notify, broadcast};
@@ -52,8 +53,9 @@ pub(crate) const CAN_STOP_SERVERS: bool = cfg!(any(target_os = "macos", target_o
 #[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(3);
 const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(50);
-/// How many times to look for a stopped server's listener before reporting that it is still open.
+/// How many times to try a stopped server's port before reporting that it is still open.
 const CLOSE_CHECKS: usize = 10;
+const CLOSE_CHECK_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// Why a discovered local server could not be stopped (`local_servers.stop`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,11 +163,13 @@ impl LocalServerMonitor {
             return Err(StopServerError::Unsupported);
         }
         let snapshot = self.poll_once(state).await;
-        let is_listed = snapshot
+        // One process can listen on the same port over IPv4 and IPv6.
+        let servers: Vec<DiscoveredLocalServerInfo> = snapshot
             .servers
-            .iter()
-            .any(|server| server.pid == Some(pid) && server.port == port);
-        if !is_listed {
+            .into_iter()
+            .filter(|server| server.pid == Some(pid) && server.port == port)
+            .collect();
+        if servers.is_empty() {
             return Err(StopServerError::NotFound);
         }
         let (roots, has_every_agent) = collect_attribution_roots(state).await;
@@ -181,7 +185,7 @@ impl LocalServerMonitor {
         if let Err(error) = terminate_group(group).await {
             return Err(error);
         }
-        let is_closed = Self::wait_until_closed(pid, port).await;
+        let is_closed = Self::wait_until_closed(&servers).await;
         self.poll_once(state).await;
         if is_closed {
             Ok(())
@@ -190,20 +194,29 @@ impl LocalServerMonitor {
         }
     }
 
-    /// Waits briefly for `pid` to stop listening on `port`. A process that left its group before
-    /// the kill can keep the port open.
-    async fn wait_until_closed(pid: u32, port: u16) -> bool {
-        let ipv4 = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
-        let ipv6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+    /// Waits briefly for every one of `servers` to refuse connections. Asking the port, not the
+    /// stopped process, also notices a child in another group that still holds the listener.
+    async fn wait_until_closed(servers: &[DiscoveredLocalServerInfo]) -> bool {
         for _ in 0..CLOSE_CHECKS {
-            let is_listening = Self::confirm_listener(ipv4, pid).await
-                || Self::confirm_listener(ipv6, pid).await;
-            if !is_listening {
+            let mut is_closed = true;
+            for server in servers {
+                is_closed = is_closed && Self::refuses_connections(server).await;
+            }
+            if is_closed {
                 return true;
             }
             tokio::time::sleep(STOP_CHECK_INTERVAL).await;
         }
         false
+    }
+
+    /// Only a refusal counts: a timeout or another error leaves open whether it still listens.
+    async fn refuses_connections(server: &DiscoveredLocalServerInfo) -> bool {
+        let connect = TcpStream::connect(format!("{}:{}", server.host, server.port));
+        match tokio::time::timeout(CLOSE_CHECK_TIMEOUT, connect).await {
+            Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+            Ok(Ok(_)) | Err(_) => false,
+        }
     }
 
     /// Confirms the process a preview was opened for still owns its listener. Only that process is

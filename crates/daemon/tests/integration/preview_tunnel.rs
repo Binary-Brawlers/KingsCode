@@ -516,32 +516,31 @@ async fn read_json_response(response: Response) -> Value {
     ok_or_panic(serde_json::from_slice(&bytes), "decode HTTP response")
 }
 
+/// Bash stands in for an agent: it runs `script` with a listening socket as descriptor 3, and is
+/// registered as a thread's agent. Returns it with the socket's port.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[tokio::test]
-async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() {
-    let (_data_dir, handle) = start_test_daemon().await;
+async fn start_agent_with_server(
+    state: &kingscode_daemon::DaemonState,
+    script: &str,
+) -> (tokio::process::Child, u16) {
     let listener = ok_or_panic(
         std::net::TcpListener::bind("127.0.0.1:0"),
         "bind dev server",
     );
     let port = ok_or_panic(listener.local_addr(), "read dev server address").port();
     let socket = std::os::fd::OwnedFd::from(listener);
-    // Bash stands in for the agent. Job control puts the background job, which holds the
-    // listening socket, in its own process group, as an agent's command runner does.
-    let mut agent = ok_or_panic(
+    let agent = ok_or_panic(
         tokio::process::Command::new("bash")
-            .args([
-                "-c",
-                "exec 3<&0 </dev/null; set -m; sleep 60 <&3 3<&- & exec 3<&-; wait; exec sleep 60",
-            ])
+            .args(["-c", script])
             .stdin(std::process::Stdio::from(socket))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .process_group(0)
             .kill_on_drop(true)
             .spawn(),
         "start agent",
     );
     let agent_pid = i64::from(some_or_panic(agent.id(), "agent pid"));
-    let state = handle.state();
     let project_root = ok_or_panic(tempfile::tempdir(), "create project folder");
     let project_params = ok_or_panic(
         serde_json::from_value(json!({ "rootPath": project_root.path() })),
@@ -566,25 +565,41 @@ async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() 
             .await,
         "register agent",
     );
+    (agent, port)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn discovered_pid(state: &kingscode_daemon::DaemonState, port: u16) -> u32 {
+    for _ in 0..50 {
+        let list = state.local_servers.poll_once(state).await;
+        let server = list.servers.iter().find(|server| server.port == port);
+        if let Some(pid) = server.and_then(|server| server.pid) {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("discover dev server on port {port}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() {
+    let (_data_dir, handle) = start_test_daemon().await;
+    let state = handle.state();
+    // Job control puts the background job, which holds the listening socket, in its own process
+    // group, as an agent's command runner does.
+    let (mut agent, port) = start_agent_with_server(
+        state,
+        "exec 3<&0 </dev/null; set -m; sleep 60 <&3 3<&- & exec 3<&-; wait; exec sleep 60",
+    )
+    .await;
+    let agent_pid = some_or_panic(agent.id(), "agent pid");
 
     let mut owner = connect_rpc(&handle, state.token.as_str()).await;
     let preview_token = insert_paired_client(&handle, "preview-client", "preview:operate").await;
     let mut preview_only = connect_rpc(&handle, &preview_token).await;
 
-    let mut server_pid = None;
-    for _ in 0..50 {
-        let list = state.local_servers.poll_once(state).await;
-        server_pid = list
-            .servers
-            .iter()
-            .find(|server| server.port == port)
-            .and_then(|server| server.pid);
-        if server_pid.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let server_pid = some_or_panic(server_pid, "discover dev server");
+    let server_pid = discovered_pid(state, port).await;
     let params = json!({ "pid": server_pid, "port": port });
 
     assert_rpc_error(
@@ -613,6 +628,36 @@ async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() 
         preview_rpc(&mut owner, "local_servers.stop", params).await,
         "local_server_not_found",
     );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn stopping_a_local_server_reports_a_port_its_child_keeps_open() {
+    let (_data_dir, handle) = start_test_daemon().await;
+    let state = handle.state();
+    // The server's child holds the same socket from a process group of its own.
+    let (_agent, port) = start_agent_with_server(
+        state,
+        "exec 3<&0 </dev/null; set -m; \
+         bash -c 'set -m; sleep 20 <&3 3<&- & exec sleep 60 <&3 3<&-' & \
+         exec 3<&-; wait; exec sleep 60",
+    )
+    .await;
+    // Give the child time to start, so that stopping its parent cannot prevent it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let server_pid = discovered_pid(state, port).await;
+
+    let mut owner = connect_rpc(&handle, state.token.as_str()).await;
+    assert_rpc_error(
+        preview_rpc(
+            &mut owner,
+            "local_servers.stop",
+            json!({ "pid": server_pid, "port": port }),
+        )
+        .await,
+        "local_server_signal_failed",
+    );
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok());
 }
 
 #[tokio::test]
