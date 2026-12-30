@@ -6,8 +6,8 @@
 //! -sTCP:LISTEN -F pcftn` with bounded timeouts; on Linux, it reads `/proc` directly
 //! (`/proc/<pid>/stat`, `/proc/<pid>/fd`, `/proc/net/tcp`, `/proc/net/tcp6`, and
 //! `/proc/<pid>/comm`) without external binaries; other platforms report no servers. Polling backs
-//! off adaptively up to 60 seconds when idle or unchanged, and broadcasts updates only when the
-//! discovered set changes.
+//! off adaptively up to 60 seconds when idle or unchanged, speeds up again when a terminal or an
+//! agent runs a command, and broadcasts updates only when the discovered set changes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -23,11 +23,13 @@ use kingscode_protocol::{
     DiscoveredLocalServerInfo, LocalServerAgentAttribution, LocalServerTerminalAttribution,
     LocalServersListResult, RpcError,
 };
+use kingscode_pty::PtyMetadataUpdate;
 use parking_lot::Mutex;
 use tokio::net::TcpStream;
 #[cfg(target_os = "macos")]
 use tokio::process::Command;
 use tokio::sync::{Notify, broadcast};
+use tokio::time::Instant;
 #[cfg(target_os = "macos")]
 use tracing::{debug, warn};
 
@@ -310,6 +312,8 @@ impl Drop for LocalServerSubscription {
 pub fn spawn_local_server_poller(state: Arc<DaemonState>) {
     tokio::spawn(async move {
         let monitor = Arc::clone(&state.local_servers);
+        let mut terminals = state.pty_manager.subscribe_metadata();
+        let agent_command = state.store.bus().agent_command();
         let mut interval = POLL_INTERVAL;
         loop {
             if state.shutting_down.load(Ordering::SeqCst) {
@@ -327,14 +331,37 @@ pub fn spawn_local_server_poller(state: Arc<DaemonState>) {
                 continue;
             }
             interval = next_poll_interval(interval, changed, has_roots);
-            tokio::select! {
-                _ = tokio::time::sleep(interval) => {}
-                _ = monitor.wake.notified() => {
-                    interval = POLL_INTERVAL;
+            interval = tokio::select! {
+                interval = wait_for_scan(interval, &mut terminals, &agent_command) => interval,
+                _ = monitor.wake.notified() => POLL_INTERVAL,
+            };
+        }
+    });
+}
+
+/// Waits until the next scan is due, and returns the interval to back off from. A command that
+/// starts or ends moves the scan to at most `POLL_INTERVAL` away: it may open or close a port.
+async fn wait_for_scan(
+    mut interval: Duration,
+    terminals: &mut broadcast::Receiver<PtyMetadataUpdate>,
+    agent_command: &Notify,
+) -> Duration {
+    let mut scan_at = Instant::now() + interval;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(scan_at) => return interval,
+            _ = agent_command.notified() => {}
+            update = terminals.recv() => {
+                if matches!(update, Err(broadcast::error::RecvError::Closed)) {
+                    tokio::time::sleep_until(scan_at).await;
+                    return interval;
                 }
             }
         }
-    });
+        interval = POLL_INTERVAL;
+        // Never later than planned, so steady activity cannot keep putting the scan off.
+        scan_at = scan_at.min(Instant::now() + POLL_INTERVAL);
+    }
 }
 
 /// One raw listening TCP socket parsed from `lsof` (macOS) or `/proc/net/tcp*` (Linux).
@@ -1647,6 +1674,37 @@ nnot-a-port
         assert_eq!(idle_two, Duration::from_secs(40));
         let idle_three = super::next_poll_interval(idle_two, false, false);
         assert_eq!(idle_three, Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn a_command_brings_the_next_scan_forward() {
+        use std::time::Duration;
+
+        use kingscode_pty::PtyMetadataUpdate;
+        use tokio::sync::{Notify, broadcast};
+        use tokio::time::Instant;
+
+        let (terminal_tx, mut terminals) = broadcast::channel(8);
+        let agent_command = Notify::new();
+        agent_command.notify_one();
+        // Terminals that stay busy must not put the scan off.
+        let busy = tokio::spawn(async move {
+            loop {
+                let _ = terminal_tx.send(PtyMetadataUpdate::Remove {
+                    thread_id: "thread-1".to_string(),
+                    terminal_id: "term-1".to_string(),
+                });
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        let started = Instant::now();
+        let minute = Duration::from_secs(60);
+        let interval = super::wait_for_scan(minute, &mut terminals, &agent_command).await;
+        busy.abort();
+        assert_eq!(interval, super::POLL_INTERVAL);
+        assert!(started.elapsed() >= super::POLL_INTERVAL);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
