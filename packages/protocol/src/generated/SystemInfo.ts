@@ -9,6 +9,10 @@ export type SystemInfo = {
  */
 projectTransfer?: boolean, 
 /**
+ * Warns when the month's estimated cost nears `usageMonthlyBudgetUsd`.
+ */
+usageBudget?: boolean, 
+/**
  * Can stop a discovered local dev server (`local_servers.stop`).
  */
 localServerStop?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 

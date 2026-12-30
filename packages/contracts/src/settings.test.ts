@@ -194,6 +194,15 @@ describe("ServerSettings usage price overrides", () => {
     }
   });
 
+  it("has no monthly budget by default and accepts only amounts above zero", () => {
+    expect(decodeServerSettings({}).usageMonthlyBudgetUsd).toBeNull();
+    expect(decodeServerSettingsPatch({ usageMonthlyBudgetUsd: 50 }).usageMonthlyBudgetUsd).toBe(50);
+    expect(
+      decodeServerSettingsPatch({ usageMonthlyBudgetUsd: null }).usageMonthlyBudgetUsd,
+    ).toBeNull();
+    expect(() => decodeServerSettingsPatch({ usageMonthlyBudgetUsd: 0 })).toThrow();
+  });
+
   it("ignores an invalid model filter without dropping the other settings", () => {
     const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
     expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);

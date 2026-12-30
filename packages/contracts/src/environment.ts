@@ -192,6 +192,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   boards: Schema.optionalKey(Schema.Boolean),
   /** Both ends of the verified folder transfer protocol. */
   projectTransfer: Schema.optionalKey(Schema.Boolean),
+  /** Warns when the month's estimated cost nears `usageMonthlyBudgetUsd`. */
+  usageBudget: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */

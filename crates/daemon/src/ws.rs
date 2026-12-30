@@ -1651,6 +1651,9 @@ async fn dispatch_rpc_inner(
             crate::background::apply_ui_settings(state).await;
             state.computer_use.apply_settings(&saved);
             state.settings_sync.announce_change();
+            if crate::usage_budget::is_budget_changed(current.as_ref(), &saved) {
+                state.usage_budget_changed.notify_one();
+            }
             serialize_result(SystemUiSettingsSetResult { settings: saved })
         }
         "server.update_status" => {
