@@ -219,8 +219,16 @@ import {
   TurnItemId,
   WS_METHODS,
   type AgentSessionImportInput,
+  AssetAttachmentNotFoundError,
+  AssetPreviewTypeValidationError,
+  AssetWorkspaceAssetInspectionError,
+  AssetWorkspaceAssetNotFoundError,
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspacePathValidationError,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
+  type AssetResource,
+  AuthFilesystemReadScope,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
@@ -7823,6 +7831,37 @@ const peerThreadUnavailable = () =>
     message: "Could not reach the linked thread.",
   });
 
+function mapAssetCreateUrlError(resource: AssetResource, error: unknown): Error {
+  if (error instanceof DaemonRpcError) {
+    if (error.code === "forbidden") {
+      const reportedScope = /^This client lacks the (\S+) permission$/.exec(error.message)?.[1];
+      const requiredScope = Schema.is(AuthEnvironmentScope)(reportedScope)
+        ? reportedScope
+        : AuthFilesystemReadScope;
+      return new EnvironmentAuthorizationError({
+        ...authScopeRequiredResponse(requiredScope),
+        message: error.message || "Permission denied for reading this asset.",
+      });
+    }
+    if (error.code === "not_found") {
+      return resource._tag === "attachment"
+        ? new AssetAttachmentNotFoundError({ resource })
+        : new AssetWorkspaceAssetNotFoundError({ resource });
+    }
+    if (error.code === "outside_root") {
+      return new AssetWorkspacePathValidationError({ resource, cause: error });
+    }
+    if (
+      error.code === "invalid_params" &&
+      error.message.includes("only previewable media and document files")
+    ) {
+      return new AssetPreviewTypeValidationError({ resource });
+    }
+    return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+  }
+  return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+}
+
 function mapPeerRpcError(method: string, error: unknown): Error {
   if (error instanceof DaemonRpcError) {
     if (error.code === "forbidden") {
@@ -14615,7 +14654,10 @@ export function createKingsCodeRpcSessionLayer(
                     ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "draft-workspace-file") {
@@ -14626,21 +14668,33 @@ export function createKingsCodeRpcSessionLayer(
                     path: resource.path,
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "workspace-file" || resource._tag === "media-file") {
                 return Effect.gen(function* () {
+                  const isMediaFile = resource._tag === "media-file";
                   const threadRes = yield* runDaemonRpc<ThreadGetResult>("thread.get", {
                     threadId: resource.threadId,
-                  });
+                  }).pipe(
+                    Effect.mapError((cause) =>
+                      cause instanceof DaemonRpcError && cause.code === "not_found"
+                        ? new AssetWorkspaceContextNotFoundError({ resource })
+                        : mapAssetCreateUrlError(resource, cause),
+                    ),
+                  );
                   let cwd = threadRes.thread.worktreePath?.trim() || "";
                   if (!cwd) {
                     const cachedProject = cachedProjectsById.get(threadRes.thread.projectId);
                     if (cachedProject) {
                       cwd = cachedProject.rootPath;
                     } else {
-                      const list = yield* runDaemonRpc<ProjectListResult>("project.list");
+                      const list = yield* runDaemonRpc<ProjectListResult>("project.list").pipe(
+                        Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                      );
                       for (const proj of list.projects) {
                         cachedProjectsById.set(proj.id, proj);
                       }
@@ -14649,19 +14703,20 @@ export function createKingsCodeRpcSessionLayer(
                         "";
                     }
                   }
-                  if (!cwd) {
-                    return yield* Effect.fail(new Error("Workspace context was not found."));
+                  if (!cwd && !isMediaFile) {
+                    return yield* new AssetWorkspaceContextNotFoundError({ resource });
                   }
                   const res = yield* runDaemonRpc<DaemonAttachmentCreateAssetUrlResult>(
                     "attachment.create_asset_url",
                     {
-                      cwd,
+                      ...(cwd ? { cwd } : {}),
                       path: resource.path,
-                      ...(resource._tag === "media-file" && resource.disposition
+                      ...(isMediaFile ? { allowHostMedia: true } : {}),
+                      ...(isMediaFile && resource.disposition
                         ? { disposition: resource.disposition }
                         : {}),
                     },
-                  );
+                  ).pipe(Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)));
                   return mapAssetUrlResult(res);
                 });
               }
