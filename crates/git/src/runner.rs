@@ -1149,8 +1149,7 @@ impl GitRunner {
                     status = child.wait() => status,
                     () = wait_for_cancel(cancel) => {
                         was_cancelled = true;
-                        terminate_git_tree(&mut child, git_dir.as_deref()).await;
-                        child.wait().await
+                        Ok(std::process::ExitStatus::default())
                     }
                 }
             } else if stop_on_stdout_limit {
@@ -1173,6 +1172,8 @@ impl GitRunner {
         })
         .await;
         if was_cancelled {
+            // Outside the timeout above, which could otherwise expire and leave Git paused.
+            terminate_git_tree(&mut child, git_dir.as_deref()).await;
             return Err(GitError::Cancelled);
         }
         let status = match wait_res {
