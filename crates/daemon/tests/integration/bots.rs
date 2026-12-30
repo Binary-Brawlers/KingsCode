@@ -414,6 +414,80 @@ async fn bot_run_now_finishes_done() {
     assert!(contents.contains("done:"), "{contents}");
 }
 
+/// The words a knight's newest finished run was given; the fake Claude answers by repeating them.
+async fn told(handle: &DaemonHandle, ws: &mut WsStream, bot_id: &str) -> String {
+    let run = wait_for_latest_run_end(ws, bot_id).await;
+    assert_eq!(str_field(&run, "status", "run"), "done");
+    let reply = handle
+        .state()
+        .store
+        .latest_assistant_message_text(str_field(&run, "threadId", "run"))
+        .await;
+    some_or_panic(ok_or_panic(reply, "read reply"), "reply")
+}
+
+#[tokio::test]
+async fn knights_in_order_pass_on_the_whole_report_and_where_the_work_is() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let mut ids = Vec::new();
+    for name in ["Dara", "Priya", "Quinn"] {
+        let created = call_ok(
+            &mut ws,
+            "bots.create",
+            json!({ "name": name, "modelSelection": { "agentId": "claude-code" } }),
+        )
+        .await;
+        ids.push(str_field(some_or_panic(created.get("bot"), "bot"), "id", "bot").to_string());
+    }
+    let [dara, priya, quinn] = ids.as_slice() else {
+        panic!("three knights");
+    };
+    // Longer than the 300 characters a run keeps, with the part that matters at the end.
+    let design = format!(
+        "Design it. {} Saved as wireframe-7.md",
+        "detail ".repeat(100)
+    );
+    call_ok(
+        &mut ws,
+        "bots.runOrder",
+        json!([
+            { "id": dara, "prompt": design },
+            { "id": priya },
+            { "id": quinn, "prompt": "Check it." },
+        ]),
+    )
+    .await;
+
+    let last = told(&handle, &mut ws, quinn).await;
+    let second = told(&handle, &mut ws, priya).await;
+    let first = told(&handle, &mut ws, dara).await;
+
+    let ask = "Another Knight continues from your work.";
+    let home = |slug: &str| {
+        data_dir
+            .path()
+            .join("bots")
+            .join(slug)
+            .display()
+            .to_string()
+    };
+    assert!(first.contains(ask), "{first}");
+    assert!(!first.contains("Report from"), "{first}");
+    assert!(second.contains("Report from Dara"), "{second}");
+    assert!(second.contains("Saved as wireframe-7.md"), "{second}");
+    assert!(second.contains(&home("dara")), "{second}");
+    // A step without words of its own still gets the usual request.
+    assert!(second.contains("Do what your SOUL.md says"), "{second}");
+    // The last knight hears from everyone before it, and has nobody to hand over to: the request
+    // appears only inside the reports, which repeat the first two knights' words.
+    assert!(last.contains("Report from Priya"), "{last}");
+    assert!(last.contains(&home("priya")), "{last}");
+    let own_words = some_or_panic(last.split("Reports from the Knights").next(), "own words");
+    assert!(own_words.contains("Check it."), "{own_words}");
+    assert!(!own_words.contains(ask), "{own_words}");
+}
+
 #[tokio::test]
 async fn a_bot_works_in_every_project_unless_limited_to_some() {
     let (_data_dir, handle) = start_daemon().await;
