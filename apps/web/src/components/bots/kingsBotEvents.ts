@@ -75,7 +75,7 @@ export function deriveKingsBotEvent(
     ) {
       return {
         ...phase("Listening", item.type === "approval_request" ? "PermissionCheck" : null, item.id),
-        expression: "Patient",
+        expression: "Focused",
       };
     }
   }

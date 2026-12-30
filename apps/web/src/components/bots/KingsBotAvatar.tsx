@@ -5,7 +5,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import poster from "../../assets/kingscode-bot.webp";
 import { useKingsBotEvents, type KingsBotEvent } from "./kingsBotEvents";
 import { bindKingsBotInputs, requestKingsBotGesture } from "./kingsBotInputs";
-import { BOT_SHAPES, BOT_FINISHES } from "./kingsBotSettings";
+import { BOT_FINISHES, BOT_SPRITE_COLUMNS, resolveBotShape } from "./kingsBotSettings";
 import type { BotAvatarReaction, BotMood } from "./botAvatar.logic";
 import { type KingsBotActivity, kingsBotGesture, kingsBotPose } from "./kingsBot.logic";
 import { kingsBotCanvasSize } from "./kingsBotCanvas.logic";
@@ -49,7 +49,7 @@ interface Props {
 
 /** Reserve a live canvas only while visible. The fallback matches the saved appearance. */
 export function KingsBotAvatar(props: Props) {
-  const column = Math.max(0, BOT_SHAPES.indexOf(props.avatar.botShape ?? BOT_SHAPES[0]));
+  const column = BOT_SPRITE_COLUMNS[resolveBotShape(props.avatar.botShape)];
   const row = Math.max(0, BOT_FINISHES.indexOf(props.avatar.finish ?? BOT_FINISHES[0]));
   const host = useRef<HTMLSpanElement>(null);
   const [active, setActive] = useState(false);
@@ -317,7 +317,7 @@ function LiveKingsBot({
 
   useEffect(() => {
     if (!model) return;
-    model.enum("botShape")!.value = avatar.botShape ?? BOT_SHAPES[0];
+    model.enum("botShape")!.value = resolveBotShape(avatar.botShape);
     model.enum("finish")!.value = avatar.finish ?? BOT_FINISHES[0];
     model.boolean("gentleMotion")!.value = gentle;
     model.boolean("fetchActive")!.value = preview?.fetchActive ?? false;
