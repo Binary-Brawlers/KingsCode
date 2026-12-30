@@ -3617,6 +3617,21 @@ async fn dispatch_rpc_inner(
             state.auth.previews.close(auth, &parsed.token);
             serialize_result(kingscode_protocol::PreviewCloseTunnelResult {})
         }
+        "local_servers.stop" => {
+            #[derive(serde::Deserialize)]
+            struct StopParams {
+                pid: u32,
+                port: u16,
+            }
+            let StopParams { pid, port } = match parse_params(params) {
+                Ok(parsed) => parsed,
+                Err(error) => return Err(error),
+            };
+            match state.local_servers.stop(state, pid, port).await {
+                Ok(()) => Ok(RawRpcResponseJson::from_static(r#"{"stopped":true}"#)),
+                Err(error) => Err(error.into_rpc_error()),
+            }
+        }
         "local_servers.unsubscribe" => {
             subs.remove_local_servers_task(req_seq);
             Ok(RawRpcResponseJson::from_static(r#"{"unsubscribed":true}"#))
