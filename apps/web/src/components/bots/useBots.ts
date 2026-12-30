@@ -240,8 +240,7 @@ export function deleteBotSkill(id: string, name: string): Promise<BotSkillDelete
 export async function listDiscoverableSkills(
   projectCwd?: string,
 ): Promise<ReadonlyArray<BotDiscoverableSkill>> {
-  const input: BotSkillCatalogInput =
-    projectCwd === undefined ? {} : { projectCwd };
+  const input: BotSkillCatalogInput = projectCwd === undefined ? {} : { projectCwd };
   const result = await request<BotSkillCatalogResult>("bots.skills.catalog", input);
   return result.skills;
 }
@@ -300,10 +299,7 @@ export async function updateBotKnowledge(
 }
 
 /** Remove an entry from a specialist's knowledge pack (never deletes live mounted folders). */
-export function deleteBotKnowledge(
-  id: string,
-  entryId: string,
-): Promise<BotKnowledgeDeleteResult> {
+export function deleteBotKnowledge(id: string, entryId: string): Promise<BotKnowledgeDeleteResult> {
   const input: BotKnowledgeDeleteInput = { id, entryId };
   return request<BotKnowledgeDeleteResult>("bots.knowledge.delete", input);
 }
@@ -339,6 +335,11 @@ export interface RunBotNowOptions {
 }
 
 /** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
+/** The daemon admits the first run and owns every later handoff. */
+export function runKnightOrder(steps: BotRunNowInput[]): Promise<BotRunNowResult> {
+  return request<BotRunNowResult>("bots.runOrder", steps);
+}
+
 export function runBotNow(
   id: string,
   promptOrOptions?: string | RunBotNowOptions,

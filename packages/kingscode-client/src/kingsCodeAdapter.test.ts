@@ -770,6 +770,33 @@ describe("KingsCode adapter preview forwarding", () => {
       ["preview.close", { threadId }],
     ]);
   });
+
+  it("stops a local server and explains why one can't be stopped", async () => {
+    const input = { pid: 4242, port: 3000 };
+    const rpc = vi
+      .fn()
+      .mockReturnValueOnce({ stopped: true })
+      .mockImplementationOnce(() => {
+        throw new DaemonRpcError({ code: "local_server_shared_group", message: "shared" });
+      });
+    await runPreview(
+      remoteConnection,
+      (client) =>
+        Effect.gen(function* () {
+          yield* client[WS_METHODS.previewStopLocalServer](input);
+          const error = yield* Effect.flip(client[WS_METHODS.previewStopLocalServer](input));
+          expect(error).toMatchObject({
+            _tag: "PreviewStopLocalServerError",
+            reason: "shared-group",
+          });
+        }),
+      rpc,
+    );
+    expect(rpc.mock.calls).toEqual([
+      ["local_servers.stop", input],
+      ["local_servers.stop", input],
+    ]);
+  });
 });
 
 function sampleClaudeProbe(overrides: Partial<AgentProbe> = {}): AgentProbe {
@@ -5004,6 +5031,124 @@ describe("kingsCodeAdapter", () => {
             cwd: "/tmp/wt-path",
             path: "logo.png",
           });
+
+          const hostMediaRes = yield* session.client[WS_METHODS.assetsCreateUrl]({
+            resource: {
+              _tag: "media-file",
+              threadId: ThreadId.make("t-wt"),
+              path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+            },
+          });
+          expect(hostMediaRes.relativeUrl).toBe("/api/assets/tok123/logo.png");
+          expect(rpcCalls.filter(([m]) => m === "attachment.create_asset_url").at(-1)?.[1]).toEqual(
+            {
+              cwd: "/tmp/wt-path",
+              path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+              allowHostMedia: true,
+            },
+          );
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+  });
+
+  it("maps daemon attachment.create_asset_url errors to typed AssetAccessError instances", async () => {
+    let nextError: DaemonRpcError | null = null;
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      subscribeTopic: () => () => undefined,
+      subscribePtyBinary: () => () => undefined,
+      onConnectionStateChange: () => () => undefined,
+      onAuthError: () => () => undefined,
+      getConnectionState: () => ({ status: "connected" as const }),
+      dispose: () => undefined,
+      request: async <T>(method: string): Promise<T> => {
+        switch (method) {
+          case "system.info":
+            return sampleSystemInfo() as T;
+          case "system.env_health":
+            return sampleEnvHealth() as T;
+          case "system.settings_get":
+            return { settings: sampleAppSettings() } satisfies SystemSettingsGetResult as T;
+          case "system.ui_settings_get":
+            return { settings: null } satisfies SystemUiSettingsGetResult as T;
+          case "thread.get":
+            return {
+              thread: {
+                id: "t-wt",
+                projectId: "p-1",
+                title: "WT",
+                providerAgentId: "claude",
+                model: null,
+                worktreePath: "/tmp/wt-path",
+                branch: null,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                status: "idle",
+                createdAtMs: 1_700_000_000_000,
+                updatedAtMs: 1_700_000_000_000,
+                archivedAtMs: null,
+                lastViewedAtMs: null,
+                pinnedAtMs: null,
+                isUnread: false,
+                activeTurnId: null,
+                latestTurnStatus: null,
+                latestTurnStartedAtMs: null,
+                latestTurnFinishedAtMs: null,
+              },
+              turns: [],
+              pendingApprovals: [],
+            } as T;
+          case "attachment.create_asset_url":
+            if (nextError) throw nextError;
+            throw new Error("Expected nextError to be set");
+          default:
+            throw new Error(`Unexpected RPC: ${method}`);
+        }
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          const resource = {
+            _tag: "media-file" as const,
+            threadId: ThreadId.make("t-wt"),
+            path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+          };
+
+          nextError = new DaemonRpcError({ code: "not_found", message: "missing" });
+          const notFound = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(notFound._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
+          nextError = new DaemonRpcError({ code: "outside_root", message: "outside" });
+          const outside = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(outside._tag).toBe("AssetWorkspacePathValidationError");
+
+          nextError = new DaemonRpcError({
+            code: "invalid_params",
+            message:
+              "only previewable media and document files can be loaded outside the workspace",
+          });
+          const unsupported = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(unsupported._tag).toBe("AssetPreviewTypeValidationError");
+
+          nextError = new DaemonRpcError({
+            code: "forbidden",
+            message: "This client lacks the filesystem:read permission",
+          });
+          const forbidden = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(forbidden._tag).toBe("EnvironmentAuthorizationError");
         }),
       ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
     );

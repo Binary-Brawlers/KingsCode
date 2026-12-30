@@ -1,11 +1,11 @@
 import botUrl from "../../assets/kingscode-bot.riv?url";
 import { drawsInSoftware } from "./softwareGraphics";
 
-type Runtime = Pick<typeof import("@rive-app/webgl2"), "Rive" | "RuntimeLoader">;
+type Runtime = Pick<typeof import("@rive-app/webgl2"), "Fit" | "Layout" | "Rive" | "RuntimeLoader">;
 export type KingsBotBackend = "webgpu" | "webgl2";
 
 let webGpuFailed = false;
-let renderer: Promise<{ runtime: Runtime; backend: KingsBotBackend }> | undefined;
+let renderer: Promise<{ readonly runtime: Runtime; readonly backend: KingsBotBackend }> | undefined;
 
 /** Later avatars go straight to WebGL once WebGPU has failed in this window. */
 export function rejectWebGpu() {
@@ -80,11 +80,16 @@ async function loadRenderer() {
   return { runtime, backend: gpu ? "webgpu" : "webgl2" } as const;
 }
 
-export async function loadKingsBot() {
+/** The Rive player alone. KingsBot and the knights share it. */
+export function loadRiveRenderer() {
   renderer ??= loadRenderer().catch((error: unknown) => {
     renderer = undefined;
     throw error;
   });
-  const [{ runtime, backend }, buffer] = await Promise.all([renderer, loadArtboard()]);
+  return renderer;
+}
+
+export async function loadKingsBot() {
+  const [{ runtime, backend }, buffer] = await Promise.all([loadRiveRenderer(), loadArtboard()]);
   return { Rive: runtime.Rive, buffer, backend };
 }

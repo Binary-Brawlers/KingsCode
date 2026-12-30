@@ -22,10 +22,10 @@ function MachineBots({ environmentId }: { readonly environmentId: string }) {
 
   return (
     <AutomationScroll refreshing={refreshing} onRefresh={() => void refreshBots()}>
-      <Stack.Screen options={{ title: "Bots" }} />
-      <AutomationGroup title={machine?.label ?? "Bots"} machine={machine ? { status } : undefined}>
+      <Stack.Screen options={{ title: "Knights" }} />
+      <AutomationGroup title={machine?.label ?? "Knights"} machine={machine ? { status } : undefined}>
         {failed && (
-          <AutomationNotice message="Could not load all bot information. Pull to retry." error />
+          <AutomationNotice message="Could not load everything about your knights. Pull to retry." error />
         )}
         {snapshot?.bots.map((bot) => (
           <BrowserRow

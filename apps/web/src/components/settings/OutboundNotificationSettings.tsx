@@ -26,7 +26,7 @@ const EVENT_LABELS = [
   ["secretRequested", msg("Secret requested")],
   ["turnCompleted", msg("Run finished")],
   ["turnFailed", msg("Run failed")],
-  ["botNotification", msg("Bot notification")],
+  ["botNotification", msg("Knight notification")],
 ] as const;
 
 type SaveState = "idle" | "invalid" | "saving" | "saved" | { error: string };

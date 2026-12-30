@@ -63,6 +63,117 @@ pub enum BotAvatarFinish {
     RetroCRT,
 }
 
+/// How the surface of a knight's armour looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightFinish {
+    #[default]
+    Clay,
+    Polished,
+    Gold,
+    DarkSteel,
+}
+
+/// The shape of a knight's helmet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightHelmet {
+    #[default]
+    Classic,
+    Round,
+    Stern,
+}
+
+/// What a knight wears at the sides of the helmet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightSides {
+    #[default]
+    Studs,
+    Wings,
+    Horns,
+    None,
+}
+
+/// What a knight wears on top of the helmet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightTop {
+    #[default]
+    Plume,
+    Brush,
+    Feather,
+    None,
+}
+
+/// What a knight wears round the neck.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightNeck {
+    #[default]
+    Scarf,
+    Cape,
+    Collar,
+    None,
+}
+
+/// The sign on a knight's chest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightEmblem {
+    #[default]
+    Star,
+    Shield,
+    Bolt,
+    Heart,
+    Leaf,
+    Code,
+    None,
+}
+
+/// What a knight holds in one hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "PascalCase")]
+pub enum KnightItem {
+    #[default]
+    None,
+    Sword,
+    Shield,
+    Quill,
+    Scroll,
+    MagnifyingGlass,
+    Lantern,
+    Hammer,
+    Paintbrush,
+    Flag,
+}
+
+/// How an agent's knight is dressed. The names are the ones the knights' Rive file uses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct KnightLook {
+    #[serde(default)]
+    pub finish: KnightFinish,
+    #[serde(default)]
+    pub helmet: KnightHelmet,
+    #[serde(default)]
+    pub sides: KnightSides,
+    #[serde(default)]
+    pub top: KnightTop,
+    #[serde(default)]
+    pub neck: KnightNeck,
+    #[serde(default)]
+    pub emblem: KnightEmblem,
+    #[serde(default)]
+    pub right_hand: KnightItem,
+    #[serde(default)]
+    pub left_hand: KnightItem,
+    /// A `#rrggbb` color, as are the others.
+    pub armor_color: String,
+    pub cloth_color: String,
+    pub plume_color: String,
+}
+
 /// A bot's avatar: a drawn style, its main color, and a seed that varies the details. Avatars
 /// saved before styles existed (an emoji and a color) read as an orb in their color.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -85,6 +196,11 @@ pub struct BotAvatar {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub finish: Option<BotAvatarFinish>,
+    /// How the agent's knight is dressed. Without it the look follows from the agent itself.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub knight: Option<KnightLook>,
 }
 
 #[cfg(test)]
@@ -102,6 +218,7 @@ mod avatar_tests {
         assert_eq!(decoded.seed, 0);
         assert_eq!(decoded.bot_shape, None);
         assert_eq!(decoded.finish, None);
+        assert_eq!(decoded.knight, None);
 
         let encoded_legacy = match serde_json::to_value(&decoded) {
             Ok(value) => value,
@@ -109,6 +226,7 @@ mod avatar_tests {
         };
         assert!(encoded_legacy.get("botShape").is_none());
         assert!(encoded_legacy.get("finish").is_none());
+        assert!(encoded_legacy.get("knight").is_none());
 
         let avatar = BotAvatar {
             bot_shape: Some(BotAvatarShape::NekoCore),
@@ -1098,6 +1216,10 @@ pub struct BotItemQuestion {
     pub options: Vec<String>,
     /// One of `options`, when the bot has a preference.
     pub recommended: Option<String>,
+    /// Only `options` can answer it: KingsCode acts on the choice itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub only_options: bool,
 }
 
 /// Something related to an item: a chat or a page.

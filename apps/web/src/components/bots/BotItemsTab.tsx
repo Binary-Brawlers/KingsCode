@@ -414,7 +414,7 @@ function BotItemDetail({
               size="sm"
               rows={2}
               value={comment}
-              placeholder={gt("Anything the bot should know?")}
+              placeholder={gt("Anything the knight should know?")}
               onChange={(event) => setComment(event.target.value)}
             />
             <Button

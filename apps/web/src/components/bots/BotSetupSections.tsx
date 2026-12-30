@@ -1,13 +1,11 @@
 import type {
   Bot,
-  BotAvatar as BotAvatarValue,
   BotHomeFile,
   BotLimits,
   BotNotificationPolicy,
   BotNotificationTone,
 } from "@kingscode/protocol";
 import type { ModelSelection } from "@kingscode/contracts";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
@@ -15,12 +13,14 @@ import {
   CheckIcon,
   CopyIcon,
   PlusIcon,
+  SparklesIcon,
   Volume2Icon,
   XIcon,
 } from "lucide-react";
-import { Activity, useEffect, useState } from "react";
+import { Activity, createContext, use, useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { cn } from "../../lib/utils";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -28,13 +28,21 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
-import { BotAvatarPicker } from "./BotAvatarPicker";
+import { knightLook, sameKnightLook } from "../knights/knightLook.logic";
+import { KnightWardrobe } from "../knights/KnightWardrobe";
 import { BotCapabilityMatrix } from "./BotCapabilityMatrix";
-import { BotModelPicker, modelSelectionFromTask, taskModelSelection } from "./BotModelPicker";
 import { BotKnowledgeSection } from "./BotKnowledgeSection";
+import { BotModelPicker } from "./BotModelPicker";
+import { modelSelectionFromTask, taskModelSelection } from "./botModel.logic";
 import { BotSkillsSection } from "./BotSkillsSection";
+import { BotTestDrivePanel } from "./BotTestDrivePanel";
 import { BotTriggersTab } from "./BotTriggersTab";
-import { type BotAvatarReaction, resolveBotAvatar } from "./botAvatar.logic";
+import { resolveBotAvatar } from "./botAvatar.logic";
+import {
+  appendInstructionRule,
+  QUICK_RULE_CHIPS,
+  sharpenInstructions,
+} from "./botQuickDraft.logic";
 import {
   addMemoryNote,
   parseMemoryNotes,
@@ -44,7 +52,7 @@ import {
   type SoulSections,
 } from "./botSetup.logic";
 import { BOT_NOTIFICATION_TONES, playBotTone, toneLabel } from "./botSounds";
-import { deleteBot, readBotHome, setBotPaused, updateBot, writeBotHome } from "./useBots";
+import { readBotHome, updateBot, writeBotHome } from "./useBots";
 
 /** The most backup models a bot may keep; the daemon refuses more. */
 const MAX_BACKUPS = 3;
@@ -62,72 +70,132 @@ export const BOT_SETUP_SECTIONS = [
   { id: "limits", label: msg("Safety") },
 ] as const;
 
+export type BotSetupSectionId = (typeof BOT_SETUP_SECTIONS)[number]["id"];
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function scrollToSetupSection(section: string) {
-  document
-    .getElementById(`bot-setup-${section}`)
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-export function BotSetupTab({
-  onReaction,
-  bot,
-  bots,
-}: {
-  readonly bot: Bot;
-  readonly onReaction: (reaction: BotAvatarReaction) => void;
-  /** The `useBots` snapshot; its identity changes whenever the daemon pushes on the `bots` topic. */
-  readonly bots: ReadonlyArray<Bot>;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const search = useSearch({ from: "/_chat/bots" });
-
-  useEffect(() => {
-    if (search.section !== undefined) scrollToSetupSection(search.section);
-  }, [search.section]);
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-3xl space-y-8 px-1 pb-16 sm:px-2 [&>section]:scroll-mt-16">
-        <nav
-          aria-label={gt("Setup sections")}
-          className="sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-b border-border/60 bg-background/95 px-2 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/85"
-        >
-          {BOT_SETUP_SECTIONS.map((section) => (
-            <Button
-              key={section.id}
-              render={
-                <Link
-                  to="/bots"
-                  search={{ bot: bot.id, tab: "setup", section: section.id }}
-                  resetScroll={false}
-                  onClick={() => {
-                    if (search.section === section.id) scrollToSetupSection(section.id);
-                  }}
-                  activeProps={{ "aria-current": "location" }}
-                />
-              }
-              size="xs"
-              variant="ghost-muted"
-              className="rounded-full border-border/60 bg-muted/35 px-2.5 data-[status=active]:border-primary/30 data-[status=active]:text-foreground"
-            >
-              {messages(section.label)}
-            </Button>
-          ))}
-        </nav>
-        <BotSetupSections bot={bot} bots={bots} />
-        <DangerZoneSection bot={bot} onReaction={onReaction} />
-        <BotHomeFooter path={bot.homePath} />
-      </div>
-    </div>
+function modelSelectionsEqual(a: ModelSelection, b: ModelSelection): boolean {
+  if (a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const optsA = a.options ?? [];
+  const optsB = b.options ?? [];
+  if (optsA.length !== optsB.length) return false;
+  return optsA.every(
+    (opt, index) => opt.id === optsB[index]?.id && opt.value === optsB[index]?.value,
   );
 }
 
-/** Settings shows one section at a time. The bot's Setup tab shows the full form. */
+interface SetupDraftEntry {
+  readonly label: string;
+  readonly dirty: boolean;
+  readonly saving: boolean;
+  readonly save: () => Promise<boolean>;
+  readonly discard: () => void;
+}
+
+interface SetupDraftSnapshot {
+  readonly dirtyIds: ReadonlyArray<BotSetupSectionId>;
+  readonly labelsById: Readonly<Partial<Record<BotSetupSectionId, string>>>;
+  readonly anySaving: boolean;
+}
+
+export const EMPTY_DRAFT_SNAPSHOT: SetupDraftSnapshot = {
+  dirtyIds: [],
+  labelsById: {},
+  anySaving: false,
+};
+
+/** Gathers what is not saved yet from every editor in it, so one button can save them all. */
+export function createSetupDraftRegistry() {
+  const entries = new Map<BotSetupSectionId, SetupDraftEntry>();
+  const listeners = new Set<() => void>();
+  let snapshot: SetupDraftSnapshot = EMPTY_DRAFT_SNAPSHOT;
+
+  const rebuild = () => {
+    const dirtyIds: BotSetupSectionId[] = [];
+    const labelsById: Partial<Record<BotSetupSectionId, string>> = {};
+    let anySaving = false;
+    for (const [id, entry] of entries) {
+      if (entry.dirty) {
+        dirtyIds.push(id);
+        labelsById[id] = entry.label;
+      }
+      if (entry.saving) anySaving = true;
+    }
+    snapshot = { dirtyIds, labelsById, anySaving };
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    set: (id: BotSetupSectionId, entry: SetupDraftEntry) => {
+      const prev = entries.get(id);
+      entries.set(id, entry);
+      if (
+        prev === undefined ||
+        prev.dirty !== entry.dirty ||
+        prev.saving !== entry.saving ||
+        prev.label !== entry.label
+      ) {
+        rebuild();
+      }
+    },
+    remove: (id: BotSetupSectionId) => {
+      if (entries.delete(id)) rebuild();
+    },
+    /** Resolves to whether everything was saved. */
+    saveAll: async () => {
+      let saved = true;
+      for (const entry of entries.values()) {
+        if (entry.dirty && !(await entry.save())) saved = false;
+      }
+      return saved;
+    },
+    discardAll: () => {
+      for (const entry of entries.values()) {
+        if (entry.dirty) entry.discard();
+      }
+    },
+  };
+}
+
+type SetupDraftRegistry = ReturnType<typeof createSetupDraftRegistry>;
+
+export const SetupDraftContext = createContext<SetupDraftRegistry | null>(null);
+
+function useRegisterSetupDraft(id: BotSetupSectionId, entry: SetupDraftEntry) {
+  const registry = use(SetupDraftContext);
+  const latestRef = useRef(entry);
+  // Keep latest callbacks accessible without re-subscribing listeners on every keystroke.
+  latestRef.current = entry;
+
+  useEffect(() => {
+    if (registry === null) return;
+    registry.set(id, {
+      label: entry.label,
+      dirty: entry.dirty,
+      saving: entry.saving,
+      save: () => latestRef.current.save(),
+      discard: () => latestRef.current.discard(),
+    });
+  }, [registry, id, entry.label, entry.dirty, entry.saving]);
+
+  useEffect(() => {
+    if (registry === null) return;
+    return () => {
+      registry.remove(id);
+    };
+  }, [registry, id]);
+}
+
+/** Settings shows one section at a time and keeps the drafts of the others. */
 export function BotSetupSections({
   bot,
   bots,
@@ -135,17 +203,17 @@ export function BotSetupSections({
 }: {
   readonly bot: Bot;
   readonly bots: ReadonlyArray<Bot>;
-  readonly section?: (typeof BOT_SETUP_SECTIONS)[number]["id"];
+  readonly section?: BotSetupSectionId;
 }) {
   const gt = useGT();
   const sections = {
     profile: <ProfileSection key={bot.id} bot={bot} />,
-    instructions: <InstructionsSection botId={bot.id} />,
+    instructions: <InstructionsSection key={bot.id} bot={bot} />,
     schedule: (
       <SettingsSection id="bot-setup-schedule" title={gt("When it works")} variant="plain">
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {gt(
-            "Pick a schedule or event so this bot checks in automatically. Without one, it only works when you ask.",
+            "Pick a schedule or event so this knight checks in automatically. Without one, it only works when you ask.",
           )}
         </p>
         <BotTriggersTab bot={bot} bots={bots} embedded />
@@ -156,8 +224,8 @@ export function BotSetupSections({
     skills: <BotSkillsSection bot={bot} bots={bots} />,
     knowledge: <BotKnowledgeSection bot={bot} bots={bots} />,
     permissions: <BotCapabilityMatrix bot={bot} />,
-    brain: <BrainSection bot={bot} />,
-    limits: <LimitsSection bot={bot} />,
+    brain: <BrainSection key={bot.id} bot={bot} />,
+    limits: <LimitsSection key={bot.id} bot={bot} />,
   };
   // Keep drafts when switching sections, without loading editors before they are opened.
   const [opened, setOpened] = useState([section]);
@@ -171,47 +239,41 @@ export function BotSetupSections({
   );
 }
 
-function BotHomeFooter({ path }: { readonly path: string }) {
+export function BotHomeFooter({ path }: { readonly path: string }) {
   const gt = useGT();
   const [error, setError] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onError: (cause) => setError(cause.message),
   });
   return (
-    <footer className="px-3 sm:px-4">
-      <details className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5">
-        <summary className="cursor-pointer list-none text-xs font-medium text-muted-foreground hover:text-foreground">
-          {gt("Files on your computer")}
-        </summary>
-        <div className="mt-2.5 space-y-2">
-          <p className="text-xs text-muted-foreground">
-            {gt("Your bot's instructions, guides, and notes are stored in this folder.")}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="max-w-full rounded-full border border-border/70 bg-muted/45 px-3 py-1 font-mono text-xs break-all">
-              {path}
-            </code>
-            <Button
-              size="xs"
-              variant="outline"
-              className="rounded-full"
-              onClick={() => {
-                setError(null);
-                copyToClipboard(path);
-              }}
-            >
-              {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-              {isCopied ? gt("Copied") : gt("Copy path")}
-            </Button>
-          </div>
-          {error === null ? null : (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          )}
+    <SettingsSection id="bot-setup-files" title={gt("Files on your computer")}>
+      <div className="space-y-2.5 px-3 py-4 sm:px-4">
+        <p className="text-xs text-muted-foreground">
+          {gt("Your knight's instructions, guides, and notes are stored in this folder.")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="max-w-full rounded-lg border border-border/70 bg-muted/45 px-3 py-1.5 font-mono text-xs break-all">
+            {path}
+          </code>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setError(null);
+              copyToClipboard(path);
+            }}
+          >
+            {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+            {isCopied ? gt("Copied") : gt("Copy path")}
+          </Button>
         </div>
-      </details>
-    </footer>
+        {error === null ? null : (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </SettingsSection>
   );
 }
 
@@ -227,8 +289,16 @@ function SaveRow({
   readonly onSave: () => void;
 }) {
   const gt = useGT();
+  const hasUnifiedBar = use(SetupDraftContext) !== null;
+  if (hasUnifiedBar) {
+    return error === null ? null : (
+      <p role="alert" className="pt-1 text-xs text-destructive">
+        {error}
+      </p>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
       {error === null ? null : (
         <p role="alert" className="mr-auto text-xs text-destructive">
           {error}
@@ -246,62 +316,112 @@ function ProfileSection({ bot }: { readonly bot: Bot }) {
   const savedAvatar = resolveBotAvatar(bot.avatar, bot.id);
   const [name, setName] = useState(bot.name);
   const [purpose, setPurpose] = useState(bot.purpose);
-  const [avatar, setAvatar] = useState<BotAvatarValue>(savedAvatar);
+  const savedLook = knightLook(bot);
+  const [look, setLook] = useState(savedLook);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty =
     name.trim() !== bot.name ||
     purpose.trim() !== bot.purpose ||
-    avatar.color !== savedAvatar.color ||
-    avatar.botShape !== savedAvatar.botShape ||
-    avatar.finish !== savedAvatar.finish;
+    !sameKnightLook(look, savedLook);
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(gt("Give the bot a name."));
-      return;
+      setError(gt("Give the knight a name."));
+      return false;
     }
     setSaving(true);
+    setSaved(false);
     setError(null);
+    let ok = false;
     try {
-      await updateBot({ id: bot.id, name: trimmed, purpose: purpose.trim(), avatar });
+      await updateBot({
+        id: bot.id,
+        name: trimmed,
+        purpose: purpose.trim(),
+        avatar: { ...savedAvatar, knight: look },
+      });
+      setSaved(true);
+      ok = true;
     } catch (cause) {
       setError(errorText(cause));
     }
     setSaving(false);
+    return ok;
   };
 
+  const discard = () => {
+    setName(bot.name);
+    setPurpose(bot.purpose);
+    setLook(savedLook);
+    setError(null);
+    setSaved(false);
+  };
+
+  useRegisterSetupDraft("profile", {
+    label: gt("Profile & look"),
+    dirty,
+    saving,
+    save,
+    discard,
+  });
+
   return (
-    <SettingsSection id="bot-setup-profile" title={gt("Profile")}>
-      <div className="space-y-4 px-3 py-4 sm:px-4">
-        <BotAvatarPicker value={avatar} onChange={setAvatar} disabled={saving} />
-        <label className="grid gap-1.5" htmlFor="bot-setup-name">
-          <span className="text-sm font-medium">{gt("Name")}</span>
-          <Input
-            id="bot-setup-name"
-            value={name}
-            autoComplete="off"
-            onChange={(event) => setName(event.target.value)}
+    <SettingsSection
+      id="bot-setup-profile"
+      title={gt("Profile & look")}
+      titleAction={<HomeFileStatus dirty={dirty} saved={saved} />}
+    >
+      <div className="space-y-5 px-3 py-4 sm:px-4">
+        <div className="space-y-4">
+          <label className="grid gap-1.5" htmlFor="bot-setup-name">
+            <span className="text-sm font-medium">{gt("Name")}</span>
+            <Input
+              id="bot-setup-name"
+              value={name}
+              autoComplete="off"
+              onChange={(event) => {
+                setSaved(false);
+                setName(event.target.value);
+              }}
+            />
+          </label>
+          <label className="grid gap-1.5" htmlFor="bot-setup-purpose">
+            <span className="text-sm font-medium">{gt("What it's for")}</span>
+            <Textarea
+              id="bot-setup-purpose"
+              rows={2}
+              value={purpose}
+              placeholder={gt("One sentence, shown on its card.")}
+              onChange={(event) => {
+                setSaved(false);
+                setPurpose(event.target.value);
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="border-t border-border/50 pt-4">
+          <p className="mb-3 text-sm font-medium">{gt("Appearance")}</p>
+          <KnightWardrobe
+            value={look}
+            onChange={(next) => {
+              setSaved(false);
+              setLook(next);
+            }}
+            disabled={saving}
           />
-        </label>
-        <label className="grid gap-1.5" htmlFor="bot-setup-purpose">
-          <span className="text-sm font-medium">{gt("What it's for")}</span>
-          <Textarea
-            id="bot-setup-purpose"
-            rows={2}
-            value={purpose}
-            placeholder={gt("One sentence, shown on its card.")}
-            onChange={(event) => setPurpose(event.target.value)}
-          />
-        </label>
+        </div>
+
         <SaveRow saving={saving} dirty={dirty} error={error} onSave={() => void save()} />
       </div>
     </SettingsSection>
   );
 }
 
-function useBotHomeFile(botId: string, file: BotHomeFile) {
+export function useBotHomeFile(botId: string, file: BotHomeFile) {
   const gt = useGT();
   const [savedContent, setSavedContent] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -328,6 +448,8 @@ function useBotHomeFile(botId: string, file: BotHomeFile) {
     setError(null);
     setAttempt((current) => current + 1);
   };
+
+  const clearError = () => setError(null);
 
   const save = async (edit: string | ((latest: string) => string | null)) => {
     if (savedContent === null || saving) return false;
@@ -367,7 +489,7 @@ function useBotHomeFile(botId: string, file: BotHomeFile) {
     return true;
   };
 
-  return { savedContent, saving, saved, error, retry, save };
+  return { savedContent, saving, saved, error, retry, clearError, save };
 }
 
 function HomeFileStatus({ dirty, saved }: { readonly dirty: boolean; readonly saved: boolean }) {
@@ -420,10 +542,10 @@ const SOUL_FIELDS = [
   { key: "style", label: msg("Tone & style") },
 ] as const;
 
-function InstructionsSection({ botId }: { readonly botId: string }) {
+function InstructionsSection({ bot }: { readonly bot: Bot }) {
   const gt = useGT();
   const messages = useMessages();
-  const file = useBotHomeFile(botId, "soul");
+  const file = useBotHomeFile(bot.id, "soul");
   const [mode, setMode] = useState<"structured" | "raw">("structured");
   const [draft, setDraft] = useState<{ raw: string } | { sections: SoulSections } | null>(null);
   const sections =
@@ -433,92 +555,176 @@ function InstructionsSection({ botId }: { readonly botId: string }) {
   const content = draft && "raw" in draft ? draft.raw : serializeSoulSections(sections);
   const dirty = file.savedContent !== null && content !== file.savedContent;
 
+  const saveInstructions = async (): Promise<boolean> => {
+    const ok = await file.save((latest) => {
+      const saved = file.savedContent ?? "";
+      if (latest === saved) return content;
+      // Importing a skill adds a summary to the end; keep it after this edit.
+      const base = saved.trimEnd();
+      return latest.startsWith(`${base}\n`)
+        ? `${content.trimEnd()}${latest.slice(base.length)}`
+        : null;
+    });
+    if (ok) setDraft(null);
+    return ok;
+  };
+
+  const discard = () => {
+    setDraft(null);
+    file.clearError();
+  };
+
+  useRegisterSetupDraft("instructions", {
+    label: gt("Instructions"),
+    dirty,
+    saving: file.saving,
+    save: saveInstructions,
+    discard,
+  });
+
+  const handleAutoFill = () => {
+    const sharpened = sharpenInstructions({
+      name: bot.name,
+      purpose: bot.purpose,
+      existingSoul: content,
+    });
+    if (mode === "raw") {
+      setDraft({ raw: sharpened });
+    } else {
+      setDraft({ sections: parseSoulSections(sharpened) });
+    }
+  };
+
+  const handleAddRuleChip = (rule: string) => {
+    const updated = appendInstructionRule(content, rule);
+    if (mode === "raw") {
+      setDraft({ raw: updated });
+    } else {
+      setDraft({ sections: parseSoulSections(updated) });
+    }
+  };
+
   return (
-    <SettingsSection
-      id="bot-setup-instructions"
-      title={gt("Instructions")}
-      titleAction={<HomeFileStatus dirty={dirty} saved={file.saved} />}
-      headerAction={
-        <ToggleGroup
-          aria-label={gt("Instructions editor")}
-          value={[mode]}
-          onValueChange={([next]) => {
-            if (next === "raw" || next === "structured") setMode(next);
-          }}
-        >
-          <ToggleGroupItem value="structured">{gt("Simple")}</ToggleGroupItem>
-          <ToggleGroupItem value="raw">{gt("Markdown")}</ToggleGroupItem>
-        </ToggleGroup>
-      }
-    >
-      <div className="space-y-3 px-3 py-4 sm:px-4">
-        <p className="text-xs text-muted-foreground">
-          {gt("Tell the bot who it is, how it should help, and any rules to follow.")}
-        </p>
-        {file.savedContent === null ? (
-          <HomeFileLoading error={file.error} onRetry={file.retry} />
-        ) : (
-          <>
-            {mode === "raw" ? (
-              <Textarea
-                aria-label={gt("Instructions Markdown")}
-                className="min-h-48 font-mono text-xs"
-                value={content}
+    <div className="space-y-4">
+      <SettingsSection
+        id="bot-setup-instructions"
+        title={gt("Instructions")}
+        titleAction={<HomeFileStatus dirty={dirty} saved={file.saved} />}
+        headerAction={
+          <ToggleGroup
+            aria-label={gt("Instructions editor")}
+            value={[mode]}
+            onValueChange={([next]) => {
+              if (next === "raw" || next === "structured") setMode(next);
+            }}
+          >
+            <ToggleGroupItem value="structured">{gt("Simple")}</ToggleGroupItem>
+            <ToggleGroupItem value="raw">{gt("Markdown")}</ToggleGroupItem>
+          </ToggleGroup>
+        }
+      >
+        <div className="space-y-3 px-3 py-4 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {gt("Tell the knight who it is, how it should help, and any rules to follow.")}
+            </p>
+            {file.savedContent !== null ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
                 disabled={file.saving}
-                onChange={(event) => setDraft({ raw: event.target.value })}
+                onClick={handleAutoFill}
+              >
+                <SparklesIcon aria-hidden="true" className="size-3.5 text-primary" />
+                {gt("Auto-fill from role")}
+              </Button>
+            ) : null}
+          </div>
+          {file.savedContent === null ? (
+            <HomeFileLoading error={file.error} onRetry={file.retry} />
+          ) : (
+            <>
+              {mode === "raw" ? (
+                <Textarea
+                  aria-label={gt("Instructions Markdown")}
+                  className="min-h-56 font-mono text-xs"
+                  value={content}
+                  disabled={file.saving}
+                  onChange={(event) => setDraft({ raw: event.target.value })}
+                />
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-1.5" aria-label={gt("Quick rules")}>
+                    {QUICK_RULE_CHIPS.map((rule) => {
+                      const included = content.toLowerCase().includes(rule.toLowerCase());
+                      return (
+                        <button
+                          key={rule}
+                          type="button"
+                          disabled={file.saving || included}
+                          aria-pressed={included}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                            included
+                              ? "border-primary/35 bg-primary/[0.08] font-medium text-foreground"
+                              : "border-border/70 bg-card/60 text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+                          )}
+                          onClick={() => handleAddRuleChip(rule)}
+                        >
+                          {included ? (
+                            <CheckIcon aria-hidden="true" className="size-3 text-primary" />
+                          ) : (
+                            <PlusIcon aria-hidden="true" className="size-3" />
+                          )}
+                          <span>{rule}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {sections.hasCustomSections ? (
+                    <p className="rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+                      {gt(
+                        "Extra custom notes are preserved. Switch to Markdown to edit the full file.",
+                      )}
+                    </p>
+                  ) : null}
+                  {SOUL_FIELDS.map((field) => (
+                    <label key={field.key} className="grid gap-1.5 text-sm font-medium">
+                      {messages(field.label)}
+                      <Textarea
+                        rows={2}
+                        value={sections[field.key]}
+                        disabled={file.saving}
+                        onChange={(event) =>
+                          setDraft({ sections: { ...sections, [field.key]: event.target.value } })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              <SaveRow
+                saving={file.saving}
+                dirty={dirty}
+                error={file.error}
+                onSave={() => void saveInstructions()}
               />
-            ) : (
-              <div className="space-y-3">
-                {sections.hasCustomSections ? (
-                  <p className="rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-                    {gt(
-                      "Extra custom notes are preserved. Switch to Markdown to edit the full file.",
-                    )}
-                  </p>
-                ) : null}
-                {SOUL_FIELDS.map((field) => (
-                  <label key={field.key} className="grid gap-1.5 text-sm font-medium">
-                    {messages(field.label)}
-                    <Textarea
-                      rows={2}
-                      value={sections[field.key]}
-                      disabled={file.saving}
-                      onChange={(event) =>
-                        setDraft({ sections: { ...sections, [field.key]: event.target.value } })
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-            )}
-            <SaveRow
-              saving={file.saving}
-              dirty={dirty}
-              error={file.error}
-              onSave={() => {
-                void file
-                  .save((latest) => {
-                    const saved = file.savedContent ?? "";
-                    if (latest === saved) return content;
-                    // Importing a skill adds a summary to the end; keep it after this edit.
-                    const base = saved.trimEnd();
-                    return latest.startsWith(`${base}\n`)
-                      ? `${content.trimEnd()}${latest.slice(base.length)}`
-                      : null;
-                  })
-                  .then((ok) => {
-                    if (ok) setDraft(null);
-                  });
-              }}
-            />
-          </>
-        )}
-      </div>
-    </SettingsSection>
+            </>
+          )}
+        </div>
+      </SettingsSection>
+
+      <BotTestDrivePanel
+        bot={bot}
+        hasUnsavedInstructions={dirty}
+        onSaveInstructionsFirst={saveInstructions}
+      />
+    </div>
   );
 }
 
-function MemorySection({ botId }: { readonly botId: string }) {
+export function MemorySection({ botId }: { readonly botId: string }) {
   const gt = useGT();
   const file = useBotHomeFile(botId, "memory");
   const [mode, setMode] = useState<"notes" | "raw">("notes");
@@ -527,6 +733,25 @@ function MemorySection({ botId }: { readonly botId: string }) {
   const content = draft ?? file.savedContent ?? "";
   const parsed = parseMemoryNotes(content);
   const dirty = file.savedContent !== null && content !== file.savedContent;
+
+  const saveRaw = async (): Promise<boolean> => {
+    const ok = await file.save((latest) => (latest === file.savedContent ? content : null));
+    if (ok) setDraft(null);
+    return ok;
+  };
+
+  const discard = () => {
+    setDraft(null);
+    file.clearError();
+  };
+
+  useRegisterSetupDraft("memory", {
+    label: gt("Memory"),
+    dirty,
+    saving: file.saving,
+    save: saveRaw,
+    discard,
+  });
 
   const remember = async () => {
     if (!note.trim()) return;
@@ -577,7 +802,7 @@ function MemorySection({ botId }: { readonly botId: string }) {
       <div className="space-y-3 px-3 py-4 sm:px-4">
         <p className="text-xs text-muted-foreground">
           {gt(
-            "Notes your bot remembers between conversations so you don't have to repeat yourself.",
+            "Notes your knight remembers between conversations so you don't have to repeat yourself.",
           )}
         </p>
         {file.savedContent === null ? (
@@ -587,7 +812,7 @@ function MemorySection({ botId }: { readonly botId: string }) {
             {mode === "raw" ? (
               <Textarea
                 aria-label={gt("Memory Markdown")}
-                className="min-h-40 font-mono text-xs"
+                className="min-h-48 font-mono text-xs"
                 value={content}
                 disabled={file.saving}
                 onChange={(event) => setDraft(event.target.value)}
@@ -656,13 +881,7 @@ function MemorySection({ botId }: { readonly botId: string }) {
                 saving={file.saving}
                 dirty={dirty}
                 error={file.error}
-                onSave={() => {
-                  void file
-                    .save((latest) => (latest === file.savedContent ? content : null))
-                    .then((ok) => {
-                      if (ok) setDraft(null);
-                    });
-                }}
+                onSave={() => void saveRaw()}
               />
             ) : file.error === null ? null : (
               <p role="alert" className="text-xs text-destructive">
@@ -679,32 +898,62 @@ function MemorySection({ botId }: { readonly botId: string }) {
 /** The bot's main model with its reasoning level, and the backups it switches to at a limit. */
 function BrainSection({ bot }: { readonly bot: Bot }) {
   const gt = useGT();
-  const [main, setMain] = useState<ModelSelection>(() =>
-    modelSelectionFromTask(bot.modelSelection),
-  );
-  const [backups, setBackups] = useState<ReadonlyArray<ModelSelection>>(() =>
-    bot.fallback.models.map(modelSelectionFromTask),
-  );
+  const savedMain = modelSelectionFromTask(bot.modelSelection);
+  const savedBackups = bot.fallback.models.map(modelSelectionFromTask);
+  const [main, setMain] = useState<ModelSelection>(() => savedMain);
+  const [backups, setBackups] = useState<ReadonlyArray<ModelSelection>>(() => savedBackups);
   const [waitForReset, setWaitForReset] = useState(bot.fallback.waitForReset);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const save = async () => {
+  const dirty =
+    !modelSelectionsEqual(main, savedMain) ||
+    waitForReset !== bot.fallback.waitForReset ||
+    backups.length !== savedBackups.length ||
+    backups.some((entry, index) => {
+      const target = savedBackups[index];
+      return target === undefined || !modelSelectionsEqual(entry, target);
+    });
+
+  const save = async (): Promise<boolean> => {
     setSaving(true);
+    setSaved(false);
     setError(null);
+    let ok = false;
     try {
       await updateBot({
         id: bot.id,
         modelSelection: taskModelSelection(main),
         fallback: { models: backups.map(taskModelSelection), waitForReset },
       });
+      setSaved(true);
+      ok = true;
     } catch (cause) {
       setError(errorText(cause));
     }
     setSaving(false);
+    return ok;
   };
 
-  const move = (index: number, by: -1 | 1) =>
+  const discard = () => {
+    setMain(savedMain);
+    setBackups(savedBackups);
+    setWaitForReset(bot.fallback.waitForReset);
+    setError(null);
+    setSaved(false);
+  };
+
+  useRegisterSetupDraft("brain", {
+    label: gt("AI model"),
+    dirty,
+    saving,
+    save,
+    discard,
+  });
+
+  const move = (index: number, by: -1 | 1) => {
+    setSaved(false);
     setBackups((current) => {
       const target = index + by;
       const moving = current[index];
@@ -715,23 +964,35 @@ function BrainSection({ bot }: { readonly bot: Bot }) {
       next[target] = moving;
       return next;
     });
+  };
 
   return (
-    <SettingsSection id="bot-setup-brain" title={gt("AI model")}>
+    <SettingsSection
+      id="bot-setup-brain"
+      title={gt("AI model")}
+      titleAction={<HomeFileStatus dirty={dirty} saved={saved} />}
+    >
       <div className="space-y-5 px-3 py-4 sm:px-4">
         <div className="grid gap-1.5">
           <span className="text-sm font-medium">{gt("Main model")}</span>
           <p className="text-xs text-muted-foreground">
-            {gt("The model the bot thinks with, and how hard it thinks.")}
+            {gt("The model the knight thinks with, and how hard it thinks.")}
           </p>
-          <BotModelPicker value={main} onChange={setMain} ariaLabel={gt("Main model")} />
+          <BotModelPicker
+            value={main}
+            onChange={(next) => {
+              setSaved(false);
+              setMain(next);
+            }}
+            ariaLabel={gt("Main model")}
+          />
         </div>
 
         <div className="grid gap-2">
           <span className="text-sm font-medium">{gt("Backup models")}</span>
           <p className="text-xs text-muted-foreground">
             {gt(
-              "When a model reaches its usage limit, the bot carries on with the next one here, then goes back to its main model once the limit resets.",
+              "When a model reaches its usage limit, the knight carries on with the next one here, then goes back to its main model once the limit resets.",
             )}
           </p>
           {backups.length === 0 ? null : (
@@ -748,11 +1009,12 @@ function BrainSection({ bot }: { readonly bot: Bot }) {
                     <BotModelPicker
                       value={backup}
                       ariaLabel={gt("Backup model {number}", { number: index + 1 })}
-                      onChange={(next) =>
+                      onChange={(next) => {
+                        setSaved(false);
                         setBackups((current) =>
                           current.map((entry, at) => (at === index ? next : entry)),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </div>
                   <Button
@@ -777,7 +1039,10 @@ function BrainSection({ bot }: { readonly bot: Bot }) {
                     size="icon-xs"
                     variant="ghost"
                     aria-label={gt("Remove backup")}
-                    onClick={() => setBackups((current) => current.filter((_, at) => at !== index))}
+                    onClick={() => {
+                      setSaved(false);
+                      setBackups((current) => current.filter((_, at) => at !== index));
+                    }}
                   >
                     <XIcon className="size-3.5" />
                   </Button>
@@ -790,7 +1055,10 @@ function BrainSection({ bot }: { readonly bot: Bot }) {
               size="sm"
               variant="outline"
               className="justify-self-start"
-              onClick={() => setBackups((current) => [...current, main])}
+              onClick={() => {
+                setSaved(false);
+                setBackups((current) => [...current, main]);
+              }}
             >
               <PlusIcon className="size-3.5" />
               {gt("Add a backup model")}
@@ -810,10 +1078,13 @@ function BrainSection({ bot }: { readonly bot: Bot }) {
           <Switch
             aria-label={gt("Wait when every model is out")}
             checked={waitForReset}
-            onCheckedChange={(checked) => setWaitForReset(Boolean(checked))}
+            onCheckedChange={(checked) => {
+              setSaved(false);
+              setWaitForReset(Boolean(checked));
+            }}
           />
         </div>
-        <SaveRow saving={saving} error={error} onSave={() => void save()} />
+        <SaveRow saving={saving} dirty={dirty} error={error} onSave={() => void save()} />
       </div>
     </SettingsSection>
   );
@@ -842,7 +1113,7 @@ const NOTIFICATION_FIELDS = [
   },
 ] as const;
 
-function NotificationsSection({ bot }: { readonly bot: Bot }) {
+export function NotificationsSection({ bot }: { readonly bot: Bot }) {
   const gt = useGT();
   const messages = useMessages();
   const [saving, setSaving] = useState(false);
@@ -885,7 +1156,7 @@ function NotificationsSection({ bot }: { readonly bot: Bot }) {
           <div className="min-w-0">
             <p className="text-sm font-medium">{gt("Sound")}</p>
             <p className="text-xs text-muted-foreground">
-              {gt("Play a sound when this bot notifies you.")}
+              {gt("Play a sound when this knight notifies you.")}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -980,44 +1251,76 @@ const LIMIT_FIELDS = [
   },
 ] as const;
 
-function LimitsSection({ bot }: { readonly bot: Bot }) {
+function buildLimitDrafts(limits: BotLimits): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    LIMIT_FIELDS.map((field) => [field.key, String(field.toInput(limits[field.key]))]),
+  );
+}
+
+export function LimitsSection({ bot }: { readonly bot: Bot }) {
   const gt = useGT();
   const messages = useMessages();
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(() =>
-    Object.fromEntries(
-      LIMIT_FIELDS.map((field) => [field.key, String(field.toInput(bot.limits[field.key]))]),
-    ),
+    buildLimitDrafts(bot.limits),
   );
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const save = async () => {
+  const dirty = LIMIT_FIELDS.some(
+    (field) => (drafts[field.key] ?? "") !== String(field.toInput(bot.limits[field.key])),
+  );
+
+  const save = async (): Promise<boolean> => {
     const next: { -readonly [K in keyof BotLimits]: number } = { ...bot.limits };
     for (const field of LIMIT_FIELDS) {
       const value = Number(drafts[field.key]);
       if (!Number.isInteger(value) || value < 0) {
         setError(gt("Use whole numbers, 0 or more."));
-        return;
+        return false;
       }
       next[field.key] = field.fromInput(value);
     }
     setSaving(true);
+    setSaved(false);
     setError(null);
+    let ok = false;
     try {
       await updateBot({ id: bot.id, limits: next });
+      setSaved(true);
+      ok = true;
     } catch (cause) {
       setError(errorText(cause));
     }
     setSaving(false);
+    return ok;
   };
 
+  const discard = () => {
+    setDrafts(buildLimitDrafts(bot.limits));
+    setError(null);
+    setSaved(false);
+  };
+
+  useRegisterSetupDraft("limits", {
+    label: gt("Safety limits"),
+    dirty,
+    saving,
+    save,
+    discard,
+  });
+
   return (
-    <SettingsSection id="bot-setup-limits" title={gt("Limits")}>
-      <details className="group">
-        <summary className="cursor-pointer list-none px-3 py-3 text-sm text-muted-foreground hover:text-foreground sm:px-4">
-          {gt("Safety limits on how often and how long it runs")}
-        </summary>
-        <div className="space-y-3 px-3 pb-4 sm:px-4">
+    <SettingsSection
+      id="bot-setup-limits"
+      title={gt("Safety limits")}
+      titleAction={<HomeFileStatus dirty={dirty} saved={saved} />}
+    >
+      <div className="space-y-4 px-3 py-4 sm:px-4">
+        <p className="text-xs text-muted-foreground">
+          {gt("Set guardrails on how often and how long this knight can run.")}
+        </p>
+        <div className="space-y-3">
           {LIMIT_FIELDS.map((field) => (
             <label
               key={field.key}
@@ -1036,99 +1339,17 @@ function LimitsSection({ bot }: { readonly bot: Bot }) {
                 min={0}
                 className="w-24"
                 value={drafts[field.key] ?? ""}
-                onChange={(event) =>
-                  setDrafts((current) => ({ ...current, [field.key]: event.target.value }))
-                }
+                onChange={(event) => {
+                  setSaved(false);
+                  setDrafts((current) => ({ ...current, [field.key]: event.target.value }));
+                }}
               />
             </label>
           ))}
-          <SaveRow saving={saving} error={error} onSave={() => void save()} />
         </div>
-      </details>
-    </SettingsSection>
-  );
-}
-
-function DangerZoneSection({
-  bot,
-  onReaction,
-}: {
-  readonly bot: Bot;
-  readonly onReaction: (reaction: BotAvatarReaction) => void;
-}) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const togglePaused = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await setBotPaused(bot.id, !bot.paused);
-    } catch (cause) {
-      setError(errorText(cause));
-    }
-    setBusy(false);
-  };
-
-  const remove = async () => {
-    if (
-      !window.confirm(
-        gt('Delete the bot "{name}"? Its chats are archived and its files are kept aside.', {
-          name: bot.name,
-        }),
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await deleteBot(bot.id);
-      void navigate({ to: "/bots", search: {} });
-    } catch (cause) {
-      setError(errorText(cause));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <SettingsSection id="bot-setup-danger" title={gt("Pause or delete")}>
-      <div className="space-y-3 px-3 py-4 sm:px-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            {bot.paused
-              ? gt("Paused bots keep their chats and memory but don't run.")
-              : gt("Pausing keeps its chats and memory but stops it from running.")}
-          </p>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void togglePaused()}>
-            {bot.paused ? gt("Resume") : gt("Pause")}
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            {gt("Deleting archives the bot's chats. Its files are kept aside.")}
-          </p>
-          <Button
-            size="sm"
-            variant="destructive-outline"
-            disabled={busy}
-            onPointerEnter={() => onReaction("worried")}
-            onPointerLeave={() => onReaction("none")}
-            onFocus={() => onReaction("worried")}
-            onBlur={() => onReaction("none")}
-            onClick={() => void remove()}
-          >
-            {gt("Delete bot")}
-          </Button>
-        </div>
-        {error === null ? null : (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        )}
+        <SaveRow saving={saving} dirty={dirty} error={error} onSave={() => void save()} />
       </div>
     </SettingsSection>
   );
 }
+

@@ -296,7 +296,7 @@ pub(crate) async fn open_bot_pet(app: tauri::AppHandle, channel: String) -> Resu
         BOT_PET_LABEL,
         WebviewUrl::App(PathBuf::from("index.html")),
     )
-    .title("KingsCode Agents Stage")
+    .title("KingsCode on your desktop")
     .initialization_script(format!("window.__KINGS_PET__ = '{channel}'"))
     .position(work_area.x, work_area.y)
     .inner_size(work_area.width, work_area.height)

@@ -6,9 +6,9 @@ KingsCode runs the KingsCode web UI against its own Rust daemon. `apps/web/src/c
 
 | Status          | Meaning                                                                                                                                                                                                                                                                          | Count |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| **wired**       | The adapter does the work, through the daemon or Tauri. It may cover only part of what KingsCode's server does.                                                                                                                                                                         | 102   |
+| **wired**       | The adapter does the work, through the daemon or Tauri. It may cover only part of what KingsCode's server does.                                                                                                                                                                         | 103   |
 | **empty**       | Returns a schema-correct empty value because "there is nothing" is true. A subscription sends it once and stays open. Two background reports with no result (`server.reportClientActivity`, `pullRequests.invalidate`) are accepted, since KingsCode has nothing to do for them. | 30    |
-| **unavailable** | Fails with "&lt;Feature&gt; isn't available in KingsCode yet." Used for actions, and for reads where an empty answer would be false (a diff, a search, a usage total).                                                                                                           | 125   |
+| **unavailable** | Fails with "&lt;Feature&gt; isn't available in KingsCode yet." Used for actions, and for reads where an empty answer would be false (a diff, a search, a usage total).                                                                                                           | 124   |
 | **stream-idle** | An event feed with nothing to report: it stays open and never emits.                                                                                                                                                                                                             | 4     |
 
 Total: 261 methods (`WS_METHODS` and `ORCHESTRATION_V2_WS_METHODS`).
@@ -291,7 +291,7 @@ This table is per method, so it doesn't show these:
 | `preview.clearProfile`            | mutation | **wired**       | Clear a preview profile's cookies and cache via Tauri `preview_clear_browsing_data`                                 |
 | `preview.reportProfiles`          | mutation | **wired**       | Record browser profiles reported on load                                                                            |
 | `preview.reportStatus`            | mutation | **wired**       | Report preview navigation/load status from the Tauri webview host                                                   |
-| `preview.stopLocalServer`         | mutation | **unavailable** | Stop a local server. Fails as "Stopping local servers"                                                              |
+| `preview.stopLocalServer`         | mutation | **wired**       | Stop a detected server and its process group (`local_servers.stop`; macOS and Linux)                                |
 | `subscribePreviewEvents`          | stream   | **wired**       | Preview tab lifecycle and navigation events                                                                         |
 | `subscribeDiscoveredLocalServers` | stream   | **wired**       | Detected local dev servers attributed to threads (`crates/daemon/src/local_servers.rs`, `local_servers.subscribe`)  |
 | `device.configure`                | mutation | **unavailable** | Device setup. Fails as "Device support"                                                                             |

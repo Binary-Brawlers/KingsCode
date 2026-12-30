@@ -15,6 +15,7 @@ import type { Bot, TaskModelSelection } from "@kingscode/protocol";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { runSubjectLabel } from "./botActivity.logic";
 import { eventTriggerDescription, nextRunLabel, scheduleDescription } from "./botTriggers.logic";
 
 export {
@@ -24,6 +25,7 @@ export {
   EMPTY_BOT_SUMMARY,
   hasActiveTriggers,
   needsYouItems,
+  runAwaitsChoice,
   type BotSummary,
 } from "@kingscode/client/botStatus";
 
@@ -54,18 +56,24 @@ export function botStatusLine(
   switch (botMood(bot, summary, nowMs)) {
     case "paused":
       return bot.disabledReason === null
-        ? resolve(msg("Sleeping · paused"))
-        : resolve(msg("Paused: {reason}", { reason: bot.disabledReason }));
+        ? resolve(msg("Paused"))
+        : /^paused\b/i.test(bot.disabledReason)
+          ? bot.disabledReason
+          : resolve(msg("Paused: {reason}", { reason: bot.disabledReason }));
     case "waking":
-      return resolve(msg("Waking up…"));
-    case "working": {
+      return resolve(msg("Getting ready"));
+    case "working":
+    case "backup": {
       const running = activeBotRun(summary);
-      if (running?.status === "queued") return resolve(msg("Getting ready…"));
-      return resolve(msg("Working now"));
+      if (running?.status === "queued") return resolve(msg("Getting ready"));
+      if (running?.subject) {
+        return resolve(msg("Working: {task}", { task: runSubjectLabel(running.subject, resolve) }));
+      }
+      return resolve(msg("Working"));
     }
-    case "backup":
-      return resolve(msg("Working on backup model"));
     case "needs-you": {
+      if (summary.awaitingApproval) return resolve(msg("Waiting for your approval"));
+      if (summary.awaitingAnswer) return resolve(msg("Needs your answer"));
       const count = needsYouItems(summary).length;
       return resolve(
         msg("{count, plural, one {Needs your answer} other {Needs # answers from you}}", {
@@ -74,21 +82,21 @@ export function botStatusLine(
       );
     }
     case "failing":
-      return resolve(msg("Ran into a snag"));
+      return resolve(msg("Something went wrong"));
     case "celebrating":
-      return resolve(msg("Finished just now"));
+      return resolve(msg("Just finished"));
     case "quiet":
-      return resolve(msg("Checked in — all clear"));
+      return resolve(msg("Checked, nothing to report"));
     case "idle":
       break;
   }
   const next = nextBotRunAt(summary);
   if (next !== undefined) {
-    return resolve(msg("Next run {when}", { when: nextRunLabel(next, nowMs, resolve) }));
+    return resolve(msg("Next: {when}", { when: nextRunLabel(next, nowMs, resolve) }));
   }
   const [first] = wakeDescriptions(summary, resolve);
   if (first !== undefined) return first;
-  return resolve(msg("Runs when you ask it to"));
+  return resolve(msg("Ready to help"));
 }
 
 /** How a model reads in a summary: the agent's name, then the model's. */

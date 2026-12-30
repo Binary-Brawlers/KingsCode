@@ -186,7 +186,7 @@ export function PocketVoicePack({
         <div role="group" aria-label={gt("Remove Alba")} className="grid gap-2">
           <p className="text-xs">
             {gt(
-              "Remove Alba from this device? This turns off Alba for every bot and frees {size} MB.",
+              "Remove Alba from this device? This turns off Alba for every knight and frees {size} MB.",
               { size },
             )}
           </p>
@@ -214,8 +214,8 @@ export function PocketVoicePack({
           {pack.installed
             ? enabled
               ? gt("Replies stay on this device.")
-              : gt("Ready offline. Turn on Alba for this bot.")
-            : gt("Download once for all bots. Speech runs offline on your device.")}
+              : gt("Ready offline. Turn on Alba for this knight.")
+            : gt("Download once for all knights. Speech runs offline on your device.")}
         </p>
       )}
       {error && (

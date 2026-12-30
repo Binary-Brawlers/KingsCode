@@ -1,7 +1,6 @@
 /**
  * A bot as a friendly three-step overview: when it starts, how it works, and how it keeps you
- * posted. Demo mode explains bots on the empty home with an everyday morning recap; live mode
- * summarizes a real bot and lets you click any card to jump straight to that setting.
+ * posted. Any card jumps straight to that setting.
  */
 import type { Bot } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,79 +13,19 @@ import {
   ChevronRightIcon,
   MessageCircleIcon,
   SparklesIcon,
-  SunIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { BotAvatar } from "./BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
 import { useBotModelChoices } from "./BotModelPicker";
 import { type BotMood, resolveBotAvatar } from "./botAvatar.logic";
-import {
-  activeBotRun,
-  type BotSummary,
-  modelSelectionLabel,
-  wakeDescriptions,
-} from "./botStatus.logic";
+import { type BotSummary, modelSelectionLabel, wakeDescriptions } from "./botStatus.logic";
 
 /** How many schedules the live card lists before "+N more". */
 const SHOWN_WAKES = 2;
 
-/** The demo's friendly helper on the empty home page. */
-const DEMO_AVATAR = { style: "face", color: "#0ea5e9", seed: 12 } as const;
-
-type BotPipelineStripProps =
-  | { readonly mode: "demo" }
-  | {
-      readonly mode: "live";
-      readonly bot: Bot;
-      readonly summary: BotSummary;
-      readonly mood: BotMood;
-    };
-
-export function BotPipelineStrip(props: BotPipelineStripProps) {
-  return props.mode === "demo" ? (
-    <DemoPipeline />
-  ) : (
-    <LivePipeline bot={props.bot} summary={props.summary} mood={props.mood} />
-  );
-}
-
-function DemoPipeline() {
-  const gt = useGT();
-  return (
-    <PipelineFrame
-      label={gt("How a bot works")}
-      color={DEMO_AVATAR.color}
-      active
-      trigger={
-        <PipelineNode kicker={gt("1. Starts on its own")} icon={<CalendarClockIcon />}>
-          <Chip icon={<SunIcon />}>{gt("Weekdays at 9:00")}</Chip>
-          <Chip icon={<MessageCircleIcon />}>{gt("Or whenever you ask")}</Chip>
-        </PipelineNode>
-      }
-      brain={
-        <PipelineNode kicker={gt("2. Does its job")} icon={<SparklesIcon />} centered>
-          <BotAvatar avatar={DEMO_AVATAR} size="md" mood="working" interactive />
-          <span className="text-sm font-medium text-foreground">{gt("Morning recap")}</span>
-          <span className="text-xs text-muted-foreground">
-            {gt("Gathers updates and remembers what matters")}
-          </span>
-        </PipelineNode>
-      }
-      output={
-        <PipelineNode kicker={gt("3. Keeps you posted")} icon={<BellRingIcon />}>
-          <Chip icon={<CheckIcon />}>{gt("Stays quiet if nothing's new")}</Chip>
-          <Chip icon={<BellRingIcon />} tone="warning">
-            {gt("Checks in when it matters")}
-          </Chip>
-        </PipelineNode>
-      }
-    />
-  );
-}
-
-function LivePipeline({
+export function BotPipelineStrip({
   bot,
   summary,
   mood,
@@ -152,18 +91,7 @@ function LivePipeline({
           actionLabel={gt("Edit instructions")}
           centered
         >
-          <BotAvatar
-            avatar={bot.avatar}
-            avatarKey={bot.id}
-            size="md"
-            mood={mood}
-            activity={
-              mood === "working" && activeBotRun(summary)?.status === "queued"
-                ? "Thinking"
-                : undefined
-            }
-            interactive
-          />
+          <BotKnight bot={bot} mood={mood} className="size-14" />
           <span className="line-clamp-2 max-w-full text-xs font-medium text-foreground">
             {bot.purpose.trim().length > 0 ? bot.purpose : gt("Ready to help whenever you ask")}
           </span>

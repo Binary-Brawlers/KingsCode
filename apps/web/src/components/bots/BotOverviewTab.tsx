@@ -1,225 +1,91 @@
 /**
- * A bot at a glance: the run it is on right now, the questions it is waiting on (answerable
- * right here), its trigger → bot → output pipeline, the tasks it is working on, and its recent
- * activity.
+ * A knight's work: what it waits for, a place to give it more, what it is on right now, and what
+ * it finished. How it is set up to work stays folded away.
  */
-import type { Bot, BotItem, BotRun } from "@kingscode/protocol";
+import type { Bot, BotRun } from "@kingscode/protocol";
 import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { CheckIcon, CircleHelpIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { ChevronDownIcon, MessageSquareIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
-import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
 import { BotActivityTab } from "./BotActivityTab";
+import { useBotDirectory } from "./BotDirectory";
 import { BotItemsTab } from "./BotItemsTab";
 import { useBotModelChoices } from "./BotModelPicker";
 import { BotPipelineStrip } from "./BotPipelineStrip";
 import { runSubjectLabel } from "./botActivity.logic";
-import type { BotMood } from "./botAvatar.logic";
-import { validateItemAnswer } from "./botItems.logic";
-import { activeBotRun, type BotSummary, needsYouItems } from "./botStatus.logic";
-import { answerBotItem } from "./useBots";
+import { activeBotRun, botMood, type BotSummary } from "./botStatus.logic";
+import { GiveWork } from "./GiveWork";
+import { KnightAttention, knightWaits } from "./KnightAttention";
 
-/** How many runs the Overview lists. */
+/** How many runs are listed. */
 const RECENT_RUNS = 5;
-
-/** How long "Answer sent — waking…" stays up when no new run shows up. */
-const ANSWER_NOTICE_MS = 2 * 60_000;
-
-/** Answers sent from this tab, hidden from the questions until the summary catches up. */
-interface SentAnswers {
-  readonly itemIds: ReadonlySet<string>;
-  /** The runs the bot had when the last answer went, so a new one ends the notice. */
-  readonly runIdsBefore: ReadonlySet<string>;
-  readonly sentAtMs: number;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function BotOverviewTab({
   bot,
   bots,
   summary,
-  mood,
 }: {
   readonly bot: Bot;
   /** The `useBots` snapshot; its identity changes whenever the daemon pushes on the `bots` topic. */
   readonly bots: ReadonlyArray<Bot>;
   readonly summary: BotSummary;
-  /** The header avatar's mood, including the "waking" moment after Run now. */
-  readonly mood: BotMood;
 }) {
   const gt = useGT();
-  const nowMinute = useNowMinute();
-  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
-  const [sent, setSent] = useState<SentAnswers | null>(null);
-  const questions = needsYouItems(summary).filter((item) => sent?.itemIds.has(item.id) !== true);
+  const { nowMs, offline } = useBotDirectory();
   const run = activeBotRun(summary);
-  const showSentNotice =
-    sent !== null &&
-    run === null &&
-    nowMs - sent.sentAtMs < ANSWER_NOTICE_MS &&
-    !summary.runs.some((candidate) => !sent.runIdsBefore.has(candidate.id));
-
-  const recordAnswer = (itemId: string) =>
-    setSent((current) => ({
-      itemIds: new Set([...(current?.itemIds ?? []), itemId]),
-      runIdsBefore: new Set(summary.runs.map((candidate) => candidate.id)),
-      sentAtMs: Date.now(),
-    }));
-
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-5 sm:px-6">
-        {run === null ? null : <LiveRunCard bot={bot} run={run} />}
-        {showSentNotice ? (
-          <p
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/5 px-3 py-2 text-sm"
-          >
-            <CheckIcon aria-hidden="true" className="size-4 shrink-0 text-success-foreground" />
-            {gt("Answer sent — waking {bot}…", { bot: bot.name })}
-          </p>
-        ) : null}
-        {questions.length === 0 ? null : (
-          <section className="space-y-2">
-            {questions.map((item) => (
-              <QuestionCard
-                key={item.id}
-                bot={bot}
-                item={item}
-                onAnswered={() => recordAnswer(item.id)}
-              />
-            ))}
-          </section>
+      <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 sm:px-6">
+        <KnightAttention bots={[bot]} />
+        {run === null || knightWaits(summary) ? null : <LiveRunCard bot={bot} run={run} />}
+        {bot.paused ? null : (
+          <GiveWork
+            knights={[bot]}
+            chosen={[bot.id]}
+            offline={offline}
+            showExamples={summary.runs.length === 0}
+          />
         )}
-        <BotPipelineStrip mode="live" bot={bot} summary={summary} mood={mood} />
-        <section className="space-y-2">
-          <h2 className="text-sm font-semibold">{gt("Tasks")}</h2>
-          <BotItemsTab bot={bot} bots={bots} embedded />
-        </section>
         <section className="space-y-1">
-          <h2 className="text-sm font-semibold">{gt("Recent activity")}</h2>
+          <h3 className="text-sm font-medium">{gt("Recent work")}</h3>
           <BotActivityTab bot={bot} bots={bots} embedded limit={RECENT_RUNS} />
         </section>
+        <Folded title={gt("{bot}'s list", { bot: bot.name })} open={summary.items.length > 0}>
+          <BotItemsTab bot={bot} bots={bots} embedded />
+        </Folded>
+        <Folded title={gt("How {bot} works", { bot: bot.name })}>
+          <BotPipelineStrip bot={bot} summary={summary} mood={botMood(bot, summary, nowMs)} />
+        </Folded>
       </div>
     </div>
   );
 }
 
-/** One question the bot is waiting on, with its suggested answers and a box for your own. */
-function QuestionCard({
-  bot,
-  item,
-  onAnswered,
+function Folded({
+  title,
+  open = false,
+  children,
 }: {
-  readonly bot: Bot;
-  readonly item: BotItem;
-  /** Called once the daemon has the answer, so the tab can confirm it and hide the card. */
-  readonly onAnswered: () => void;
+  readonly title: string;
+  readonly open?: boolean;
+  readonly children: ReactNode;
 }) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const [answer, setAnswer] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const question = item.question;
-  if (question === null) return null;
-
-  const send = async (value: string) => {
-    const problem = validateItemAnswer(value);
-    if (problem !== null) {
-      setError(problem);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await answerBotItem(item.id, value.trim());
-      setAnswer("");
-      onAnswered();
-    } catch (cause) {
-      setError(errorText(cause));
-    }
-    setBusy(false);
-  };
-
   return (
-    <div className="space-y-3 rounded-2xl border border-warning/40 bg-warning/5 p-4">
-      <div className="flex items-start gap-2">
-        <CircleHelpIcon
+    <details open={open} className="group/fold">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronDownIcon
           aria-hidden="true"
-          className="mt-0.5 size-4 shrink-0 text-warning-foreground"
+          className="size-4 -rotate-90 text-muted-foreground transition-transform group-open/fold:rotate-0"
         />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-xs font-medium text-warning-foreground">
-            {gt("{bot} needs your answer", { bot: bot.name })}
-          </p>
-          <p className="text-sm text-foreground [overflow-wrap:anywhere]">{question.ask}</p>
-        </div>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() =>
-            void navigate({
-              to: "/bots",
-              search: { bot: bot.id, tab: "overview", item: item.id },
-            })
-          }
-        >
-          {gt("Details")}
-        </Button>
-      </div>
-      {question.options.length === 0 ? null : (
-        <div className="flex flex-wrap gap-2">
-          {question.options.map((option) => (
-            <Button
-              key={option}
-              size="sm"
-              variant={option === question.recommended ? "default" : "outline"}
-              disabled={busy}
-              onClick={() => void send(option)}
-            >
-              {option}
-              {option === question.recommended ? (
-                <span className="text-2xs opacity-80">{gt("Recommended")}</span>
-              ) : null}
-            </Button>
-          ))}
-        </div>
-      )}
-      <div className="flex items-end gap-2">
-        <Textarea
-          size="sm"
-          rows={1}
-          className="flex-1"
-          aria-label={gt("Your answer")}
-          placeholder={gt("Or write your own answer…")}
-          value={answer}
-          onChange={(event) => setAnswer(event.target.value)}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || answer.trim().length === 0}
-          onClick={() => void send(answer)}
-        >
-          {gt("Send")}
-        </Button>
-      </div>
-      {error === null ? null : (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+        {title}
+      </summary>
+      <div className="mt-2">{children}</div>
+    </details>
   );
 }
 
@@ -238,7 +104,7 @@ function LiveRunCard({ bot, run }: { readonly bot: Bot; readonly run: BotRun }) 
       : (namer.modelName(run.agentId, run.model) ?? run.model);
   const threadId = run.threadId;
   return (
-    <section className="space-y-2 rounded-2xl border border-primary/30 bg-primary/5 p-4">
+    <section className="space-y-2 rounded-2xl bg-primary/8 p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span
           aria-hidden="true"
@@ -264,7 +130,7 @@ function LiveRunCard({ bot, run }: { readonly bot: Bot; readonly run: BotRun }) 
           }}
         >
           <MessageSquareIcon className="size-3.5" />
-          {gt("Watch in chat")}
+          {gt("Watch")}
         </Button>
       </div>
       <p className="truncate text-xs text-foreground">

@@ -1540,6 +1540,9 @@ pub struct AttachmentCreateAssetUrlParams {
     pub path: Option<String>,
     #[serde(default)]
     #[ts(optional)]
+    pub allow_host_media: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
     pub file_name: Option<String>,
     #[serde(default)]
     #[ts(optional)]

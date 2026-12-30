@@ -1322,6 +1322,7 @@ export default function FilePreviewPanel({
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
+  const isHostPreviewAsset = isHostFile && (isMedia || isPdf || isDocument);
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
@@ -1329,7 +1330,7 @@ export default function FilePreviewPanel({
     environmentId,
     cwd,
     relativePath,
-    attachment === undefined && relativePath !== null,
+    attachment === undefined && relativePath !== null && !isHostPreviewAsset,
     m,
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
@@ -1349,7 +1350,7 @@ export default function FilePreviewPanel({
   // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || file.isNotFile,
-    isSettled: file.data !== null || file.error !== null,
+    isSettled: isHostPreviewAsset || file.data !== null || file.error !== null,
     canReveal: serverConfig?.shellRevealInFileManager === true,
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
@@ -1661,7 +1662,7 @@ export default function FilePreviewPanel({
               availableEditors={availableEditors}
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
-              openInCwdIsFile={file.isFile}
+              openInCwdIsFile={file.isFile || isHostPreviewAsset}
               compact
               fileManagerAction={fileManagerAction}
             />
@@ -1916,10 +1917,7 @@ export default function FilePreviewPanel({
                       ? undefined
                       : (nextContents) => {
                           setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                          changeFileSaveSession(
-                            { environmentId, cwd, relativePath },
-                            nextContents,
-                          );
+                          changeFileSaveSession({ environmentId, cwd, relativePath }, nextContents);
                         }
                   }
                 />

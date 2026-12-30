@@ -230,7 +230,7 @@ export function BotEventTriggerEditor({
               id="bot-event-prompt"
               rows={3}
               value={draft.prompt}
-              placeholder={gt("What should the bot do when this happens?")}
+              placeholder={gt("What should the knight do when this happens?")}
               onChange={(event) => set({ prompt: event.target.value })}
             />
           </div>

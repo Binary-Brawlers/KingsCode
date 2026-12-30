@@ -83,6 +83,7 @@ fn avatar(color: &str, seed: u32) -> BotAvatar {
         seed,
         bot_shape: None,
         finish: None,
+        knight: None,
     }
 }
 
@@ -98,6 +99,7 @@ fn avatar_with_style(
         seed,
         bot_shape: Some(shape),
         finish: Some(finish),
+        knight: None,
     }
 }
 
@@ -562,7 +564,7 @@ fn raw_templates() -> Vec<Template> {
                 id: "ui-ux-researcher".to_string(),
                 name: "UI/UX Researcher".to_string(),
                 category: BotTemplateCategory::Design,
-                summary: "Default specialist pack: JTBD discovery, usability heuristics, interview guides, and structured research briefs.".to_string(),
+                summary: "Customer discovery, usability heuristics, interview guides, and structured research briefs.".to_string(),
                 avatar: avatar_with_style("#8B5CF6", 101, BotAvatarShape::OrbiHalo, BotAvatarFinish::PearlWhite),
                 wakes_on: "Whenever you summon".to_string(),
                 skill_names: Vec::new(),
@@ -581,7 +583,7 @@ fn raw_templates() -> Vec<Template> {
                 id: "ui-designer".to_string(),
                 name: "UI Designer".to_string(),
                 category: BotTemplateCategory::Design,
-                summary: "Default specialist pack: visual hierarchy, design tokens, complete UI states, WCAG accessibility, and handoff specs.".to_string(),
+                summary: "Visual hierarchy, design tokens, complete UI states, WCAG accessibility, and handoff specs.".to_string(),
                 avatar: avatar_with_style("#06B6D4", 102, BotAvatarShape::NekoCore, BotAvatarFinish::MidnightCobalt),
                 wakes_on: "Whenever you summon".to_string(),
                 skill_names: Vec::new(),
@@ -600,7 +602,7 @@ fn raw_templates() -> Vec<Template> {
                 id: "senior-product-designer".to_string(),
                 name: "Senior Product Designer".to_string(),
                 category: BotTemplateCategory::Design,
-                summary: "Default specialist pack: 5-axis design critique, product tradeoffs, edge-case audits, and cross-team review briefs.".to_string(),
+                summary: "Design critique on five points, product tradeoffs, edge-case audits, and cross-team review briefs.".to_string(),
                 avatar: avatar_with_style("#F59E0B", 103, BotAvatarShape::ClassicPod, BotAvatarFinish::RoyalGold),
                 wakes_on: "Whenever you summon".to_string(),
                 skill_names: Vec::new(),

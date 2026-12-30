@@ -196,6 +196,7 @@ import {
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
   collectInlineContextIds,
+  stripInlineContextReferences,
   type ComposerContextReference,
   ensureInlineContextReferences,
   formatInlineContextReference,
@@ -228,15 +229,19 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
-import { BotAvatar } from "../bots/BotAvatar";
+import { KnightManage, type ManageRequest } from "./KnightManage";
+import { prepareKnightWindow } from "../bots/openKnightWindow";
+import { KnightTask } from "./KnightTask";
+import { creationName, recruitTeam, recordTask, teamBrief, taskFiles } from "./knightTasks";
+import { prepareKnight } from "./knightCreation";
+import { NewBotDialog, type ChatKnightDraft } from "../bots/NewBotDialog";
+import { BotKnight } from "../knights/BotKnight";
 import { useBotDirectory } from "../bots/BotDirectory";
-import { taskModelSelection, useBotModelChoices } from "../bots/BotModelPicker";
+import { useBotModelChoices } from "../bots/BotModelPicker";
+import { taskModelSelection } from "../bots/botModel.logic";
 import { BotQuickModelButton } from "../bots/BotQuickModelButton";
-import { runBotNow } from "../bots/useBots";
-import {
-  extractPromptModelOverrides,
-  extractSummonedBots,
-} from "./composerBotMentions";
+import { runBotNow, runKnightOrder } from "../bots/useBots";
+import { extractPromptModelOverrides, extractSummonedBots } from "./composerBotMentions";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1174,17 +1179,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const {
-    bots: directoryBots,
-    autoFloat: stageAutoFloat,
-    environmentId: botEnvironmentId,
-  } = useBotDirectory();
+  const { bots: directoryBots, showCompanion, environmentId: botEnvironmentId } = useBotDirectory();
   const { entries: botModelEntries } = useBotModelChoices();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
   const [manualSummonOverrides, setManualSummonOverrides] = useState<
     ReadonlyMap<string, ModelSelection | null>
   >(() => new Map());
   /** Drafts whose agents are being summoned; the ref also stops a second send in the same tick. */
+  const [orderedKey, setOrderedKey] = useState<string | null>(null);
+  const [manage, setManage] = useState<ManageRequest | null>(null);
+  const [creation, setCreation] = useState<ChatKnightDraft | null>(null);
   const summoningDraftsRef = useRef(new Set<string>());
   const [summoningDraft, setSummoningDraft] = useState<string | null>(null);
   // An answer goes to the question that asked for it, an edit back into the queue, and an agent
@@ -1195,9 +1199,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isEditingQueuedMessage &&
     botEnvironmentId !== null &&
     environmentId === botEnvironmentId;
-  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } = canSummonAgents
+  const { summoned: taggedKnights, cleanedPrompt: summonCleanedPrompt } = canSummonAgents
     ? extractSummonedBots(prompt, directoryBots)
     : { summoned: [], cleanedPrompt: "" };
+  const rawSummonedBots = recruitTeam(
+    summonCleanedPrompt,
+    taggedKnights,
+    directoryBots,
+    pullRequestProjectId,
+  );
   const summonKey =
     rawSummonedBots.length === 0
       ? ""
@@ -1213,7 +1223,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     summonedBots.length > 0
       ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
       : new Map();
-  const resolveSummonOverride = (botId: string): {
+  const resolveSummonOverride = (
+    botId: string,
+  ): {
     readonly selection: ModelSelection | null;
     readonly source: "prompt" | "manual" | null;
   } => {
@@ -2567,6 +2579,81 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       return false;
     }
+    const raw = promptRef.current;
+    const plain = stripInlineContextReferences(raw).trim();
+    const named = canSummonAgents ? creationName(plain) : null;
+    const clearFiles = () => {
+      if (composerDraftTargetKeyRef.current !== composerDraftTargetKey) return;
+      for (const f of composerFiles) removeComposerFileFromDraft(f.id);
+      for (const f of composerImages) removeComposerImageFromDraft(f.id);
+    };
+    if (named !== null) {
+      event?.preventDefault();
+      if (
+        messageHasPreparingImages ||
+        composerTerminalContexts.length ||
+        composerPreviewAnnotations.length ||
+        composerReviewComments.length ||
+        composerThreadContexts.length ||
+        composerEnvironmentContexts.length
+      ) {
+        toastManager.add({
+          type: "info",
+          title: gt(
+            "Finish attaching local files and remove other context before creating a Knight.",
+          ),
+        });
+        return false;
+      }
+      summoningDraftsRef.current.add(composerDraftTargetKey);
+      void prepareKnight(
+        plain,
+        named,
+        [...composerFiles, ...composerImages].map((f) => f.file),
+        pullRequestProjectId ?? null,
+        gitCwd ?? undefined,
+        botModelEntries,
+        (bot) => {
+          settleSummonedDraftStable(
+            composerDraftTarget,
+            composerDraftTargetKey,
+            raw,
+            "@" + bot.slug + " ",
+          );
+          clearFiles();
+        },
+      )
+        .then((draft) => {
+          if (composerDraftTargetKeyRef.current === composerDraftTargetKey) setCreation(draft);
+        })
+        .catch((e) => toastManager.add({ type: "error", title: String(e) }))
+        .finally(() => summoningDraftsRef.current.delete(composerDraftTargetKey));
+      return false;
+    }
+    if (summonedBots.length === 1 && summonedBots[0]) {
+      const bot = summonedBots[0];
+      const modelChange =
+        /\b(?:from now on|by default|permanent(?:ly)?|default model|always use)\b/i.test(raw);
+      const change =
+        /^(?:please )?(?:edit|configure|customize|manage|rename)(?:\s+(?:this knight|my knight|knight|profile|settings|skills|knowledge|instructions|schedule))?[.!]?$/i.test(
+          summonCleanedPrompt,
+        );
+      if (modelChange || change) {
+        event?.preventDefault();
+        setManage({
+          id: bot.id,
+          section: modelChange
+            ? "brain"
+            : /skill|knowledge|instructions/i.test(raw)
+              ? "knowledge"
+              : /schedule/i.test(raw)
+                ? "schedule"
+                : "profile",
+          model: modelChange ? resolveSummonOverride(bot.id).selection : null,
+        });
+        return false;
+      }
+    }
     // On-demand @<slug> Agent summons wake specialists with the current project context
     // without disturbing the active thread's Tiptap mentions or turn queue.
     if (summonedBots.length > 0) {
@@ -2574,7 +2661,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         messageHasPreparingImages ||
         composerImages.length > 0 ||
-        composerFiles.length > 0 ||
         composerTerminalContexts.length > 0 ||
         composerPreviewAnnotations.length > 0 ||
         composerReviewComments.length > 0 ||
@@ -2583,17 +2669,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ) {
         toastManager.add({
           type: "info",
-          title: gt("Agents can't be sent attachments yet"),
+          title: gt("Knights accept text files for this task"),
           description: gt(
-            "Remove what is attached to summon them, or choose Dismiss to send this as a normal message.",
+            "Remove images or other context, or choose Dismiss to send this as a normal message.",
           ),
         });
         return false;
       }
       const rawPrompt = promptRef.current;
-      const { summoned, cleanedPrompt } = extractSummonedBots(rawPrompt, directoryBots);
+      const { summoned: tagged, cleanedPrompt } = extractSummonedBots(rawPrompt, directoryBots);
+      const summoned = recruitTeam(cleanedPrompt, tagged, directoryBots, pullRequestProjectId);
       if (summoned.length > 0) {
-        const taskPrompt = cleanedPrompt || rawPrompt.trim();
+        const taskPrompt = stripInlineContextReferences(cleanedPrompt).trim() || plain;
         const subject = taskPrompt.slice(0, 72) || undefined;
         const freshPromptOverrides = extractPromptModelOverrides(
           rawPrompt,
@@ -2622,30 +2709,65 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         summoningDraftsRef.current.add(submittedTargetKey);
         setSummoningDraft(submittedTargetKey);
-        void Promise.allSettled(
-          summoned.map((bot) => {
-            const chosen = chosenByBot.get(bot.id) ?? null;
-            return runBotNow(bot.id, {
-              prompt: taskPrompt,
-              ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
-              ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
-              ...(subject ? { subject } : {}),
-              ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
-            });
-          }),
-        ).then((results) => {
+        const openWindow = prepareKnightWindow(showCompanion);
+        const references = taskFiles(composerFiles.map((f) => f.file));
+        const ordered = orderedKey === summonKey && summoned.length > 1;
+        const step = async (bot: (typeof summoned)[number]) => {
+          const chosen = chosenByBot.get(bot.id) ?? null;
+          return {
+            id: bot.id,
+            prompt:
+              teamBrief(plain, taskPrompt, bot, summoned) +
+              (ordered
+                ? "\nWork in mention order. Complete only your step. KingsCode handles the next handoff. Do not wake peers."
+                : "") +
+              (await references),
+            ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
+            ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
+            ...(subject ? { subject } : {}),
+            ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
+          };
+        };
+        const startedRuns = ordered
+          ? Promise.allSettled([Promise.all(summoned.map(step)).then(runKnightOrder)])
+          : Promise.allSettled(
+              summoned.map(async (bot) => {
+                const { id, ...options } = await step(bot);
+                return runBotNow(id, options);
+              }),
+            );
+        void startedRuns.then((results) => {
+          if (ordered) setOrderedKey(null);
           summoningDraftsRef.current.delete(submittedTargetKey);
           setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
-          const started = summoned.filter((_, index) => results[index]?.status === "fulfilled");
-          const failed = summoned.filter((_, index) => results[index]?.status === "rejected");
+          const started = summoned.filter(
+            (_, index) => results[ordered ? 0 : index]?.status === "fulfilled",
+          );
+          const failed = summoned.filter(
+            (_, index) => results[ordered ? 0 : index]?.status === "rejected",
+          );
           const firstErr = results.find((result) => result.status === "rejected");
+          void openWindow(
+            results.flatMap((r) =>
+              r.status === "fulfilled"
+                ? [[r.value.run.botId, r.value.run.id] as [string, string]]
+                : [],
+            ),
+          );
           if (started.length > 0) {
+            recordTask(
+              submittedTargetKey,
+              results.flatMap((r) => (r.status === "fulfilled" ? [r.value.run] : [])),
+              ordered,
+            );
+
             // The agents that did not start stay in the draft with the task, ready to send again.
             const remaining =
               failed.length === 0
                 ? ""
                 : `${failed.map((bot) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
             settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
+            if (failed.length === 0) clearFiles();
             if (failed.length > 0) {
               setManualSummonOverrides(
                 new Map(failed.map((bot) => [bot.id, chosenByBot.get(bot.id) ?? null])),
@@ -2656,10 +2778,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               title:
                 started.length === 1
                   ? gt("Summoned {name}", { name: started[0]!.name })
-                  : gt("Summoned {count} agents", { count: started.length }),
-              description: stageAutoFloat
-                ? gt("They are floating onto your desktop stage.")
-                : gt("Working in the background. Enable Desktop stage to watch live."),
+                  : gt("Summoned {count} knights", { count: started.length }),
+              description: gt("Work continues when you leave this chat."),
             });
           }
           if (firstErr && firstErr.status === "rejected") {
@@ -2668,7 +2788,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               title:
                 failed.length === 1
                   ? gt("Could not summon {name}", { name: failed[0]!.name })
-                  : gt("Could not summon {count} agents", { count: failed.length }),
+                  : gt("Could not summon {count} knights", { count: failed.length }),
               description:
                 firstErr.reason instanceof Error
                   ? firstErr.reason.message
@@ -4019,6 +4139,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {manage && <KnightManage request={manage} close={() => setManage(null)} />}
+      {creation && (
+        <NewBotDialog
+          chat={creation}
+          open
+          onOpenChange={(next) => {
+            if (!next) setCreation(null);
+          }}
+        />
+      )}
+      {canSummonAgents && (
+        <KnightTask
+          key={composerDraftTargetKey}
+          scope={composerDraftTargetKey}
+          follow={(handles) => {
+            applyPromptReplacement(0, 0, handles, { expectedText: "" });
+          }}
+        />
+      )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -4189,7 +4328,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ? gt("Summoning…")
                         : summonedBots.length === 1
                           ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
-                          : gt("Send to summon {count} specialists", {
+                          : gt("Send to summon {count} knights", {
                               count: summonedBots.length,
                             })}
                       {summonCleanedPrompt.length === 0 ? (
@@ -4208,6 +4347,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {summonedBots.length > 1 && (
+                      <label
+                        className="flex items-center gap-1"
+                        title={gt(
+                          "Pass each finished report to the next Knight, even after leaving this chat.",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={orderedKey === summonKey}
+                          onChange={(e) => setOrderedKey(e.target.checked ? summonKey : null)}
+                        />
+                        {gt("In order")}
+                      </label>
+                    )}
                     {summonedBots.map((bot) => {
                       const resolved = resolveSummonOverride(bot.id);
                       return (
@@ -4215,17 +4369,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           key={bot.id}
                           className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-background/85 py-0.5 pr-1 pl-1"
                         >
-                          <BotAvatar
-                            avatar={bot.avatar}
-                            avatarKey={bot.id}
-                            size="xs"
-                            still
-                            badges={false}
-                            className="rounded-full"
-                          />
+                          <BotKnight bot={bot} className="size-5" />
                           <span className="max-w-32 truncate text-[11px] font-medium">
                             {bot.name}
                           </span>
+                          <button
+                            type="button"
+                            className="text-[11px] text-muted-foreground hover:underline"
+                            onClick={() =>
+                              setManage({ id: bot.id, section: "profile", model: null })
+                            }
+                          >
+                            {gt("Edit")}
+                          </button>
                           <BotQuickModelButton
                             bot={bot}
                             mode="override"
