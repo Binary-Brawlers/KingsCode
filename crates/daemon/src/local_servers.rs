@@ -64,6 +64,7 @@ pub enum StopServerError {
     /// Its process group also holds KingsCode, an agent, a terminal shell, or a setup script.
     SharedGroup,
     Unsupported,
+    /// Its processes could not be signaled, or its port stayed open afterwards.
     SignalFailed,
 }
 
@@ -81,7 +82,7 @@ impl StopServerError {
             ),
             Self::SignalFailed => (
                 "local_server_signal_failed",
-                "The server's processes could not be signaled",
+                "The server could not be stopped and may still be running",
             ),
         };
         RpcError {

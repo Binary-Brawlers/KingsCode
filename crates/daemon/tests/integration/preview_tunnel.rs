@@ -635,11 +635,13 @@ async fn stopping_a_local_server_closes_its_port_and_leaves_its_agent_running() 
 async fn stopping_a_local_server_reports_a_port_its_child_keeps_open() {
     let (_data_dir, handle) = start_test_daemon().await;
     let state = handle.state();
-    // The server's child holds the same socket from a process group of its own.
+    // The server's child holds the same socket from a process group of its own, until the agent
+    // is gone.
     let (_agent, port) = start_agent_with_server(
         state,
-        "exec 3<&0 </dev/null; set -m; \
-         bash -c 'set -m; sleep 20 <&3 3<&- & exec sleep 60 <&3 3<&-' & \
+        "exec 3<&0 </dev/null; set -m; export AGENT=$$; \
+         bash -c 'set -m; while kill -0 $AGENT; do sleep 0.2; done <&3 3<&- & \
+                  exec sleep 60 <&3 3<&-' & \
          exec 3<&-; wait; exec sleep 60",
     )
     .await;
