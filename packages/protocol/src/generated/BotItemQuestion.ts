@@ -7,4 +7,8 @@ export type BotItemQuestion = { ask: string, options: Array<string>,
 /**
  * One of `options`, when the bot has a preference.
  */
-recommended: string | null, };
+recommended: string | null, 
+/**
+ * Only `options` can answer it: KingsCode acts on the choice itself.
+ */
+onlyOptions?: boolean, };

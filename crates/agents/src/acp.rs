@@ -195,6 +195,34 @@ enum PrePlanModeState {
     ConfigOption { config_id: String, value: String },
 }
 
+/// Narrows a permission verdict so an action that may already have worked is not repeated.
+pub(crate) async fn guard_uncertain_action(
+    store: &CoreStore,
+    thread_id: &str,
+    params: &Value,
+    verdict: RuleVerdict,
+) -> RuleVerdict {
+    let call = params.get("toolCall");
+    let text = |name: &str| match call.and_then(|call| call.get(name)).and_then(Value::as_str) {
+        Some(text) => text,
+        None => "",
+    };
+    let input = match call.and_then(|call| call.get("rawInput")) {
+        Some(input) => input.clone(),
+        None => Value::Null,
+    };
+    match store
+        .guard_tool_call(thread_id, text("kind"), text("title"), &input, verdict)
+        .await
+    {
+        Ok((guarded, _)) => guarded,
+        Err(err) => {
+            warn!(error = %err, "failed to check for uncertain actions; asking the user");
+            RuleVerdict::Ask
+        }
+    }
+}
+
 fn is_acp_plan_mode_id(mode_id: &str) -> bool {
     let segment = match mode_id.trim().rsplit('#').next() {
         Some(seg) => seg,
@@ -2128,6 +2156,8 @@ impl AcpActor {
                     RuleVerdict::Ask
                 }
             };
+            let verdict =
+                guard_uncertain_action(&self.store, &self.config.thread_id, params, verdict).await;
 
             let approval = match self
                 .store

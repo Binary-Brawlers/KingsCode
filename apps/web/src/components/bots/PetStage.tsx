@@ -39,6 +39,8 @@ import { observeResize } from "../../lib/observeResize";
 import { cn, randomUUID } from "../../lib/utils";
 import { ApprovalText } from "../chat/ApprovalText";
 import { VoiceWaveform } from "../chat/VoiceInputPill";
+import { KnightFigure } from "../knights/KnightFigure";
+import { attendedKnightState } from "../knights/knightState.logic";
 import { BotAvatar } from "./BotAvatar";
 import {
   isPetSnapshot,
@@ -58,12 +60,12 @@ import {
   computeDefaultStagePosition,
   computePeerGazeVector,
   isStageSnapshot,
+  peerLinkShape,
   placeStagePanel,
   snapStagePosition,
   STAGE_AGENT_WIDTH,
   type StageAgent,
   type StageHitRect,
-  type StagePeerActivity,
   type StagePosition,
   type StageRequest,
   type StageSnapshot,
@@ -377,13 +379,7 @@ function MultiAgentStage({
             const fromPos = resolvedPositions.get(link.fromBotId);
             const toPos = resolvedPositions.get(link.toBotId);
             if (!fromPos || !toPos) return null;
-            const x1 = fromPos.x + STAGE_AGENT_WIDTH / 2;
-            const y1 = fromPos.y + 68;
-            const x2 = toPos.x + STAGE_AGENT_WIDTH / 2;
-            const y2 = toPos.y + 68;
-            const cx = (x1 + x2) / 2;
-            const cy = Math.min(y1, y2) - Math.max(36, Math.hypot(x2 - x1, y2 - y1) * 0.16);
-            const d = `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
+            const d = peerLinkShape(fromPos, toPos).path;
             return (
               <g key={link.id}>
                 <path
@@ -417,12 +413,7 @@ function MultiAgentStage({
         const fromPos = resolvedPositions.get(link.fromBotId);
         const toPos = resolvedPositions.get(link.toBotId);
         if (!fromPos || !toPos) return null;
-        const x1 = fromPos.x + STAGE_AGENT_WIDTH / 2;
-        const y1 = fromPos.y + 68;
-        const x2 = toPos.x + STAGE_AGENT_WIDTH / 2;
-        const y2 = toPos.y + 68;
-        const cx = (x1 + x2) / 2;
-        const cy = Math.min(y1, y2) - Math.max(24, Math.hypot(x2 - x1, y2 - y1) * 0.11);
+        const { label } = peerLinkShape(fromPos, toPos);
         return (
           <button
             key={`pill-${link.id}`}
@@ -433,7 +424,7 @@ function MultiAgentStage({
               setDockTab("huddles");
               setDockOpen(true);
             }}
-            style={{ transform: `translate3d(${cx}px, ${cy}px, 0) translate(-50%, -50%)` }}
+            style={{ transform: `translate3d(${label.x}px, ${label.y}px, 0) translate(-50%, -50%)` }}
             className="pointer-events-auto absolute top-0 left-0 z-20 flex max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full bg-[#16171a]/92 px-2.5 py-1 text-[11px] text-white shadow-[0_6px_18px_rgb(0_0_0/0.45)] ring-1 ring-white/15 backdrop-blur-md hover:bg-[#1e2025]"
           >
             <SparklesIcon aria-hidden className="size-3 shrink-0 text-violet-300" />
@@ -504,7 +495,7 @@ function MultiAgentStage({
           {dockOpen && (
             <div
               role="dialog"
-              aria-label={gt("Agents on desktop")}
+              aria-label={gt("Knights on desktop")}
               className={cn(FROSTED_CARD, "flex w-72 flex-col overflow-hidden p-2")}
             >
               <div className="mb-1.5 flex items-center gap-1 border-b border-white/10 pb-1.5">
@@ -518,7 +509,7 @@ function MultiAgentStage({
                       : "text-white/70 hover:bg-white/10 hover:text-white",
                   )}
                 >
-                  {gt("Agents")} ({totalCount})
+                  {gt("Knights")} ({totalCount})
                 </button>
                 <button
                   type="button"
@@ -530,7 +521,7 @@ function MultiAgentStage({
                       : "text-white/70 hover:bg-white/10 hover:text-white",
                   )}
                 >
-                  {gt("Huddles")} ({snapshot.peerActivities.length})
+                  {gt("Round table")} ({snapshot.peerActivities.length})
                 </button>
                 <span className="flex-1" />
                 <button
@@ -561,8 +552,16 @@ function MultiAgentStage({
                         </div>
                         <button
                           type="button"
-                          title={isHidden ? gt("Show agent") : gt("Hide agent")}
-                          aria-label={isHidden ? gt("Show agent") : gt("Hide agent")}
+                          title={
+                            isHidden
+                              ? gt("Show {name}", { name: agent.bot.name })
+                              : gt("Hide {name}", { name: agent.bot.name })
+                          }
+                          aria-label={
+                            isHidden
+                              ? gt("Show {name}", { name: agent.bot.name })
+                              : gt("Hide {name}", { name: agent.bot.name })
+                          }
                           onClick={() =>
                             onSend(
                               isHidden
@@ -613,7 +612,7 @@ function MultiAgentStage({
                 <div className="flex max-h-60 flex-col gap-1.5 overflow-y-auto">
                   {snapshot.peerActivities.length === 0 ? (
                     <p className="px-2 py-4 text-center text-xs text-white/55">
-                      {gt("No agent collaborations yet.")}
+                      {gt("No knights have worked together yet.")}
                     </p>
                   ) : (
                     snapshot.peerActivities.slice(0, 16).map((item) => (
@@ -886,21 +885,32 @@ function StageAgentNode({
       {/* Floating Character */}
       <div className="relative size-32 shrink-0">
         <div className="absolute inset-x-[22%] bottom-0 h-[6%] rounded-[100%] bg-black/35 blur-sm" />
-        <BotAvatar
-          avatar={agent.bot.avatar}
-          avatarKey={agent.id}
-          className="absolute inset-0 size-full"
-          mood={agent.bot.mood}
-          interactive={!dragging}
-          welcome
-          badges={false}
-          gazeTarget={gazeTarget}
-          liveEvent={petLiveEvent(agent.liveEvent, {
-            voice: voice.phase,
-            reminder,
-          })}
-          activity={agent.bot.activity}
-        />
+        {agent.knight ? (
+          <KnightFigure
+            look={agent.knight.look}
+            state={attendedKnightState(agent.knight.state, { voice: voice.phase, reminder })}
+            writtenLength={agent.knight.writtenLength}
+            gaze={gazeTarget}
+            interactive={!dragging}
+            className="absolute inset-0 size-full"
+          />
+        ) : (
+          <BotAvatar
+            avatar={agent.bot.avatar}
+            avatarKey={agent.id}
+            className="absolute inset-0 size-full"
+            mood={agent.bot.mood}
+            interactive={!dragging}
+            welcome
+            badges={false}
+            gazeTarget={gazeTarget}
+            liveEvent={petLiveEvent(agent.liveEvent, {
+              voice: voice.phase,
+              reminder,
+            })}
+            activity={agent.bot.activity}
+          />
+        )}
       </div>
 
       {/* Live status pill */}
@@ -1159,7 +1169,7 @@ function StageAgentNode({
               />
             )}
             <PetButton
-              label={gt("Message agent")}
+              label={gt("Message")}
               icon={KeyboardIcon}
               onClick={() => onOpenPanel("compose")}
             />
@@ -1173,13 +1183,13 @@ function StageAgentNode({
             />
             {agent.kind === "bot" && (
               <PetButton
-                label={agent.pinned ? gt("Unpin agent") : gt("Pin agent")}
+                label={agent.pinned ? gt("Unpin") : gt("Pin")}
                 icon={agent.pinned ? PinOffIcon : PinIcon}
                 onClick={() => onSend({ type: "toggle-pin", id: agent.id })}
               />
             )}
             <PetButton
-              label={gt("Hide agent")}
+              label={gt("Hide")}
               icon={EyeOffIcon}
               onClick={() => onSend({ type: "hide-agent", id: agent.id })}
             />
@@ -1248,7 +1258,7 @@ function LegacyPetStage({
   const recipientKey = `${bot?.id}:${watched?.key ?? destination ?? ""}`;
   const talking = voice.phase !== "idle";
   const interrupted = gt("Delivery unknown. Check the destination before sending again.");
-  const unavailable = gt("This bot is unavailable");
+  const unavailable = gt("This knight is unavailable");
 
   const submit = useCallback(
     (text: string) => {
@@ -1627,14 +1637,14 @@ function LegacyPetStage({
             ) : panel === "menu" ? (
               <div data-stage-hit="true" className={CAPSULE}>
                 <PetButton
-                  label={gt("Hide bot")}
+                  label={gt("Hide")}
                   icon={EyeOffIcon}
                   onClick={() => {
                     setPanel(null);
                     onSend({ type: "hide" });
                   }}
                 >
-                  {gt("Hide bot")}
+                  {gt("Hide")}
                 </PetButton>
               </div>
             ) : (

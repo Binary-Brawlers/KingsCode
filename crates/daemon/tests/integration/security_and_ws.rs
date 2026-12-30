@@ -503,6 +503,49 @@ async fn ws_rpc(
     }
 }
 
+async fn ws_rpc_err(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    req_id: &str,
+    method: &str,
+    params: Value,
+    buffered_events: &mut Vec<(i64, DurableEvent)>,
+) -> (String, String) {
+    let frame = ClientFrame::Req {
+        id: req_id.to_string(),
+        method: method.to_string(),
+        params,
+    };
+    let raw = ok_or_panic(serde_json::to_string(&frame), "serialize req");
+    ok_or_panic(ws.send(WsMessage::Text(raw.into())).await, "send req");
+
+    loop {
+        let msg = ok_or_panic(some_or_panic(ws.next().await, "ws next"), "ws msg");
+        let WsMessage::Text(txt) = msg else {
+            continue;
+        };
+        let parsed: ServerFrame = ok_or_panic(serde_json::from_str(&txt), "parse frame");
+        match parsed {
+            ServerFrame::Res {
+                id,
+                ok,
+                result,
+                error,
+            } if id == req_id => {
+                if ok {
+                    panic!("expected RPC {method} error, got success: {result:?}");
+                }
+                let err = some_or_panic(error, "rpc error payload");
+                return (err.code, err.message);
+            }
+            ServerFrame::Event { seq, event, .. } => buffered_events.push((seq, *event)),
+            ServerFrame::Delta { .. } | ServerFrame::Res { .. } => continue,
+            other => panic!("unexpected server frame: {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn ws_auth_timeout_and_full_e2e_turn_approval_reconnect() {
     let (_data_dir, proj_dir, handle) = start_test_daemon(200).await;
@@ -1095,6 +1138,81 @@ async fn workspace_git_worktree_and_asset_file_rpcs_work_end_to_end() {
     assert_eq!(asset_res.status(), StatusCode::OK);
     let readme_bytes = ok_or_panic(to_bytes(asset_res.into_body(), 1024).await, "readme body");
     assert_eq!(readme_bytes.as_ref(), b"# KingsCode\n");
+
+    // Host media asset outside workspace: rejected without allowHostMedia, served with it,
+    // and non-previewable host files are rejected even with allowHostMedia.
+    let outside_dir = ok_or_panic(tempfile::tempdir(), "outside media dir");
+    let host_png = outside_dir.path().join("01-services-list.png");
+    let host_png_bytes = b"\x89PNG\r\n\x1a\nhost-preview";
+    ok_or_panic(std::fs::write(&host_png, host_png_bytes), "write host png");
+    let host_txt = outside_dir.path().join("secret.txt");
+    ok_or_panic(std::fs::write(&host_txt, "secret"), "write host txt");
+
+    let (outside_code, _) = ws_rpc_err(
+        &mut ws,
+        "git-4a",
+        "attachment.create_asset_url",
+        json!({ "cwd": cwd, "path": host_png.to_string_lossy().into_owned() }),
+        &mut events,
+    )
+    .await;
+    assert_eq!(outside_code, "outside_root");
+
+    let (unsupported_code, _) = ws_rpc_err(
+        &mut ws,
+        "git-4b",
+        "attachment.create_asset_url",
+        json!({
+            "cwd": cwd,
+            "path": host_txt.to_string_lossy().into_owned(),
+            "allowHostMedia": true,
+        }),
+        &mut events,
+    )
+    .await;
+    assert_eq!(unsupported_code, "invalid_params");
+
+    let host_asset = ws_rpc(
+        &mut ws,
+        "git-4c",
+        "attachment.create_asset_url",
+        json!({
+            "cwd": cwd,
+            "path": host_png.to_string_lossy().into_owned(),
+            "allowHostMedia": true,
+        }),
+        &mut events,
+    )
+    .await;
+    let host_asset_url = some_or_panic(
+        host_asset.get("relativeUrl").and_then(Value::as_str),
+        "host asset url",
+    );
+    let host_asset_res = ok_or_panic(
+        app.clone()
+            .oneshot(ok_or_panic(
+                Request::builder()
+                    .uri(host_asset_url)
+                    .header(header::HOST, &expected_host)
+                    .body(Body::empty()),
+                "host asset req",
+            ))
+            .await,
+        "host asset get",
+    );
+    assert_eq!(host_asset_res.status(), StatusCode::OK);
+    assert_eq!(
+        host_asset_res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    let served_png = ok_or_panic(
+        to_bytes(host_asset_res.into_body(), 1024).await,
+        "host png body",
+    );
+    assert_eq!(served_png.as_ref(), host_png_bytes);
 
     // Git status & diff preview show untracked notes/hello.txt.
     let st = ws_rpc(

@@ -14,6 +14,8 @@ import { Button } from "../ui/button";
 import { runDurationText, runSubjectLabel } from "./botActivity.logic";
 import { useBotModelChoices } from "./BotModelPicker";
 import { modelSelectionLabel } from "./botStatus.logic";
+import { plainText, problemText } from "./knightDesk.logic";
+import { useWaitingThreads } from "./useBotSummary";
 import { listBotRuns } from "./useBots";
 
 function errorText(error: unknown): string {
@@ -27,7 +29,7 @@ function RunStatusBadge({ status }: { readonly status: BotRunStatus }) {
     case "queued":
       return (
         <Badge size="sm" variant="secondary">
-          {gt("Queued")}
+          {gt("Getting ready")}
         </Badge>
       );
     case "running":
@@ -38,7 +40,7 @@ function RunStatusBadge({ status }: { readonly status: BotRunStatus }) {
             aria-hidden="true"
             className="size-1.5 motion-safe:visible-animate-pulse rounded-full bg-current"
           />
-          {gt("Running")}
+          {gt("Working")}
         </Badge>
       );
     case "done":
@@ -82,6 +84,7 @@ export function BotActivityTab({
   /** At most this many runs. */
   readonly limit?: number;
 }) {
+  const waiting = useWaitingThreads();
   const { namer } = useBotModelChoices();
   const gt = useGT();
   const messages = useMessages();
@@ -126,7 +129,7 @@ export function BotActivityTab({
   if (runs.length === 0) {
     return (
       <p className={`${pad} text-xs text-muted-foreground`}>
-        {gt("Nothing yet. The bot's work shows up here each time it runs.")}
+        {gt("Nothing yet. Give {bot} a task and it shows up here.", { bot: bot.name })}
       </p>
     );
   }
@@ -142,10 +145,20 @@ export function BotActivityTab({
         {runs.map((run) => {
           const duration = runDurationText(run.startedAt, run.finishedAt);
           const threadId = run.threadId;
+          const waits =
+            run.status === "running" && threadId !== null ? waiting.get(threadId) : undefined;
           return (
             <li key={run.id} className={embedded ? "py-2.5" : "px-3 py-3 sm:px-4"}>
               <div className="flex flex-wrap items-center gap-2">
-                <RunStatusBadge status={run.status} />
+                {waits !== undefined ? (
+                  <Badge size="sm" variant="warning">
+                    {waits === "approval"
+                      ? gt("Waiting for your approval")
+                      : gt("Needs your answer")}
+                  </Badge>
+                ) : (
+                  <RunStatusBadge status={run.status} />
+                )}
                 <span className="text-xs text-muted-foreground">
                   {runSubjectLabel(run.subject, messages)}
                 </span>
@@ -177,17 +190,19 @@ export function BotActivityTab({
                     className="ml-auto"
                     onClick={() => openChat(threadId)}
                   >
-                    {gt("Open chat")}
+                    {waits !== undefined ? gt("Review request") : gt("Open chat")}
                   </Button>
                 )}
               </div>
               {run.status === "failed" ? (
                 <p className="mt-1 line-clamp-2 text-xs text-destructive [overflow-wrap:anywhere]">
-                  {run.error ?? run.summary ?? gt("The run failed.")}
+                  {run.error !== null
+                    ? problemText(run.error, messages)
+                    : (run.summary ?? gt("It was stopped before it finished"))}
                 </p>
               ) : run.summary === null ? null : (
                 <p className="mt-1 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                  {run.summary}
+                  {plainText(run.summary)}
                 </p>
               )}
             </li>

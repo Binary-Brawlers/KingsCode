@@ -1,4 +1,4 @@
-import type { Bot } from "@kingscode/protocol";
+import type { Bot, BotSkill } from "@kingscode/protocol";
 
 interface MarkdownLine {
   readonly text: string;
@@ -250,4 +250,50 @@ export function capabilitySummaryBadges(bot: Pick<Bot, "projectIds" | "tools">) 
     network: bot.tools.network,
     workers: bot.tools.code.workers,
   } as const;
+}
+
+/** Produces a clean download filename ending in `-SKILL.md`. */
+export function sanitizeExportFileName(nameOrSlug: string): string {
+  const stem = nameOrSlug
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${stem || "knight"}-SKILL.md`;
+}
+
+function yamlQuote(value: string): string {
+  const singleLine = value.replace(/\r\n?|\n/g, " ").replace(/\s+/g, " ").trim();
+  return `"${singleLine.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/** Exports a specialist's instructions and playbooks as a portable `SKILL.md` document. */
+export function exportBotAsSkillMarkdown({
+  bot,
+  soul,
+  skills,
+}: {
+  readonly bot: Pick<Bot, "name" | "slug" | "purpose">;
+  readonly soul: string;
+  readonly skills: ReadonlyArray<Pick<BotSkill, "name" | "content">>;
+}): string {
+  const frontmatter = [
+    "---",
+    `name: ${yamlQuote(bot.slug || bot.name)}`,
+    `description: ${yamlQuote(bot.purpose || bot.name)}`,
+    "---",
+  ].join("\n");
+  const sections: string[] = [frontmatter];
+  const trimmedSoul = soul.trim();
+  if (trimmedSoul.length > 0) sections.push(trimmedSoul);
+  if (skills.length > 0) {
+    const playbookBlocks = skills.map((skill) => {
+      const title = skill.name.replace(/\.md$/i, "");
+      const body = skill.content.trim();
+      return body.length > 0 ? `### ${title}\n\n${body}` : `### ${title}`;
+    });
+    sections.push(`## Playbooks\n\n${playbookBlocks.join("\n\n")}`);
+  }
+  return `${sections.join("\n\n")}\n`;
 }

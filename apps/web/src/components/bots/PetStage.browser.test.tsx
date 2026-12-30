@@ -5,7 +5,9 @@ import { render } from "../../../test/render";
 import "../../index.css";
 import { KINGSBOT } from "./botAvatar.logic";
 import { PET_CHANNEL, type PetApproval, type PetRequest, type PetSnapshot } from "./botPet.logic";
-import type { StageRequest, StageSnapshot } from "./botStage.logic";
+import type { StageKnightView, StageRequest, StageSnapshot } from "./botStage.logic";
+import { knightLookFor } from "../knights/knightLook.logic";
+import { chatKnightState } from "../knights/knightState.logic";
 import type { CompanionBot } from "./companion";
 import { PetStage } from "./PetStage";
 
@@ -157,7 +159,7 @@ it("hides from the right-click menu", async () => {
     button: "right",
     position: { x: 100, y: 40 },
   });
-  await userEvent.click(screen.getByRole("button", { name: "Hide bot" }));
+  await userEvent.click(screen.getByRole("button", { name: "Hide", exact: true }));
   await vi.waitFor(() => expect(main.requests).toContainEqual({ type: "hide" }));
   expect(main.requests).not.toContainEqual({ type: "open" });
 });
@@ -382,7 +384,15 @@ it("keeps a voice note's words when the pet moved to another chat meanwhile", as
   expect(main.sent()).toHaveLength(0);
 });
 
-it("renders multiple agents on the shared transparent stage with collaboration pill and dock controls", async () => {
+function knightOf(id: string): StageKnightView {
+  return {
+    look: knightLookFor(id, ""),
+    state: chatKnightState({ mood: "working", event: null, needsPermission: false }),
+    writtenLength: 0,
+  };
+}
+
+it("floats specialists as knights, with the round table and the controls for all of them", async () => {
   const stageState: StageSnapshot = {
     type: "stage-snapshot",
     publisherId: "pub-1",
@@ -404,6 +414,7 @@ it("renders multiple agents on the shared transparent stage with collaboration p
           status: "Synthesizing interviews",
           activity: undefined,
         },
+        knight: knightOf("researcher"),
         accentColor: "#8b5cf6",
         pinned: false,
         working: true,
@@ -424,6 +435,7 @@ it("renders multiple agents on the shared transparent stage with collaboration p
           status: "Drafting specs",
           activity: undefined,
         },
+        knight: knightOf("designer"),
         accentColor: "#06b6d4",
         pinned: true,
         working: true,
@@ -459,13 +471,14 @@ it("renders multiple agents on the shared transparent stage with collaboration p
     await using screen = await render(<PetStage />, { router: false });
     await expect.element(screen.getByTestId("stage-agent-researcher")).toBeVisible();
     await expect.element(screen.getByTestId("stage-agent-designer")).toBeVisible();
+    expect(screen.container.querySelector(".bot-avatar")).toBeNull();
     await expect.element(screen.getByTestId("stage-huddle-pill")).toBeVisible();
     await expect.element(screen.getByTestId("stage-dock-pill")).toBeVisible();
 
     // Open dock pill via huddle pill and toggle Zen mode
     await userEvent.click(screen.getByTestId("stage-huddle-pill"));
     await expect.element(screen.getByText("Onboarding insights ready")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: /Agents \(2\)/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Knights \(2\)/ }));
     await userEvent.click(screen.getByRole("button", { name: "Hide all" }));
     await vi.waitFor(() =>
       expect(requests).toContainEqual({ type: "set-zen", enabled: true }),

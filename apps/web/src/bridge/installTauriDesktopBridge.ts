@@ -609,9 +609,13 @@ function resolveTestBootstrapUrl(): string | undefined {
   return testBootstrapUrl;
 }
 
-/** True in the desktop bot-companion window, which boots `companionMain` instead of the full app. */
+/**
+ * True in the knights' own window, which boots `companionMain` instead of the full app. In the
+ * browser that window is a popup, told by the address `openKnightWindow` gives it.
+ */
 export function isBotCompanionWindow(): boolean {
-  return isTauriRuntime() && getCurrentWindow().label === "bot-companion";
+  if (isTauriRuntime()) return getCurrentWindow().label === "bot-companion";
+  return new URLSearchParams(window.location.search).get("knightWindow") === "1";
 }
 
 /** True in the desktop pet window, which boots `petMain` instead of the full app. */

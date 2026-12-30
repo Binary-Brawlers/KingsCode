@@ -124,7 +124,7 @@ export function useBotVoice() {
               title:
                 part.voice === "pocket"
                   ? gt("Couldn't play Pocket TTS. Check the offline voice or try a system voice.")
-                  : gt("Couldn't play the bot's voice. Try another local voice."),
+                  : gt("Couldn't play the knight's voice. Try another local voice."),
             });
           }
           void playNext();

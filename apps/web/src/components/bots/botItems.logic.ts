@@ -95,7 +95,7 @@ export function groupBotItems(items: ReadonlyArray<BotItem>): BotItemGroups {
 
 /** Who recorded a history event: the bot or the person. */
 export function itemEventActorLabel(actor: string, resolve: MessageResolver = m): string {
-  if (actor === "bot") return resolve(msg("Bot"));
+  if (actor === "bot") return resolve(msg("Knight"));
   if (actor === "user") return resolve(msg("You"));
   return actor;
 }

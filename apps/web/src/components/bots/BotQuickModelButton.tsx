@@ -15,11 +15,8 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import {
-  modelSelectionFromTask,
-  taskModelSelection,
-  useBotModelChoices,
-} from "./BotModelPicker";
+import { useBotModelChoices } from "./BotModelPicker";
+import { modelSelectionFromTask, taskModelSelection } from "./botModel.logic";
 import { updateBot } from "./useBots";
 
 function shortSelectionLabel(

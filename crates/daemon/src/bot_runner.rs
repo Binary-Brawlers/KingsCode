@@ -8,15 +8,18 @@
 //! [`start_bot_run`] only admits the run and records it as `running`; the turn itself continues in
 //! the background so an RPC never waits on an agent. Every path through
 //! [`drive_run`] finishes the run row, so a failed chat, a busy thread, or a failed turn ends as
-//! `failed` rather than lingering as `running`.
+//! `failed` rather than lingering as `running`. Two exceptions keep it open with its checkpoint:
+//! a shutdown, and an interrupted outside action the owner has to decide about.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use kingscode_core::NewNotification;
+use kingscode_core::uncertain::choice;
+use kingscode_core::{NewBotItem, NewNotification, UncertainAction, UncertainStatus};
 use kingscode_protocol::{
-    Bot, BotResultsTo, BotRun, BotRunStatus, BotRunsIn, NotificationAction, NotificationLevel,
-    NotificationSourceKind, TaskModelSelection, Thread, ThreadStatus, TurnStatus,
+    Bot, BotItemLink, BotItemStatus, BotResultsTo, BotRun, BotRunStatus, BotRunsIn,
+    NotificationAction, NotificationLevel, NotificationSourceKind, ProviderKind,
+    TaskModelSelection, Thread, ThreadStatus, TurnStatus,
 };
 
 use crate::DaemonState;
@@ -24,6 +27,15 @@ use crate::automation_hub::HubEvent;
 use crate::bot_preamble::{BotEvent, build_run_prompt, is_quiet_reply};
 
 /// One wake-up to start: the bot, its prompt, where the work goes, and what woke it.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Checkpoint {
+    pub request: BotRunRequest,
+    pub project: Option<String>,
+    pub remaining: Vec<kingscode_protocol::BotRunNowInput>,
+    pub reports: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct BotRunRequest {
     pub bot_id: String,
     pub prompt: String,
@@ -53,6 +65,35 @@ pub(crate) async fn start_bot_run(
     state: &Arc<DaemonState>,
     request: BotRunRequest,
 ) -> Result<BotRun, String> {
+    admit(
+        state,
+        Checkpoint {
+            request,
+            project: None,
+            remaining: vec![],
+            reports: String::new(),
+        },
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn admit(
+    state: &Arc<DaemonState>,
+    saved: Checkpoint,
+    predecessor: Option<&str>,
+) -> Result<BotRun, String> {
+    if state
+        .shutting_down
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        return Err("KingsCode is closing".into());
+    }
+    let checkpoint = match serde_json::to_string(&saved) {
+        Ok(v) => v,
+        Err(e) => return Err(e.to_string()),
+    };
+    let request = saved.request;
     let home_root = crate::bot_home::bots_root(state.store.data_dir());
     let bot = match state.store.get_bot(&request.bot_id, &home_root).await {
         Ok(bot) => bot,
@@ -84,18 +125,22 @@ pub(crate) async fn start_bot_run(
         }
     }
 
-    let subject = request
-        .subject
-        .as_deref()
-        .or_else(|| request.event.as_ref().and_then(|event| event.subject.as_deref()));
+    let subject = request.subject.as_deref().or_else(|| {
+        request
+            .event
+            .as_ref()
+            .and_then(|event| event.subject.as_deref())
+    });
     let run = match state
         .store
-        .begin_bot_run_with_collab(
+        .begin_checkpointed_run(
             &bot.id,
             request.automation_id.as_deref(),
             subject,
             request.summoned_by_bot_id.as_deref(),
             request.collab_depth,
+            Some(&checkpoint),
+            predecessor,
         )
         .await
     {
@@ -112,16 +157,80 @@ pub(crate) async fn start_bot_run(
     Ok(run)
 }
 
-/// Does the run's work and records its outcome. Never returns with the run still `running`.
-async fn drive_run(state: Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
+/// Does the run's work and records its outcome.
+pub(crate) async fn drive_run(
+    state: Arc<DaemonState>,
+    bot: Bot,
+    mut request: BotRunRequest,
+    run: BotRun,
+) {
     let mut thread_id: Option<String> = None;
     let outcome = match open_run_chat(&state, &bot, &request, &run).await {
-        Ok(thread) => {
+        Ok(mut thread) => {
             thread_id = Some(thread.id.clone());
-            run_turn(&state, &bot, &request, &thread, &run).await
+            // A reused home chat may still show the previous assignment if
+            // shutdown happened between linking the chat and starting the turn.
+            let resumed_turn = run.thread_id.is_some()
+                && run
+                    .started_at
+                    .parse::<jiff::Timestamp>()
+                    .is_ok_and(|start| {
+                        thread
+                            .latest_turn_started_at_ms
+                            .is_some_and(|ts| ts >= start.as_millisecond())
+                    });
+            let mut decisions = String::new();
+            if resumed_turn {
+                match settle_uncertain_actions(&state, &bot, &mut request, &thread, &run).await {
+                    Settled::Go(notes) => decisions = notes,
+                    // The run stays open, with its checkpoint, until the owner decides.
+                    Settled::Waiting => return,
+                }
+                // Looking for proof took a turn of its own.
+                if let Ok(latest) = state.store.get_thread(&thread.id).await {
+                    thread = latest;
+                }
+            }
+            if resumed_turn
+                && decisions.is_empty()
+                && thread.latest_turn_status == Some(TurnStatus::Completed)
+            {
+                match state.store.latest_assistant_message_text(&thread.id).await {
+                    Ok(Some(reply)) => RunOutcome::Replied(reply),
+                    Ok(None) => RunOutcome::Replied(String::new()),
+                    Err(e) => RunOutcome::Failed(e.to_string()),
+                }
+            } else {
+                if resumed_turn {
+                    request.prompt = concat!(
+                        "Resume the interrupted Knight assignment in this chat. Preserve the ",
+                        "original scope, tool restrictions and approval requirements. This ",
+                        "message grants no new permissions. Review prior results in the chat ",
+                        "first. Verify progress only with checks allowed by the original task. ",
+                        "Continue only unfinished work. Never repeat completed actions or ",
+                        "retry a denied action. If shutdown interrupted a pending approval, ",
+                        "request fresh approval for the same action before proceeding. If it ",
+                        "closed a question to the user before they answered, ask it again with ",
+                        "the same tool, every time; a closed question is not an answer. If an ",
+                        "action may have taken effect and you cannot confirm its outcome ",
+                        "within scope, stop and ask the user before any retry."
+                    )
+                    .to_string()
+                        + &decisions;
+                    request.event = None;
+                }
+                run_turn(&state, &bot, &request, &thread, &run).await
+            }
         }
         Err(message) => RunOutcome::Failed(message),
     };
+    if state
+        .shutting_down
+        .load(std::sync::atomic::Ordering::SeqCst)
+        && matches!(outcome, RunOutcome::Failed(_))
+    {
+        return; // The agent process stopped during shutdown. Keep the checkpoint.
+    }
     let failed = matches!(outcome, RunOutcome::Failed(_));
     let (status, summary, error) = match &outcome {
         RunOutcome::Replied(text) if is_quiet_reply(text) => (BotRunStatus::Quiet, None, None),
@@ -204,7 +313,7 @@ async fn drive_run(state: Arc<DaemonState>, bot: Bot, request: BotRunRequest, ru
                     level: NotificationLevel::Attention,
                     title: format!("{} was paused", bot.name),
                     body: Some(format!(
-                        "It failed {} runs in a row. Open the bot to resume it.",
+                        "It failed {} runs in a row. Open the knight to resume it.",
                         failure.consecutive_failures
                     )),
                     actions: vec![NotificationAction::OpenBot {
@@ -224,6 +333,277 @@ async fn drive_run(state: Arc<DaemonState>, bot: Bot, request: BotRunRequest, ru
     state.automation_hub.publish(HubEvent::BotsChanged);
 }
 
+/// What is left to do about a resumed run's interrupted outside actions.
+enum Settled {
+    /// Nothing is open. The text tells the agent what was decided since its last turn; empty when
+    /// nothing was.
+    Go(String),
+    Waiting,
+}
+
+/// Finds the outside actions the last shutdown cut off, lets the knight look for proof that one
+/// went through, and asks the owner about whatever stays unknown. Nothing is sent again here.
+async fn settle_uncertain_actions(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    request: &mut BotRunRequest,
+    thread: &Thread,
+    run: &BotRun,
+) -> Settled {
+    let Some(actions) = find_uncertain_actions(state, run, &thread.id).await else {
+        // Without the record a repeat could not be prevented, so the run does not go on.
+        return Settled::Waiting;
+    };
+    if let [action] = actions
+        .iter()
+        .filter(|action| action.status.is_open())
+        .collect::<Vec<_>>()
+        .as_slice()
+        && action.status == UncertainStatus::Found
+        && refuses_repeats(bot, request, thread)
+    {
+        let original = std::mem::replace(&mut request.prompt, look_for_proof_prompt(action));
+        let event = request.event.take();
+        let found = run_turn(state, bot, request, thread, run).await;
+        request.prompt = original;
+        request.event = event;
+        if state
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Settled::Waiting;
+        }
+        if let RunOutcome::Replied(text) = found
+            && says_confirmed(&text)
+            && let Err(err) = state
+                .store
+                .settle_uncertain_action(action, UncertainStatus::Confirmed, None)
+                .await
+        {
+            tracing::warn!(error = %err, "could not record a confirmed action");
+        }
+    }
+    let Some(actions) = uncertain_actions(state, &run.id).await else {
+        return Settled::Waiting;
+    };
+    if ask_about_open(state, bot, &actions).await {
+        return Settled::Waiting;
+    }
+    let last_turn_at = match state.store.get_thread(&thread.id).await {
+        Ok(Thread {
+            latest_turn_started_at_ms: Some(at),
+            ..
+        }) => at,
+        _ => 0,
+    };
+    let undelivered = actions
+        .iter()
+        .any(|action| action.resolved_at_ms.is_some_and(|at| at >= last_turn_at));
+    // After another interruption the agent is told again, even though it heard it once.
+    if !undelivered && thread.latest_turn_status == Some(TurnStatus::Completed) {
+        return Settled::Go(String::new());
+    }
+    Settled::Go(actions.iter().map(decision_note).collect())
+}
+
+/// Asks the owner about every action of the run that is still open; whether there was one.
+async fn ask_about_open(state: &Arc<DaemonState>, bot: &Bot, actions: &[UncertainAction]) -> bool {
+    let mut waiting = false;
+    for action in actions.iter().filter(|action| action.status.is_open()) {
+        waiting = true;
+        if let Err(message) = ask_owner(state, bot, action).await {
+            tracing::error!(error = %message, "could not ask about an uncertain action");
+        }
+    }
+    if waiting {
+        state.automation_hub.publish(HubEvent::BotsChanged);
+    }
+    waiting
+}
+
+/// For a run that may not go on: asks about what it left uncertain, without waking the knight.
+/// Whether the run now waits for the owner.
+pub(crate) async fn ask_about_uncertain_actions(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    run: &BotRun,
+) -> bool {
+    let Some(thread_id) = run.thread_id.as_deref() else {
+        return false;
+    };
+    match find_uncertain_actions(state, run, thread_id).await {
+        Some(actions) => ask_about_open(state, bot, &actions).await,
+        None => true,
+    }
+}
+
+/// Records what the last shutdown cut off, then reads every interrupted action of the run.
+async fn find_uncertain_actions(
+    state: &Arc<DaemonState>,
+    run: &BotRun,
+    thread_id: &str,
+) -> Option<Vec<UncertainAction>> {
+    let started_at_ms = run
+        .started_at
+        .parse::<jiff::Timestamp>()
+        .map_or(0, jiff::Timestamp::as_millisecond);
+    if let Err(err) = state
+        .store
+        .record_uncertain_actions(&run.id, thread_id, started_at_ms)
+        .await
+    {
+        tracing::error!(error = %err, run_id = %run.id, "could not check for uncertain actions");
+        return None;
+    }
+    uncertain_actions(state, &run.id).await
+}
+
+async fn uncertain_actions(state: &Arc<DaemonState>, run_id: &str) -> Option<Vec<UncertainAction>> {
+    match state.store.uncertain_actions(run_id).await {
+        Ok(actions) => Some(actions),
+        Err(err) => {
+            tracing::error!(error = %err, run_id, "could not read uncertain actions");
+            None
+        }
+    }
+}
+
+/// Whether KingsCode sees every call this run's models make, so it can refuse a repeat while the
+/// knight looks around. Other agents may act without asking; for them the owner is asked at once.
+fn refuses_repeats(bot: &Bot, request: &BotRunRequest, thread: &Thread) -> bool {
+    thread.provider == ProviderKind::ClaudeCode
+        && model_chain(bot, request.model_override.as_ref())
+            .iter()
+            .all(|candidate| candidate.agent_id == thread.provider_agent_id)
+}
+
+const CONFIRMED: &str = "Confirmed:";
+
+fn says_confirmed(reply: &str) -> bool {
+    reply
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '*')
+        .starts_with(CONFIRMED)
+}
+
+fn look_for_proof_prompt(action: &UncertainAction) -> String {
+    format!(
+        "KingsCode closed while this was on its way, so its result was lost:\n{}\n{}\n\n\
+         It may already have worked. Do not do it again, in any form. KingsCode refuses it, and \
+         anything else that changes something outside this computer, until this is settled.\n\
+         For now only look for proof, with read-only checks that the original assignment allows. \
+         Do not go on with the rest of the assignment yet; that comes in the next message.\n\
+         If you find proof that it worked, start your reply with \"{CONFIRMED}\" and give the \
+         proof. An unanswered or missing lookup is not proof. Otherwise start your reply with \
+         \"Not confirmed:\" and tell the user in two or three plain sentences what was sent, \
+         that it may already have worked, and what a second attempt could cause. KingsCode asks \
+         them what to do right after your reply, so do not list choices.",
+        action.what(),
+        action.title,
+    )
+}
+
+/// What the agent must know about one settled action.
+fn decision_note(action: &UncertainAction) -> String {
+    let decision = match action.status {
+        UncertainStatus::Confirmed => "It worked. Do not do it again.",
+        UncertainStatus::Declined => {
+            "The user chose not to retry it. Do not do it again in any form. Nobody knows whether \
+             it worked: say so in your report, and finish only what does not depend on it."
+        }
+        UncertainStatus::Retry => {
+            "The user chose to retry it, knowing that it could happen twice. Do it exactly once, as \
+             a single request without automatic retries. This allows nothing else, and the \
+             assignment's own limits still apply. If its result is unclear again, report that \
+             instead of trying once more."
+        }
+        UncertainStatus::Retried => {
+            "The one retry the user allowed has been used. Do not do it again."
+        }
+        UncertainStatus::Found | UncertainStatus::Asked => "It is not settled. Do not do it again.",
+    };
+    format!("\n\nAbout \"{}\": {decision}", action.what())
+}
+
+pub(crate) const RETRY: &str = "Retry anyway";
+pub(crate) const DO_NOT_RETRY: &str = "Don't retry";
+pub(crate) const VERIFY_MYSELF: &str = "I'll verify manually";
+pub(crate) const IT_WORKED: &str = "It went through";
+pub(crate) const IT_DID_NOT: &str = "It didn't, try again";
+
+/// Puts the choice on the knight's card, once: a restart finds the same question still open.
+async fn ask_owner(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    action: &UncertainAction,
+) -> Result<(), String> {
+    if let Some(item_id) = action.item_id.as_deref()
+        && let Ok(item) = state.store.get_bot_item(item_id).await
+        && item.status == BotItemStatus::NeedsYou
+    {
+        return Ok(());
+    }
+    let what = action.what();
+    let ask = format!(
+        "KingsCode closed before I got an answer to this: {what}. It may already have worked, and \
+         doing it again could make it happen twice. Should I retry?"
+    );
+    let item = match state
+        .store
+        .create_bot_item(
+            &bot.id,
+            NewBotItem {
+                title: first_chars(&format!("Unconfirmed: {what}"), 120),
+                done_means: None,
+                status: BotItemStatus::NeedsYou,
+                question: Some(choice(
+                    ask.clone(),
+                    &[VERIFY_MYSELF, DO_NOT_RETRY, RETRY],
+                    Some(VERIFY_MYSELF),
+                )),
+                links: vec![BotItemLink::Thread {
+                    thread_id: action.thread_id.clone(),
+                }],
+            },
+            "bot",
+        )
+        .await
+    {
+        Ok(item) => item,
+        Err(err) => return Err(err.to_string()),
+    };
+    if let Err(err) = state
+        .store
+        .ask_about_uncertain_action(&action.id, &item.id)
+        .await
+    {
+        return Err(err.to_string());
+    }
+    if bot.notifications.needs_you {
+        notify_owner(
+            state,
+            NewNotification {
+                source_kind: NotificationSourceKind::Bot,
+                source_id: Some(bot.id.clone()),
+                level: NotificationLevel::Attention,
+                title: format!("{} needs you", bot.name),
+                body: Some(ask),
+                actions: vec![
+                    NotificationAction::OpenItem {
+                        bot_id: bot.id.clone(),
+                        item_id: item.id,
+                    },
+                    NotificationAction::OpenThread {
+                        thread_id: action.thread_id.clone(),
+                    },
+                ],
+                sound: None,
+            },
+        )
+        .await;
+    }
+    Ok(())
+}
+
 /// The chat this run writes to: the home chat when asked for and usable, else a fresh chat. The
 /// run records the chat, and a missing home chat is adopted so later runs land in it.
 async fn open_run_chat(
@@ -232,6 +612,14 @@ async fn open_run_chat(
     request: &BotRunRequest,
     run: &BotRun,
 ) -> Result<Thread, String> {
+    if let Some(id) = run.thread_id.as_deref() {
+        return match state.store.get_thread(id).await {
+            Ok(thread) if !thread.archived && thread.bot_id.as_deref() == Some(&bot.id) => {
+                Ok(thread)
+            }
+            _ => Err("Knight chat no longer available".into()),
+        };
+    }
     let home = usable_home_thread(state, bot).await;
     let bot_had_home = home.is_some();
     let thread = match (request.runs_in, home) {
@@ -410,7 +798,7 @@ async fn run_turn(
 
     let chain = model_chain(bot, request.model_override.as_ref());
     if chain.is_empty() {
-        return RunOutcome::Failed("The bot has no model to run on.".to_string());
+        return RunOutcome::Failed("The knight has no model to run on.".to_string());
     }
     let mut prompt = build_run_prompt(&request.prompt, request.event.as_ref());
     if let Some((project_name, workspace_path)) = &request.project_context {
@@ -481,7 +869,7 @@ async fn run_turn(
         let Some(reset_at_ms) = earliest_reset else {
             return RunOutcome::Failed(match last_failure {
                 Some(message) => message,
-                None => "The bot's models could not run.".to_string(),
+                None => "The knight's models could not run.".to_string(),
             });
         };
         let wait_ms = reset_at_ms
@@ -615,7 +1003,10 @@ pub(crate) async fn collab_depth_of_thread(
         return Ok(run_depth.max(turn_depth));
     }
     let mut depths = state.bot_turn_depths.lock();
-    if depths.get(thread_id).is_some_and(|(noted, _)| *noted == turn_id) {
+    if depths
+        .get(thread_id)
+        .is_some_and(|(noted, _)| *noted == turn_id)
+    {
         depths.remove(thread_id);
     }
     Ok(run_depth)
@@ -624,7 +1015,7 @@ pub(crate) async fn collab_depth_of_thread(
 /// Primes the chat's next turn with the bot's preamble again, logging when it cannot.
 pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
     let home = std::path::Path::new(&bot.home_path);
-    let preamble = match crate::bot_rpc::bot_preamble_text(bot, home).await {
+    let preamble = match crate::bot_rpc::bot_preamble_text(state, bot, home).await {
         Ok(preamble) => preamble,
         Err(err) => {
             tracing::warn!(error = %err, bot_id = %bot.id, "could not read a bot's preamble");
@@ -679,10 +1070,12 @@ fn limited_message(model_count: usize, reset_at_ms: i64) -> String {
         Err(_) => "later".to_string(),
     };
     if model_count > 1 {
-        format!("Every model this bot can use is at its usage limit. The first resets at {when}.")
+        format!(
+            "Every model this knight can use is at its usage limit. The first resets at {when}."
+        )
     } else {
         format!(
-            "The bot's model is at its usage limit until {when}. Add a backup model to keep it working."
+            "The knight's model is at its usage limit until {when}. Add a backup model to keep it working."
         )
     }
 }

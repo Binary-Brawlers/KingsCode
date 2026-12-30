@@ -26,6 +26,7 @@ pub(crate) const MAX_UNTRUSTED_CHARS: usize = 4096;
 
 /// Facts about what woke a bot. `facts` are lines KingsCode vouches for; `untrusted` is text a
 /// person or outside system wrote (a PR body, a webhook payload) and is fenced as data.
+#[derive(serde::Serialize,serde::Deserialize)]
 pub(crate) struct BotEvent {
     pub source: String,
     pub kind: String,
@@ -36,8 +37,11 @@ pub(crate) struct BotEvent {
 
 /// The preamble for one bot chat: who the bot is, its tools and rules, then its SOUL.md,
 /// MEMORY.md (cut when long), guides from `skills/`, and its Knowledge & References manifest.
+/// `allowed_projects` holds a line for each project the owner limited the bot to; it is only read
+/// for a bot that has such a limit.
 pub(crate) fn build_preamble(
     bot: &Bot,
+    allowed_projects: &[String],
     soul: &str,
     memory: &str,
     skills: &[(String, String)],
@@ -55,6 +59,7 @@ pub(crate) fn build_preamble(
     } else {
         cap_memory(memory)
     };
+    let projects = format_projects(bot, allowed_projects);
     let guides = format_guides(home_path, skills);
     let knowledge_section = format_knowledge(home_path, knowledge);
     let first_run = if bot.first_run {
@@ -83,27 +88,35 @@ pub(crate) fn build_preamble(
     };
     format!(
         "<kingscode-bot>\n\
-         You are **{name}**, a KingsCode bot: a long-lived helper for one owner. This chat is one \
+         You are **{name}**, a knight of KingsCode: a long-lived specialist for one owner. The app calls you a knight; your tools and files say \"bot\" for the same thing. This chat is one \
          of your chats; your home folder (your working directory) is `{home_path}`.\n\
          \n\
          ## Your tools (KingsCode MCP server)\n\
          - `bot_notify` — send the owner a notification (title, body). Use it for things they \
          should see now.\n\
          - `bot_remember` / `bot_forget` — add or remove a line in your MEMORY.md. Save durable \
-         facts, preferences and decisions there, not chat trivia.\n\
+         facts, preferences and decisions there, not chat trivia. All your chats share that file, so \
+         read it again when the owner mentions something you do not know.\n\
          - `bot_item_add` / `bot_item_update` / `bot_item_list` — your work tracker. Write down \
          commitments you make (\"done means\" = how the owner can tell it's finished), keep \
          statuses current, and when you need the owner to decide, give the item a question with \
          short options instead of waiting in chat.\n\
          - `bot_remind` / `bot_schedule_create` / `bot_schedule_list` / `bot_schedule_delete` — \
          schedule your own follow-ups and recurring checks (at most every 15 minutes).\n\
-         - `bot_list` / `bot_chats` — see all KingsCode agents (with live status) and your own chats.\n\
+         - `bot_list` / `bot_chats` — see all the owner's knights (with live status) and your own chats.\n\
          - `bot_check_peer` — inspect another agent's live status, active run, open items, and recent \
          messages between you two.\n\
          - `bot_message_peer` — send a message, handoff, or reply to another agent (optionally waking \
          them, and optionally passing `provider`/`model` to run that peer on a requested model for that single run). Share concise context and file paths rather than huge dumps, and stop when work is complete.\n\
          - You can read and edit files in your home folder. SOUL.md is who you are; keep it \
          current when the owner changes your purpose, rules or style.\n\
+         \n\
+         ## Your owner and their projects\n\
+         {projects}\
+         - Learn what the owner is trying to achieve, how they like to work and what they have \
+         decided, and save it with `bot_remember` so they never have to explain it twice.\n\
+         - Start a note that is only true for one project with that project's name, like \
+         `[my-app] uses pnpm`. Notes about the owner need no name: they hold everywhere.\n\
          \n\
          ## Rules\n\
          - On outside services (GitHub via `gh`, ...) you act as your owner, with their \
@@ -125,6 +138,21 @@ pub(crate) fn build_preamble(
          {first_run}\
          </kingscode-bot>"
     )
+}
+
+/// Where the bot may work: every project, or the ones its owner chose.
+fn format_projects(bot: &Bot, allowed_projects: &[String]) -> String {
+    if bot.project_ids.is_empty() {
+        return "- You are not tied to one project. The owner can call you from any of them, and \
+                what you know about the owner goes with you.\n"
+            .to_string();
+    }
+    let mut out =
+        "- The owner limited you to the projects below. Do not work in any other.\n".to_string();
+    for project in allowed_projects {
+        out.push_str(&format!("  - {}\n", one_line(project)));
+    }
+    out
 }
 
 /// The prompt for one run: the text the trigger asked for, then a fenced description of the
@@ -388,7 +416,7 @@ pub(crate) mod tests {
     #[test]
     fn preamble_includes_name_soul_memory_and_the_quiet_marker() {
         let bot = sample_bot();
-        let preamble = build_preamble(&bot, "# I review code\n", "- likes small PRs\n", &[], &[]);
+        let preamble = build_preamble(&bot, &[], "# I review code\n", "- likes small PRs\n", &[], &[]);
         assert!(preamble.starts_with("<kingscode-bot>\n"));
         assert!(preamble.trim_end().ends_with("</kingscode-bot>"));
         assert!(preamble.contains("You are **PR Reviewer**"));
@@ -414,7 +442,7 @@ pub(crate) mod tests {
         let bot = sample_bot();
         let small = ("checklist.md".to_string(), "1. Check contrast\n2. Check spacing".to_string());
         let huge = ("encyclopedia.md".to_string(), "x".repeat(MAX_GUIDES_CHARS + 50));
-        let preamble = build_preamble(&bot, "", "", &[small, huge], &[]);
+        let preamble = build_preamble(&bot, &[], "", "", &[small, huge], &[]);
         assert!(preamble.contains("## Guides (skills/)"));
         assert!(preamble.contains("### checklist.md"));
         assert!(preamble.contains("1. Check contrast"));
@@ -480,7 +508,7 @@ pub(crate) mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             },
         ];
-        let preamble = build_preamble(&bot, "", "", &[], &entries);
+        let preamble = build_preamble(&bot, &[], "", "", &[], &entries);
         assert!(preamble.contains("## Knowledge & References"));
         assert!(preamble.contains("### Attached Files"));
         assert!(preamble.contains("/data/bots/pr-reviewer/files/prd.md"));
@@ -508,7 +536,7 @@ pub(crate) mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             })
             .collect();
-        let capped = build_preamble(&bot, "", "", &[], &huge_entries);
+        let capped = build_preamble(&bot, &[], "", "", &[], &huge_entries);
         assert!(capped.contains("(more knowledge entries in knowledge.json)"));
     }
 
@@ -516,7 +544,7 @@ pub(crate) mod tests {
     fn preamble_has_a_first_run_section_only_on_the_first_run() {
         let mut bot = sample_bot();
         bot.first_run = true;
-        let preamble = build_preamble(&bot, "", "", &[], &[]);
+        let preamble = build_preamble(&bot, &[], "", "", &[], &[]);
         assert!(preamble.contains("## First run"));
         assert!(preamble.contains("Interview the owner briefly"));
         assert!(preamble.contains("## SOUL.md\n(empty)"));
@@ -528,17 +556,17 @@ pub(crate) mod tests {
         let mut bot = sample_bot();
         bot.first_run = true;
         bot.template_id = Some("daily-standup".to_string());
-        let preamble = build_preamble(&bot, "", "", &[], &[]);
+        let preamble = build_preamble(&bot, &[], "", "", &[], &[]);
         assert!(preamble.contains("You were made from the Daily standup notes template."));
         assert!(preamble.contains("Triggers tab"));
 
         bot.first_run = false;
-        let later = build_preamble(&bot, "", "", &[], &[]);
+        let later = build_preamble(&bot, &[], "", "", &[], &[]);
         assert!(!later.contains("You were made from"));
 
         bot.first_run = true;
         bot.template_id = Some("nope".to_string());
-        let unknown = build_preamble(&bot, "", "", &[], &[]);
+        let unknown = build_preamble(&bot, &[], "", "", &[], &[]);
         assert!(unknown.contains("## First run"));
         assert!(!unknown.contains("You were made from"));
     }
@@ -614,18 +642,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn preamble_says_which_projects_the_bot_may_work_in() {
+        let mut bot = sample_bot();
+        let everywhere = build_preamble(&bot, &[], "", "", &[], &[]);
+        assert!(everywhere.contains("You are not tied to one project."));
+        assert!(!everywhere.contains("The owner limited you"));
+
+        bot.project_ids = vec!["p1".to_string()];
+        let limited = build_preamble(&bot, &["Shop (/code/shop)".to_string()], "", "", &[], &[]);
+        assert!(limited.contains("Do not work in any other.\n  - Shop (/code/shop)\n"));
+        assert!(!limited.contains("You are not tied to one project."));
+    }
+
+    #[test]
     fn preamble_cuts_long_memory_and_keeps_char_boundaries() {
         let bot = sample_bot();
         let mut memory = "é".repeat(MAX_MEMORY_CHARS);
         memory.push_str("TAIL");
-        let preamble = build_preamble(&bot, "", &memory, &[], &[]);
+        let preamble = build_preamble(&bot, &[], "", &memory, &[], &[]);
         assert!(preamble.contains("(memory cut; read MEMORY.md for the rest)"));
         assert!(!preamble.contains("TAIL"));
         let kept = "é".repeat(MAX_MEMORY_CHARS);
         assert!(preamble.contains(&kept));
 
         let long_but_short_enough = "é".repeat(MAX_MEMORY_CHARS);
-        let preamble = build_preamble(&bot, "", &long_but_short_enough, &[], &[]);
+        let preamble = build_preamble(&bot, &[], "", &long_but_short_enough, &[], &[]);
         assert!(!preamble.contains("(memory cut; read MEMORY.md for the rest)"));
     }
 }

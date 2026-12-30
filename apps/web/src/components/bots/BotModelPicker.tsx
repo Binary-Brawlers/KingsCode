@@ -1,14 +1,8 @@
 /**
  * Picks a model for a bot together with its reasoning level, using the same pickers the chat
- * box uses, and converts between the UI's `ModelSelection` and the daemon's
- * `TaskModelSelection`. Also names a saved selection for summaries.
+ * box uses. Also names a saved selection for summaries.
  */
-import type { TaskModelSelection } from "@kingscode/protocol";
-import type {
-  ModelSelection,
-  ProviderInstanceId,
-  ProviderOptionSelection,
-} from "@kingscode/contracts";
+import type { ModelSelection } from "@kingscode/contracts";
 import { createModelSelection, pickModelSelection } from "@kingscode/shared/model";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -20,38 +14,6 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import type { ModelNamer } from "./botStatus.logic";
-
-/** The daemon's selection as the pickers' `ModelSelection`. */
-export function modelSelectionFromTask(selection: TaskModelSelection): ModelSelection {
-  const options = Array.isArray(selection.options)
-    ? (selection.options.filter(
-        (option): option is ProviderOptionSelection =>
-          option !== null &&
-          typeof option === "object" &&
-          !Array.isArray(option) &&
-          typeof option.id === "string" &&
-          (typeof option.value === "string" || typeof option.value === "boolean"),
-      ) as ReadonlyArray<ProviderOptionSelection>)
-    : null;
-  return createModelSelection(
-    (selection.instanceId ?? selection.agentId) as ProviderInstanceId,
-    selection.model ?? "",
-    options,
-  );
-}
-
-/** The pickers' selection as the daemon's: it keeps the agent under `agentId` too. */
-export function taskModelSelection(selection: ModelSelection): TaskModelSelection {
-  return {
-    agentId: selection.instanceId,
-    instanceId: selection.instanceId,
-    model: selection.model.length === 0 ? null : selection.model,
-    options:
-      selection.options === undefined || selection.options.length === 0
-        ? null
-        : selection.options.map((option) => ({ id: option.id, value: option.value })),
-  };
-}
 
 /** The installed agents and their models, for the pickers and for naming a selection. */
 export function useBotModelChoices() {

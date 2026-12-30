@@ -157,6 +157,67 @@ fn workspace_fs_blocks_traversal_and_symlink_escapes_and_searches_respecting_git
     ));
 }
 
+#[test]
+fn workspace_fs_reads_host_media_outside_root_and_rejects_unsafe_types_and_symlinks() {
+    let repo = init_test_repo();
+    let outside = ok_or_panic(tempfile::tempdir(), "outside dir");
+    let png_path = outside.path().join("01-services-list.png");
+    let png_bytes = b"\x89PNG\r\n\x1a\nfake-png-data";
+    ok_or_panic(fs::write(&png_path, png_bytes), "write host png");
+
+    let secret_path = outside.path().join("secret.txt");
+    ok_or_panic(fs::write(&secret_path, "do not serve"), "write secret txt");
+
+    let cwd = repo.path().to_string_lossy().into_owned();
+    let png_str = png_path.to_string_lossy().into_owned();
+    let secret_str = secret_path.to_string_lossy().into_owned();
+
+    // Workspace-confined asset reader must reject files outside cwd.
+    assert!(matches!(
+        workspace_fs::read_asset_file_bytes(&cwd, &png_str),
+        Err(GitError::OutsideRoot(_))
+    ));
+
+    // Host media asset reader allows previewable images outside cwd.
+    let (resolved, bytes, mime) = ok_or_panic(
+        workspace_fs::read_host_media_asset_file_bytes(Some(&cwd), &png_str),
+        "read host png",
+    );
+    assert_eq!(bytes, png_bytes);
+    assert_eq!(mime, "image/png");
+    assert_eq!(
+        resolved.file_name().and_then(|n| n.to_str()),
+        Some("01-services-list.png")
+    );
+
+    // Non-previewable files outside cwd must be rejected.
+    assert!(matches!(
+        workspace_fs::read_host_media_asset_file_bytes(Some(&cwd), &secret_str),
+        Err(GitError::InvalidInput(_))
+    ));
+
+    // Relative path traversal stays confined to cwd even for media extensions.
+    assert!(matches!(
+        workspace_fs::read_host_media_asset_file_bytes(Some(&cwd), "../01-services-list.png"),
+        Err(GitError::OutsideRoot(_))
+    ));
+
+    // A symlink with a .png name pointing to a non-previewable file must be rejected.
+    #[cfg(unix)]
+    {
+        let evil_link = outside.path().join("evil.png");
+        ok_or_panic(
+            std::os::unix::fs::symlink(&secret_path, &evil_link),
+            "create evil symlink",
+        );
+        let evil_str = evil_link.to_string_lossy().into_owned();
+        assert!(matches!(
+            workspace_fs::read_host_media_asset_file_bytes(Some(&cwd), &evil_str),
+            Err(GitError::InvalidInput(_))
+        ));
+    }
+}
+
 #[tokio::test]
 async fn worktree_create_lock_diff_branch_merge_and_remove_cleanup() {
     let repo = init_test_repo();

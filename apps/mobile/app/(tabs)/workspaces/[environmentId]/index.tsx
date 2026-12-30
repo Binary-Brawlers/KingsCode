@@ -52,7 +52,7 @@ export default function ProjectsScreen() {
       {environment && (
         <BrowserRow
           icon="cpu"
-          title="Bots"
+          title="Knights"
           href={{ pathname: "/workspaces/[environmentId]/bots", params: { environmentId } }}
         />
       )}

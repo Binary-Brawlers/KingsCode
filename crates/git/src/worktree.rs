@@ -861,7 +861,7 @@ async fn undo_create(
     }
     if let Some(branch) = created.branch {
         // Fails harmlessly when Git was stopped before it made the branch.
-        let _ = runner
+        let deleted = runner
             .run(
                 &created.repo_root,
                 base_env,
@@ -871,6 +871,13 @@ async fn undo_create(
                 None,
             )
             .await;
+        if let Ok(out) = deleted
+            && !out.success
+            && local_branch_exists(runner, &created.repo_root, base_env, &branch).await
+        {
+            let error = String::from_utf8_lossy(&out.stderr);
+            tracing::warn!(branch, %error, "could not delete a cancelled worktree's branch");
+        }
     }
 }
 

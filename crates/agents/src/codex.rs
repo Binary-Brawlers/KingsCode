@@ -1692,6 +1692,13 @@ impl CodexActor {
                 RuleVerdict::Ask
             }
         };
+        let verdict = crate::acp::guard_uncertain_action(
+            &self.store,
+            &self.config.thread_id,
+            &request,
+            verdict,
+        )
+        .await;
         let approval = match self
             .store
             .insert_pending_approval(

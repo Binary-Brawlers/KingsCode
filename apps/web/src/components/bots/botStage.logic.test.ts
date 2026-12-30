@@ -8,6 +8,7 @@ import {
   isStageSnapshot,
   MAX_STAGE_VISIBLE_AGENTS,
   PEER_LINK_DURATION_MS,
+  peerLinkShape,
   placeStagePanel,
   snapStagePosition,
   splitStageAgents,
@@ -155,5 +156,20 @@ describe("stage protocol validators", () => {
       }),
     ).toBe(true);
     expect(isStageSnapshot({ type: "snapshot", bot: null })).toBe(false);
+  });
+});
+
+describe("peerLinkShape", () => {
+  it("keeps the label above both characters", () => {
+    for (const to of [
+      { x: 180, y: 400 },
+      { x: 1500, y: 700 },
+    ]) {
+      expect(peerLinkShape({ x: 0, y: 400 }, to).label.y).toBeLessThan(400);
+    }
+  });
+
+  it("keeps the label on the screen when they stand at its top", () => {
+    expect(peerLinkShape({ x: 0, y: 0 }, { x: 180, y: 0 }).label.y).toBeGreaterThan(0);
   });
 });

@@ -9,6 +9,7 @@ pub mod bus;
 pub mod cloud_app_links;
 pub mod db;
 pub mod environment_meta;
+pub mod external;
 pub mod fork;
 pub mod organize;
 pub mod peer_link_store;
@@ -22,6 +23,7 @@ pub mod store;
 pub mod thread_groups;
 pub mod thread_links;
 pub mod thread_messages;
+pub mod uncertain;
 pub mod usage_limit;
 
 use thiserror::Error;
@@ -61,6 +63,7 @@ pub use thread_groups::{
     sanitize_group_name, validate_thread_group,
 };
 pub use thread_messages::ThreadMessage;
+pub use uncertain::{UncertainAction, UncertainStatus};
 
 /// Errors returned by `kingscode-core` persistence and event-bus operations.
 #[derive(Debug, Error)]

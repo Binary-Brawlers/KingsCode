@@ -3009,7 +3009,7 @@ impl CoreStore {
         };
         if res.rows_affected() == 0 {
             return Err(CoreError::InvalidInput(
-                "Only a thread you started yourself can manage bots.".to_string(),
+                "Only a thread you started yourself can manage knights.".to_string(),
             ));
         }
         self.bus.publish_global(DurableEvent::ThreadUpdated {

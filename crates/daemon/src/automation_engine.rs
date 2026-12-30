@@ -626,6 +626,16 @@ impl AutomationEngine {
                     detail.push("run_bot skipped: the event came from a bot's chat".to_string());
                     return Ok(());
                 }
+                // An event has nothing to say to a bot that was kept out of its project.
+                if let Some(project_id) = event.project_id.as_ref()
+                    && let Ok(bot) = crate::bot_rpc::get_bot(state, bot_id).await
+                    && !crate::bot_rpc::works_in(&bot, project_id)
+                {
+                    detail.push(format!(
+                        "run_bot skipped: {bot_id} does not work in project {project_id}"
+                    ));
+                    return Ok(());
+                }
                 // The trigger kind's serde word is what the bot reads in its event block.
                 let kind = match event.kind {
                     TriggerKind::ThreadStatus => "thread_status",

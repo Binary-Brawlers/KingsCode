@@ -7,7 +7,11 @@ export type SystemInfo = {
 /**
  * Supports verified, chunked project transfers.
  */
-projectTransfer?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
+projectTransfer?: boolean, 
+/**
+ * Can stop a discovered local dev server (`local_servers.stop`).
+ */
+localServerStop?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
 /**
  * Folder that "New project" creates projects in (`~/KingsCode Projects`).
  */
