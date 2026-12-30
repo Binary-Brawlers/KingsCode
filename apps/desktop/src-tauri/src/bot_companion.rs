@@ -109,6 +109,12 @@ fn bounds_file(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path()
         .app_config_dir()
         .ok()
+        .or_else(|| {
+            // Follow the daemon's fallback for profiles without a config directory.
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(".kingscode"))
+        })
         .map(|dir| dir.join(BOUNDS_FILE))
 }
 
@@ -199,6 +205,15 @@ fn place_window(app: &tauri::AppHandle, window: &WebviewWindow) {
     // The place first: a screen with another scale resizes the window as it arrives.
     let _ = window.set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y));
     let _ = window.set_size(tauri::PhysicalSize::new(bounds.width, bounds.height));
+}
+
+// A full app exit can skip the window's Destroyed event.
+pub(crate) fn save_before_exit(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(BOT_COMPANION_LABEL)
+        && let Some(bounds) = current_bounds(&window)
+    {
+        save_bounds(app, bounds);
+    }
 }
 
 fn watch_window(window: &WebviewWindow) {

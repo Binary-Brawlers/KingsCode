@@ -6,7 +6,13 @@ import type { ThreadStructure } from "@kingscode/client-runtime/state/shell";
 import type { Bot, BotRun } from "@kingscode/protocol";
 
 import type { BotMood } from "../bots/botAvatar.logic";
-import { activeBotRun, botMood, type BotSummary, needsYouItems } from "../bots/botStatus.logic";
+import {
+  activeBotRun,
+  botMood,
+  type BotSummary,
+  needsYouItems,
+  runAwaitsChoice,
+} from "../bots/botStatus.logic";
 import { deriveKingsBotEvent, type KingsBotEvent } from "../bots/kingsBotEvents";
 
 export type KnightActivity =
@@ -27,6 +33,8 @@ export type KnightActivity =
   | "Offline";
 
 export interface KnightState {
+  readonly temperament?: number;
+  readonly identity?: number;
   readonly activity: KnightActivity;
   /** The number on the raised flag. */
   readonly needsYou: number;
@@ -120,6 +128,9 @@ export function deriveKnightState({
   if (bot.paused) return { ...RESTING, activity: "Sleep" };
   const questions = needsYouItems(summary).length;
   const run = activeBotRun(summary);
+  // It stands still until you choose, so it must not look busy.
+  if (run && runAwaitsChoice(run, summary))
+    return { ...RESTING, activity: "NeedsYou", needsYou: questions };
   if (run) {
     return {
       ...RESTING,

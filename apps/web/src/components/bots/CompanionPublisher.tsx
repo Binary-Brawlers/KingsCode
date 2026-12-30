@@ -1,4 +1,6 @@
 /** Feeds the knights' window from the app, whichever page the app is on. */
+import { useBotDirectory } from "./BotDirectory";
+import { taskRoster } from "../chat/knightTasks";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -22,8 +24,16 @@ export function CompanionPublisher({
   readonly botId: string | null;
   readonly onClosed: () => void;
 }) {
+  const { summaries, botMessages } = useBotDirectory();
+  const team = botId?.startsWith("team:")
+    ? taskRoster({ id: botId, members: JSON.parse(botId.slice(5)) }, summaries, botMessages)
+    : undefined;
   return (
-    <KnightsTable only={botId}>
+    <KnightsTable
+      only={team ? null : botId}
+      roster={team ? Array.from(team.keys()) : undefined}
+      runs={team}
+    >
       {(table, scenes) => <Publish table={table} scenes={scenes} onClosed={onClosed} />}
     </KnightsTable>
   );

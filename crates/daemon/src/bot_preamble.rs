@@ -26,6 +26,7 @@ pub(crate) const MAX_UNTRUSTED_CHARS: usize = 4096;
 
 /// Facts about what woke a bot. `facts` are lines KingsCode vouches for; `untrusted` is text a
 /// person or outside system wrote (a PR body, a webhook payload) and is fenced as data.
+#[derive(serde::Serialize,serde::Deserialize)]
 pub(crate) struct BotEvent {
     pub source: String,
     pub kind: String,

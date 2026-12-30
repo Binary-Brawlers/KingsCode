@@ -1,7 +1,6 @@
 /**
  * A bot as a friendly three-step overview: when it starts, how it works, and how it keeps you
- * posted. Demo mode explains bots on the empty home with an everyday morning recap; live mode
- * summarizes a real bot and lets you click any card to jump straight to that setting.
+ * posted. Any card jumps straight to that setting.
  */
 import type { Bot } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,81 +13,19 @@ import {
   ChevronRightIcon,
   MessageCircleIcon,
   SparklesIcon,
-  SunIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { BotKnight } from "../knights/BotKnight";
-import { knightLookFor } from "../knights/knightLook.logic";
-import { KnightPicture } from "../knights/KnightPicture";
 import { useBotModelChoices } from "./BotModelPicker";
 import { type BotMood, resolveBotAvatar } from "./botAvatar.logic";
-import {
-  type BotSummary,
-  modelSelectionLabel,
-  wakeDescriptions,
-} from "./botStatus.logic";
+import { type BotSummary, modelSelectionLabel, wakeDescriptions } from "./botStatus.logic";
 
 /** How many schedules the live card lists before "+N more". */
 const SHOWN_WAKES = 2;
 
-/** The demo's friendly helper on the empty home page. */
-const DEMO_COLOR = "#0ea5e9";
-const DEMO_LOOK = knightLookFor("morning-recap", "Write a recap", DEMO_COLOR);
-
-type BotPipelineStripProps =
-  | { readonly mode: "demo" }
-  | {
-      readonly mode: "live";
-      readonly bot: Bot;
-      readonly summary: BotSummary;
-      readonly mood: BotMood;
-    };
-
-export function BotPipelineStrip(props: BotPipelineStripProps) {
-  return props.mode === "demo" ? (
-    <DemoPipeline />
-  ) : (
-    <LivePipeline bot={props.bot} summary={props.summary} mood={props.mood} />
-  );
-}
-
-function DemoPipeline() {
-  const gt = useGT();
-  return (
-    <PipelineFrame
-      label={gt("How a knight works")}
-      color={DEMO_COLOR}
-      active
-      trigger={
-        <PipelineNode kicker={gt("1. Starts on its own")} icon={<CalendarClockIcon />}>
-          <Chip icon={<SunIcon />}>{gt("Weekdays at 9:00")}</Chip>
-          <Chip icon={<MessageCircleIcon />}>{gt("Or whenever you ask")}</Chip>
-        </PipelineNode>
-      }
-      brain={
-        <PipelineNode kicker={gt("2. Does its job")} icon={<SparklesIcon />} centered>
-          <KnightPicture look={DEMO_LOOK} className="size-14" />
-          <span className="text-sm font-medium text-foreground">{gt("Morning recap")}</span>
-          <span className="text-xs text-muted-foreground">
-            {gt("Gathers updates and remembers what matters")}
-          </span>
-        </PipelineNode>
-      }
-      output={
-        <PipelineNode kicker={gt("3. Keeps you posted")} icon={<BellRingIcon />}>
-          <Chip icon={<CheckIcon />}>{gt("Stays quiet if nothing's new")}</Chip>
-          <Chip icon={<BellRingIcon />} tone="warning">
-            {gt("Checks in when it matters")}
-          </Chip>
-        </PipelineNode>
-      }
-    />
-  );
-}
-
-function LivePipeline({
+export function BotPipelineStrip({
   bot,
   summary,
   mood,

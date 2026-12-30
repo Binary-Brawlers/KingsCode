@@ -85,12 +85,24 @@ function newAvatar(): BotAvatarValue {
   };
 }
 
+export interface ChatKnightDraft {
+  text: string;
+  name: string;
+  instructions: string;
+  knowledge: StagedKnowledgeItem[];
+  skill: SkillImport | null;
+  projectId: string | null;
+  model: import("@kingscode/contracts").ModelSelection | null;
+  onCreated: (bot: Bot) => void;
+}
 export function NewBotDialog({
+  chat,
   open,
   initialTemplateId,
   initialMode,
   onOpenChange,
 }: {
+  readonly chat?: ChatKnightDraft;
   readonly open: boolean;
   /** Opens with this template's knight ready. */
   readonly initialTemplateId?: string;
@@ -108,6 +120,7 @@ export function NewBotDialog({
     >
       <DialogPopup className="h-[min(50rem,92dvh)] overflow-hidden bg-background p-0 max-sm:h-full sm:max-w-[min(78rem,calc(100vw-3rem))]">
         <NewKnight
+          chat={chat}
           initialTemplateId={initialTemplateId}
           startWithSkills={initialMode === "skill"}
           saving={saving}
@@ -127,12 +140,14 @@ interface MadeSoFar {
 }
 
 function NewKnight({
+  chat,
   initialTemplateId,
   startWithSkills,
   saving,
   onSavingChange,
   onClose,
 }: {
+  readonly chat: ChatKnightDraft | undefined;
   readonly initialTemplateId: string | undefined;
   readonly startWithSkills: boolean;
   readonly saving: boolean;
@@ -145,23 +160,42 @@ function NewKnight({
   const defaultRuntimeMode = usePrimarySettings((settings) => settings.defaultRuntimeMode);
   const { settings, entries } = useBotModelChoices();
 
-  const [ready, setReady] = useState(false);
+  const [draftedChat] = useState(() => (chat ? draftBotFromPrompt(chat.text) : null));
+  const [ready, setReady] = useState(!!chat);
   /** Going back from the template this opened at must not open it again. */
   const [startTemplateId, setStartTemplateId] = useState(initialTemplateId);
-  const [sentence, setSentence] = useState("");
+  const [sentence, setSentence] = useState(chat?.text ?? "");
   const [open, setOpen] = useState<KnightRowId | null>(null);
 
-  const [name, setName] = useState("");
-  const [purpose, setPurpose] = useState("");
-  const [instructions, setInstructions] = useState("");
+  const [name, setName] = useState(
+    chat?.name || chat?.skill?.preview.suggestedName || draftedChat?.name || "",
+  );
+  const [purpose, setPurpose] = useState(
+    chat?.skill?.preview.suggestedPurpose ?? draftedChat?.purpose ?? chat?.text ?? "",
+  );
+  const [instructions, setInstructions] = useState(
+    chat?.instructions || soulBody(chat?.skill?.preview.soulDraft ?? draftedChat?.soul ?? ""),
+  );
   const [avatar, setAvatar] = useState<BotAvatarValue>(newAvatar);
   const [when, setWhen] = useState(ONLY_WHEN_ASKED);
   const [tell, setTell] = useState(true);
-  const [limits, setLimits] = useState(() => newKnightLimits(defaultRuntimeMode));
-  const [knowledge, setKnowledge] = useState<ReadonlyArray<StagedKnowledgeItem>>([]);
+  const [limits, setLimits] = useState(() =>
+    chat
+      ? {
+          ...newKnightLimits("approval-required"),
+          model: chat.model,
+          network: false,
+          githubRead: false,
+          ...(chat.projectId ? { scope: "some" as const, projectIds: [chat.projectId] } : {}),
+        }
+      : newKnightLimits(defaultRuntimeMode),
+  );
+  const [knowledge, setKnowledge] = useState<ReadonlyArray<StagedKnowledgeItem>>(
+    chat?.knowledge ?? [],
+  );
   const [template, setTemplate] = useState<BotTemplate | null>(null);
   const [triggersOn, setTriggersOn] = useState<ReadonlySet<string>>(() => new Set());
-  const [skill, setSkill] = useState<SkillImport | null>(null);
+  const [skill, setSkill] = useState<SkillImport | null>(chat?.skill ?? null);
 
   const [made, setMade] = useState<MadeSoFar | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -283,9 +317,7 @@ function NewKnight({
           avatar: { ...avatar, knight: look },
           runtimeMode: limits.runtimeMode,
           ...(job.length === 0 ? {} : { purpose: job }),
-          ...(instructions.trim().length === 0
-            ? {}
-            : { soul: writeSoul(name, job, instructions) }),
+          ...(instructions.trim().length === 0 ? {} : { soul: writeSoul(name, job, instructions) }),
           ...(projectIds.length === 0 ? {} : { projectIds }),
           ...(model === null ? {} : { modelSelection: taskModelSelection(model) }),
           ...(limits.backups.length === 0 && limits.waitForReset
@@ -384,8 +416,9 @@ function NewKnight({
         setError(problems.join(" · "));
         return;
       }
+      chat?.onCreated(bot);
       onClose();
-      void navigate({ to: "/bots", search: { bot: bot.id, tab: "overview" } });
+      if (!chat) void navigate({ to: "/bots", search: { bot: bot.id, tab: "overview" } });
     } catch (cause) {
       onSavingChange(false);
       setError(errorText(cause));
@@ -422,6 +455,37 @@ function NewKnight({
                   ? gt("Dressed and ready. Change anything you like.")
                   : gt("At the table, but some of the setup could not be added.")}
               </DialogDescription>
+              {chat && (
+                <div className="mt-3 space-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
+                  <p className="font-medium">{gt("Review before creating")}</p>
+                  <p>
+                    {limits.model
+                      ? [limits.model.instanceId, limits.model.model].filter(Boolean).join(" · ")
+                      : gt("Default model")}
+                  </p>
+                  {skill && (
+                    <p>
+                      {gt("Skill")} · {skill.preview.skillFileName}
+                    </p>
+                  )}
+                  {knowledge.map((item) => (
+                    <p key={item.key} className="break-all">
+                      {item.kind === "folder" ? gt("Folder") : gt("Knowledge")} ·{" "}
+                      {stagedItemName(item)}
+                    </p>
+                  ))}
+                  {chat.instructions && (
+                    <details>
+                      <summary className="cursor-pointer">
+                        {gt("Instructions from Markdown")}
+                      </summary>
+                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap text-xs">
+                        {instructions}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
               <div className="-mx-4 mt-5 grid gap-1.5">
                 <KnightRow
                   title={gt("Look")}
@@ -549,7 +613,7 @@ function NewKnight({
                     size="xl"
                     variant="ghost"
                     disabled={saving}
-                    onClick={() => setReady(false)}
+                    onClick={() => (chat ? onClose() : setReady(false))}
                   >
                     {gt("Back")}
                   </Button>

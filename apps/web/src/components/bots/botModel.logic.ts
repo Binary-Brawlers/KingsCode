@@ -1,3 +1,4 @@
+import { agentIdForInstanceId, instanceIdForAgentId } from "@kingscode/client/kingsCodeAdapter";
 /** A model choice in the two shapes it has: the pickers' and the daemon's. */
 import type {
   ModelSelection,
@@ -19,7 +20,7 @@ export function modelSelectionFromTask(selection: TaskModelSelection): ModelSele
       ) as ReadonlyArray<ProviderOptionSelection>)
     : null;
   return createModelSelection(
-    (selection.instanceId ?? selection.agentId) as ProviderInstanceId,
+    (selection.instanceId ?? instanceIdForAgentId(selection.agentId)) as ProviderInstanceId,
     selection.model ?? "",
     options,
   );
@@ -28,7 +29,7 @@ export function modelSelectionFromTask(selection: TaskModelSelection): ModelSele
 /** The pickers' selection as the daemon's: it keeps the agent under `agentId` too. */
 export function taskModelSelection(selection: ModelSelection): TaskModelSelection {
   return {
-    agentId: selection.instanceId,
+    agentId: agentIdForInstanceId(selection.instanceId),
     instanceId: selection.instanceId,
     model: selection.model.length === 0 ? null : selection.model,
     options:

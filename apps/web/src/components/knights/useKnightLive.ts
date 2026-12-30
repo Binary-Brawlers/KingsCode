@@ -5,6 +5,9 @@ import type { Bot } from "@kingscode/protocol";
 import { useEffect, useMemo, useState } from "react";
 
 import { useAssistantMessageText, useQuietThreadProjection } from "../../state/entities";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { hashString } from "../bots/botAvatar.logic";
 import { useBotDirectory } from "../bots/BotDirectory";
 import { activeBotRun, EMPTY_BOT_SUMMARY } from "../bots/botStatus.logic";
 import { deriveKnightState, KNIGHT_RESULT_MS, type KnightState } from "./knightState.logic";
@@ -15,9 +18,26 @@ export interface KnightLive {
   readonly writtenLength: number;
 }
 
-export function useKnightLive(bot: Bot): KnightLive {
+export function useTemperament(id: string) {
+  return useLocalStorage("kingscode:knight:acting:" + id, 0, Schema.Number);
+}
+export function useKnightLive(bot: Bot, runId?: string): KnightLive {
   const { summaries, offline, environmentId, voice, nowMs } = useBotDirectory();
-  const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+  const [temperament] = useTemperament(bot.id);
+  const all = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+  const summary = runId
+    ? {
+        ...all,
+        runs: all.runs.filter((r) => r.id === runId),
+        items: all.items.filter((item) =>
+          item.links.some(
+            (link) =>
+              link.type === "thread" &&
+              all.runs.some((run) => run.id === runId && run.threadId === link.threadId),
+          ),
+        ),
+      }
+    : all;
   const run = activeBotRun(summary);
   const ref =
     !offline && run?.threadId && run.status === "running" && environmentId
@@ -44,7 +64,11 @@ export function useKnightLive(bot: Bot): KnightLive {
     nowMs: Math.max(nowMs, Date.now()),
   });
   // Most updates of a thread change nothing the knight shows.
-  const key = JSON.stringify(next);
+  const key = JSON.stringify({
+    ...next,
+    temperament,
+    identity: 1 + (hashString(bot.id) % 5000000),
+  });
   const state = useMemo(() => JSON.parse(key) as KnightState, [key]);
   const writtenLength = useAssistantMessageText(ref, state.messageId ?? undefined)?.length ?? 0;
   return useMemo(() => ({ state, writtenLength }), [state, writtenLength]);

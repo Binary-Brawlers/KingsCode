@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import type { KnightsTableState } from "../knights/KnightsHall";
+import { KnightScene as SoloKnight } from "../knights/KnightScene";
 import { KnightsHallStage } from "../knights/KnightsHallStage";
 import type { KnightScene } from "../knights/knightScenes.logic";
 import { Button } from "../ui/button";
@@ -38,24 +39,76 @@ export function CompanionStage() {
     };
   }, []);
 
+  const [director, setDirector] = useState(false);
+  const [focus, setFocus] = useState("");
   const knights = table?.seats.filter((knight) => knight !== null) ?? [];
   return (
     <main className="group relative h-dvh overflow-hidden bg-[#10192a] text-[#edf4ff] select-none">
-      {knights.length > 0 && table ? (
+      {knights.length === 1 && knights[0] ? (
+        <div
+          className="size-full cursor-pointer"
+          onPointerDown={() =>
+            isTauriRuntime() &&
+            void getCurrentWindow()
+              .startDragging()
+              .catch(() => undefined)
+          }
+          onDoubleClick={() =>
+            channel.current?.postMessage({ type: "open", botId: knights[0]!.id })
+          }
+        >
+          <SoloKnight look={knights[0].look} state={knights[0].state} className="size-full" />
+        </div>
+      ) : knights.length > 0 && table ? (
         <KnightsHallStage
           {...table}
+          camera={focus ? "Speaker" : director ? "Auto" : "YourSeat"}
+          focusId={focus}
           scenes={scenes}
           className="size-full"
           onOpen={(botId) =>
             channel.current?.postMessage({ type: "open", botId } satisfies CompanionRequest)
           }
-          onDrag={() => void getCurrentWindow().startDragging().catch(() => undefined)}
+          onDrag={() =>
+            isTauriRuntime() &&
+            void getCurrentWindow()
+              .startDragging()
+              .catch(() => undefined)
+          }
           fallback={
-            <Notice>{knights.map((knight) => `${knight.name}: ${knight.status}`).join("\n")}</Notice>
+            <Notice>
+              {knights.map((knight) => `${knight.name}: ${knight.status}`).join("\n")}
+            </Notice>
           }
         />
       ) : (
         <Notice>{table ? gt("No knights yet") : gt("Connecting to KingsCode…")}</Notice>
+      )}
+      {knights.length > 1 && (
+        <div className="absolute bottom-2 left-2 flex gap-2 rounded-lg bg-black/70 p-1.5 text-xs opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+          <button
+            type="button"
+            onClick={() => {
+              setFocus("");
+              setDirector(!director);
+            }}
+          >
+            {director ? gt("Director") : gt("Ambient")}
+          </button>
+          <select
+            className="bg-slate-900"
+            value={focus}
+            onChange={(e) => setFocus(e.target.value)}
+            aria-label={gt("Focus")}
+          >
+            <option value="">{gt("Everyone")}</option>
+            {knights.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+              </option>
+            ))}
+          </select>
+        </div>
       )}
       {isTauriRuntime() ? <WindowControls /> : null}
     </main>

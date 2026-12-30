@@ -1216,6 +1216,10 @@ pub struct BotItemQuestion {
     pub options: Vec<String>,
     /// One of `options`, when the bot has a preference.
     pub recommended: Option<String>,
+    /// Only `options` can answer it: KingsCode acts on the choice itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub only_options: bool,
 }
 
 /// Something related to an item: a chat or a page.

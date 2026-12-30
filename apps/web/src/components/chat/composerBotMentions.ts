@@ -30,10 +30,7 @@ export interface PromptModelOverride {
 /**
  * Matches non-paused Agents by slug, name, or purpose for the `@` composer menu.
  */
-export function matchComposerBotItems(
-  bots: ReadonlyArray<Bot>,
-  query: string,
-): ComposerBotItem[] {
+export function matchComposerBotItems(bots: ReadonlyArray<Bot>, query: string): ComposerBotItem[] {
   const needle = query.trim().toLowerCase();
   const active = bots.filter((bot) => !bot.paused);
   const scored: Array<{ bot: Bot; rank: number }> = [];
@@ -132,7 +129,11 @@ function compactText(text: string): string {
 
 function formatSelectionLabel(
   entry: ProviderChoiceEntry,
-  model: { readonly slug: string; readonly name: string; readonly shortName?: string | null | undefined } | null,
+  model: {
+    readonly slug: string;
+    readonly name: string;
+    readonly shortName?: string | null | undefined;
+  } | null,
 ): string {
   if (!model) return entry.displayName;
   return `${entry.displayName} · ${model.shortName ?? model.name}`;
@@ -178,6 +179,17 @@ export function resolveProviderModelHint(
   const hintCompact = compactText(trimmed);
   if (!hintNorm || !hintCompact) return null;
 
+  // A bare provider name requests its configured default. A third-party
+  // catalog can also list that family, even when its provider isn't set up.
+  const family =
+    /^(claude|codex|antigravity|opencode)(?:\s+model)?(?:\s+for (?:this|the) (?:run|task))?$/i.exec(
+      trimmed,
+    )?.[1];
+  if (family) {
+    const entry = findMatchingProvider(family, entries);
+    if (entry) return { instanceId: entry.instanceId, model: "", label: entry.displayName };
+  }
+
   // Score models across all providers (prefer exact slug/shortName/name, then longest substring match).
   let best: {
     entry: ProviderChoiceEntry;
@@ -186,8 +198,12 @@ export function resolveProviderModelHint(
   } | null = null;
 
   for (const entry of entries) {
-    const providerTokens = [entry.displayName, entry.instanceId, entry.driverKind].map(normalizeHint);
-    const providerMentioned = providerTokens.some((tok) => tok.length > 0 && hintNorm.includes(tok));
+    const providerTokens = [entry.displayName, entry.instanceId, entry.driverKind].map(
+      normalizeHint,
+    );
+    const providerMentioned = providerTokens.some(
+      (tok) => tok.length > 0 && hintNorm.includes(tok),
+    );
     for (const model of entry.models) {
       const candidates = [model.slug, model.shortName ?? "", model.name]
         .map((value) => value.trim())
@@ -206,10 +222,7 @@ export function resolveProviderModelHint(
             (hintCompact.length >= 4 && hintCompact.includes(candCompact)))
         ) {
           score = 500 + candNorm.length;
-        } else if (
-          hintNorm.length >= 4 &&
-          candNorm.includes(hintNorm)
-        ) {
+        } else if (hintNorm.length >= 4 && candNorm.includes(hintNorm)) {
           score = 250 + hintNorm.length;
         }
         if (score > 0 && providerMentioned) score += 100;
@@ -289,10 +302,7 @@ function findBestModelInEntry(
       let score = 0;
       if (candNorm === norm || candCompact === compact) {
         score = 200 + candNorm.length;
-      } else if (
-        candNorm.length >= 3 &&
-        (norm.includes(candNorm) || candNorm.includes(norm))
-      ) {
+      } else if (candNorm.length >= 3 && (norm.includes(candNorm) || candNorm.includes(norm))) {
         score = 100 + Math.min(norm.length, candNorm.length);
       }
       if (score > 0 && (!best || score > best.score)) {
@@ -304,7 +314,7 @@ function findBestModelInEntry(
 }
 
 const CLAUSE_ASSIGNMENT_RE =
-  /\b(?:working\s+with|works?\s+with|running\s+on|runs?\s+on|using|with|via|on)\s+([^,;.!?@—\n]+)/i;
+  /\b(?:use|working\s+with|works?\s+with|running\s+on|runs?\s+on|using|with|via|on)\s+([^,;.!?@—\n]+)/i;
 
 /**
  * Extracts per-specialist provider/model overrides stated inline (`@slug(codex:gpt-5)`)
@@ -326,6 +336,7 @@ export function extractPromptModelOverrides(
 
   const matches: Array<{
     bot: Bot;
+    startIndex: number;
     endIndex: number;
     inlineHint: string | undefined;
   }> = [];
@@ -339,6 +350,7 @@ export function extractPromptModelOverrides(
     if (!bot) continue;
     matches.push({
       bot,
+      startIndex: match.index,
       endIndex: match.index + match[0].length,
       inlineHint: match[3] ?? match[4],
     });
@@ -358,7 +370,7 @@ export function extractPromptModelOverrides(
     }
 
     // 2. Natural-language clause scoped between this mention and the next mention / punctuation.
-    const nextStart = matches[i + 1]?.endIndex ?? prompt.length;
+    const nextStart = matches[i + 1]?.startIndex ?? prompt.length;
     const windowText = prompt.slice(current.endIndex, nextStart);
     const clause = CLAUSE_ASSIGNMENT_RE.exec(windowText);
     if (clause?.[1]) {
@@ -369,5 +381,26 @@ export function extractPromptModelOverrides(
     }
   }
 
+  // Users often list the team first and give individual directions by name later.
+  const common = prompt.match(
+    /\b(?:all (?:of )?(?:them|you|knights)|whole team|everyone)\s+(?:should\s+)?(?:use|using|on|work with)\s+([^,;.!?\n]+)/i,
+  );
+  const shared = common?.[1] ? resolveProviderModelHint(common[1], entries) : null;
+  for (const bot of summonedBots) {
+    if (matches.some((m) => m.bot.id === bot.id && m.inlineHint)) continue;
+    const names = [bot.slug, bot.name]
+      .filter(Boolean)
+      .map((n) => n.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+    const clause = new RegExp(
+      "(?:^|[.!?;,\\n]\\s*|\\band\\s+)(?:" +
+        names +
+        ")[, ]+[^.!?;@\\n]{0,90}?\\b(?:use|using|work with|on)\\s+([^,;.!?@\\n]+)",
+      "i",
+    ).exec(prompt);
+    const choice = clause?.[1] ? resolveProviderModelHint(clause[1], entries) : null;
+    if (choice) overrides.set(bot.id, { botId: bot.id, ...choice });
+    else if (shared && !overrides.has(bot.id)) overrides.set(bot.id, { botId: bot.id, ...shared });
+  }
   return overrides;
 }

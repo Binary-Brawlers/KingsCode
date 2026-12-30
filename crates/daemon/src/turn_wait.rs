@@ -142,7 +142,7 @@ async fn queued_turn_state(store: &CoreStore, thread_id: &str, message_id: &str)
     }
 }
 
-/// Waits until `turn_id` ends or `timeout` passes.
+/// Waits until `turn_id` ends or the computer has been awake for `timeout`.
 pub async fn wait_for_turn_end(
     store: &CoreStore,
     mut ends: broadcast::Receiver<ThreadEventRecord>,
@@ -152,16 +152,16 @@ pub async fn wait_for_turn_end(
     if let Some(end) = stored_end(store, turn_id).await {
         return end;
     }
-    let deadline = tokio::time::Instant::now() + timeout;
+    let mut left = AwakeTime::new(timeout, tokio::time::Instant::now());
+    let mut events_open = true;
     loop {
         tokio::select! {
-            () = tokio::time::sleep_until(deadline) => return TurnEnd::TimedOut,
-            () = tokio::time::sleep(POLL_INTERVAL) => {
+            () = tokio::time::sleep(left.remaining().min(POLL_INTERVAL)) => {
                 if let Some(end) = stored_end(store, turn_id).await {
                     return end;
                 }
             }
-            received = ends.recv() => match received {
+            received = ends.recv(), if events_open => match received {
                 Ok(record) if record.turn_id.as_deref() == Some(turn_id) => {
                     if let Some(end) = stored_end(store, turn_id).await {
                         return end;
@@ -173,18 +173,67 @@ pub async fn wait_for_turn_end(
                         return end;
                     }
                 }
-                // No more events: fall back to polling until the deadline.
-                Err(RecvError::Closed) => loop {
-                    tokio::select! {
-                        () = tokio::time::sleep_until(deadline) => return TurnEnd::TimedOut,
-                        () = tokio::time::sleep(POLL_INTERVAL) => {
-                            if let Some(end) = stored_end(store, turn_id).await {
-                                return end;
-                            }
-                        }
-                    }
-                },
+                // No more events: fall back to polling until the time is up.
+                Err(RecvError::Closed) => events_open = false,
             },
         }
+        left.pass(tokio::time::Instant::now());
+        if left.remaining().is_zero() {
+            return TurnEnd::TimedOut;
+        }
+    }
+}
+
+/// How long the computer may be busy between two looks before the gap counts as sleep.
+const SLEEP_SLACK: Duration = Duration::from_secs(30);
+
+/// A time limit that stands still while the computer sleeps, so closing the lid does not use up
+/// the time an agent has for its turn.
+struct AwakeTime {
+    left: Duration,
+    seen: tokio::time::Instant,
+}
+
+impl AwakeTime {
+    fn new(limit: Duration, now: tokio::time::Instant) -> Self {
+        Self {
+            left: limit,
+            seen: now,
+        }
+    }
+
+    fn remaining(&self) -> Duration {
+        self.left
+    }
+
+    /// Counts the time since the last look. A wait is never longer than [`POLL_INTERVAL`], so
+    /// anything far beyond that passed without the computer running.
+    fn pass(&mut self, now: tokio::time::Instant) {
+        let gap = now.duration_since(self.seen);
+        self.seen = now;
+        self.left = self
+            .left
+            .saturating_sub(gap.min(POLL_INTERVAL + SLEEP_SLACK));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nap_does_not_use_up_the_time_limit() {
+        let start = tokio::time::Instant::now();
+        let mut left = AwakeTime::new(Duration::from_secs(1800), start);
+        left.pass(start + Duration::from_secs(20));
+        assert_eq!(left.remaining(), Duration::from_secs(1780));
+        // Three hours asleep count as one long look, not as three hours of work.
+        let woke = start + Duration::from_secs(20 + 3 * 3600);
+        left.pass(woke);
+        assert_eq!(left.remaining(), Duration::from_secs(1720));
+        for look in 1..=100_u64 {
+            left.pass(woke + Duration::from_secs(30 * look));
+        }
+        assert!(left.remaining().is_zero(), "awake time still runs out");
     }
 }

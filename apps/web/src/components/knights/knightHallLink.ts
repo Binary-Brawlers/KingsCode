@@ -64,7 +64,7 @@ export class KnightHallLink {
         return;
       }
       const { look, state } = knight;
-      setNumber(seat, "who", this.#number(knight.id));
+      setNumber(seat, "who", state.identity ?? this.#number(knight.id));
       applyLook(seat, look);
       applyState(seat, state);
       const master = state.worksFor
@@ -84,7 +84,16 @@ export class KnightHallLink {
   }
 
   act(scenes: ReadonlyArray<KnightScene>) {
-    this.#scenes.push(...scenes);
+    for (const scene of scenes) {
+      if (scene.interaction === "Message" || scene.interaction.startsWith("Status")) {
+        this.#scenes = this.#scenes.filter(
+          (s) => s.from !== scene.from || s.to !== scene.to || s.interaction !== scene.interaction,
+        );
+      }
+      if (scene.interaction === "StatusStuck") this.#scenes.unshift(scene);
+      else this.#scenes.push(scene);
+    }
+    this.#scenes = this.#scenes.slice(0, 12);
   }
 
   /** Call after each frame: hands over the next scene once the hall has taken the one before it. */

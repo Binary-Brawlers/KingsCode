@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use kingscode_core::CoreStore;
+use kingscode_core::external::external_action;
 use kingscode_core::rules::{RuleVerdict, permission_subject_from_claude_tool, rule_candidate};
 use kingscode_env::anthropic_base_url::{describe as describe_base_url, detect_anthropic_base_url};
 use kingscode_env::default_home_dir;
@@ -91,6 +92,9 @@ const PROBE_ARGS: [&str; 12] = [
     "--setting-sources",
     "user",
 ];
+
+/// The hook that sends outside calls through KingsCode's own permission check.
+const GUARD_HOOK_ID: &str = "kingscode-uncertain-actions";
 
 /// Configuration for spawning a Claude Code CLI process for a thread.
 #[derive(Debug, Clone)]
@@ -764,12 +768,11 @@ fn ask_user_questions_to_schema(questions: &[AskUserQuestion]) -> (String, Value
         if let Some(ref header) = question.header {
             field_obj.insert("title".to_string(), Value::String(header.clone()));
         }
-        if !single {
-            field_obj.insert(
-                "description".to_string(),
-                Value::String(question.question.clone()),
-            );
-        }
+        // The title is only a label such as "Database", so the question goes with it.
+        field_obj.insert(
+            "description".to_string(),
+            Value::String(question.question.clone()),
+        );
         properties.insert(field_key, Value::Object(field_obj));
 
         let custom_key = format!("question_{index}_custom");
@@ -1259,14 +1262,24 @@ impl ClaudeActor {
         self.current_permission_mode = "default".to_string();
         self.launched_settings = Some((self.model.clone(), self.effort.clone(), self.fast_mode));
         // The CLI asks only with dialog kinds the client declares it can show.
-        let initialize = if self.config.resume_return_dialog {
-            json!({
-                "subtype": "initialize",
-                "supportedDialogKinds": [RESUME_RETURN_DIALOG_KIND],
-            })
-        } else {
-            json!({ "subtype": "initialize" })
-        };
+        let mut initialize = serde_json::Map::new();
+        initialize.insert("subtype".to_string(), json!("initialize"));
+        if self.config.resume_return_dialog {
+            initialize.insert(
+                "supportedDialogKinds".to_string(),
+                json!([RESUME_RETURN_DIALOG_KIND]),
+            );
+        }
+        // The user's own Claude settings can allow a command without asking KingsCode. While an
+        // action of this chat may already have worked, this hook sends every outside call here.
+        if self.store.guards_tool_calls(&self.config.thread_id).await {
+            initialize.insert(
+                "hooks".to_string(),
+                json!({
+                    "PreToolUse": [{ "matcher": null, "hookCallbackIds": [GUARD_HOOK_ID] }],
+                }),
+            );
+        }
         self.send_json(&json!({
             "type": "control_request",
             "request_id": INIT_REQUEST_ID,
@@ -2570,6 +2583,35 @@ impl ClaudeActor {
             self.handle_can_use_tool(request_id, request).await;
             return;
         }
+        if subtype == "hook_callback" {
+            let input = request.get("input");
+            let field = |name: &str| input.and_then(|input| input.get(name));
+            let name = match field("tool_name").and_then(Value::as_str) {
+                Some(name) => name,
+                None => "tool",
+            };
+            let tool_input = match field("tool_input") {
+                Some(tool_input) => tool_input.clone(),
+                None => json!({}),
+            };
+            let outside = external_action(
+                claude_tool_kind(name),
+                &tool_title(name, &tool_input),
+                &tool_input,
+            )
+            .is_some();
+            let answer = if outside {
+                json!({ "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "ask",
+                    "permissionDecisionReason": "An earlier action may already have worked",
+                } })
+            } else {
+                json!({})
+            };
+            self.send_control_success(&request_id, answer).await;
+            return;
+        }
         if subtype == "request_user_dialog" {
             self.handle_user_dialog(request_id, request).await;
             return;
@@ -2647,6 +2689,24 @@ impl ClaudeActor {
             }
         };
 
+        let (verdict, refusal) = match self
+            .store
+            .guard_tool_call(
+                &self.config.thread_id,
+                claude_tool_kind(&tool_name),
+                &tool_title(&tool_name, &input),
+                &input,
+                verdict,
+            )
+            .await
+        {
+            Ok(guarded) => guarded,
+            Err(err) => {
+                warn!(error = %err, "failed to check for uncertain actions; asking the user");
+                (RuleVerdict::Ask, None)
+            }
+        };
+
         let turn_id = self.active_turn.as_ref().map(|turn| turn.turn_id.clone());
         let payload = json!({
             "toolName": tool_name,
@@ -2719,7 +2779,10 @@ impl ClaudeActor {
                 ApprovalDecision::Deny => (
                     json!({
                         "behavior": "deny",
-                        "message": "Denied by KingsCode approval rule",
+                        "message": match refusal {
+                            Some(reason) => reason,
+                            None => "Denied by KingsCode approval rule",
+                        },
                         "interrupt": false,
                     }),
                     ApprovalStatus::Denied,
@@ -5225,6 +5288,13 @@ mod tests {
         };
         let (message, schema) = ask_user_questions_to_schema(&questions);
         assert_eq!(message, "Please answer the following questions.");
+        // One question alone also carries its text, or the user would only read "Database".
+        let (_, alone) =
+            ask_user_questions_to_schema(&questions.iter().take(1).cloned().collect::<Vec<_>>());
+        assert_eq!(
+            alone.pointer("/properties/question_0/description"),
+            Some(&json!("Which database should we use?"))
+        );
         assert_eq!(
             schema.pointer("/properties/question_0/oneOf/0/const"),
             Some(&json!("Postgres"))

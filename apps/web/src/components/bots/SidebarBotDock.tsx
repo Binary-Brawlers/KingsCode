@@ -10,12 +10,7 @@ import { BotKnight } from "../knights/BotKnight";
 import { WELCOME_LOOK } from "../knights/knightLook.logic";
 import { KnightPicture } from "../knights/KnightPicture";
 import { useShowSidebarBots } from "./kingsBotSettings";
-import {
-  botDock,
-  botMood,
-  botStatusLine,
-  EMPTY_BOT_SUMMARY,
-} from "./botStatus.logic";
+import { botDock, botMood, botStatusLine, EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 
 export function SidebarBotDock({ onOpenBots }: { readonly onOpenBots: (botId?: string) => void }) {
   const gt = useGT();
@@ -132,6 +127,12 @@ export function SidebarBotList() {
 export function SidebarBotRow() {
   const [show] = useShowSidebarBots();
   return show ? <BotShortcuts /> : null;
+}
+
+/** The shortcuts, except on the Knights page, whose sidebar lists everybody already. */
+export function SidebarBotShortcuts() {
+  const onKnightsPage = useLocation({ select: (location) => location.pathname === "/bots" });
+  return onKnightsPage ? null : <SidebarBotRow />;
 }
 
 function BotShortcuts() {
