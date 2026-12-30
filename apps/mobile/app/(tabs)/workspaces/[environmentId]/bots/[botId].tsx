@@ -130,9 +130,9 @@ function BotDetails({ environmentId, botId, itemId }: BotRoute) {
 
   return (
     <AutomationScroll refreshing={refreshing} onRefresh={() => void refreshBots()}>
-      <Stack.Screen options={{ title: bot?.name ?? "Bot" }} />
+      <Stack.Screen options={{ title: bot?.name ?? "Knight" }} />
       {failed && (
-        <AutomationNotice message="Could not load all bot information. Pull to retry." error />
+        <AutomationNotice message="Could not load everything about this knight. Pull to retry." error />
       )}
       {bot && machine ? (
         <>
@@ -153,7 +153,7 @@ function BotDetails({ environmentId, botId, itemId }: BotRoute) {
                 />
               )}
               {itemFailed && (
-                <AutomationNotice message="This bot item could not be opened." error />
+                <AutomationNotice message="This item could not be opened." error />
               )}
               {!item && !itemFailed && (
                 <AutomationNotice
@@ -254,7 +254,7 @@ function BotDetails({ environmentId, botId, itemId }: BotRoute) {
       ) : (
         !failed &&
         (snapshot && machine ? (
-          <AutomationNotice message="This bot is no longer available on this machine." />
+          <AutomationNotice message="This knight is no longer available on this machine." />
         ) : (
           <BotListNotice loading={loading} paired={!!machine} loaded={!!snapshot} />
         ))

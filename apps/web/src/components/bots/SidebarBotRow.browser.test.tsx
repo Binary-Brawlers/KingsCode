@@ -43,7 +43,7 @@ beforeEach(() => {
   };
 });
 
-it("gives the top three bot shortcuts 72px avatars and fits a narrow sidebar", async () => {
+it("gives the top three knights 72px pictures and fits a narrow sidebar", async () => {
   await using screen = await render(
     <SidebarProvider>
       <div style={{ width: 270 }} data-row>
@@ -52,7 +52,7 @@ it("gives the top three bot shortcuts 72px avatars and fits a narrow sidebar", a
     </SidebarProvider>,
   );
   const row = screen.container.querySelector<HTMLElement>("[data-row]")!;
-  const avatars = row.querySelectorAll<HTMLElement>(".bot-avatar");
+  const avatars = row.querySelectorAll<HTMLElement>("[data-knight]");
   expect(avatars).toHaveLength(3);
   for (const avatar of avatars) {
     expect(avatar.clientWidth).toBe(72);
@@ -74,8 +74,8 @@ it("remembers hiding the shortcuts and keeps individual bot settings available",
     </SidebarProvider>
   );
   await using screen = await render(ui);
-  const toggle = screen.getByRole("switch", { name: "Show bots above threads" });
-  const shortcuts = screen.getByRole("list", { name: "Bots" });
+  const toggle = screen.getByRole("switch", { name: "Show knights above threads" });
+  const shortcuts = screen.getByRole("list", { name: "Knights" });
   await expect.element(toggle).toBeChecked();
   await expect.element(shortcuts).toBeVisible();
   await userEvent.click(toggle);
@@ -87,7 +87,7 @@ it("remembers hiding the shortcuts and keeps individual bot settings available",
 
   const completion = screen.getByRole("switch", { name: "When it finishes a job" });
   await expect.element(completion).toBeChecked();
-  await userEvent.click(screen.getByRole("combobox", { name: "Bot", exact: true }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Knight", exact: true }));
   await userEvent.click(page.getByRole("option", { name: "Nova" }));
   await expect.element(completion).not.toBeChecked();
   await userEvent.click(toggle);
@@ -103,7 +103,7 @@ it("keeps a profile draft between sections and resets it for a different bot", a
   await userEvent.click(screen.getByRole("button", { name: "Notifications", exact: true }));
   await userEvent.click(profile);
   await expect.element(name).toHaveValue("Draft");
-  await userEvent.click(screen.getByRole("combobox", { name: "Bot", exact: true }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Knight", exact: true }));
   await userEvent.click(page.getByRole("option", { name: "Nova" }));
   await expect.element(name).toHaveValue("Nova");
 });

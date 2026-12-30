@@ -6,16 +6,11 @@ import { useBotDirectory } from "./BotDirectory";
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
-import { BotAvatar } from "./BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
+import { WELCOME_LOOK } from "../knights/knightLook.logic";
+import { KnightPicture } from "../knights/KnightPicture";
 import { useShowSidebarBots } from "./kingsBotSettings";
-import { KINGSBOT } from "./botAvatar.logic";
-import {
-  activeBotRun,
-  botDock,
-  botMood,
-  botStatusLine,
-  EMPTY_BOT_SUMMARY,
-} from "./botStatus.logic";
+import { botDock, botMood, botStatusLine, EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 
 export function SidebarBotDock({ onOpenBots }: { readonly onOpenBots: (botId?: string) => void }) {
   const gt = useGT();
@@ -26,17 +21,16 @@ export function SidebarBotDock({ onOpenBots }: { readonly onOpenBots: (botId?: s
   const status = (entry: NonNullable<typeof lead>) =>
     botStatusLine(entry.bot, entry.summary, nowMs, messages);
   const label = offline
-    ? gt("Bots offline")
+    ? gt("Knights offline")
     : !lead
-      ? gt("Bots")
+      ? gt("Knights")
       : busy.length > 1
-        ? gt("Bots: {count} busy", { count: busy.length })
-        : gt("Bots: {bot} — {status}", { bot: lead.bot.name, status: status(lead) });
+        ? gt("Knights: {count} busy", { count: busy.length })
+        : gt("Knights: {bot} — {status}", { bot: lead.bot.name, status: status(lead) });
   const tooltip =
     offline || busy.length < 2
       ? label
       : busy.map((entry) => `${entry.bot.name} — ${status(entry)}`).join("\n");
-  const queued = lead && mood === "working" && activeBotRun(lead.summary)?.status === "queued";
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
@@ -48,15 +42,14 @@ export function SidebarBotDock({ onOpenBots }: { readonly onOpenBots: (botId?: s
             className="size-12"
           >
             <span className="relative inline-flex">
-              <BotAvatar
-                dock
-                avatar={lead ? lead.bot.avatar : KINGSBOT}
-                avatarKey={lead?.bot.id ?? "kingsbot"}
-                size="md"
-                className="size-12"
-                mood={mood}
-                activity={offline ? "Offline" : queued ? "Thinking" : undefined}
-              />
+              {lead ? (
+                <BotKnight bot={lead.bot} className="size-12" />
+              ) : (
+                <KnightPicture
+                  look={WELCOME_LOOK}
+                  className={cn("size-12", offline && "opacity-55 grayscale")}
+                />
+              )}
               {!offline && busy.length > 0 && (
                 <span
                   aria-hidden="true"
@@ -92,7 +85,7 @@ export function SidebarBotList() {
   if (bots.length === 0) return null;
   return (
     <section className="min-w-0 border-y border-sidebar-border py-2">
-      <h2 className="mb-1 px-2 text-xs font-medium text-muted-foreground">{gt("Bots")}</h2>
+      <h2 className="mb-1 px-2 text-xs font-medium text-muted-foreground">{gt("Knights")}</h2>
       <SidebarMenu className="max-h-[28dvh] overflow-y-auto">
         {bots.map((bot) => {
           const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
@@ -108,20 +101,7 @@ export function SidebarBotList() {
                   void navigate({ to: "/bots", search: { bot: bot.id } });
                 }}
               >
-                <BotAvatar
-                  dock
-                  avatar={bot.avatar}
-                  avatarKey={bot.id}
-                  size="lg"
-                  mood={mood}
-                  activity={
-                    offline
-                      ? "Offline"
-                      : mood === "working" && activeBotRun(summary)?.status === "queued"
-                        ? "Thinking"
-                        : undefined
-                  }
-                />
+                <BotKnight bot={bot} mood={offline ? "paused" : mood} className="size-14" />
                 <span className="min-w-0 text-left">
                   <span className="block truncate text-sm text-foreground">{bot.name}</span>
                   <span
@@ -149,6 +129,12 @@ export function SidebarBotRow() {
   return show ? <BotShortcuts /> : null;
 }
 
+/** The shortcuts, except on the Knights page, whose sidebar lists everybody already. */
+export function SidebarBotShortcuts() {
+  const onKnightsPage = useLocation({ select: (location) => location.pathname === "/bots" });
+  return onKnightsPage ? null : <SidebarBotRow />;
+}
+
 function BotShortcuts() {
   const { bots, summaries, nowMs, offline } = useBotDirectory();
   const { lead, busy } = botDock(bots, summaries, nowMs);
@@ -160,7 +146,7 @@ function BotShortcuts() {
   const priority = busy.length ? busy.map((entry) => entry.bot) : [lead.bot];
   const row = [...new Set([...priority, ...bots])].slice(0, 3);
   return (
-    <ul aria-label={gt("Bots")} className="grid grid-flow-col auto-cols-fr gap-1">
+    <ul aria-label={gt("Knights")} className="grid grid-flow-col auto-cols-fr gap-1">
       {row.map((bot) => {
         const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
         const mood = botMood(bot, summary, nowMs);
@@ -183,13 +169,10 @@ function BotShortcuts() {
               }
             >
               <span className="relative aspect-square w-full max-w-[72px]">
-                <BotAvatar
-                  avatar={bot.avatar}
-                  avatarKey={bot.id}
-                  mood={mood}
-                  dock
+                <BotKnight
+                  bot={bot}
+                  mood={offline ? "paused" : mood}
                   className="absolute inset-0 size-full"
-                  activity={offline ? "Offline" : undefined}
                 />
               </span>
               <span className="w-full truncate text-center text-xs">{bot.name}</span>

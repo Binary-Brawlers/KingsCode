@@ -213,7 +213,7 @@ export function BotScheduleEditor({
               id="bot-schedule-prompt"
               rows={3}
               value={draft.prompt}
-              placeholder={gt("What should the bot do when this fires?")}
+              placeholder={gt("What should the knight do when this fires?")}
               onChange={(event) => set({ prompt: event.target.value })}
             />
           </div>

@@ -6,6 +6,7 @@
 import type { BotAvatar, ScheduledTaskUpsertSchedule } from "@kingscode/protocol";
 
 import { hashString } from "./botAvatar.logic";
+import { parseSoulSections, serializeSoulSections } from "./botSetup.logic";
 
 /** A schedule inferred directly from a user's sentence, e.g. "every weekday at 9am". */
 export interface DraftedSchedule {
@@ -63,7 +64,7 @@ const DRAFT_RULES: ReadonlyArray<DraftRule> = [
     name: "Code helper",
     role: "developer",
   },
-  { pattern: /\b(clean\w*|stale|tidy|prune)\b/, name: "Cleanup bot", role: "developer" },
+  { pattern: /\b(clean\w*|stale|tidy|prune)\b/, name: "Cleanup helper", role: "developer" },
   { pattern: /\b(specs?|specifications?)\b/, name: "Spec writer", role: "writer" },
   { pattern: /\b(architecture|design)\b/, name: "Architect", role: "writer" },
   { pattern: /\b(docs?|documentation|readme)\b/, name: "Docs keeper", role: "writer" },
@@ -73,6 +74,11 @@ const DRAFT_RULES: ReadonlyArray<DraftRule> = [
     pattern: /\b(meetings?|agendas?|minutes|standups?)\b/,
     name: "Meeting helper",
     role: "assistant",
+  },
+  {
+    pattern: /\b(ui|ux|figma|interviews?|usability|friction|wireframes?)\b/,
+    name: "UX researcher",
+    role: "researcher",
   },
   {
     pattern: /\b(research\w*|news|trends?|articles?|reading)\b/,
@@ -384,4 +390,97 @@ export function draftBotFromPrompt(sentence: string): BotQuickDraft | null {
     schedule,
     soul,
   };
+}
+
+/** Concise, reusable rule chips users can toggle into any specialist's `SOUL.md`. */
+export const QUICK_RULE_CHIPS: ReadonlyArray<string> = [
+  "Keep updates short and easy to scan; lead with the main takeaway.",
+  "Ask before editing files or taking actions that can't be undone.",
+  "Cite the files, notes, or links used to reach a conclusion.",
+  "Stay quiet if nothing meaningful changed instead of sending filler.",
+];
+
+const DEFAULT_STYLE_LINES = [
+  "Clear, friendly, and concise: lead with the main takeaway, then any details.",
+  "Use short bullet points so updates are effortless to scan.",
+];
+
+/**
+ * Expands a specialist's name and role into a structured `SOUL.md`. When `existingSoul` already
+ * has content, only empty standard sections are filled so user notes and custom sections stay intact.
+ */
+export function sharpenInstructions({
+  name,
+  purpose,
+  existingSoul,
+}: {
+  readonly name: string;
+  readonly purpose: string;
+  readonly existingSoul?: string | null;
+}): string {
+  const trimmedName = collapseWhitespace(name) || "Knight";
+  const trimmedPurpose = collapseWhitespace(purpose);
+  const seed = `${trimmedName} ${trimmedPurpose}`.trim();
+  const drafted = draftBotFromPrompt(seed);
+  const ruleMatch = DRAFT_RULES.find((candidate) => candidate.pattern.test(seed.toLowerCase()));
+  const role = ruleMatch?.role ?? "general";
+  const soulParts = ROLE_SOUL[role];
+  const resolvedPurpose =
+    trimmedPurpose.length > 0
+      ? /[.!?]$/.test(trimmedPurpose)
+        ? capitalize(trimmedPurpose)
+        : `${capitalize(trimmedPurpose)}.`
+      : drafted?.purpose ?? "Help the owner with focused, reliable updates.";
+
+  const howIWorkText = bulletList(soulParts.howIWork);
+  const rulesText = bulletList(soulParts.rules);
+  const styleText = bulletList(DEFAULT_STYLE_LINES);
+
+  const current = existingSoul?.trim() ?? "";
+  if (current.length === 0) {
+    return [
+      `# ${trimmedName}`,
+      "",
+      "## Purpose",
+      resolvedPurpose,
+      "",
+      "## How I work",
+      howIWorkText,
+      "",
+      "## Rules",
+      rulesText,
+      "",
+      "## Style",
+      styleText,
+      "",
+    ].join("\n");
+  }
+
+  const parsed = parseSoulSections(existingSoul ?? "");
+  return serializeSoulSections({
+    ...parsed,
+    title: parsed.title || trimmedName,
+    purpose: parsed.purpose.trim() ? parsed.purpose : resolvedPurpose,
+    howIWork: parsed.howIWork.trim() ? parsed.howIWork : howIWorkText,
+    rules: parsed.rules.trim() ? parsed.rules : rulesText,
+    style: parsed.style.trim() ? parsed.style : styleText,
+  });
+}
+
+/**
+ * Appends `- <rule>` under `## Rules` when not already present (case-insensitive check).
+ * Preserves existing sections, ordering, and custom headings.
+ */
+export function appendInstructionRule(soul: string, rule: string): string {
+  const trimmedRule = collapseWhitespace(rule);
+  if (trimmedRule.length === 0) return soul;
+  if (soul.toLowerCase().includes(trimmedRule.toLowerCase())) return soul;
+  const parsed = parseSoulSections(soul);
+  const currentRules = parsed.rules.trimEnd();
+  const nextRules =
+    currentRules.length === 0 ? `- ${trimmedRule}` : `${currentRules}\n- ${trimmedRule}`;
+  return serializeSoulSections({
+    ...parsed,
+    rules: nextRules,
+  });
 }

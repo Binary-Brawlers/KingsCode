@@ -1302,13 +1302,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       render={
         <span
           role="img"
-          aria-label={gt("Can manage bots")}
+          aria-label={gt("Can manage knights")}
           className="inline-flex shrink-0 items-center text-muted-foreground/65"
         />
       }
       label={
         <>
-          <T>Can manage bots</T>
+          <T>Can manage knights</T>
         </>
       }
     >

@@ -109,14 +109,14 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
 
 it("toggles the floating bot for this environment and thread", async () => {
   await using screen = await render(header("Watch"));
-  const button = screen.getByRole("button", { name: "Float bot for this thread" });
+  const button = screen.getByRole("button", { name: "Float KingsBot for this thread" });
   await expect.element(button).toHaveAttribute("aria-pressed", "false");
   await button.click();
   const ref = { environmentId: "environment", threadId: "thread" };
   expect(desktop.showThreadPet).toHaveBeenCalledWith(ref);
   desktop.petTarget = { kind: "thread", ...ref };
   await screen.rerender(header("Watching"));
-  const hide = screen.getByRole("button", { name: "Hide floating bot for this thread" });
+  const hide = screen.getByRole("button", { name: "Hide KingsBot for this thread" });
   await expect.element(hide).toHaveAttribute("aria-pressed", "true");
   await hide.click();
   expect(desktop.showThreadPet).toHaveBeenLastCalledWith(null);

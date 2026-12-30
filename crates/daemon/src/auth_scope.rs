@@ -352,7 +352,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "bots.schedules.upsert" => AuthScope::OrchestrationOperate,
         "bots.schedules.delete" => AuthScope::OrchestrationOperate,
         "bots.schedules.runNow" => AuthScope::OrchestrationOperate,
-        "bots.runNow" => AuthScope::OrchestrationOperate,
+        "bots.runNow" | "bots.runOrder" => AuthScope::OrchestrationOperate,
         "bots.items.setStatus" => AuthScope::OrchestrationOperate,
         "bots.items.comment" => AuthScope::OrchestrationOperate,
         "bots.items.answer" => AuthScope::OrchestrationOperate,
@@ -467,6 +467,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "pty.resize" => AuthScope::TerminalOperate,
         "pty.clear" => AuthScope::TerminalOperate,
         "pty.close" => AuthScope::TerminalOperate,
+        "local_servers.stop" => AuthScope::TerminalOperate,
         "pty.credit" => AuthScope::TerminalOperate,
 
         "filesystem.transfer.begin"
@@ -614,6 +615,7 @@ mod tests {
             ("pty.attach", AuthScope::TerminalOperate),
             ("pty.detach", AuthScope::TerminalOperate),
             ("pty.write", AuthScope::TerminalOperate),
+            ("local_servers.stop", AuthScope::TerminalOperate),
             ("scheduledMessages.get", AuthScope::OrchestrationRead),
             ("scheduledMessages.list", AuthScope::OrchestrationRead),
             ("scheduledMessages.subscribe", AuthScope::OrchestrationRead),

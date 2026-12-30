@@ -113,7 +113,7 @@ it("allows local pet toggles on read-only threads", () => {
       canOperate: false,
       pet: { active },
     }).find((i) => i.id === "toggle-pet");
-    expect(item?.label).toBe(active ? "Hide floating bot" : "Float bot on desktop");
+    expect(item?.label).toBe(active ? "Hide KingsBot" : "Float KingsBot on desktop");
     expect(item?.disabled).not.toBe(true);
   }
 });

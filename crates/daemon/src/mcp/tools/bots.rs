@@ -788,6 +788,7 @@ fn parse_question(args: &Value) -> Result<Option<BotItemQuestion>, String> {
         ask,
         options,
         recommended,
+        only_options: false,
     }))
 }
 

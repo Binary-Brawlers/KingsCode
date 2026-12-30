@@ -213,8 +213,8 @@ export const ChatHeader = memo(function ChatHeader({
       ? { active: watching, toggle: () => showThreadPet(watching ? null : activeThreadRef) }
       : undefined;
   const petLabel = watching
-    ? gt("Hide floating bot for this thread")
-    : gt("Float bot for this thread");
+    ? gt("Hide KingsBot for this thread")
+    : gt("Float KingsBot for this thread");
   const { openMenu, closeMenu } = useThreadActionMenu({
     pet,
     threadRef: isServerThread ? activeThreadRef : null,
@@ -412,12 +412,12 @@ export const ChatHeader = memo(function ChatHeader({
               label={
                 <>
                   <T>
-                    This thread can create and manage your bots. Turn it off in the thread menu.
+                    This thread can create and manage your knights. Turn it off in the thread menu.
                   </T>
                 </>
               }
             >
-              <T>Manages bots</T>
+              <T>Manages knights</T>
             </SharedTooltipTrigger>
           ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (

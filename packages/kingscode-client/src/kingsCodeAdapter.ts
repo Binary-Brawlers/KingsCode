@@ -219,8 +219,16 @@ import {
   TurnItemId,
   WS_METHODS,
   type AgentSessionImportInput,
+  AssetAttachmentNotFoundError,
+  AssetPreviewTypeValidationError,
+  AssetWorkspaceAssetInspectionError,
+  AssetWorkspaceAssetNotFoundError,
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspacePathValidationError,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
+  type AssetResource,
+  AuthFilesystemReadScope,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
@@ -353,6 +361,8 @@ import {
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewSessionSnapshot,
+  PreviewStopLocalServerError,
+  type PreviewStopLocalServerInput,
   type Project as ContractProject,
   type ProjectEnsureScratchResult,
   type ProjectListEntriesInput,
@@ -2774,6 +2784,7 @@ export function mapSystemToServerConfig(
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
+      localServerStop: info.localServerStop === true,
       storageCleanup: true,
       storageCleanupRun: true,
       projectWorktreeCleanup: true,
@@ -7780,6 +7791,15 @@ function cloudReadForbidden(error: unknown): EnvironmentAuthorizationError | nul
     : null;
 }
 
+/** The daemon's `local_servers.stop` error codes, as the reasons the Stop button explains. */
+const STOP_LOCAL_SERVER_REASONS: ReadonlyMap<string, PreviewStopLocalServerError["reason"]> =
+  new Map([
+    ["local_server_not_found", "not-found"],
+    ["local_server_shared_group", "shared-group"],
+    ["local_server_stop_unsupported", "unsupported"],
+    ["local_server_signal_failed", "signal-failed"],
+  ]);
+
 function mapAuthAccessSubscribeError(error: unknown): AuthAccessStreamError {
   if (error instanceof DaemonRpcError && error.code === "forbidden") {
     return new AuthAccessStreamError({
@@ -7822,6 +7842,37 @@ const peerThreadUnavailable = () =>
     label: null,
     message: "Could not reach the linked thread.",
   });
+
+function mapAssetCreateUrlError(resource: AssetResource, error: unknown): Error {
+  if (error instanceof DaemonRpcError) {
+    if (error.code === "forbidden") {
+      const reportedScope = /^This client lacks the (\S+) permission$/.exec(error.message)?.[1];
+      const requiredScope = Schema.is(AuthEnvironmentScope)(reportedScope)
+        ? reportedScope
+        : AuthFilesystemReadScope;
+      return new EnvironmentAuthorizationError({
+        ...authScopeRequiredResponse(requiredScope),
+        message: error.message || "Permission denied for reading this asset.",
+      });
+    }
+    if (error.code === "not_found") {
+      return resource._tag === "attachment"
+        ? new AssetAttachmentNotFoundError({ resource })
+        : new AssetWorkspaceAssetNotFoundError({ resource });
+    }
+    if (error.code === "outside_root") {
+      return new AssetWorkspacePathValidationError({ resource, cause: error });
+    }
+    if (
+      error.code === "invalid_params" &&
+      error.message.includes("only previewable media and document files")
+    ) {
+      return new AssetPreviewTypeValidationError({ resource });
+    }
+    return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+  }
+  return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+}
 
 function mapPeerRpcError(method: string, error: unknown): Error {
   if (error instanceof DaemonRpcError) {
@@ -14615,7 +14666,10 @@ export function createKingsCodeRpcSessionLayer(
                     ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "draft-workspace-file") {
@@ -14626,21 +14680,33 @@ export function createKingsCodeRpcSessionLayer(
                     path: resource.path,
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "workspace-file" || resource._tag === "media-file") {
                 return Effect.gen(function* () {
+                  const isMediaFile = resource._tag === "media-file";
                   const threadRes = yield* runDaemonRpc<ThreadGetResult>("thread.get", {
                     threadId: resource.threadId,
-                  });
+                  }).pipe(
+                    Effect.mapError((cause) =>
+                      cause instanceof DaemonRpcError && cause.code === "not_found"
+                        ? new AssetWorkspaceContextNotFoundError({ resource })
+                        : mapAssetCreateUrlError(resource, cause),
+                    ),
+                  );
                   let cwd = threadRes.thread.worktreePath?.trim() || "";
                   if (!cwd) {
                     const cachedProject = cachedProjectsById.get(threadRes.thread.projectId);
                     if (cachedProject) {
                       cwd = cachedProject.rootPath;
                     } else {
-                      const list = yield* runDaemonRpc<ProjectListResult>("project.list");
+                      const list = yield* runDaemonRpc<ProjectListResult>("project.list").pipe(
+                        Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                      );
                       for (const proj of list.projects) {
                         cachedProjectsById.set(proj.id, proj);
                       }
@@ -14649,19 +14715,20 @@ export function createKingsCodeRpcSessionLayer(
                         "";
                     }
                   }
-                  if (!cwd) {
-                    return yield* Effect.fail(new Error("Workspace context was not found."));
+                  if (!cwd && !isMediaFile) {
+                    return yield* new AssetWorkspaceContextNotFoundError({ resource });
                   }
                   const res = yield* runDaemonRpc<DaemonAttachmentCreateAssetUrlResult>(
                     "attachment.create_asset_url",
                     {
-                      cwd,
+                      ...(cwd ? { cwd } : {}),
                       path: resource.path,
-                      ...(resource._tag === "media-file" && resource.disposition
+                      ...(isMediaFile ? { allowHostMedia: true } : {}),
+                      ...(isMediaFile && resource.disposition
                         ? { disposition: resource.disposition }
                         : {}),
                     },
-                  );
+                  ).pipe(Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)));
                   return mapAssetUrlResult(res);
                 });
               }
@@ -14784,6 +14851,19 @@ export function createKingsCodeRpcSessionLayer(
                   !input.tabId && previewRegistry ? previewRegistry.close(input) : Effect.void,
                 ),
                 Effect.asVoid,
+              );
+            }
+            case WS_METHODS.previewStopLocalServer: {
+              const input = payload as PreviewStopLocalServerInput;
+              return runDaemonRpc("local_servers.stop", input).pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => {
+                  const reason =
+                    error instanceof DaemonRpcError
+                      ? STOP_LOCAL_SERVER_REASONS.get(error.code)
+                      : undefined;
+                  return reason ? new PreviewStopLocalServerError({ reason, cause: error }) : error;
+                }),
               );
             }
             case WS_METHODS.previewList: {

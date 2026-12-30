@@ -10,7 +10,7 @@ function bot(overrides: Partial<Pick<Bot, "paused" | "disabledReason" | "consecu
 
 function run(
   status: BotRun["status"],
-  extra: Partial<Pick<BotRun, "usedBackup" | "finishedAt">> = {},
+  extra: Partial<Pick<BotRun, "usedBackup" | "finishedAt" | "threadId" | "subject">> = {},
 ): BotRun {
   return { status, usedBackup: false, finishedAt: null, ...extra } as BotRun;
 }
@@ -34,6 +34,35 @@ function summary(overrides: Partial<BotSummary>): BotSummary {
 }
 
 describe("botMood", () => {
+  it("prioritizes a pending tool approval over running status", () => {
+    const active = summary({ runs: [run("running")], awaitingApproval: true });
+    expect(botMood(bot({}), active)).toBe("needs-you");
+    expect(botStatusLine(bot({}), active, 0)).toBe("Waiting for your approval");
+    expect(botMood(bot({}), { ...active, awaitingApproval: false })).toBe("working");
+  });
+  it("shows a question asked in the middle of the work as waiting, not working", () => {
+    const asking = summary({ runs: [run("running")], awaitingAnswer: true });
+    expect(botMood(bot({}), asking)).toBe("needs-you");
+    expect(botStatusLine(bot({}), asking, 0)).toBe("Needs your answer");
+  });
+
+  it("waits for you while its run stands still for a choice", () => {
+    const choice = {
+      ...question(),
+      question: {
+        ask: "Should I retry?",
+        options: ["Retry"],
+        recommended: null,
+        onlyOptions: true,
+      },
+      links: [{ type: "thread" as const, threadId: "thread-1" }],
+    };
+    const held = summary({ runs: [run("running", { threadId: "thread-1" })], items: [choice] });
+    expect(botMood(bot({}), held)).toBe("needs-you");
+    const elsewhere = summary({ runs: [run("running", { threadId: "other" })], items: [choice] });
+    expect(botMood(bot({}), elsewhere)).toBe("working");
+  });
+
   const nowMs = Date.parse("2026-12-05T09:05:00.000Z");
 
   it("shows paused over everything else", () => {
@@ -112,25 +141,28 @@ describe("botStatusLine", () => {
       summary({ schedules: [schedule(false), schedule(true, "2026-12-05T10:00:00.000Z")] }),
       nowMs,
     );
-    expect(line.startsWith("Next run ")).toBe(true);
+    expect(line.startsWith("Next: ")).toBe(true);
   });
 
-  it("says when a run is on a backup model or recently finished", () => {
+  it("says what it works on, or how the last work ended", () => {
     expect(
       botStatusLine(bot({}), summary({ runs: [run("running", { usedBackup: true })] }), nowMs),
-    ).toBe("Working on backup model");
+    ).toBe("Working");
+    expect(
+      botStatusLine(bot({}), summary({ runs: [run("running", { subject: "Fix the header" })] }), 0),
+    ).toBe("Working: Fix the header");
     expect(
       botStatusLine(
         bot({}),
         summary({ runs: [run("quiet", { finishedAt: "2026-12-05T08:59:00.000Z" })] }),
         nowMs,
       ),
-    ).toBe("Checked in — all clear");
+    ).toBe("Checked, nothing to report");
   });
 
-  it("says it only runs on request when nothing wakes it", () => {
+  it("is ready to help when nothing wakes it", () => {
     expect(botStatusLine(bot({}), summary({ schedules: [schedule(false)] }), nowMs)).toBe(
-      "Runs when you ask it to",
+      "Ready to help",
     );
   });
 });

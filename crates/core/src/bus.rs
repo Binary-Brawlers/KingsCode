@@ -1,13 +1,16 @@
 //! Per-thread and global two-tier broadcast bus + in-flight ephemeral delta buffers.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use kingscode_protocol::{
     AgentBackgroundTask, DurableEvent, EphemeralDelta, InFlightMessage, InFlightSnapshot,
     PendingApproval, PendingUserInput, ProviderRetryStatus, ThreadEventRecord, ThreadStatus,
 };
 use parking_lot::Mutex;
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
+
+use crate::rules::TOOL_KIND_EXECUTE;
 
 const THREAD_CHANNEL_CAPACITY: usize = 1024;
 const GLOBAL_CHANNEL_CAPACITY: usize = 1024;
@@ -63,6 +66,7 @@ pub struct EventBus {
     global_sender: broadcast::Sender<GlobalBroadcastItem>,
     turn_end_sender: broadcast::Sender<ThreadEventRecord>,
     notification_sender: broadcast::Sender<ThreadEventRecord>,
+    agent_command: Arc<Notify>,
     global_seq: Mutex<i64>,
 }
 
@@ -77,6 +81,7 @@ impl EventBus {
             global_sender,
             turn_end_sender,
             notification_sender,
+            agent_command: Arc::new(Notify::new()),
             global_seq: Mutex::new(0),
         }
     }
@@ -109,6 +114,11 @@ impl EventBus {
     /// Historical events replayed to clients do not pass through this stream.
     pub fn subscribe_notification_events(&self) -> broadcast::Receiver<ThreadEventRecord> {
         self.notification_sender.subscribe()
+    }
+
+    /// Notified when an agent may have just started a command. Only one task may wait on it.
+    pub fn agent_command(&self) -> Arc<Notify> {
+        Arc::clone(&self.agent_command)
     }
 
     /// Captures currently buffered ephemeral messages alongside pending approvals and user inputs.
@@ -250,6 +260,16 @@ impl EventBus {
                     entry.in_flight.retain(|key, _| key.turn_id != *turn_id);
                 }
                 _ => {}
+            }
+
+            // A command that needed approval starts only once that is resolved.
+            let may_start_command = match &record.event {
+                DurableEvent::ToolCallStarted { tool_kind, .. } => tool_kind == TOOL_KIND_EXECUTE,
+                DurableEvent::PermissionResolved { .. } => true,
+                _ => false,
+            };
+            if may_start_command {
+                self.agent_command.notify_one();
             }
 
             if is_turn_terminal {
@@ -400,6 +420,35 @@ mod tests {
             rx_recreated.try_recv(),
             Ok(ThreadBroadcastItem::Durable(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn only_an_agent_command_is_announced() {
+        let bus = EventBus::new();
+        let start_tool = |tool_kind: &str| {
+            let mut record = turn_completed_record("thread-1", "turn-1");
+            record.event = DurableEvent::ToolCallStarted {
+                thread_id: "thread-1".to_string(),
+                turn_id: "turn-1".to_string(),
+                call_id: "call-1".to_string(),
+                title: "Tool".to_string(),
+                tool_kind: tool_kind.to_string(),
+                raw_input: serde_json::Value::Null,
+                parent_call_id: None,
+            };
+            bus.publish_committed_thread_event(record);
+        };
+        let announced = bus.agent_command();
+        let is_announced = || async {
+            tokio::time::timeout(std::time::Duration::ZERO, announced.notified())
+                .await
+                .is_ok()
+        };
+
+        start_tool("read");
+        assert!(!is_announced().await);
+        start_tool(TOOL_KIND_EXECUTE);
+        assert!(is_announced().await);
     }
 
     fn background_task(task_id: &str) -> AgentBackgroundTask {

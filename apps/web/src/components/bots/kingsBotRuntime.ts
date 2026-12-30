@@ -1,14 +1,16 @@
 import botUrl from "../../assets/kingscode-bot.riv?url";
 import { drawsInSoftware } from "./softwareGraphics";
 
-type Runtime = Pick<typeof import("@rive-app/webgl2"), "Rive" | "RuntimeLoader">;
+type Runtime = Pick<typeof import("@rive-app/webgl2"), "Fit" | "Layout" | "Rive" | "RuntimeLoader">;
 export type KingsBotBackend = "webgpu" | "webgl2";
 
 let webGpuFailed = false;
+let renderer: Promise<{ readonly runtime: Runtime; readonly backend: KingsBotBackend }> | undefined;
 
 /** Later avatars go straight to WebGL once WebGPU has failed in this window. */
 export function rejectWebGpu() {
   webGpuFailed = true;
+  renderer = undefined;
 }
 
 /**
@@ -64,9 +66,30 @@ function loadArtboard() {
   return bytes;
 }
 
+async function loadRenderer() {
+  const gpu = await loadWebGpu();
+  const runtime = gpu ?? (await loadWebGl());
+  // Start compiling WASM while the artboard is still in flight.
+  try {
+    await runtime.RuntimeLoader.awaitInstance();
+  } catch (error) {
+    if (!gpu) throw error;
+    rejectWebGpu();
+    return { runtime: await loadWebGl(), backend: "webgl2" } as const;
+  }
+  return { runtime, backend: gpu ? "webgpu" : "webgl2" } as const;
+}
+
+/** The Rive player alone. KingsBot and the knights share it. */
+export function loadRiveRenderer() {
+  renderer ??= loadRenderer().catch((error: unknown) => {
+    renderer = undefined;
+    throw error;
+  });
+  return renderer;
+}
+
 export async function loadKingsBot() {
-  const [webGpu, buffer] = await Promise.all([loadWebGpu(), loadArtboard()]);
-  const { Rive } = webGpu ?? (await loadWebGl());
-  const backend: KingsBotBackend = webGpu ? "webgpu" : "webgl2";
-  return { Rive, buffer, backend };
+  const [{ runtime, backend }, buffer] = await Promise.all([loadRiveRenderer(), loadArtboard()]);
+  return { Rive: runtime.Rive, buffer, backend };
 }

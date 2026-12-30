@@ -65,7 +65,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
 
   if (!bot || !voice || !showCompanion) return null;
   const config = voice.settings.get(bot.id);
-  const label = desktop ? gt("Companion") : gt("Voice");
+  const label = desktop ? gt("Desktop and voice") : gt("Voice");
 
   async function display(monitorIndex: number | null) {
     setOpening(true);
@@ -97,7 +97,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
           {desktop && (
             <>
               <PopoverTitle className="truncate">
-                {selected ? gt("Show {name}", { name: selected.name }) : gt("Show all bots")}
+                {selected ? gt("Show {name}", { name: selected.name }) : gt("Show all knights")}
               </PopoverTitle>
               <div className="grid gap-1">
                 <Button
@@ -119,8 +119,9 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   >
                     <MonitorIcon />
                     <span className="truncate">
-                      {gt("Fullscreen on display {number}", { number: index + 1 })} ·{" "}
-                      {monitor.name ?? `${monitor.size.width}×${monitor.size.height}`}
+                      {monitors.length > 1
+                        ? gt("Full screen on display {number}", { number: index + 1 })
+                        : gt("Full screen")}
                     </span>
                   </Button>
                 ))}
@@ -132,7 +133,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
               </div>
               {setAutoFloat && (
                 <label className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
-                  <span>{gt("Auto-float active agents on desktop")}</span>
+                  <span>{gt("Show working knights on the desktop")}</span>
                   <Switch
                     checked={autoFloat}
                     onCheckedChange={(checked) => setAutoFloat(checked)}
@@ -150,8 +151,8 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   <PawPrintIcon />
                   <span className="truncate">
                     {pinnedBotIds.includes(bot.id)
-                      ? gt("Unpin {name} from desktop stage", { name: bot.name })
-                      : gt("Pin {name} to desktop stage", { name: bot.name })}
+                      ? gt("Take {name} off the desktop", { name: bot.name })
+                      : gt("Keep {name} on the desktop", { name: bot.name })}
                   </span>
                 </Button>
               )}
@@ -164,7 +165,9 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   onClick={() => setZenMode(!zenMode)}
                 >
                   <span className="truncate">
-                    {zenMode ? gt("Show desktop stage") : gt("Hide all floating agents (Zen)")}
+                    {zenMode
+                      ? gt("Show knights on the desktop")
+                      : gt("Hide knights on the desktop")}
                   </span>
                 </Button>
               )}
@@ -187,7 +190,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                 if (value) setBotId(value);
               }}
             >
-              <SelectTrigger aria-label={gt("Bot")}>
+              <SelectTrigger aria-label={gt("Knight")}>
                 <SelectValue>{bot.name}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
