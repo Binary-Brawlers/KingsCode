@@ -79,9 +79,9 @@ it("applies the signed catalog, clears pointer inputs and falls back on context 
   for (const [key, count] of Object.entries({
     activity: 9,
     gesture: 90,
-    expressionOverride: 76,
+    expressionOverride: 64,
     lastInteraction: 29,
-    botShape: 5,
+    botShape: 4,
     finish: 5,
   })) {
     expect(model.enum(key)?.values).toHaveLength(count);

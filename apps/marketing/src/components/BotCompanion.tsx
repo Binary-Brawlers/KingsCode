@@ -73,6 +73,7 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
 
     function respond(event: Event) {
       if (!(event.target instanceof Element)) return;
+      if (event.target instanceof HTMLCanvasElement && bot.contains(event.target)) return;
       const control = event.target.closest("a,button,[data-reaction]");
       if (!control || control.closest("dialog,.command,.play-toggle")) return;
       const name = control.getAttribute("data-reaction");
@@ -486,7 +487,10 @@ export function BotCompanion({ playing, active, act, onPlace, onStatus }: {
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
       onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
-      <a href="#bots" onClick={(event) => { if (docked) event.preventDefault(); }} aria-label="Meet the bots">
+      <a href="#bots" onClick={(event) => {
+        // Leave taps to the character. Keyboard activation and the hint still open the tour.
+        if (docked || event.target instanceof HTMLCanvasElement) event.preventDefault();
+      }} aria-label="Meet the bots">
         <span className="companion-avatar">
           <KingsBot companion onStatus={onStatus} hovered={hover} gaze={gaze} reaction={reaction} state={state} playing={playing && active} visible={active} />
         </span>

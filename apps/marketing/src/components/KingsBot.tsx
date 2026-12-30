@@ -19,14 +19,14 @@ export const reactions = {
   Approve: ["Success", "CheckStamp", "StampApproved"],
   Decline: ["Listening", "Concerned", "Headshake"],
   Reset: ["Idle", "Countdown", "UndoRewind"],
-  Permission: ["Listening", "ShieldAsk", "PermissionCheck"],
+  Permission: ["Listening", "Curious", "PermissionCheck"],
   Secure: ["Idle", "SecurityLock", "CrownShield"],
-  Private: ["Listening", "PrivacyVault", "ConspiratorialShhh"],
+  Private: ["Listening", "SecurityLock", "ConspiratorialShhh"],
   Inspect: ["Thinking", "Magnify", "Detective"],
   Branch: ["Coding", "SplitMind", "DiffReview"],
   Preview: ["Listening", "WebGlobe", "TadaReveal"],
   Shell: ["Coding", "TerminalPrompt", "ToolCallDispatch"],
-  Resume: ["Success", "Hyped", "Wake"],
+  Resume: ["Success", "Determined", "Wake"],
   Wait: ["Thinking", "Hourglass", "WaitHoldOn"],
   Relay: ["Listening", "RadarPulse", "SubagentHandoff"],
   Send: ["Speaking", "WaveformEyes", "PaperPlaneSend"],
@@ -43,7 +43,7 @@ export const reactions = {
   HighFive: ["Success", "HeartEyes", "InteractiveHighFive"],
   TakeABow: ["Idle", "Happy", "Bow"],
   Surprise: ["Listening", "Curious", "DoubleTake"],
-  Encore: ["Success", "Hyped", "Drumroll"],
+  Encore: ["Success", "Determined", "Drumroll"],
   TaDa: ["Success", "Starry", "TadaReveal"],
   MindBlown: ["Thinking", "IdeaBulb", "MindBlown"],
   MicDrop: ["Success", "SunglassesDrop", "MicDrop"],
@@ -53,7 +53,7 @@ export const reactions = {
   Goof: ["Idle", "CodeEyes", "CaughtGoofingOff"],
   Shrug: ["Idle", "Curious", "Shrug"],
   Sneeze: ["Idle", "Countdown", "Sneeze"],
-  Applause: ["Success", "GoldStarEyes", "Applaud"],
+  Applause: ["Success", "Starry", "Applaud"],
   Reveal: ["Idle", "Starry", "MagicTrickCrown"],
 } as const;
 
@@ -61,13 +61,13 @@ export type Reaction = keyof typeof reactions;
 
 const poses = {
   Greeting: ["Idle", "Happy", "Wave"],
-  Goodbye: ["Idle", "Delighted", "Wave"],
+  Goodbye: ["Idle", "Happy", "Wave"],
   Reviewing: ["Coding", "CodeEyes", "DiffReview"],
   Curious: ["Listening", "Starry", "CrownTip"],
   Building: ["Coding", "TerminalPrompt", "ToolCallDispatch"],
   Handoff: ["Listening", "RadarPulse", "SubagentHandoff"],
   Thinking: ["Thinking", "IdeaBulb", "Ponder"],
-  Shipping: ["Success", "Delighted", "ShipIt"],
+  Shipping: ["Success", "Happy", "ShipIt"],
   Ready: ["Idle", "Happy", "MorningStretch"],
 } as const;
 
@@ -76,7 +76,7 @@ const poses = {
 const acts = {
   Travelling: ["Idle", "Focused", null],
   Guarding: ["Idle", "SecurityLock", "CrownShield"],
-  Hushing: ["Listening", "PrivacyVault", "ConspiratorialShhh"],
+  Hushing: ["Listening", "SecurityLock", "ConspiratorialShhh"],
   Reading: ["Speaking", "ReadingGlasses", "ReadingScroll"],
   Sipping: ["Idle", "Happy", "CoffeeBreak"],
   Searching: ["Thinking", "Magnify", "Detective"],
@@ -85,9 +85,9 @@ const acts = {
   Presenting: ["Success", "Starry", "TadaReveal"],
   Sweeping: ["Coding", "Determined", "SweepItAway"],
   Asking: ["Listening", "Curious", "PermissionCheck"],
-  Waiting: ["Listening", "Patient", "WaitHoldOn"],
+  Waiting: ["Listening", "Focused", "WaitHoldOn"],
   Saluting: ["Success", "Happy", "Salute"],
-  Tidied: ["Success", "Delighted", "Nod"],
+  Tidied: ["Success", "Happy", "Nod"],
   Sleeping: ["Sleep", "Auto", null],
   Dreaming: ["Sleep", "BubbleSleep", "DreamBubble"],
   // At the building site (lib/build.ts).
@@ -97,7 +97,7 @@ const acts = {
   Directing: ["Listening", "RadarPulse", "PointRight"],
   Declining: ["Listening", "Concerned", "Headshake"],
   Rewinding: ["Idle", "Countdown", "UndoRewind"],
-  Celebrating: ["Success", "Delighted", "Celebrate"],
+  Celebrating: ["Success", "Happy", "Celebrate"],
   // Beside the lantern (lib/ridge.ts).
   Relaying: ["Listening", "Happy", "SubagentHandoff"],
 } as const;
@@ -208,6 +208,8 @@ export function KingsBot({
   const [loadFailed, setLoadFailed] = useState(false);
 
   const player = useRef<Player | null>(null);
+  const afterAdvance = useRef<(() => void) | null>(null);
+  const localPointer = useRef(false);
   const retries = useRef(0);
   const gpuFailures = useRef(0);
   const introduced = useRef(false);
@@ -245,7 +247,17 @@ export function KingsBot({
       retries.current = 0;
       gpuFailures.current = 0;
       window.clearTimeout(timeout);
-      setPainted(true);
+      // The server-rendered peek can start before React or Rive. Let it
+      // finish once, then hand off directly to the rig's live Wave.
+      const intro = companion && !introduced.current
+        ? document.querySelector(".hero-peek")?.getAnimations()[0]
+        : null;
+      if (!intro) return setPainted(true);
+      introduced.current = true;
+      const reveal = () => {
+        if (!disposed && !failed) setPainted(true);
+      };
+      void intro.finished.then(reveal, reveal);
     }
     // Some GPU drivers initialize the state machine but leave the canvas
     // transparent. Sample after drawing, before the compositor clears it.
@@ -374,10 +386,16 @@ export function KingsBot({
         enableSettling: false,
         enableRiveAssetCDN: false,
         shouldDisableGamepad: true,
+        // Feed the rig's pointer inputs below so short taps survive until advance.
         shouldDisableRiveListeners: true,
         onLoadError: () => fail(),
         onAdvance({ data }) {
           if (disposed || failed) return;
+          if (afterAdvance.current && typeof data === "number" && data > 0) {
+            const release = afterAdvance.current;
+            afterAdvance.current = null;
+            queueMicrotask(release);
+          }
           // PeekFromBottom ducks for its first half second and jumps at 1.7s.
           // Follow the rig's 50ms step limit so a slow frame cannot lift the
           // clipped artboard off the viewport edge before the body clears it.
@@ -404,6 +422,9 @@ export function KingsBot({
           if (!vm || !runtimeReady) return fail();
           vm.boolean("active")!.value = true;
           vm.boolean("visible")!.value = true;
+          vm.trigger("interactionEvent")?.on(() => {
+            element.dataset.interaction = vm.enum("lastInteraction")!.value;
+          });
           // Wait for the artboard to signal readiness. A GPU readback here
           // can stall WebKit or read a surface after the browser has cleared it.
           const bind = () => {
@@ -480,6 +501,9 @@ export function KingsBot({
   useLayoutEffect(() => {
     // Greeting remains active through the first part of the hero. A small
     // scroll while loading should not skip the entrance.
+    if (companion && (showCanvas || !greeting || reaction)) {
+      document.documentElement.removeAttribute("data-bot-peek");
+    }
     const first = companion && !introduced.current && visible && showCanvas;
     const enter = first && greeting && !reaction &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -490,7 +514,7 @@ export function KingsBot({
       element.dataset.intro = "rive";
       entrance.current = { guide, elapsed: 0 };
     }
-    if (!model || !painted) return;
+    if (!model || !showCanvas) return;
     const instance = player.current;
     const becameVisible = visible && !wasVisible.current;
     wasVisible.current = visible;
@@ -610,6 +634,72 @@ export function KingsBot({
     };
   }, [hovered, model, painted, playing, visible, reaction]);
 
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element || !model || !showCanvas || !playing || !visible) return;
+    const x = model.number("pointerX")!;
+    const y = model.number("pointerY")!;
+    const inside = model.boolean("pointerInside")!;
+    const pressed = model.boolean("pressed")!;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let pointer: number | undefined;
+    let advanced = false;
+    let released = false;
+
+    function clear() {
+      released = false;
+      pointer = undefined;
+      afterAdvance.current = null;
+      localPointer.current = false;
+      inside.value = pressed.value = false;
+      x.value = y.value = 0;
+    }
+    function move(event: PointerEvent) {
+      if (!event.isPrimary || released) return;
+      const box = element!.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      x.value = Math.max(-1, Math.min(1, 2 * (event.clientX - box.left) / box.width - 1));
+      y.value = Math.max(-1, Math.min(1, 2 * (event.clientY - box.top) / box.height - 1));
+      inside.value = localPointer.current = true;
+    }
+    function finish() {
+      released = false;
+      pressed.value = false;
+      pointer = undefined;
+      if (!element!.matches(":hover")) clear();
+    }
+    element.addEventListener("pointermove", move, options);
+    element.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      pointer = event.pointerId;
+      element.setPointerCapture(pointer);
+      advanced = released = false;
+      move(event);
+      pressed.value = true;
+      // The Luau interaction code samples pressed on an animation tick.
+      afterAdvance.current = () => {
+        if (listeners.signal.aborted) return;
+        advanced = true;
+        if (released) finish();
+      };
+    }, options);
+    element.addEventListener("pointerup", (event) => {
+      if (event.pointerId !== pointer) return;
+      if (advanced) finish();
+      else released = true;
+    }, options);
+    element.addEventListener("pointerleave", () => {
+      if (pointer === undefined) clear();
+    }, options);
+    element.addEventListener("pointercancel", clear, options);
+    window.addEventListener("blur", clear, options);
+    return () => {
+      listeners.abort();
+      clear();
+    };
+  }, [model, showCanvas, playing, visible]);
+
   useImperativeHandle(gaze, () => {
     const horizontal = model?.number("pointerX");
     const vertical = model?.number("pointerY");
@@ -619,6 +709,12 @@ export function KingsBot({
     let lastY = 0;
     return (x, y, inside) => {
       if (!horizontal || !vertical || !tracking) return;
+      // While over the canvas, Rive owns the pointer. Page-wide gaze is
+      // smoothed and would move a crown tap down onto the visor.
+      if (localPointer.current) {
+        wasInside = false;
+        return;
+      }
       if (inside && (!wasInside || Math.hypot(x - lastX, y - lastY) >= 0.003)) {
         horizontal.value = x;
         vertical.value = y;

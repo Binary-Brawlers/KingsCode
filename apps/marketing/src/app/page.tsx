@@ -29,6 +29,16 @@ if (matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)")
   rivePreload.crossOrigin = "anonymous";
   rivePreload.href = navigator.gpu ? "${botAsset("rive-webgpu.wasm")}" : "${botAsset("rive.wasm")}";
   document.head.append(rivePreload);
+  if (location.pathname === "/" && !location.hash) {
+    var peek = new Image();
+    peek.fetchPriority = "high";
+    peek.src = "/kingsbot-peek.webp";
+    peek.decode().then(function () {
+      if (scrollY < 100 && !document.querySelector('.bot-companion canvas[data-ready="true"]')) {
+        document.documentElement.setAttribute("data-bot-peek", "");
+      }
+    }).catch(function () {});
+  }
 }
 `;
 

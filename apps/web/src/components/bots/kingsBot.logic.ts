@@ -14,7 +14,7 @@ const POSES = {
   failing: ["Error", "Concerned"],
 } as const satisfies Record<BotMood, readonly [string, string]>;
 
-const REACTIONS = { eager: "Delighted", sleepy: "Sleepy", worried: "Concerned" } as const;
+const REACTIONS = { eager: "Happy", sleepy: "Sleepy", worried: "Concerned" } as const;
 
 export function kingsBotPose(
   mood: BotMood,
