@@ -1,0 +1,59 @@
+---
+title: Choose an agent
+description: Compare the agents KingsCode supports and what each one needs.
+icon: Bot
+---
+
+You need one agent to start. You can add more at any time and pick a different one for each thread.
+
+| Agent | What you need |
+| --- | --- |
+| [Claude Code](/docs/agents/claude-code) | The `claude` command and a Claude account |
+| [Codex](/docs/agents/codex) | The `codex` command and a ChatGPT account |
+| [Antigravity](/docs/agents/antigravity) | A Google account. KingsCode can install the runtime |
+| [OpenCode](/docs/agents/opencode) | The `opencode` command, signed in to a model provider |
+| [KingsCode Cloud](/docs/agents/kingscode-cloud) | A Cloud account with AI credits. Nothing to install |
+| [Cursor, Grok, Kiro, Muse Code, Pi, fx and SubQ](/docs/agents/more-agents) | Their own command or API key |
+| [Any other ACP agent](/docs/agents/more-agents#add-any-acp-agent) | A command that supports the Agent Client Protocol |
+
+## Add an agent
+
+<Steps>
+<Step>
+
+Open **Settings → Providers**. Each agent shows whether it's installed and signed in.
+
+</Step>
+<Step>
+
+If yours isn't listed, choose **Add provider** and pick it.
+
+</Step>
+<Step>
+
+Choose **Sign in** if it needs an account. The sign-in belongs to the agent itself, so it also works in your terminal.
+
+</Step>
+<Step>
+
+Start a thread and open the model picker with <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>M</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd>.
+
+</Step>
+</Steps>
+
+## How KingsCode finds agents
+
+It uses the `PATH` from your login shell. If a command works in a new terminal window, it should work in KingsCode. After you install one, select the refresh button in **Settings → Providers**.
+
+## Choose defaults
+
+In **Settings → Threads** you can set:
+
+- **Default model** for new threads. A project can have its own.
+- **Fallback model**, which KingsCode offers when your main one [reaches its usage limit](/docs/threads/usage-limits).
+
+## Switch agents in a thread
+
+Pick a model from another agent and continue. KingsCode carries the conversation over, so the new agent knows what happened. The files stay where they are.
+
+What each agent offers differs. Models, effort levels, slash commands and permission modes come from the agent, so an option you see with one may be missing with another.

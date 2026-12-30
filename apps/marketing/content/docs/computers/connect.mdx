@@ -1,0 +1,58 @@
+---
+title: KingsCode Connect
+description: Reach all your computers by signing in. No open ports needed.
+icon: Waypoints
+---
+
+KingsCode Connect finds your computers and links them, directly when it can and through a relay when it can't. Sessions between your devices are end-to-end encrypted.
+
+## Add your first computer
+
+<Steps>
+<Step>
+
+Open **Settings → Environments** and choose **Connect with KingsCode Cloud**. Sign in with GitHub or email.
+
+</Step>
+<Step>
+
+Turn on Connect for this computer and give it a name you'll recognize.
+
+</Step>
+</Steps>
+
+## Add another computer
+
+<Steps>
+<Step>
+
+Sign in with the same account on the new computer.
+
+</Step>
+<Step>
+
+Both screens show an 8-digit code. Check that the codes match.
+
+</Step>
+<Step>
+
+Approve it on the first computer, then confirm on the new one.
+
+</Step>
+</Steps>
+
+If the codes differ, decline. For a server without a screen, use [the terminal](/docs/computers/headless-server#connect-it).
+
+<Callout type="warn" title="Computers on one account trust each other">
+  Agents on each computer can use all projects on the others. Add only computers that you control.
+</Callout>
+
+## Remove a computer or device
+
+To cut off a lost or sold device, find it in **Settings → Environments** and choose **Remove**. It loses access to every computer on your account. This needs the Connect service.
+
+**Revoke** only stops it from using the computer you're on, so other computers still let it in. It also works when the Connect service can't be reached. To cut off only agents, choose **Forget** on the link instead.
+
+## Use your own relay
+
+The relay is open source, and you can run it in your own Cloudflare account. Follow the [self-hosting guide](https://github.com/Binary-Brawlers/KingsCode/blob/main/workers/connect/README.md).

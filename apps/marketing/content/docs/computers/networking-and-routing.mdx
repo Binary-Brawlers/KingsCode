@@ -1,0 +1,68 @@
+---
+title: Port forwarding, load balancing and routing
+description: Reach remote dev servers on localhost, balance threads across machines, share GitHub PR access, and configure Tailscale or WSL.
+icon: Route
+---
+
+Once you connect more than one computer to KingsCode, a few built-in tools make working across them feel local.
+
+## Forward ports from a remote machine
+
+When an agent starts a web server or API on a remote computer, you don't need to open firewall ports or run `ssh -L` manually.
+
+<Steps>
+<Step>
+
+Press <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd> and open **Forwarded ports**.
+
+</Step>
+<Step>
+
+Pick one of the ports discovered in the active thread—or type any port number directly.
+
+</Step>
+<Step>
+
+KingsCode forwards it to a local `localhost:<port>` address on your machine. From the same menu you can **Open in browser**, **Copy URL** or **Stop** the forward.
+
+</Step>
+</Steps>
+
+Remote machines can also toggle **Preview tunnel** in **Settings → Sharing & access** to allow or disallow loopback port forwarding from that host.
+
+## Balance load across machines
+
+If the same project exists on two or more connected computers, KingsCode can pick the least busy machine automatically when you start a new thread:
+
+1. Open **Settings → Environments → Load balancing** and turn it on.
+2. Give each computer a preference: **Prefer**, **Normal**, **Less often** or **Manual only**.
+
+New threads in shared projects start on the computer with the most free CPU and memory, weighted by your preferences.
+
+## Share pull request access across machines
+
+Sometimes your laptop is signed in to GitHub (`gh`), while a headless build server isn't.
+
+1. Open **Settings → Environments → Pull request sharing**.
+2. Enable both machines and choose **Read PRs** or **Read and act**.
+
+Trusted machines can then read—or act on—pull requests through each other's source control credentials. This setting applies only on the device where you enable it.
+
+<Callout type="warn">
+  **Read and act** lets another machine perform PR actions using the source machine's credentials. Only enable it between machines you trust equally.
+</Callout>
+
+## Use Tailscale HTTPS
+
+If your machines are on a Tailscale tailnet and you want encrypted direct connections without a relay:
+
+1. Install Tailscale and sign in on the remote host.
+2. Open **Settings → Sharing & access** for that host and turn on **Tailscale HTTPS**.
+3. Use the advertised `https://...` MagicDNS address with a pairing code when adding the route on another device.
+
+## WSL backend on Windows
+
+On Windows with Windows Subsystem for Linux installed, open **Settings → Sharing & access → WSL backend** to run a second KingsCode server directly inside your Linux distro.
+
+- Projects inside WSL run natively with Linux tools, shells and file speeds instead of crossing the Windows/WSL filesystem boundary.
+- You can run the Windows and WSL servers side by side, or stop the Windows backend if you work exclusively inside WSL.

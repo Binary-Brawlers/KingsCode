@@ -1,0 +1,77 @@
+---
+title: Ship a feature end to end
+description: Go from a rough idea to a reviewed, merged pull request using plans, worktrees, preview and diff comments.
+icon: GitMerge
+---
+
+This walkthrough ties KingsCode's core features into one repeatable flow for everyday feature work.
+
+<Steps>
+<Step>
+
+### Start in a worktree
+
+Press <kbd>⌘</kbd> <kbd>N</kbd> or <kbd>Ctrl</kbd> <kbd>N</kbd> in your project and switch the workspace selector from **Local** to **Worktree**.
+
+Your main folder stays untouched on its current branch while this thread works in its own branch and folder. If the repo needs dependencies or `.env` files, add a setup script in [kingscode.json](/docs/reference/project-file) so every new worktree prepares itself.
+
+</Step>
+<Step>
+
+### Ask for a plan before editing
+
+For anything larger than a quick fix, ask the agent to plan first:
+
+```text
+Plan how to add CSV export to the invoices table. Don't edit files yet.
+List the files you'll touch, edge cases and the tests you'll add.
+```
+
+Read the plan card. Reply with adjustments until the approach matches what you want, then tell the agent to build it.
+
+</Step>
+<Step>
+
+### Check the UI in Browser preview
+
+Start your dev server from the [terminal or a project action](/docs/code/terminal-and-actions), then open the [browser preview](/docs/code/browser) with <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd>.
+
+- Click **Annotate preview** to circle a layout bug or pick an exact element and send it straight to the composer.
+- Or ask the agent to test the page at mobile and desktop widths and show screenshots.
+
+</Step>
+<Step>
+
+### Review diffs and comment inline
+
+Open **Changes** with <kbd>⌘</kbd> <kbd>D</kbd> or <kbd>Ctrl</kbd> <kbd>D</kbd>.
+
+Switch between **Latest turn** and the full branch diff. When something looks off, select the exact lines, click **Comment** and describe the fix. Send all your comments together so the agent fixes them in one pass.
+
+If a turn went in the wrong direction, [rewind](/docs/threads/forks-and-side-chats#rewind) to the message before it instead of asking the agent to untangle broken edits.
+
+</Step>
+<Step>
+
+### Run the checks yourself
+
+Press <kbd>⌘</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>J</kbd> to open the terminal and run your test or build command directly. Verify the output yourself before committing.
+
+</Step>
+<Step>
+
+### Open and merge the pull request
+
+Use the **Git** button to commit, push and open a pull request. Leave the message blank to let KingsCode draft one following your [source control writing settings](/docs/code/pull-requests#customize-commits-and-pull-requests).
+
+Once the PR merges, KingsCode can settle the thread and clean up the worktree automatically.
+
+</Step>
+</Steps>
+
+## Related
+
+- [Worktrees](/docs/threads/worktrees)
+- [Plans and questions](/docs/threads/plans-and-questions)
+- [Review changes](/docs/code/review-changes)
+- [Git and pull requests](/docs/code/pull-requests)

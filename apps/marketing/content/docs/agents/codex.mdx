@@ -1,0 +1,60 @@
+---
+title: Codex
+description: Install Codex, sign in with ChatGPT and add a second account.
+icon: Bot
+---
+
+KingsCode talks to Codex through a small adapter called `codex-acp`.
+
+## Set it up
+
+<Steps>
+<Step>
+
+Install Codex from the welcome screen, or run:
+
+<Tabs items={["macOS and Linux", "Windows"]}>
+  <Tab value="macOS and Linux">
+
+    ```sh
+    curl -fsSL https://chatgpt.com/codex/install.sh | sh
+    ```
+
+  </Tab>
+  <Tab value="Windows">
+
+    ```powershell
+    irm https://chatgpt.com/codex/install.ps1 | iex
+    ```
+
+  </Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+Open **Settings → Providers** and choose **Sign in**, or run `codex login`.
+
+</Step>
+<Step>
+
+If KingsCode says the adapter is missing, choose **Install**. If it can't install it on your system, run this and refresh:
+
+```sh
+npm install -g @agentclientprotocol/codex-acp
+```
+
+</Step>
+</Steps>
+
+## Use more than one ChatGPT account
+
+Choose **Add provider** and add another ChatGPT account. Each one gets its own Codex setup and sign-in, and its name appears in the model picker. On the sign-in page, make sure you pick the other account.
+
+## Answer Codex with a click
+
+When Codex needs clarification, KingsCode renders its questions as clickable cards with suggested options—in **Default mode** as well as Plan mode. Pick an option or type your own answer, and Codex continues once you submit. See [Plans and questions](/docs/threads/plans-and-questions).
+
+## Check your limits
+
+Open the usage page with <kbd>⌘</kbd> <kbd>U</kbd> or <kbd>Ctrl</kbd> <kbd>U</kbd> and choose **Limits**. [Usage and limits](/docs/threads/usage-limits) explains what happens when you run out.

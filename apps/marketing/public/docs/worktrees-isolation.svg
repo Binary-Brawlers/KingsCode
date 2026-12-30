@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" fill="none" role="img" aria-label="How Git worktrees isolate parallel agent threads from your main checkout">
+  <rect width="860" height="300" rx="14" fill="#0f172a"/>
+  <rect x="1" y="1" width="858" height="298" rx="13" stroke="#334155" stroke-width="2"/>
+
+  <!-- Main repo -->
+  <rect x="28" y="90" width="220" height="120" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="46" y="118" fill="#38bdf8" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">YOUR PROJECT FOLDER</text>
+  <text x="46" y="144" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600">my-app (main)</text>
+  <text x="46" y="168" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">Untouched while agents</text>
+  <text x="46" y="186" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">work in separate copies</text>
+
+  <!-- Connector lines -->
+  <path d="M248 150 H300 V64 H348" stroke="#475569" stroke-width="2"/>
+  <path d="M248 150 H348" stroke="#475569" stroke-width="2"/>
+  <path d="M248 150 H300 V236 H348" stroke="#475569" stroke-width="2"/>
+
+  <!-- Worktree 1 -->
+  <rect x="348" y="28" width="260" height="72" rx="10" fill="#1e293b" stroke="#334155"/>
+  <text x="366" y="54" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Thread 1 · Claude Code</text>
+  <text x="366" y="74" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="11.5">branch: feat/billing-page</text>
+  <text x="366" y="90" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Own working files &amp; setup script</text>
+
+  <!-- Worktree 2 -->
+  <rect x="348" y="114" width="260" height="72" rx="10" fill="#1e293b" stroke="#334155"/>
+  <text x="366" y="140" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Thread 2 · Codex</text>
+  <text x="366" y="160" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="11.5">branch: fix/login-retry</text>
+  <text x="366" y="176" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Runs tests in parallel safely</text>
+
+  <!-- Worktree 3 -->
+  <rect x="348" y="200" width="260" height="72" rx="10" fill="#1e293b" stroke="#334155"/>
+  <text x="366" y="226" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Thread 3 · Compare models</text>
+  <text x="366" y="246" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="11.5">branch: exp/refactor-cache</text>
+  <text x="366" y="262" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Keep the winner, archive the rest</text>
+
+  <!-- Outcome -->
+  <path d="M608 64 H646 V150 H668" stroke="#22c55e" stroke-width="2"/>
+  <path d="M608 150 H668" stroke="#22c55e" stroke-width="2"/>
+  <path d="M608 236 H646 V150" stroke="#22c55e" stroke-width="2"/>
+
+  <rect x="668" y="96" width="164" height="108" rx="10" fill="#052e16" stroke="#22c55e"/>
+  <text x="686" y="124" fill="#86efac" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">SHIP OR DISCARD</text>
+  <text x="686" y="148" fill="#f0fdf4" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Review diffs</text>
+  <text x="686" y="168" fill="#f0fdf4" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Open PR</text>
+  <text x="686" y="188" fill="#f0fdf4" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Auto-clean worktree</text>
+</svg>

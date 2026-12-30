@@ -1,0 +1,62 @@
+---
+title: Installation
+description: Install the desktop app on macOS, Windows or Linux, and get past the first-launch warnings.
+icon: Download
+---
+
+## Check your system
+
+| System | What to download |
+| --- | --- |
+| macOS 13.3 or later, Apple silicon | `KingsCode-<version>-macos-arm64.dmg` |
+| macOS 13.3 or later, Intel | `KingsCode-<version>-macos-x64.dmg` |
+| Windows, x64 | `KingsCode-<version>-windows-x64-setup.exe` |
+| Linux, x64 | `KingsCode-<version>-linux-x64` as `.AppImage`, `.deb` or `.rpm` |
+
+Setting up a server without a screen? Follow [Headless server](/docs/computers/headless-server) instead.
+
+## Install the app
+
+<Tabs items={["macOS", "Windows", "Linux"]}>
+  <Tab value="macOS">
+    Run this in Terminal. It checks the download before replacing anything, and avoids most first-launch warnings.
+
+    ```sh
+    curl -fsSL https://kingscode.dev/install-desktop.sh | sh
+    ```
+
+    You can also download the `.dmg` from the [home page](/#download) and drag KingsCode to Applications.
+  </Tab>
+  <Tab value="Windows">
+    Run this in PowerShell:
+
+    ```powershell
+    irm https://kingscode.dev/install-desktop.ps1 | iex
+    ```
+
+    You can also download and run the installer from the [home page](/#download).
+  </Tab>
+  <Tab value="Linux">
+    Download the file for your distribution from the [home page](/#download). To run the AppImage:
+
+    ```sh
+    chmod +x KingsCode-*.AppImage
+    ./KingsCode-*.AppImage
+    ```
+  </Tab>
+</Tabs>
+
+Each [GitHub release](https://github.com/Binary-Brawlers/KingsCode/releases) includes `SHA256SUMS.txt`, so you can check a file you downloaded by hand.
+
+## If your computer blocks the app
+
+The macOS and Windows builds are not code-signed yet, so your system may warn you the first time.
+
+- **macOS:** right-click the app and choose **Open**. If that doesn't work, run `xattr -dr com.apple.quarantine /Applications/KingsCode.app`.
+- **Windows:** choose **More info**, then **Run anyway**.
+
+Only do this for a file you got from kingscode.dev or the KingsCode releases page.
+
+## Next step
+
+Open KingsCode. It walks you through connecting an agent and choosing a project. Then follow the [quickstart](/docs/get-started/quickstart).

@@ -1,0 +1,86 @@
+---
+title: Quickstart
+description: Connect an agent, open a project and finish one small change.
+icon: Rocket
+---
+
+You need KingsCode [installed](/docs/get-started/installation) and an account for one agent. A Git repository is best for a first try, because you can undo anything.
+
+<Steps>
+<Step>
+
+### Connect an agent
+
+The welcome screen lists the agents it found and whether each is signed in. Choose **Set up** or **Sign in** next to the one you want.
+
+To change this later, open **Settings → Providers**. If you install an agent while KingsCode is open, use the refresh button there.
+
+</Step>
+<Step>
+
+### Open a project
+
+Choose a folder on your computer. KingsCode adds it to the sidebar. A project is just that folder, so nothing is copied or uploaded.
+
+If you've already used Claude Code or Codex in a terminal, you can [import those conversations](/docs/get-started/import-history).
+
+</Step>
+<Step>
+
+### Set the permission mode
+
+New threads use **Full access** unless you change it, so the agent runs commands and edits files without asking. For your first task, choose **Supervised** in the message box. The agent then asks before each command and file change.
+
+[Permissions](/docs/threads/permissions) compares the modes.
+
+</Step>
+<Step>
+
+### Start with a question
+
+Press <kbd>⌘</kbd> <kbd>N</kbd> or <kbd>Ctrl</kbd> <kbd>N</kbd> for a new thread, pick a model and send something that changes nothing:
+
+```text
+Find where this project handles a failed login. Explain what the user sees, and list the tests that cover it.
+```
+
+This confirms that the agent works and has found the right code.
+
+</Step>
+<Step>
+
+### Ask for one small change
+
+Say what should be different and how to check it:
+
+```text
+When a login fails, keep the email address in the form. Add a test for it, then run the login tests.
+```
+
+Approve or decline each request as it arrives. You can also send another message while the agent works.
+
+</Step>
+<Step>
+
+### Check the result
+
+Press <kbd>⌘</kbd> <kbd>D</kbd> or <kbd>Ctrl</kbd> <kbd>D</kbd> to open the changes. Read them, then run the test yourself in the terminal with <kbd>⌘</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>J</kbd>. An agent saying that tests pass is not the same as seeing them pass.
+
+</Step>
+<Step>
+
+### Commit it
+
+Use the Git button to commit, push or open a pull request. Leave the commit message empty and KingsCode writes one from your changes.
+
+</Step>
+</Steps>
+
+## Where to go next
+
+<Cards>
+  <Card title="Tour the workspace" description="See where diffs, browser preview, boards and shortcuts live." href="/docs/get-started/workspace-tour" />
+  <Card title="Ship a feature end to end" description="A full walkthrough from plan and worktree to pull request." href="/docs/guides/ship-a-feature" />
+  <Card title="Learn the main ideas" description="Projects, threads, turns and environments." href="/docs/get-started/concepts" />
+  <Card title="Write better messages" description="Add files, images, sketches, skills and specialists." href="/docs/threads/composer" />
+</Cards>

@@ -1,0 +1,36 @@
+---
+title: Rewind, fork and side chats
+description: Go back to an earlier message, try another direction or ask a quick question.
+icon: GitFork
+---
+
+| You want to | Use |
+| --- | --- |
+| Undo a wrong turn and ask again | **Rewind** |
+| Keep this thread and try another direction | **Fork** |
+| Ask something without interrupting the agent | **Side chat** |
+| Continue here with a different agent | [Switch agents](/docs/agents#switch-agents-in-a-thread) |
+
+## Rewind
+
+Choose rewind on one of your messages. The chat goes back to just before it, and your text and attachments return to the composer so that you can edit them.
+
+You can also turn on **Revert files too**. This restores the files as they were at that point.
+
+<Callout type="warn" title="Reverting files also undoes your own edits">
+  Anything you changed yourself since that message is undone too. Commit first if you want to keep it.
+</Callout>
+
+## Fork
+
+Choose **Fork from this response** to start a new thread with the conversation so far. The original thread stays as it is. This is useful for comparing two designs, or for a task that grew out of another one.
+
+A fork copies the conversation. If both threads will edit files, give each its own [worktree](/docs/threads/worktrees).
+
+## Side chat
+
+Type `/side` or `/btw` followed by a question, or open **Side chat** in the right panel. It answers next to the thread while the agent keeps working. You can use it once the thread has its first message.
+
+```text
+/side What does the retry option in this config do?
+```

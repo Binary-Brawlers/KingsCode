@@ -1,0 +1,32 @@
+---
+title: Labs features
+description: Optional features in Settings → Labs that are still settling in, including Boring sidebar, Thread groups and prompt suggestions.
+icon: FlaskConical
+---
+
+**Settings → Labs** holds newer features that are ready to try but still evolving. Some apply only to this device; others apply to the selected computer (environment).
+
+## Sidebar and thread organization
+
+- **Boring sidebar (group by project):** groups sidebar threads inside project folders instead of one unified status list. Pinned threads stay at the top, while Snoozed and Settled stay below the folders. Turn on **Two-line folder rows** underneath it to display the branch, pull request and agent on a second line.
+- **Thread groups:** lets you group related threads in the sidebar via **Add to group…** or **Move to group…**. Forks and agent-started threads join the group automatically, while subagents stay separate.
+- **Group color background:** tints a thread group and its rows with the group's icon color.
+
+## Speed and typing helpers
+
+- **Suggest next prompt:** shows a ghost-text prediction in the empty composer after a Claude Code or Codex turn—press <kbd>Tab</kbd> to accept it. Each suggestion makes an extra cached request on your plan (Codex requires 0.165+, and existing Claude threads pick it up after a restart).
+- **Fast worktree checkout (macOS):** clones new worktrees from a local checkout cached in your KingsCode home folder instead of writing every file from scratch, falling back to normal Git checkout when needed. Turning it off deletes the cache.
+- **Predictive typing in remote terminals:** previews characters locally on slow remote connections once the shell echoes the first keystroke. Works best with simple shell prompts; leave it off when typing sensitive input.
+
+## Multi-machine and durable automation
+
+- **Linked environments:** allows agents on one computer to work on other linked computers over manual links (computers on the same [KingsCode Connect](/docs/computers/connect) account link automatically). Turning it off stops new cross-machine runs while letting active tasks finish.
+- **Workflows:** enables durable JSON [Workflows](/docs/automate/workflows) stored in the server's `workflows/` folder, along with **Skipped runs kept** for history cleanup.
+
+## Agent feedback
+
+Where supported by your server, **Agent feedback** lets you choose whether agents can send short bug reports about KingsCode itself to the KingsCode team:
+
+- **Off:** agents send nothing.
+- **When I ask:** when you ask, an agent drafts a short report and asks for your approval first.
+- **Automatic:** agents also offer reports when a KingsCode tool fails.

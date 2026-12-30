@@ -1,0 +1,31 @@
+---
+title: Automations
+description: Do something when a thread finishes, a pull request changes or a task runs.
+icon: Workflow
+---
+
+An automation has a trigger, an optional condition and one or more actions. For example: when a pull request is merged, start a new thread that writes the release note.
+
+## Create one
+
+Open **Settings → Automations** and choose **New automation**.
+
+**When** can be:
+
+- a thread's reply succeeds, fails or is stopped
+- a thread is settled
+- a pull request is opened, merged, closed or changed, or its checks pass or fail
+- a scheduled task finishes
+- only when you select **Run now**
+
+**Only if** limits it to one project, or to threads whose title contains certain words.
+
+**Then** can send a message to that thread, start a new one or write a note in the history. A new thread can have its own worktree.
+
+## Pull request triggers
+
+These need the [GitHub CLI](/docs/code/pull-requests#what-you-need). KingsCode checks every two minutes, and only for threads that were active in the last two weeks.
+
+## Avoid loops
+
+A message sent by an automation can cause a reply, which can trigger it again. Set a maximum number of runs, or narrow the condition. KingsCode also turns an automation off after five failures in a row, or if it runs more than 30 times in an hour.

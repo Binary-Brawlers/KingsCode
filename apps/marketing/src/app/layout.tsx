@@ -1,7 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { preload } from "react-dom";
-import { botAsset } from "@/lib/bot-assets";
 import {
   GITHUB_ORG_URL,
   HOME_DESCRIPTION,
@@ -87,44 +85,15 @@ const THEME_BOOT_SCRIPT = `
 })();
 `;
 
-const BOT_RUNTIME_PRELOAD = `
-if (matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)").matches) {
-  var rivePreload = document.createElement("link");
-  rivePreload.rel = "preload";
-  rivePreload.as = "fetch";
-  rivePreload.type = "application/wasm";
-  rivePreload.crossOrigin = "anonymous";
-  rivePreload.href = navigator.gpu ? "${botAsset("rive-webgpu.wasm")}" : "${botAsset("rive.wasm")}";
-  document.head.append(rivePreload);
-  if (location.pathname === "/" && !location.hash) {
-    var peek = new Image();
-    peek.fetchPriority = "high";
-    peek.src = "/kingsbot-peek.webp";
-    peek.decode().then(function () {
-      if (scrollY < 100 && !document.querySelector('.bot-companion canvas[data-ready="true"]')) {
-        document.documentElement.setAttribute("data-bot-peek", "");
-      }
-    }).catch(function () {});
-  }
-}
-`;
-
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Desktop motion gets the artboard while the rest of the page hydrates.
-  preload(botAsset("kingscode-bot.riv.gz"), {
-    as: "fetch",
-    crossOrigin: "anonymous",
-    media: "(min-width: 64rem) and (prefers-reduced-motion: no-preference)",
-  });
   return (
     <html lang="en" suppressHydrationWarning className={`${geist.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
-        <script dangerouslySetInnerHTML={{ __html: BOT_RUNTIME_PRELOAD }} />
       </head>
       <body className="min-h-screen bg-[var(--page-bg)] font-sans text-[var(--text-primary)] antialiased selection:bg-[var(--accent)]/20 selection:text-[var(--text-primary)]">
         <ThemeProvider>{children}</ThemeProvider>

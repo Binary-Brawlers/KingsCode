@@ -1,0 +1,42 @@
+---
+title: Projects and repositories
+description: Add or clone projects, track multi-repo workspaces, customize icons and understand how settings inherit.
+icon: FolderGit2
+---
+
+A project in KingsCode points to a folder on one of your computers. Nothing is copied or uploaded when you add it.
+
+## Add or clone a project
+
+Choose **Add project** in the sidebar (or from the command palette with <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd>):
+
+- **Open an existing folder** on your local machine or on a connected server. Set the default starting directory in **Settings → Threads → Add project starts in**.
+- **Clone from a Git URL or GitHub** directly inside KingsCode. If you organize repositories by host and owner (for example `~/src/github.com/owner/repo`), turn on **Settings → Threads → Clone into host folders** (`ghq` layout).
+
+## Track multiple repositories in one project
+
+If a workspace spans several Git repositories—or uses a `.code-workspace` file—open **Settings → Projects → Repositories** with that project selected.
+
+- KingsCode scans the workspace and suggests folders from workspace files.
+- You can add or remove tracked folders per checkout so agents and Git tools know every repository belonging to that project.
+- Each folder shows whether it is a **Git repository**, a plain **Folder** or **Missing** on disk.
+
+## Customize a project
+
+Open **Settings → Projects** to configure:
+
+- **Name and icon:** pick an emoji, image or let KingsCode pull an automatic favicon so projects are easy to tell apart in the sidebar.
+- **Saved actions:** reusable commands such as dev servers, tests and worktree setup scripts. See [Terminal and project actions](/docs/code/terminal-and-actions) and [kingscode.json](/docs/reference/project-file).
+- **Environment variables:** project-level variables passed to actions and shells.
+
+If the same repository exists on more than one connected computer, **Settings → General → Project grouping** combines matching repositories in the sidebar, and **Project order** lets you sort projects manually, by recent activity or by creation date.
+
+## How settings inherit
+
+Many settings—such as default model, permission mode, worktree rules and auto-settle—can be set once and overridden where needed:
+
+```text
+All environments → Specific computer → Project → Checkout
+```
+
+Use the scope selector at the top of a settings page to check whether you're changing a global default or overriding a single project. A reset button appears beside any setting that overrides its parent.

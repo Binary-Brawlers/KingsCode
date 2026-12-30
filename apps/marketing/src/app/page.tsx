@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { preload } from "react-dom";
 import { BotShowcase } from "@/components/BotShowcase";
 import { AgentHandoffSection } from "@/components/AgentHandoffSection";
 import { ArchitectureSection } from "@/components/ArchitectureSection";
@@ -14,9 +15,32 @@ import { ReleaseProvider } from "@/components/ReleaseProvider";
 import { ScrollMotion } from "@/components/ScrollMotion";
 import { StarsProvider } from "@/components/StarsProvider";
 import { AGENT_PROVIDERS, GITHUB_REPO_URL } from "@/lib/kingscode-data";
+import { botAsset } from "@/lib/bot-assets";
 import { FALLBACK_RELEASE_CATALOG, fetchLiveReleaseCatalogFromGitHub } from "@/lib/releases";
 import { INDEX_ROBOTS, buildHomeJsonLd, serializeJsonLd } from "@/lib/seo";
 import { fetchLiveGitHubStars } from "@/lib/stars";
+
+const BOT_RUNTIME_PRELOAD = `
+if (matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)").matches) {
+  var rivePreload = document.createElement("link");
+  rivePreload.rel = "preload";
+  rivePreload.as = "fetch";
+  rivePreload.type = "application/wasm";
+  rivePreload.crossOrigin = "anonymous";
+  rivePreload.href = navigator.gpu ? "${botAsset("rive-webgpu.wasm")}" : "${botAsset("rive.wasm")}";
+  document.head.append(rivePreload);
+  if (location.pathname === "/" && !location.hash) {
+    var peek = new Image();
+    peek.fetchPriority = "high";
+    peek.src = "/kingsbot-peek.webp";
+    peek.decode().then(function () {
+      if (scrollY < 100 && !document.querySelector('.bot-companion canvas[data-ready="true"]')) {
+        document.documentElement.setAttribute("data-bot-peek", "");
+      }
+    }).catch(function () {});
+  }
+}
+`;
 
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
@@ -24,6 +48,12 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
+  // Desktop motion gets the artboard while the rest of the page hydrates.
+  preload(botAsset("kingscode-bot.riv.gz"), {
+    as: "fetch",
+    crossOrigin: "anonymous",
+    media: "(min-width: 64rem) and (prefers-reduced-motion: no-preference)",
+  });
   const [liveReleases, liveStars] = await Promise.all([
     fetchLiveReleaseCatalogFromGitHub(),
     fetchLiveGitHubStars(),
@@ -44,6 +74,7 @@ export default async function HomePage() {
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
+        <script dangerouslySetInnerHTML={{ __html: BOT_RUNTIME_PRELOAD }} />
         <ScrollMotion />
         <Navbar />
 

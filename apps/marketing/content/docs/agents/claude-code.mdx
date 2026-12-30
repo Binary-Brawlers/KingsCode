@@ -1,0 +1,60 @@
+---
+title: Claude Code
+description: Install Claude Code, sign in and avoid unexpected API charges.
+icon: Bot
+---
+
+KingsCode runs the `claude` command directly. It needs no adapter.
+
+## Set it up
+
+<Steps>
+<Step>
+
+Install Claude Code from the welcome screen, or run:
+
+<Tabs items={["macOS and Linux", "Windows"]}>
+  <Tab value="macOS and Linux">
+
+    ```sh
+    curl -fsSL https://claude.ai/install.sh | bash
+    ```
+
+  </Tab>
+  <Tab value="Windows">
+
+    ```powershell
+    irm https://claude.ai/install.ps1 | iex
+    ```
+
+  </Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+In **Settings → Providers**, choose **Sign in** next to Claude Code. This runs `claude auth login`, which you can also run yourself.
+
+</Step>
+<Step>
+
+Start a thread and pick a Claude model.
+
+</Step>
+</Steps>
+
+If Claude Code was installed with the commands above, KingsCode tells you when an update is available and can install it.
+
+## Make sure you use your subscription
+
+If `ANTHROPIC_API_KEY` is set in your shell, Claude Code may bill that key instead of your subscription. KingsCode warns you when it finds one. Remove it from your shell profile, then restart KingsCode.
+
+You'll also see a warning when `ANTHROPIC_BASE_URL` sends requests somewhere other than Anthropic. That's expected behind a company gateway. Otherwise, remove it.
+
+## Your Claude Code settings still apply
+
+Claude Code reads its own settings files, so its hooks and allow or deny rules can act before KingsCode shows you an approval. If something runs without the approval you expected, open **Diagnostics** from **Settings → Maintenance**. It lists the rules and hooks it found. Your own MCP servers load too.
+
+## Long threads
+
+An idle thread with a lot of history costs more to continue. The **Compact idle threads** setting for Claude Code, in **Settings → Providers**, controls when KingsCode summarizes one over 200,000 tokens. You can also choose to keep the full history when you send.

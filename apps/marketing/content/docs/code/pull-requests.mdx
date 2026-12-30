@@ -1,0 +1,54 @@
+---
+title: Git and pull requests
+description: Commit, push, review and merge without leaving KingsCode.
+icon: GitPullRequest
+---
+
+## What you need
+
+Committing needs only Git. For GitHub pull requests and issues, install the [GitHub CLI](https://cli.github.com) and sign in:
+
+```sh
+gh auth login
+```
+
+Then open **Settings → Source control & issues** and rescan.
+
+## Commit and push
+
+The Git button suggests the next step for your branch: commit, push or create a pull request. Leave the message empty to have KingsCode write one, and read it before you confirm.
+
+If the project isn't on GitHub yet, **Publish repository** creates it. Check whether you've selected private or public.
+
+## Review a pull request
+
+Open a pull request from its thread or from the pull requests page. You can read the changes, checks and comments, leave a review, change labels and reviewers, and merge or close it.
+
+To have an agent look at it, choose **Ask a question** or **Explain this PR**.
+
+## Work on someone else's pull request
+
+Open the branch picker and choose **Checkout pull request**. Paste its URL or number, then choose where to put it. A worktree is safer when you have work in progress.
+
+<Callout type="warn">
+  Code from a stranger's pull request can run on your computer when you install or test it. Read the changes first.
+</Callout>
+
+## Issues
+
+The issues page lists GitHub issues across your projects. You can create, edit, comment on and close them, and link one to a thread.
+
+## Customize commits and pull requests
+
+Open **Settings → Source control & issues** to shape how KingsCode writes and merges changes (globally or per project):
+
+- **Commit and pull request writing:** match **Repository conventions**, use **Conventional Commits**, or add your own **Custom instructions**.
+- **Follow pull request templates:** automatically follow your repository's PR template when drafting descriptions.
+- **Source control writer model:** pick a dedicated model for commit messages and PR descriptions.
+- **Default merge method:** choose merge, squash, rebase or last selected.
+- **Remove agent credits when merging:** strip AI `Co-Authored-By` trailers when merging pull requests.
+- **Automatically pull:** fast-forward your checkout from upstream automatically.
+
+## When a pull request merges
+
+KingsCode can settle the thread and clean up its worktree. See [Organize threads](/docs/threads/organize) and [Worktrees](/docs/threads/worktrees#clean-up).

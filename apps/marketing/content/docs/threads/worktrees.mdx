@@ -1,0 +1,59 @@
+---
+title: Worktrees
+description: Give each task its own copy of the project so agents don't overwrite each other.
+icon: FolderGit2
+---
+
+A worktree is a second folder for the same Git repository, on its own branch. An agent in a worktree can edit and run things without touching your open files. When you're happy with the result, you merge the branch.
+
+![How Git worktrees isolate parallel agent threads from your main checkout](/docs/worktrees-isolation.svg)
+
+Use one when several agents will edit at the same time, or when you want to keep working yourself. For a question or a small fix, the project folder is fine.
+
+## Start a thread in a worktree
+
+<Steps>
+<Step>
+
+Open a new thread and choose a new worktree as its workspace.
+
+</Step>
+<Step>
+
+Pick the base branch. **Start from remote** uses the newest commit from the remote branch rather than your local one.
+
+</Step>
+<Step>
+
+Send your message. The thread shows each setup step, and you can cancel before the agent starts.
+
+</Step>
+</Steps>
+
+To use worktrees for every new thread, change **New threads** in **Settings → Threads**.
+
+## What a new worktree doesn't have
+
+Git only copies files it tracks, so installed packages and ignored files such as `.env` may be missing. Add a [project action](/docs/code/terminal-and-actions#project-actions) that runs when a worktree is created, for example `npm install`. You can make the agent wait until it finishes.
+
+Two worktrees can also compete for the same port or database. Give each its own port if you run them together.
+
+## Where worktrees go
+
+They're in `~/.kingscode/worktrees`. Choose another folder or drive with **Settings → Worktrees → Worktree location**. Existing worktrees stay where they are.
+
+On macOS, you can speed up creating worktrees on large repositories with **Fast worktree checkout** in [Settings → Labs](/docs/reference/labs#speed-and-typing-helpers).
+
+## Clean up
+
+Worktrees take up disk space. Under **Settings → Worktrees → Worktree cleanup**, KingsCode can delete them after their thread is deleted, their pull request merges or they've been idle for some days. To run your enabled cleanup rules right away, use **Delete now** in [Settings → Maintenance](/docs/reference/maintenance#storage-and-worktree-cleanup).
+
+Choose which local changes protect a worktree from cleanup:
+
+| Setting | What is lost when a worktree is deleted |
+| --- | --- |
+| **Any local files** | Ignored files, including `.env`. Worktrees with uncommitted changes or new files are kept |
+| **Uncommitted changes** | Ignored files, including `.env` |
+| **Edited tracked files** | New files you never committed, and ignored files, including `.env` |
+
+Cleaning up inactive and settled worktrees keeps their branches and thread history.

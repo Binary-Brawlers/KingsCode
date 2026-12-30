@@ -1,0 +1,55 @@
+---
+title: Boards and sketching
+description: Sketch with Excalidraw from the composer, annotate images and co-edit shared boards with your agents.
+icon: PenTool
+---
+
+Sometimes a rough box-and-arrow sketch explains a layout or architecture faster than three paragraphs. KingsCode builds Excalidraw directly into the composer, the file panel and a shared **Boards** panel that both you and your agents can edit.
+
+![How you and your agents collaborate on a shared Excalidraw board](/docs/shared-boards-flow.svg)
+
+## Sketch from the composer
+
+- **Start a quick sketch:** open the sketch button in the composer, draw your idea in Excalidraw and attach it to your message. You can reopen an attached sketch to tweak it before sending.
+- **Draw on top of an image:** paste or drop any screenshot into the composer, open it and draw boxes, arrows or callouts directly over the image so the agent sees the exact region you mean.
+
+## Open `.excalidraw` files in the file panel
+
+Any `.excalidraw` file in your repository opens directly in an interactive Excalidraw canvas inside the **Files** panel (<kbd>⌘</kbd> <kbd>P</kbd> or <kbd>Ctrl</kbd> <kbd>P</kbd>), where you can edit and save it back to disk.
+
+<Callout type="info">
+  For plain `.excalidraw` files on disk, if another tool edits the same file while you are drawing, the last save wins. Use a **Shared Board** when you and an agent want to edit the same diagram together.
+</Callout>
+
+## Co-edit a shared board with your agent
+
+**Boards** are Excalidraw diagrams saved with your project or thread so you and your agents can work on the same canvas:
+
+- **You** draw wireframes, flows or architecture notes in the **Boards** panel on the right.
+- **Your agent** can list, read, create and update boards using KingsCode's built-in `board_*` tools. Ask in plain words:
+
+```text
+Open our architecture board and add the webhook retry queue between the API server and worker.
+```
+
+### Handling simultaneous edits
+
+If you and an agent change the same board at the same time, KingsCode detects the conflict instead of silently overwriting your drawing. You can inspect how many changes differ and choose whether to keep your canvas or revert to the agent's version.
+
+### Link shapes to code and threads
+
+Select any shape on a board to attach a link to:
+
+- a **file in your workspace** (with an optional line number, e.g. `src/auth/jwt.ts` line `42`)
+- a **thread** in your project
+- an external `https://` or `kingscode://` URL
+
+Clicking a linked shape jumps straight to that file or thread, and agents reading the board see those references too.
+
+### Turn a board selection into a chat or new thread
+
+From the board toolbar, you can:
+
+- **Attach board to chat** or **Attach selection to chat** to send a PNG snapshot and structured summary into the current thread.
+- **Start a new thread from selection** to spin up a dedicated thread pre-seeded with the selected elements and any files they reference.
+- **Copy PNG** to clipboard or **Save to repository** to export the board as a `.excalidraw` file in your project.

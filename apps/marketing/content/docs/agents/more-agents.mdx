@@ -1,0 +1,49 @@
+---
+title: More agents
+description: Set up Cursor, Grok, Kiro, Muse Code, Pi, fx or SubQ, or add your own agent.
+icon: Blocks
+---
+
+Add any of these from **Settings → Providers → Add provider**. KingsCode shows the fields that each one needs.
+
+| Agent | How to sign in |
+| --- | --- |
+| **Cursor** | In your browser, or with a Cursor API key |
+| **Grok** | With the Grok command-line tool |
+| **Kiro** | Run `kiro-cli login`, or add an API key (Kiro Pro and above) |
+| **Muse Code** | Run `muse login` on the computer that runs it |
+| **Pi** | In Pi itself |
+| **fx** | In fx itself. All fx providers on a computer share one sign-in |
+| **SubQ** | With an API key from [console.subq.ai](https://console.subq.ai/api-keys). Nothing to install |
+
+If Cursor uses an API key you no longer want, remove `CURSOR_API_KEY` from the provider's variables to go back to browser sign-in.
+
+SubQ offers only its Savant models in KingsCode, because its Snap models can't chat.
+
+## Add any ACP agent
+
+KingsCode works with agents that support the [Agent Client Protocol](https://agentclientprotocol.com).
+
+<Steps>
+<Step>
+
+Choose **Add provider**, then search the ACP Registry.
+
+</Step>
+<Step>
+
+If it isn't there, choose **Enter manually** and give the command that starts it in ACP mode, for example `my-agent acp`.
+
+</Step>
+<Step>
+
+Give it a name and an optional color, then add it.
+
+</Step>
+</Steps>
+
+An agent runs as a program on your computer with your user account. Only add one you trust.
+
+## Keep an API key out of your settings
+
+Provider variables can read a value from 1Password instead of storing it. Where it's available, set this up under **Settings → Secrets**.

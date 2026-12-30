@@ -1,0 +1,51 @@
+---
+title: What's new
+description: Highlights from recent KingsCode releases, from 0.4.6 back to 0.4.0.
+icon: Sparkles
+---
+
+Full release notes and downloadable binaries for every version are on the [GitHub releases page](https://github.com/Binary-Brawlers/KingsCode/releases).
+
+## 0.4.6
+
+- **Build specialist agents:** turn an installed, online or pasted `SKILL.md` into a specialist agent, start from ready-made packs (including design specialists) and attach files, tagged images, links and folders as Knowledge. See [Specialist agents and bots](/docs/automate/bots).
+- **Summon agents from any chat:** type `@` and a specialist's name to hand it a task—with an optional one-off model override—and let specialists message each other to collaborate.
+- **Keep your agents on the desktop:** float up to six agents over your other windows to chat and answer approvals, pin favorites from **Companion**, or let active agents float automatically. See [Desktop Companion](/docs/automate/companion).
+- **Draw what you mean & share boards:** sketch in Excalidraw from the composer, annotate images, edit `.excalidraw` files in the file panel and co-edit [Shared Boards](/docs/threads/boards-and-sketching) with your agents (with conflict resolution).
+- **Answer Codex with a click:** Codex now shows clickable question cards with suggested answers outside Plan mode too, plus free-text replies. See [Plans and questions](/docs/threads/plans-and-questions).
+- **Export a thread as Markdown:** save a full conversation from the thread menu with tool activity left out. See [Organize threads](/docs/threads/organize).
+
+## 0.4.5
+
+- **Images and video clips in chat:** images an agent opens or creates appear as thumbnails that open in a thread-wide media viewer, and agents can attach up to 8 images or short videos while working. See [Built-in agent tools](/docs/agents/built-in-tools).
+- **Connected assistants reach all your computers:** Claude, Grok or ChatGPT can start, read, message and stop threads across your other linked computers in shared projects, with selectable read-only, Supervised or Full access limits. See [Connect an assistant](/docs/computers/assistants).
+- **Change modes on remote-started threads:** switching permission mode on threads started by an assistant or another computer now works smoothly while enforcing the connection's cap.
+- **Short agent names & quieter networking:** asking an assistant for "codex" or "claude" finds the right agent, and Connect machines no longer open unused local ports.
+
+## 0.4.4
+
+- **Automatic linking across your Connect computers:** computers on the same [KingsCode Connect](/docs/computers/connect) account link automatically so agents can work across machines.
+- **One-code assistant setup:** connect Claude, Grok or ChatGPT in a few clicks from **Settings → Environments → Connect an assistant** (or `kingscode connect assistant` on headless servers).
+- **Discord Rich Presence:** optionally display running agents on Discord under **Settings → General → Show activity in Discord** without sharing project names, titles or prompts.
+
+## 0.4.3
+
+- **KingsCode Connect by signing in:** sign in with KingsCode Cloud under **Settings → Environments** instead of deploying your own relay (self-hosting remains supported).
+- **Headless Connect CLI:** use `kingscode connect sign-in` and `kingscode connect accept` on servers without a desktop UI, and revoke lost devices even during an outage.
+
+## 0.4.2
+
+- **Assistant plugins:** share selected projects with Claude, Grok, ChatGPT and other OAuth assistants with 90-day expiring, revocable access.
+
+## 0.4.1
+
+- **Compare models side by side:** Shift-click models in a new thread to run the same task across models in separate worktrees and keep the best result. See [Compare models](/docs/threads/compare-models).
+- **Update servers from the sidebar:** update connected servers alongside the desktop app, with automatic rollback if a server fails to start.
+- **Let a thread manage your bots:** right-click a thread and choose **Allow managing bots** so its agent can create, edit and run bots with approval guardrails.
+- **Faster project moves:** multi-part transfers skip common build folders like `dist` and `.venv` and retry files that change mid-copy.
+
+## 0.4.0
+
+- **Send a message later:** schedule a message for a clock time, a usage-limit reset or the end of another thread. See [Send later](/docs/threads/send-later).
+- **Move a whole project folder:** transfer uncommitted changes, stashes and local branches between connected machines—even without a Git remote. See [Move a project](/docs/computers/move-projects).
+- **Cross-machine agent threads & remote Zed:** agents can find and start threads across linked machines, and you can open remote projects in Zed.

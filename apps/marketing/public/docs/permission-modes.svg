@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 220" fill="none" role="img" aria-label="KingsCode permission modes from Supervised to Full access">
+  <rect width="860" height="220" rx="14" fill="#0f172a"/>
+  <rect x="1" y="1" width="858" height="218" rx="13" stroke="#334155" stroke-width="2"/>
+
+  <text x="32" y="38" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">MORE CONTROL</text>
+  <text x="828" y="38" text-anchor="end" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">MORE AUTONOMY</text>
+  <line x1="145" y1="34" x2="705" y2="34" stroke="#334155" stroke-width="2" stroke-dasharray="4 4"/>
+
+  <!-- Supervised -->
+  <rect x="28" y="56" width="188" height="136" rx="10" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="44" y="84" fill="#86efac" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700">Supervised</text>
+  <text x="44" y="108" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">Asks before commands</text>
+  <text x="44" y="126" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">and file changes.</text>
+  <text x="44" y="158" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Best for: production,</text>
+  <text x="44" y="174" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">new repos, first try.</text>
+
+  <!-- Auto-accept edits -->
+  <rect x="232" y="56" width="188" height="136" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="248" y="84" fill="#7dd3fc" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700">Auto-accept edits</text>
+  <text x="248" y="108" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">File edits go through;</text>
+  <text x="248" y="126" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">commands still ask.</text>
+  <text x="248" y="158" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Best for: active coding</text>
+  <text x="248" y="174" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">with command checks.</text>
+
+  <!-- Auto -->
+  <rect x="436" y="56" width="188" height="136" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="452" y="84" fill="#c4b5fd" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700">Auto</text>
+  <text x="452" y="108" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">Provider approves</text>
+  <text x="452" y="126" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">routine steps only.</text>
+  <text x="452" y="158" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Best for: longer tasks</text>
+  <text x="452" y="174" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">where supported.</text>
+
+  <!-- Full access -->
+  <rect x="640" y="56" width="192" height="136" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="656" y="84" fill="#fcd34d" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700">Full access</text>
+  <text x="656" y="108" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">Runs edits &amp; commands</text>
+  <text x="656" y="126" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">without pausing.</text>
+  <text x="656" y="158" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">Best for: throwaway</text>
+  <text x="656" y="174" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="10.5">worktrees (default).</text>
+</svg>

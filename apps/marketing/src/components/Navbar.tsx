@@ -12,6 +12,7 @@ import { useSiteTheme } from "./ThemeProvider";
 const pages = [
   ["home", "/", "Desktop"],
   ["cloud", "/cloud", "Cloud"],
+  ["docs", "/docs", "Docs"],
 ] as const;
 
 export function Navbar({ page = "home" }: { page?: "home" | "cloud" }) {
