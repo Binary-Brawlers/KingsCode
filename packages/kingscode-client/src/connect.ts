@@ -8,6 +8,11 @@ import { connectCipher } from "./connectCipher.ts";
 
 export type { ConnectLink, ConnectMachine };
 const hex = /^[0-9a-f]{64}$/;
+
+/** The non-secret public device ID derived from a Connect link's token. */
+export function connectLinkDeviceId(link: Pick<ConnectLink, "token">): string {
+  return bytesToHex(sha256(utf8ToBytes(link.token)));
+}
 export function parseConnectLink(text: string): ConnectLink {
   try {
     const { origin, account, token, key } = JSON.parse(text);
@@ -190,7 +195,9 @@ async function probe(endpoint: Endpoint, origin: string) {
 export async function syncConnect(
   link: ConnectLink,
   random: Endpoint["random"],
+  options?: { readonly localEnvironmentId?: string | null },
 ): Promise<ConnectMachine[]> {
+  const localEnvironmentId = options?.localEnvironmentId ?? null;
   const result = await boundedFetch(
     link.origin + "/v1/" + link.account + "/machines",
     { Authorization: "Bearer " + link.token },
@@ -219,6 +226,11 @@ export async function syncConnect(
         )
           throw Error("Invalid Connect machine");
         const machine = { environmentId, label, kind, online };
+        // Never probe this computer over the relay: it already talks to itself locally, and
+        // probing over the relay would create a duplicate self-grant on the host daemon.
+        if (localEnvironmentId !== null && environmentId === localEnvironmentId) {
+          return { ...machine, online: true, route: "direct" };
+        }
         const endpoint: Endpoint = { link, environmentId, publicKey, random };
         const host =
           bytesToHex(sha256(utf8ToBytes(link.account + ":" + environmentId))).slice(0, 48) +

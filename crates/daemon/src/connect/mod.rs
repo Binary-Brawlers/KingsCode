@@ -17,7 +17,11 @@ use kingscode_protocol::CloudSignInResult;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::Mutex, task::JoinHandle};
 pub(super) use tunnel::lan;
 
@@ -142,6 +146,35 @@ impl Config {
     }
     fn bearer(&self, id: &str) -> String {
         mac(&self.secret, &format!("kc-bearer-v1:{id}"))
+    }
+    /// Deterministic client token for a computer's own desktop app so it never registers as a
+    /// duplicate user-visible device alongside the computer itself.
+    pub(super) fn desktop_token(&self, environment_id: &str) -> String {
+        mac(&self.secret, &format!("kc-desktop-v1:{environment_id}"))
+    }
+    pub(super) fn desktop_device(&self, environment_id: &str) -> String {
+        sha256_hex(&self.desktop_token(environment_id))
+    }
+    /// Internal desktop-app device IDs belonging to computers on this account, hidden from the
+    /// user-facing devices list so computers never show up twice.
+    async fn hidden_desktop_devices(
+        &self,
+        state: &DaemonState,
+        machines: Option<&[pairing::Machine]>,
+    ) -> HashSet<String> {
+        let mut hidden = HashSet::new();
+        hidden.insert(self.desktop_device(&state.environment_id));
+        if let Some(list) = machines {
+            for machine in list {
+                hidden.insert(self.desktop_device(&machine.environment_id));
+            }
+        }
+        if let Ok(links) = state.store.list_peer_links().await {
+            for link in links {
+                hidden.insert(self.desktop_device(&link.environment_id));
+            }
+        }
+        hidden
     }
     async fn send(
         &self,
@@ -270,8 +303,9 @@ impl Config {
     }
 }
 
-/// Grants a device that another computer on the account accepted. It runs apart from the stream
-/// that proved the device's key, because saving the grant restarts that stream's connection.
+/// Grants a device that another computer on the account accepted (or another account computer's
+/// own desktop app). It runs apart from the stream that proved the device's key, because saving
+/// the grant restarts that stream's connection.
 fn accept_known_device(state: &Arc<DaemonState>, device: &str) {
     let (state, device) = (state.clone(), device.to_owned());
     tokio::spawn(async move {
@@ -279,7 +313,10 @@ fn accept_known_device(state: &Arc<DaemonState>, device: &str) {
         let Ok(Some(mut cfg)) = load(&state).await else {
             return;
         };
-        if !cfg.cloud || cfg.grants.contains_key(&device) || cfg.denied.contains(&device) {
+        if device == cfg.desktop_device(&state.environment_id)
+            || cfg.grants.contains_key(&device)
+            || cfg.denied.contains(&device)
+        {
             return;
         }
         // A device removed from the account still has its key, but is no longer listed.
@@ -289,6 +326,17 @@ fn accept_known_device(state: &Arc<DaemonState>, device: &str) {
         let Some(known) = devices.iter().find(|d| d.device_id == device) else {
             return;
         };
+        if !cfg.cloud {
+            let is_other_computer_desktop = cfg.machines().await.is_some_and(|machines| {
+                machines.iter().any(|machine| {
+                    machine.environment_id != state.environment_id
+                        && cfg.desktop_device(&machine.environment_id) == device
+                })
+            });
+            if !is_other_computer_desktop {
+                return;
+            }
+        }
         if cfg.grant(&state, &device, &known.label).await.is_ok() {
             let _ = save(&state, &cfg, &mut job).await;
         }
@@ -807,6 +855,13 @@ pub(super) async fn manage(
         let _ = cfg
             .request(
                 "DELETE",
+                &format!("devices/{}", cfg.desktop_device(&state.environment_id)),
+                None,
+            )
+            .await;
+        let _ = cfg
+            .request(
+                "DELETE",
                 &format!("machines/{}", state.environment_id),
                 None,
             )
@@ -821,7 +876,7 @@ pub(super) async fn manage(
         return Err(bad);
     }
     // Saving reconnects this computer, so only do it for a real change.
-    let mut changed = !matches!(action, "status" | "invite" | "reject");
+    let mut changed = !matches!(action, "status" | "invite" | "desktop-link" | "reject");
     if action == "reject" {
         state.connect.requests.reject(&device);
     }
@@ -836,6 +891,13 @@ pub(super) async fn manage(
                 return Err(unavailable);
             }
             changed = false;
+            // Sync account computers shortly after accepting a new one so peer links appear right away.
+            let sync_state = state.clone();
+            let sync_cfg = cfg.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                computers::sync(&sync_state, &sync_cfg).await;
+            });
         } else {
             // Listed first, or the other computers would not know a device that has its key.
             let entry = json!({"deviceId":device,"label":label});
@@ -880,7 +942,8 @@ pub(super) async fn manage(
         cfg.mcp_machines.remove(&device);
     }
     let directory = cfg.devices().await;
-    out.insert("reachable".into(), json!(directory.is_some()));
+    let reachable = directory.is_some();
+    out.insert("reachable".into(), json!(reachable));
     // Direct connections outlive an outage, so the owner must still see and revoke them.
     let devices = match directory {
         Some(list) => list,
@@ -914,6 +977,22 @@ pub(super) async fn manage(
             out.insert("mcpCode".into(), json!(code));
         }
         "mcp-revoke" => {}
+        "desktop-link" => {
+            let token = cfg.desktop_token(&state.environment_id);
+            let id = sha256_hex(&token);
+            if cfg
+                .request(
+                    "POST",
+                    "devices",
+                    Some(json!({"deviceId":id,"label":cfg.label})),
+                )
+                .await
+                .is_none()
+            {
+                return Err(unavailable);
+            }
+            out.insert("link".into(),json!({"origin":cfg.origin,"account":sha256_hex(&cfg.admin()),"token":token,"key":cfg.key(&id)}));
+        }
         "invite" if !label.is_empty() && label_fits(label) => {
             let Ok(token) = generate_random_hex_256() else {
                 return Err(internal);
@@ -955,8 +1034,19 @@ pub(super) async fn manage(
         }
         state.connect.joining.lock().take();
     }
+    let machines = if reachable {
+        cfg.machines().await
+    } else {
+        None
+    };
+    let hidden_desktop = cfg
+        .hidden_desktop_devices(&state, machines.as_deref())
+        .await;
     let mut rows = vec![];
     for d in devices {
+        if hidden_desktop.contains(&d.device_id) {
+            continue;
+        }
         // A failed lookup must not hide Revoke for a device that may still have access.
         let approved = if let Some(id) = cfg.grants.get(&d.device_id) {
             !matches!(
@@ -970,6 +1060,19 @@ pub(super) async fn manage(
             false
         };
         rows.push(json!({"deviceId":d.device_id,"label":d.label,"approved":approved}));
+    }
+    if let Some(list) = machines {
+        let machine_rows: Vec<Value> = list
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "environmentId": m.environment_id,
+                    "label": m.label,
+                    "online": m.online,
+                })
+            })
+            .collect();
+        out.insert("machines".into(), json!(machine_rows));
     }
     out.insert("devices".into(), json!(rows));
     out.insert("origin".into(), json!(cfg.origin));
@@ -1165,6 +1268,93 @@ mod tests {
                 "{action}"
             );
         }
+        relay.abort();
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn desktop_links_stay_hidden_from_visible_devices() {
+        let dir = ok(tempfile::tempdir());
+        let handle = ok(DaemonHandle::start(
+            ok(tokio::net::TcpListener::bind("127.0.0.1:0").await),
+            DaemonConfig::new(dir.path().to_path_buf(), "test"),
+        )
+        .await);
+        let state = handle.state();
+        let secret = "d".repeat(64);
+        let other_env = "env-other-computer";
+        let phone_id = "e".repeat(64);
+        let listener = ok(tokio::net::TcpListener::bind("127.0.0.1:0").await);
+        let relay_origin = format!("http://{}", ok(listener.local_addr()));
+        let cfg = Config {
+            origin: relay_origin,
+            secret,
+            label: "MacBook".into(),
+            routes: vec![],
+            grants: HashMap::new(),
+            mcp_clients: vec![],
+            mcp_machines: HashMap::new(),
+            cloud: true,
+            denied: vec![],
+        };
+        let self_desktop_id = cfg.desktop_device(&state.environment_id);
+        let other_desktop_id = cfg.desktop_device(other_env);
+        let devices_body = json!({
+            "devices": [
+                {"deviceId": self_desktop_id, "label": "MacBook"},
+                {"deviceId": other_desktop_id, "label": "Linux PC"},
+                {"deviceId": phone_id, "label": "iPhone"}
+            ]
+        })
+        .to_string();
+        let machines_body = json!({
+            "machines": [
+                {"environmentId": state.environment_id, "label": "MacBook", "publicKey": state.peer_identity.public_key(), "online": true},
+                {"environmentId": other_env, "label": "Linux PC", "publicKey": state.peer_identity.public_key(), "online": true}
+            ]
+        })
+        .to_string();
+        let relay = tokio::spawn(async move {
+            let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+                let devices_body = devices_body.clone();
+                let machines_body = machines_body.clone();
+                async move {
+                    if req.uri().path().ends_with("/machines") {
+                        machines_body
+                    } else {
+                        devices_body
+                    }
+                }
+            });
+            let _ = axum::serve(listener, app).await;
+        });
+        ok(state
+            .store
+            .set_setting_value(STORAGE, Some(&json!(cfg)))
+            .await);
+
+        let link_resp = ok(send(state, "desktop-link", "").await);
+        let link = link_resp.get("link").and_then(Value::as_object);
+        assert_eq!(
+            link.and_then(|obj| obj.get("token"))
+                .and_then(Value::as_str),
+            Some(cfg.desktop_token(&state.environment_id).as_str())
+        );
+
+        // Both computers' internal desktop links are filtered out; only the real phone device shows.
+        let status = ok(send(state, "status", "").await);
+        assert_eq!(
+            status.get("devices"),
+            Some(&json!([{"deviceId": phone_id, "label": "iPhone", "approved": false}]))
+        );
+        assert_eq!(
+            status
+                .get("machines")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+
         relay.abort();
         handle.shutdown().await;
     }

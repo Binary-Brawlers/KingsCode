@@ -9,7 +9,11 @@ import {
   type NetworkStatus,
   type PrimaryConnectionRegistration,
 } from "@kingscode/client-runtime/connection";
-import type { ConnectLink, ConnectMachine } from "@kingscode/client/connect";
+import {
+  connectLinkDeviceId,
+  type ConnectLink,
+  type ConnectMachine,
+} from "@kingscode/client/connect";
 import { setKingsCodeDaemonBootstrap } from "@kingscode/client/daemonBootstrap";
 import { EnvironmentId } from "@kingscode/contracts";
 import * as Effect from "effect/Effect";
@@ -184,6 +188,30 @@ describe("reconcileConnectMachines", () => {
       expect([...ownership.dismissed]).toEqual(["studio"]);
     }),
   );
+
+  it.effect("removes a stale Connect route belonging to the local machine", () =>
+    Effect.gen(function* () {
+      const registry = yield* makeRegistry([]);
+      const ownership = makeConnectOwnership();
+      yield* reconcileConnectMachines({
+        machines: [machine("local"), machine("studio")],
+        ownership,
+        localEnvironmentId: null,
+        isCurrent: () => true,
+      }).pipe(Effect.provide(registry.layer));
+
+      // Once localEnvironmentId is known, the local Connect route is cleaned up automatically.
+      yield* reconcileConnectMachines({
+        machines: [machine("local"), machine("studio")],
+        ownership,
+        localEnvironmentId: "local",
+        isCurrent: () => true,
+      }).pipe(Effect.provide(registry.layer));
+
+      expect(registry.removed).toEqual([connectRouteId("local")]);
+      expect([...(yield* SubscriptionRef.get(registry.entries)).keys()]).toEqual(["studio"]);
+    }),
+  );
 });
 
 describe("createConnectController", () => {
@@ -218,7 +246,11 @@ describe("createConnectController", () => {
     await Promise.all([controller.refresh(), controller.refresh()]);
     expect(deps.sync).toHaveBeenCalledTimes(2);
     expect(deps.apply).toHaveBeenCalledTimes(1);
-    expect(states.at(-1)).toMatchObject({ status: "on", error: "bad … and …" });
+    expect(states.at(-1)).toMatchObject({
+      status: "on",
+      deviceId: connectLinkDeviceId(LINK),
+      error: "bad … and …",
+    });
     expect(states.at(-1)?.machines).toHaveLength(1);
   });
 
