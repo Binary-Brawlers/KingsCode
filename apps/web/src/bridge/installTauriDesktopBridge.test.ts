@@ -548,12 +548,45 @@ describe("createDaemonExposureBridge", () => {
   });
 });
 
-describe("notification plugin fallback", () => {
+describe("installNotificationApiAdapter", () => {
   afterEach(() => {
     invokeMock.mockReset();
     listenMock.mockReset();
     vi.unstubAllGlobals();
   });
+
+  it.each(["granted", "denied"] as const)(
+    "lets the plugin publish a %s permission through the adapted window.Notification",
+    async (result) => {
+      let permission: NotificationPermission = "default";
+      let updating = false;
+      class Shim {
+        static get permission() {
+          return permission;
+        }
+        static set permission(value: NotificationPermission) {
+          if (!updating) throw new Error("Readonly property");
+          permission = value;
+        }
+        static async requestPermission() {
+          // Tauri writes to the current global constructor, even after it has been replaced.
+          updating = true;
+          Object.assign(window.Notification, { permission: result });
+          updating = false;
+          return result;
+        }
+      }
+      vi.stubGlobal("window", { Notification: Shim });
+      installNotificationApiAdapter("linux");
+
+      expect(window.Notification.permission).toBe("default");
+      await expect(window.Notification.requestPermission()).resolves.toBe(result);
+      expect(window.Notification.permission).toBe(result);
+      expect(() => Object.assign(window.Notification, { permission: "default" })).toThrow(
+        "Readonly property",
+      );
+    },
+  );
 
   it.each(["declined", "rejected"])(
     "preserves the body when native delivery is %s",
