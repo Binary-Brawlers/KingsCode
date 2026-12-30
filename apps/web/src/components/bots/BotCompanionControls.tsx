@@ -97,7 +97,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
           {desktop && (
             <>
               <PopoverTitle className="truncate">
-                {selected ? gt("Show {name}", { name: selected.name }) : gt("Show all bots")}
+                {selected ? gt("Show {name}", { name: selected.name }) : gt("Show all knights")}
               </PopoverTitle>
               <div className="grid gap-1">
                 <Button
@@ -132,7 +132,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
               </div>
               {setAutoFloat && (
                 <label className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
-                  <span>{gt("Auto-float active agents on desktop")}</span>
+                  <span>{gt("Auto-float active knights on desktop")}</span>
                   <Switch
                     checked={autoFloat}
                     onCheckedChange={(checked) => setAutoFloat(checked)}
@@ -164,7 +164,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   onClick={() => setZenMode(!zenMode)}
                 >
                   <span className="truncate">
-                    {zenMode ? gt("Show desktop stage") : gt("Hide all floating agents (Zen)")}
+                    {zenMode ? gt("Show desktop stage") : gt("Hide all floating knights (Zen)")}
                   </span>
                 </Button>
               )}
@@ -187,7 +187,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                 if (value) setBotId(value);
               }}
             >
-              <SelectTrigger aria-label={gt("Bot")}>
+              <SelectTrigger aria-label={gt("Knight")}>
                 <SelectValue>{bot.name}</SelectValue>
               </SelectTrigger>
               <SelectPopup>

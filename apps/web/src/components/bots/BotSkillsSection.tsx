@@ -359,7 +359,7 @@ export function BotSkillsSection({
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p className="text-xs text-muted-foreground">
             {gt(
-              "Playbooks and imported SKILL.md packs automatically loaded into this specialist's instructions.",
+              "Playbooks and imported SKILL.md packs automatically loaded into this knight's instructions.",
             )}
           </p>
           <span
@@ -536,7 +536,7 @@ export function BotSkillsSection({
         ) : null}
         {skills?.length === 0 && newGuide === null ? (
           <p className="rounded-xl border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
-            {gt("No guides yet. Drop a .md/.txt file here or add a checklist for this agent.")}
+            {gt("No guides yet. Drop a .md/.txt file here or add a checklist for this knight.")}
           </p>
         ) : null}
 
@@ -572,7 +572,7 @@ export function BotSkillsSection({
               <Textarea
                 id="bot-setup-new-skill-content"
                 className="min-h-32 text-xs"
-                placeholder={gt("Write the steps, checklist, or format you want the bot to use…")}
+                placeholder={gt("Write the steps, checklist, or format you want the knight to use…")}
                 value={newGuide.content}
                 disabled={busy}
                 onChange={(event) => setNewGuide({ ...newGuide, content: event.target.value })}

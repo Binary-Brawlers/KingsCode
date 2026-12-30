@@ -19,11 +19,12 @@ import {
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { BotAvatar } from "./BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
+import { knightLookFor } from "../knights/knightLook.logic";
+import { KnightPicture } from "../knights/KnightPicture";
 import { useBotModelChoices } from "./BotModelPicker";
 import { type BotMood, resolveBotAvatar } from "./botAvatar.logic";
 import {
-  activeBotRun,
   type BotSummary,
   modelSelectionLabel,
   wakeDescriptions,
@@ -33,7 +34,8 @@ import {
 const SHOWN_WAKES = 2;
 
 /** The demo's friendly helper on the empty home page. */
-const DEMO_AVATAR = { style: "face", color: "#0ea5e9", seed: 12 } as const;
+const DEMO_COLOR = "#0ea5e9";
+const DEMO_LOOK = knightLookFor("morning-recap", "Write a recap", DEMO_COLOR);
 
 type BotPipelineStripProps =
   | { readonly mode: "demo" }
@@ -56,8 +58,8 @@ function DemoPipeline() {
   const gt = useGT();
   return (
     <PipelineFrame
-      label={gt("How a bot works")}
-      color={DEMO_AVATAR.color}
+      label={gt("How a knight works")}
+      color={DEMO_COLOR}
       active
       trigger={
         <PipelineNode kicker={gt("1. Starts on its own")} icon={<CalendarClockIcon />}>
@@ -67,7 +69,7 @@ function DemoPipeline() {
       }
       brain={
         <PipelineNode kicker={gt("2. Does its job")} icon={<SparklesIcon />} centered>
-          <BotAvatar avatar={DEMO_AVATAR} size="md" mood="working" interactive />
+          <KnightPicture look={DEMO_LOOK} className="size-14" />
           <span className="text-sm font-medium text-foreground">{gt("Morning recap")}</span>
           <span className="text-xs text-muted-foreground">
             {gt("Gathers updates and remembers what matters")}
@@ -152,18 +154,7 @@ function LivePipeline({
           actionLabel={gt("Edit instructions")}
           centered
         >
-          <BotAvatar
-            avatar={bot.avatar}
-            avatarKey={bot.id}
-            size="md"
-            mood={mood}
-            activity={
-              mood === "working" && activeBotRun(summary)?.status === "queued"
-                ? "Thinking"
-                : undefined
-            }
-            interactive
-          />
+          <BotKnight bot={bot} mood={mood} className="size-14" />
           <span className="line-clamp-2 max-w-full text-xs font-medium text-foreground">
             {bot.purpose.trim().length > 0 ? bot.purpose : gt("Ready to help whenever you ask")}
           </span>

@@ -33,7 +33,7 @@ import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { Bot } from "@kingscode/protocol";
-import { BotAvatar } from "../bots/BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -293,13 +293,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       {props.item.type === "bot" ? (
-        <BotAvatar
-          avatar={props.item.bot.avatar}
-          avatarKey={props.item.bot.id}
-          size="xs"
-          still
-          badges={false}
-        />
+        <BotKnight bot={props.item.bot} className="size-5" />
       ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon

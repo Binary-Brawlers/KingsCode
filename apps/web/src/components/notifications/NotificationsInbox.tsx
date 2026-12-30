@@ -20,7 +20,7 @@ function actionLabel(gt: ReturnType<typeof useGT>, action: NotificationAction): 
     case "open_url":
       return gt("Open link");
     case "open_bot":
-      return gt("Open bot");
+      return gt("Open knight");
     case "open_item":
       return gt("Open item");
   }

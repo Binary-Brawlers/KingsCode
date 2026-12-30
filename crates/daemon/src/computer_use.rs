@@ -158,7 +158,7 @@ pub fn withheld_reason(
     }
     // Bots run unattended on schedules, with nobody watching the screen.
     if is_bot_chat {
-        return Some("Computer use is not available in bot chats.".to_string());
+        return Some("Computer use is not available in a knight's chats.".to_string());
     }
     if interaction_mode == InteractionMode::Plan {
         return Some("Computer use is not available in Plan mode.".to_string());

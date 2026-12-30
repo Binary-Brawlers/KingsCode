@@ -3,10 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { BotAvatar } from "../bots/BotAvatar";
+import { BotKnight } from "../knights/BotKnight";
 import { BotCompanionControls } from "../bots/BotCompanionControls";
 import { useBotDirectory } from "../bots/BotDirectory";
-import { BOT_SETUP_SECTIONS, BotSetupSections } from "../bots/BotSetupTab";
+import { BOT_SETUP_SECTIONS, BotSetupSections } from "../bots/BotSetupSections";
 import { useKingsBotMotion, useShowSidebarBots } from "../bots/kingsBotSettings";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -36,7 +36,7 @@ export function BotsSettingsPanel() {
         <SettingsRow
           {...sidebar}
           description={gt(
-            "Show up to three bot shortcuts below search in the sidebar. The Bots button stays available.",
+            "Show up to three knight shortcuts below search in the sidebar. The Knights button stays available.",
           )}
           control={
             <Switch aria-label={sidebar.title} checked={showBots} onCheckedChange={setShowBots} />
@@ -45,7 +45,7 @@ export function BotsSettingsPanel() {
         <SettingsRow
           {...animation}
           description={gt(
-            "Choose how bot avatars move. System follows your device’s motion preference.",
+            "Choose how knights and KingsBot move. System follows your device’s motion preference.",
           )}
           control={
             <Select
@@ -84,14 +84,14 @@ function IndividualBotSettings() {
   const bot = bots.find((candidate) => candidate.id === botId) ?? bots[0];
   const active = isKingsCodeDaemonActive();
   const status = !active
-    ? gt("Bots run in the KingsCode app.")
+    ? gt("Knights run in the KingsCode app.")
     : (error ??
       (offline
-        ? gt("Bots offline")
+        ? gt("Knights offline")
         : !loaded
-          ? gt("Loading bots…")
+          ? gt("Loading knights…")
           : !bot
-            ? gt("Create a bot to configure its notifications, voice, and schedule.")
+            ? gt("Create a knight to configure its notifications, voice, and schedule.")
             : null));
 
   return (
@@ -101,7 +101,7 @@ function IndividualBotSettings() {
         headerAction={
           active && (
             <Button size="sm" variant="ghost" render={<Link to="/bots" search={{}} />}>
-              {gt("Open Bots")}
+              {gt("Open Knights")}
             </Button>
           )
         }
@@ -116,9 +116,9 @@ function IndividualBotSettings() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
-              <BotAvatar avatar={bot.avatar} avatarKey={bot.id} size="md" />
+              <BotKnight bot={bot} className="size-12" />
               <Select value={bot.id} onValueChange={setBotId}>
-                <SelectTrigger aria-label={gt("Bot")} className="min-w-0 flex-1 sm:max-w-64">
+                <SelectTrigger aria-label={gt("Knight")} className="min-w-0 flex-1 sm:max-w-64">
                   <SelectValue>{bot.name}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>

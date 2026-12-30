@@ -133,12 +133,12 @@ export function BotListNotice({
       loading={loading}
       message={
         loading
-          ? "Loading bots…"
+          ? "Loading knights…"
           : !paired
             ? "This machine is no longer paired."
             : loaded
-              ? "No bots on this machine."
-              : "Connect this machine to see its bots."
+              ? "No knights on this machine."
+              : "Connect this machine to see its knights."
       }
     />
   );

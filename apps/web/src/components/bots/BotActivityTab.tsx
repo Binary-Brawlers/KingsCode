@@ -126,7 +126,7 @@ export function BotActivityTab({
   if (runs.length === 0) {
     return (
       <p className={`${pad} text-xs text-muted-foreground`}>
-        {gt("Nothing yet. The bot's work shows up here each time it runs.")}
+        {gt("Nothing yet. The knight's work shows up here each time it runs.")}
       </p>
     );
   }

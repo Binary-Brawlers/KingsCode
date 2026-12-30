@@ -332,7 +332,7 @@ function useActionText() {
       case "notify":
         return gt('Write in the history: "{message}"', { message: action.message });
       case "run_bot":
-        return gt("Wake a bot");
+        return gt("Wake a knight");
     }
   };
 }

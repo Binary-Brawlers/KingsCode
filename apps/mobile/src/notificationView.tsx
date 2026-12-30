@@ -16,7 +16,7 @@ const LEVELS = {
 const ACTION_TITLES: Record<NotificationAction["type"], string> = {
   open_thread: "Open thread",
   open_url: "Open link",
-  open_bot: "Open bot",
+  open_bot: "Open knight",
   open_item: "Open item",
 };
 

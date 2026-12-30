@@ -131,11 +131,11 @@ export function BotChatTab({ bot }: { readonly bot: Bot }) {
           ) : null
         ) : threadId === null ? (
           <p className="p-3 text-xs text-muted-foreground">
-            {gt("No chat yet. Start one to talk to this bot.")}
+            {gt("No chat yet. Start one to talk to this knight.")}
           </p>
         ) : primaryEnvironmentId === null ? (
           <p className="p-3 text-xs text-muted-foreground">
-            {gt("Connect this bot's machine to read its chats.")}
+            {gt("Connect this knight's machine to read its chats.")}
           </p>
         ) : (
           <WorkflowThreadPane

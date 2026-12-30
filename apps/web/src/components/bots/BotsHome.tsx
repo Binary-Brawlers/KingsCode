@@ -7,6 +7,7 @@ import type { ModelSelection } from "@kingscode/contracts";
 import type { Bot, BotItem, BotRun, BotTemplate } from "@kingscode/protocol";
 import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
+import { invoke } from "@tauri-apps/api/core";
 import { useGT, useMessages } from "gt-react";
 import {
   BellRingIcon,
@@ -14,6 +15,7 @@ import {
   CalendarClockIcon,
   ChevronDownIcon,
   PauseIcon,
+  PictureInPicture2Icon,
   PlayIcon,
   PlusIcon,
   SparklesIcon,
@@ -21,16 +23,22 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
+import { isTauriRuntime } from "../../bridge/tauriNative";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { BotAvatar } from "./BotAvatar";
-import { taskModelSelection } from "./BotModelPicker";
+import { BotKnight } from "../knights/BotKnight";
+import { KnightFigure } from "../knights/KnightFigure";
+import { KnightsHall } from "../knights/KnightsHall";
+import { KnightPicture } from "../knights/KnightPicture";
+import { knightLookFor, WELCOME_LOOK } from "../knights/knightLook.logic";
+import { desktopDrawsInSoftware } from "./softwareGraphics";
+import { taskModelSelection } from "./botModel.logic";
 import { BotPipelineStrip } from "./BotPipelineStrip";
 import { BotQuickModelButton } from "./BotQuickModelButton";
 import { runSubjectLabel } from "./botActivity.logic";
-import { type BotAvatarReaction, KINGSBOT, resolveBotAvatar } from "./botAvatar.logic";
+import { resolveBotAvatar } from "./botAvatar.logic";
 import {
   activeBotRun,
   activeSchedules,
@@ -56,6 +64,71 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Everybody at the table, or a way back to them while they have a window of their own. */
+function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
+  const gt = useGT();
+  const { companion, showCompanion } = useBotDirectory();
+  const [error, setError] = useState<string | null>(null);
+
+  async function openWindow() {
+    setError(null);
+    try {
+      await invoke("open_bot_companion", { monitorIndex: null });
+      showCompanion?.(null);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
+
+  // Drawing the hall twice would only cost time.
+  if (companion === null) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted px-4 py-3">
+        <p className="text-sm">{gt("The knights are in their own window.")}</p>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => void openWindow()}>
+            {gt("Show window")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void invoke("close_bot_companion").catch(() => undefined);
+              showCompanion?.(undefined);
+            }}
+          >
+            {gt("Bring them back")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="relative">
+      <KnightsHall
+        className="h-[clamp(15rem,44vh,27rem)] w-full rounded-2xl bg-muted"
+        onOpen={onOpen}
+      />
+      {isTauriRuntime() && showCompanion ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="absolute top-3 right-3"
+          onClick={() => void openWindow()}
+        >
+          <PictureInPicture2Icon />
+          {gt("Open in a window")}
+        </Button>
+      ) : null}
+      {error === null ? null : (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export type NewBotOptions =
   | string
   | { readonly templateId?: string; readonly mode?: "pick" | "skill" }
@@ -70,10 +143,14 @@ export function BotsHome({
   readonly onNewBot: (options?: NewBotOptions) => void;
 }) {
   const { summaries, botMessages, nowMs, offline } = useBotDirectory();
+  const navigate = useNavigate();
   if (bots.length === 0) return <BotsIntro onNewBot={onNewBot} />;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+        {desktopDrawsInSoftware() ? null : (
+          <Hall onOpen={(botId) => void navigate({ to: "/bots", search: { bot: botId } })} />
+        )}
         <QuickSummonBar bots={bots} offline={offline} />
         <NeedsYouStrip bots={bots} summaries={summaries} />
         <ComingUpStrip bots={bots} summaries={summaries} nowMs={nowMs} />
@@ -141,7 +218,7 @@ function QuickSummonBar({
       className="flex flex-col gap-2 rounded-2xl border bg-card/80 p-2.5 sm:flex-row sm:items-center"
     >
       <select
-        aria-label={gt("Choose agent to summon")}
+        aria-label={gt("Choose a knight to summon")}
         value={target.id}
         onChange={(event) => {
           setSelectedId(event.target.value);
@@ -197,7 +274,7 @@ function LiveHuddlesStrip({
     <section className="rounded-2xl border bg-card/60 p-3.5">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {gt("Recent agent huddles")}
+          {gt("Round table")}
         </h2>
         {messages.length > 3 && (
           <button
@@ -245,7 +322,6 @@ function BotCard({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const [reaction, setReaction] = useState<BotAvatarReaction>("none");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const mood = botMood(bot, summary, nowMs);
@@ -283,21 +359,7 @@ function BotCard({
         onClick={() => void navigate({ to: "/bots", search: { bot: bot.id } })}
       >
         <div className="flex items-center gap-3 pr-16">
-          <BotAvatar
-            avatar={bot.avatar}
-            avatarKey={bot.id}
-            size="lg"
-            activity={
-              offline
-                ? "Offline"
-                : run?.status === "queued" && mood === "working"
-                  ? "Thinking"
-                  : undefined
-            }
-            mood={mood}
-            reaction={reaction}
-            interactive
-          />
+          <BotKnight bot={bot} mood={mood} className="size-16" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-foreground">{bot.name}</p>
             <p
@@ -323,7 +385,7 @@ function BotCard({
             {actionError}
           </p>
         )}
-        <div className="mt-auto flex flex-wrap gap-1.5 pr-28">
+        <div className="mt-auto flex flex-wrap gap-1.5 pb-8">
           {unscheduled ? (
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
               {gt("Runs when you ask")}
@@ -351,7 +413,6 @@ function BotCard({
         <QuickAction
           label={gt("Run {bot} now", { bot: bot.name })}
           disabled={bot.paused || busy || run !== null}
-          onReact={(hovering) => setReaction(hovering ? "eager" : "none")}
           onClick={() =>
             void act(async () => {
               await runBotNow(bot.id);
@@ -367,7 +428,6 @@ function BotCard({
               : gt("Pause {bot}", { bot: bot.name })
           }
           disabled={busy}
-          onReact={(hovering) => setReaction(hovering && !bot.paused ? "sleepy" : "none")}
           onClick={() => void act(() => setBotPaused(bot.id, !bot.paused))}
         >
           {bot.paused ? <PlayIcon /> : <PauseIcon />}
@@ -377,17 +437,15 @@ function BotCard({
   );
 }
 
-/** A small icon button on a bot card that makes the avatar react while hovered or focused. */
+/** A small icon button on a bot card. */
 function QuickAction({
   label,
   disabled,
-  onReact,
   onClick,
   children,
 }: {
   readonly label: string;
   readonly disabled: boolean;
-  readonly onReact: (hovering: boolean) => void;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
@@ -399,13 +457,8 @@ function QuickAction({
       title={label}
       disabled={disabled}
       className="bg-card"
-      onPointerEnter={() => onReact(true)}
-      onPointerLeave={() => onReact(false)}
-      onFocus={() => onReact(true)}
-      onBlur={() => onReact(false)}
       onClick={(event) => {
         event.stopPropagation();
-        onReact(false);
         onClick();
       }}
     >
@@ -451,7 +504,7 @@ function NewBotCard({ onClick }: { readonly onClick: () => void }) {
       onClick={onClick}
     >
       <PlusIcon aria-hidden="true" className="size-5" />
-      {gt("New agent")}
+      {gt("New knight")}
     </button>
   );
 }
@@ -492,7 +545,7 @@ function NeedsYouStrip({
                 })
               }
             >
-              <BotAvatar avatar={bot.avatar} avatarKey={bot.id} size="xs" still />
+              <BotKnight bot={bot} className="size-6" />
               <span className="shrink-0 font-medium">{bot.name}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
                 {item.question?.ask ?? item.title}
@@ -547,7 +600,7 @@ function ComingUpStrip({
               className="flex items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1 text-xs transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => void navigate({ to: "/bots", search: { bot: bot.id } })}
             >
-              <BotAvatar avatar={bot.avatar} avatarKey={bot.id} size="xs" still />
+              <BotKnight bot={bot} className="size-6" />
               <span className="max-w-32 truncate font-medium">{bot.name}</span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {nextRunLabel(nextRunAt, nowMs, messages)}
@@ -609,13 +662,13 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-3xl flex-col items-center gap-8 px-4 py-10 text-center sm:px-6">
         <div className="flex items-end gap-3" aria-hidden="true">
-          <BotAvatar avatar={KINGSBOT} size="xl" className="size-36" welcome interactive />
+          <KnightFigure look={WELCOME_LOOK} className="size-40" />
         </div>
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your agents")}</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{gt("Meet your knights")}</h2>
           <p className="mx-auto max-w-md text-sm text-muted-foreground">
             {gt(
-              "Build focused specialists from scratch, convert any SKILL.md pack, and equip them with files, images, links, and live folders.",
+              "Create knights for the work you do, turn any SKILL.md into one, and give them files, images, links and folders.",
             )}
           </p>
         </div>
@@ -634,7 +687,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
         <div className="flex flex-wrap items-center justify-center gap-3">
           <Button size="lg" onClick={() => onNewBot()}>
             <PlusIcon className="size-4" />
-            {gt("Create your first specialist")}
+            {gt("Create your first knight")}
           </Button>
           <Button size="lg" variant="outline" onClick={() => onNewBot({ mode: "skill" })}>
             <SparklesIcon className="size-4" />
@@ -649,7 +702,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
               className="flex w-full items-center justify-between rounded-xl border border-dashed border-border/80 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
               onClick={() => setShowDefaults((open) => !open)}
             >
-              <span>{gt("Browse KingsCode default specialists (optional)")}</span>
+              <span>{gt("Browse ready-made knights (optional)")}</span>
               <ChevronDownIcon
                 className={cn("size-4 transition-transform", showDefaults && "rotate-180")}
               />
@@ -658,7 +711,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
               <div className="space-y-3">
                 <p className="text-xs text-muted-foreground">
                   {gt(
-                    "Default specialists built by KingsCode — pick any as a starting point, or create your own from scratch. You can edit their look, skills, and knowledge anytime.",
+                    "Ready-made by KingsCode. Pick one to start from, or create your own. You can change their look, skills and knowledge at any time.",
                   )}
                 </p>
                 <ul className="grid gap-2 sm:grid-cols-2">
@@ -677,7 +730,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
   );
 }
 
-/** One starter: its avatar comes alive while hovered, with its category and when it wakes. */
+/** One starter: its knight, its category and when it wakes. */
 function StarterCard({
   template,
   onPick,
@@ -687,22 +740,15 @@ function StarterCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [hovered, setHovered] = useState(false);
   return (
     <button
       type="button"
       className="flex h-full w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setHovered(true)}
-      onBlur={() => setHovered(false)}
       onClick={onPick}
     >
-      <BotAvatar
-        avatar={template.avatar}
-        size="md"
-        still={!hovered}
-        reaction={hovered ? "eager" : "none"}
+      <KnightPicture
+        look={knightLookFor(template.id, template.summary, template.avatar.color)}
+        className="size-14"
       />
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-2">
