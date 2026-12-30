@@ -11,7 +11,11 @@ projectTransfer?: boolean,
 /**
  * Warns when the month's estimated cost nears `usageMonthlyBudgetUsd`.
  */
-usageBudget?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
+usageBudget?: boolean, 
+/**
+ * Can stop a discovered local dev server (`local_servers.stop`).
+ */
+localServerStop?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
 /**
  * Folder that "New project" creates projects in (`~/KingsCode Projects`).
  */

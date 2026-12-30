@@ -6,8 +6,8 @@
 //! -sTCP:LISTEN -F pcftn` with bounded timeouts; on Linux, it reads `/proc` directly
 //! (`/proc/<pid>/stat`, `/proc/<pid>/fd`, `/proc/net/tcp`, `/proc/net/tcp6`, and
 //! `/proc/<pid>/comm`) without external binaries; other platforms report no servers. Polling backs
-//! off adaptively up to 60 seconds when idle or unchanged, and broadcasts updates only when the
-//! discovered set changes.
+//! off adaptively up to 60 seconds when idle or unchanged, speeds up again when a terminal or an
+//! agent runs a command, and broadcasts updates only when the discovered set changes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -21,12 +21,15 @@ use std::time::Duration;
 
 use kingscode_protocol::{
     DiscoveredLocalServerInfo, LocalServerAgentAttribution, LocalServerTerminalAttribution,
-    LocalServersListResult,
+    LocalServersListResult, RpcError,
 };
+use kingscode_pty::PtyMetadataUpdate;
 use parking_lot::Mutex;
+use tokio::net::TcpStream;
 #[cfg(target_os = "macos")]
 use tokio::process::Command;
 use tokio::sync::{Notify, broadcast};
+use tokio::time::Instant;
 #[cfg(target_os = "macos")]
 use tracing::{debug, warn};
 
@@ -46,6 +49,50 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 const LSOF_PID_BATCH_SIZE: usize = 200;
 const MAX_ANCESTRY_DEPTH: usize = 64;
+/// Whether this platform can stop a discovered server. Matches the platforms that discover them.
+pub(crate) const CAN_STOP_SERVERS: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+/// How long a server gets to shut down cleanly before it is killed.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(3);
+const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+/// How many times to try a stopped server's port before reporting that it is still open.
+const CLOSE_CHECKS: usize = 10;
+const CLOSE_CHECK_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// Why a discovered local server could not be stopped (`local_servers.stop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopServerError {
+    NotFound,
+    /// Its process group also holds KingsCode, an agent, a terminal shell, or a setup script.
+    SharedGroup,
+    Unsupported,
+    /// Its processes could not be signaled, or its port stayed open afterwards.
+    SignalFailed,
+}
+
+impl StopServerError {
+    pub(crate) fn into_rpc_error(self) -> RpcError {
+        let (code, message) = match self {
+            Self::NotFound => ("local_server_not_found", "The server already stopped"),
+            Self::SharedGroup => (
+                "local_server_shared_group",
+                "This server can't be stopped without stopping what started it",
+            ),
+            Self::Unsupported => (
+                "local_server_stop_unsupported",
+                "Stopping servers is not supported on this platform",
+            ),
+            Self::SignalFailed => (
+                "local_server_signal_failed",
+                "The server could not be stopped and may still be running",
+            ),
+        };
+        RpcError {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+}
 
 /// Manages on-demand polling and change broadcasts for discovered local dev servers.
 pub struct LocalServerMonitor {
@@ -53,6 +100,8 @@ pub struct LocalServerMonitor {
     wake: Arc<Notify>,
     tx: broadcast::Sender<LocalServersListResult>,
     latest: Arc<Mutex<LocalServersListResult>>,
+    /// Held for a whole scan, so an older scan never publishes over a newer one.
+    scanning: tokio::sync::Mutex<()>,
 }
 
 impl Default for LocalServerMonitor {
@@ -73,6 +122,7 @@ impl LocalServerMonitor {
             wake: Arc::new(Notify::new()),
             tx,
             latest: Arc::new(Mutex::new(initial)),
+            scanning: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -102,6 +152,74 @@ impl LocalServerMonitor {
     pub async fn poll_once(&self, state: &DaemonState) -> LocalServersListResult {
         let (snapshot, _, _) = self.poll_once_with_status(state).await;
         snapshot
+    }
+
+    /// Stops a discovered server and publishes the updated list. A fresh scan must still attribute
+    /// `port` to `pid`, so a stale or made-up PID never reaches another program.
+    pub(crate) async fn stop(
+        &self,
+        state: &DaemonState,
+        pid: u32,
+        port: u16,
+    ) -> Result<(), StopServerError> {
+        if !CAN_STOP_SERVERS {
+            return Err(StopServerError::Unsupported);
+        }
+        let snapshot = self.poll_once(state).await;
+        // One process can listen on the same port over IPv4 and IPv6.
+        let servers: Vec<DiscoveredLocalServerInfo> = snapshot
+            .servers
+            .into_iter()
+            .filter(|server| server.pid == Some(pid) && server.port == port)
+            .collect();
+        if servers.is_empty() {
+            return Err(StopServerError::NotFound);
+        }
+        let (roots, has_every_agent) = collect_attribution_roots(state).await;
+        // Without every agent, the check below could miss that the server shares an agent's group.
+        if !has_every_agent {
+            return Err(StopServerError::SignalFailed);
+        }
+        let ps_table = read_process_table().await;
+        let group = match stoppable_group(pid, &ps_table, &roots, std::process::id()) {
+            Ok(group) => group,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = terminate_group(group).await {
+            return Err(error);
+        }
+        let is_closed = Self::wait_until_closed(&servers).await;
+        self.poll_once(state).await;
+        if is_closed {
+            Ok(())
+        } else {
+            Err(StopServerError::SignalFailed)
+        }
+    }
+
+    /// Waits briefly for every one of `servers` to refuse connections. Asking the port, not the
+    /// stopped process, also notices a child in another group that still holds the listener.
+    async fn wait_until_closed(servers: &[DiscoveredLocalServerInfo]) -> bool {
+        for _ in 0..CLOSE_CHECKS {
+            let mut is_closed = true;
+            for server in servers {
+                is_closed = is_closed && Self::refuses_connections(server).await;
+            }
+            if is_closed {
+                return true;
+            }
+            tokio::time::sleep(STOP_CHECK_INTERVAL).await;
+        }
+        false
+    }
+
+    /// Only a refusal counts: a timeout or another error leaves open whether it still listens.
+    async fn refuses_connections(server: &DiscoveredLocalServerInfo) -> bool {
+        let connect = TcpStream::connect(format!("{}:{}", server.host, server.port));
+        match tokio::time::timeout(CLOSE_CHECK_TIMEOUT, connect).await {
+            Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+            Ok(Ok(_)) | Err(_) => false,
+        }
     }
 
     /// Confirms the process a preview was opened for still owns its listener. Only that process is
@@ -135,6 +253,7 @@ impl LocalServerMonitor {
         &self,
         state: &DaemonState,
     ) -> (LocalServersListResult, bool, bool) {
+        let _scanning = self.scanning.lock().await;
         let (servers, has_roots) = scan_attributed_local_servers(state).await;
         let snapshot = LocalServersListResult {
             servers,
@@ -193,6 +312,8 @@ impl Drop for LocalServerSubscription {
 pub fn spawn_local_server_poller(state: Arc<DaemonState>) {
     tokio::spawn(async move {
         let monitor = Arc::clone(&state.local_servers);
+        let mut terminals = state.pty_manager.subscribe_metadata();
+        let agent_command = state.store.bus().agent_command();
         let mut interval = POLL_INTERVAL;
         loop {
             if state.shutting_down.load(Ordering::SeqCst) {
@@ -210,14 +331,37 @@ pub fn spawn_local_server_poller(state: Arc<DaemonState>) {
                 continue;
             }
             interval = next_poll_interval(interval, changed, has_roots);
-            tokio::select! {
-                _ = tokio::time::sleep(interval) => {}
-                _ = monitor.wake.notified() => {
-                    interval = POLL_INTERVAL;
+            interval = tokio::select! {
+                interval = wait_for_scan(interval, &mut terminals, &agent_command) => interval,
+                _ = monitor.wake.notified() => POLL_INTERVAL,
+            };
+        }
+    });
+}
+
+/// Waits until the next scan is due, and returns the interval to back off from. A command that
+/// starts or ends moves the scan to at most `POLL_INTERVAL` away: it may open or close a port.
+async fn wait_for_scan(
+    mut interval: Duration,
+    terminals: &mut broadcast::Receiver<PtyMetadataUpdate>,
+    agent_command: &Notify,
+) -> Duration {
+    let mut scan_at = Instant::now() + interval;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(scan_at) => return interval,
+            _ = agent_command.notified() => {}
+            update = terminals.recv() => {
+                if matches!(update, Err(broadcast::error::RecvError::Closed)) {
+                    tokio::time::sleep_until(scan_at).await;
+                    return interval;
                 }
             }
         }
-    });
+        interval = POLL_INTERVAL;
+        // Never later than planned, so steady activity cannot keep putting the scan off.
+        scan_at = scan_at.min(Instant::now() + POLL_INTERVAL);
+    }
 }
 
 /// One raw listening TCP socket parsed from `lsof` (macOS) or `/proc/net/tcp*` (Linux).
@@ -683,6 +827,61 @@ fn attribute_pid(
     None
 }
 
+/// The process group to signal to stop the server `pid`, unless signaling it would also stop
+/// KingsCode or a process KingsCode tracks: an agent, a terminal shell, or a setup script.
+pub fn stoppable_group(
+    pid: u32,
+    ps_table: &HashMap<u32, ProcessLink>,
+    roots: &AttributionRoots,
+    daemon_pid: u32,
+) -> Result<u32, StopServerError> {
+    let Some(group) = ps_table.get(&pid).map(|link| link.pgid) else {
+        return Err(StopServerError::NotFound);
+    };
+    let is_shared = std::iter::once(&daemon_pid)
+        .chain(roots.pty_by_pid.keys())
+        .chain(roots.agent_by_leader_pid.keys())
+        .chain(roots.agent_by_pgid.keys())
+        .chain(roots.setup_by_pgid.keys())
+        .any(|root| *root == group || ps_table.get(root).is_some_and(|link| link.pgid == group));
+    // `killpg` reads group 0 as the caller's own group, and group 1 belongs to init.
+    if group <= 1 || is_shared {
+        return Err(StopServerError::SharedGroup);
+    }
+    Ok(group)
+}
+
+/// Asks a process group to exit, then kills whatever is left after `STOP_GRACE`.
+#[cfg(unix)]
+async fn terminate_group(group: u32) -> Result<(), StopServerError> {
+    use nix::errno::Errno;
+    use nix::sys::signal::{Signal, killpg};
+
+    let Ok(raw_group) = i32::try_from(group) else {
+        return Err(StopServerError::SignalFailed);
+    };
+    let target = nix::unistd::Pid::from_raw(raw_group);
+    match killpg(target, Signal::SIGTERM) {
+        Ok(()) => {}
+        Err(Errno::ESRCH) => return Err(StopServerError::NotFound),
+        Err(_) => return Err(StopServerError::SignalFailed),
+    }
+    let started = tokio::time::Instant::now();
+    while started.elapsed() < STOP_GRACE {
+        if killpg(target, None).is_err() {
+            return Ok(());
+        }
+        tokio::time::sleep(STOP_CHECK_INTERVAL).await;
+    }
+    let _ = killpg(target, Signal::SIGKILL);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn terminate_group(_group: u32) -> Result<(), StopServerError> {
+    Err(StopServerError::Unsupported)
+}
+
 /// Returns sorted, deduplicated PIDs belonging to KingsCode's tracked PTY, agent, or setup
 /// process trees that are eligible to own a discovered local server.
 ///
@@ -818,7 +1017,8 @@ async fn run_command_with_timeout(program: &str, args: &[&str]) -> Option<String
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
+/// Collects the tracked roots, and whether every agent could be read.
+async fn collect_attribution_roots(state: &DaemonState) -> (AttributionRoots, bool) {
     let mut roots = AttributionRoots::default();
 
     for summary in state.pty_manager.list_summaries() {
@@ -831,7 +1031,9 @@ async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
         }
     }
 
-    if let Ok(processes) = state.store.list_processes().await {
+    let processes = state.store.list_processes().await;
+    let has_every_agent = processes.is_ok();
+    if let Ok(processes) = processes {
         for row in processes {
             if row.kind != "agent" {
                 continue;
@@ -859,7 +1061,7 @@ async fn collect_attribution_roots(state: &DaemonState) -> AttributionRoots {
         roots.setup_by_pgid.insert(pgid, thread_id);
     }
 
-    roots
+    (roots, has_every_agent)
 }
 
 /// Formats a slice of PIDs as a comma-separated list for `lsof -p`.
@@ -1026,10 +1228,32 @@ fn read_proc_tcp_listeners_for_pids(candidate_pids: &[u32]) -> Vec<RawTcpListene
     listeners
 }
 
+/// Reads the parent and process group of every running process.
+async fn read_process_table() -> HashMap<u32, ProcessLink> {
+    #[cfg(target_os = "macos")]
+    {
+        match run_command_with_timeout("ps", &["-ax", "-o", "pid=,ppid=,pgid="]).await {
+            Some(stdout) => parse_ps_table(&stdout),
+            None => HashMap::new(),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match tokio::task::spawn_blocking(read_proc_process_table).await {
+            Ok(table) => table,
+            Err(_) => HashMap::new(),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        HashMap::new()
+    }
+}
+
 async fn scan_attributed_local_servers(
     state: &DaemonState,
 ) -> (Vec<DiscoveredLocalServerInfo>, bool) {
-    let roots = collect_attribution_roots(state).await;
+    let (roots, _) = collect_attribution_roots(state).await;
     if roots.is_empty() {
         return (Vec::new(), false);
     }
@@ -1039,11 +1263,7 @@ async fn scan_attributed_local_servers(
         let daemon_pid = std::process::id();
         // Query the lightweight process table first so `lsof` only inspects KingsCode's own
         // tracked process trees instead of every process on the host.
-        let ps_out = run_command_with_timeout("ps", &["-ax", "-o", "pid=,ppid=,pgid="]).await;
-        let ps_table = match ps_out {
-            Some(stdout) => parse_ps_table(&stdout),
-            None => HashMap::new(),
-        };
+        let ps_table = read_process_table().await;
         let candidate_pids = collect_candidate_pids(&ps_table, &roots, daemon_pid);
         if candidate_pids.is_empty() {
             return (Vec::new(), true);
@@ -1099,8 +1319,9 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{
-        AttributionRoots, KINGSCODE_DEV_UI_PORT, ProcessLink, RawTcpListener, attribute_listeners,
-        parse_lsof_tcp_listeners, parse_ps_table, unescape_lsof_command,
+        AttributionRoots, KINGSCODE_DEV_UI_PORT, ProcessLink, RawTcpListener, StopServerError,
+        attribute_listeners, parse_lsof_tcp_listeners, parse_ps_table, stoppable_group,
+        unescape_lsof_command,
     };
 
     #[test]
@@ -1376,6 +1597,43 @@ nnot-a-port
     }
 
     #[test]
+    fn only_a_server_in_its_own_process_group_can_be_stopped() {
+        let daemon_pid = 10;
+        // (pid, parent, group): each tracked root, plus a server started inside its group.
+        let processes = [
+            (10, 1, 10),
+            (11, 10, 10),
+            (20, 10, 20),
+            (21, 20, 20),
+            (30, 10, 30),
+            (31, 30, 30),
+            (40, 10, 40),
+            (41, 40, 40),
+            (22, 20, 22),
+            (23, 22, 22),
+            (50, 1, 0),
+        ];
+        let mut table = HashMap::new();
+        for (pid, ppid, pgid) in processes {
+            table.insert(pid, ProcessLink { ppid, pgid });
+        }
+        let roots = AttributionRoots {
+            pty_by_pid: HashMap::from([(20, ("thread".to_string(), "terminal".to_string()))]),
+            agent_by_leader_pid: HashMap::from([(30, "thread".to_string())]),
+            agent_by_pgid: HashMap::from([(30, (30, "thread".to_string()))]),
+            setup_by_pgid: HashMap::from([(40, "thread".to_string())]),
+        };
+        let group_of = |pid| stoppable_group(pid, &table, &roots, daemon_pid);
+
+        // A terminal job: `npm run dev` (22) and the server it started (23).
+        assert_eq!(group_of(23), Ok(22));
+        for shared in [11, 21, 31, 41, 50] {
+            assert_eq!(group_of(shared), Err(StopServerError::SharedGroup));
+        }
+        assert_eq!(group_of(99), Err(StopServerError::NotFound));
+    }
+
+    #[test]
     fn next_poll_interval_backs_off_to_60s_and_resets_on_change() {
         use std::time::Duration;
 
@@ -1416,6 +1674,37 @@ nnot-a-port
         assert_eq!(idle_two, Duration::from_secs(40));
         let idle_three = super::next_poll_interval(idle_two, false, false);
         assert_eq!(idle_three, Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn a_command_brings_the_next_scan_forward() {
+        use std::time::Duration;
+
+        use kingscode_pty::PtyMetadataUpdate;
+        use tokio::sync::{Notify, broadcast};
+        use tokio::time::Instant;
+
+        let (terminal_tx, mut terminals) = broadcast::channel(8);
+        let agent_command = Notify::new();
+        agent_command.notify_one();
+        // Terminals that stay busy must not put the scan off.
+        let busy = tokio::spawn(async move {
+            loop {
+                let _ = terminal_tx.send(PtyMetadataUpdate::Remove {
+                    thread_id: "thread-1".to_string(),
+                    terminal_id: "term-1".to_string(),
+                });
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        let started = Instant::now();
+        let minute = Duration::from_secs(60);
+        let interval = super::wait_for_scan(minute, &mut terminals, &agent_command).await;
+        busy.abort();
+        assert_eq!(interval, super::POLL_INTERVAL);
+        assert!(started.elapsed() >= super::POLL_INTERVAL);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

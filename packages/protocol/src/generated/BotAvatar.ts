@@ -2,6 +2,7 @@
 import type { BotAvatarFinish } from "./BotAvatarFinish";
 import type { BotAvatarShape } from "./BotAvatarShape";
 import type { BotAvatarStyle } from "./BotAvatarStyle";
+import type { KnightLook } from "./KnightLook";
 
 /**
  * A bot's avatar: a drawn style, its main color, and a seed that varies the details. Avatars
@@ -23,4 +24,8 @@ botShape?: BotAvatarShape,
 /**
  * Optional surface finish for avatars that support it.
  */
-finish?: BotAvatarFinish, };
+finish?: BotAvatarFinish, 
+/**
+ * How the agent's knight is dressed. Without it the look follows from the agent itself.
+ */
+knight?: KnightLook, };

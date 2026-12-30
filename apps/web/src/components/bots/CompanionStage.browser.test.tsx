@@ -2,31 +2,53 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "../../index.css";
-import { KINGSBOT } from "./botAvatar.logic";
 import { CompanionStage } from "./CompanionStage";
-import { COMPANION_CHANNEL, type CompanionBot } from "./companion";
+import { COMPANION_CHANNEL, type CompanionRequest, type CompanionUpdate } from "./companion";
+import { knightLookFor } from "../knights/knightLook.logic";
+import type { StageKnight } from "../knights/KnightsHallStage";
 import { useBotVoice } from "./botVoice";
 
-it("shows only the requested team and updates a speaking bot without a second app", async () => {
-  const channel = new BroadcastChannel(COMPANION_CHANNEL);
-  const bot: CompanionBot = {
-    id: "one",
-    avatar: KINGSBOT,
-    name: "Atlas",
-    mood: "working",
-    activity: undefined,
-    status: "Coding",
+it("shows the knights the app sends, and asks for them again when the app starts over", async () => {
+  const app = new BroadcastChannel(COMPANION_CHANNEL);
+  const requests: CompanionRequest[] = [];
+  const knight = (id: string, name: string, status: string): StageKnight => ({
+    id,
+    name,
+    status,
+    look: knightLookFor(id, ""),
+    state: {
+      activity: "Idle",
+      needsYou: 0,
+      onBackup: false,
+      contextUsage: 0,
+      gesture: null,
+      cueId: null,
+      worksFor: null,
+      messageId: null,
+    },
+    writtenLength: 0,
+  });
+  const show = (seats: ReadonlyArray<StageKnight | null>) =>
+    app.postMessage({
+      type: "table",
+      table: { seats, night: false, still: true },
+    } satisfies CompanionUpdate);
+  app.onmessage = (event: MessageEvent<CompanionRequest>) => {
+    requests.push(event.data);
+    if (event.data.type === "ready") {
+      show([knight("one", "Atlas", "Coding"), null, knight("two", "Nova", "Resting")]);
+    }
   };
-  channel.onmessage = () => channel.postMessage([bot, { ...bot, id: "two", name: "Nova" }]);
   try {
     await using screen = await render(<CompanionStage />, { router: false });
-    await expect.element(screen.getByText("Atlas")).toBeVisible();
-    await expect.element(screen.getByText("Nova")).toBeVisible();
-    channel.postMessage([{ ...bot, activity: "Speaking", status: "Speaking" }]);
-    await expect.element(screen.getByText("Speaking")).toBeVisible();
-    await expect.element(screen.getByText("Nova")).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Atlas/).first()).toBeInTheDocument();
+    await expect.element(screen.getByText(/Nova/).first()).toBeInTheDocument();
+    show([knight("one", "Atlas", "Coding"), null, null]);
+    await expect.element(screen.getByText(/Nova/)).not.toBeInTheDocument();
+    app.postMessage({ type: "hello" } satisfies CompanionUpdate);
+    await expect.poll(() => requests.length).toBe(2);
   } finally {
-    channel.close();
+    app.close();
   }
 });
 

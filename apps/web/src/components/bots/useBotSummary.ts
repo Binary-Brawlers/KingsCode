@@ -3,10 +3,39 @@
  * pushes, for the status line, the avatar's mood and the Overview.
  */
 import type { Bot } from "@kingscode/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuietThreadShells } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 
 import { type BotSummary, EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 import { listBotEventTriggers, listBotItems, listBotRuns, listBotSchedules } from "./useBots";
+
+/** What a chat waits for: a permission, or an answer to a question the agent asked. */
+export type ThreadWait = "approval" | "answer";
+
+// Tool approvals and questions change independently of the bots subscription, including on restart.
+export function useWaitingThreads(): ReadonlyMap<string, ThreadWait> {
+  const threads = useQuietThreadShells();
+  const environmentId = usePrimaryEnvironmentId();
+  return useMemo(() => {
+    const waiting = new Map<string, ThreadWait>();
+    for (const thread of threads) {
+      if (thread.environmentId !== environmentId) continue;
+      if (thread.hasPendingApprovals) waiting.set(thread.id, "approval");
+      else if (thread.hasPendingUserInput) waiting.set(thread.id, "answer");
+    }
+    return waiting;
+  }, [threads, environmentId]);
+}
+
+function withWaiting(summary: BotSummary, waiting: ReadonlyMap<string, ThreadWait>): BotSummary {
+  const waits = summary.runs.flatMap((run) =>
+    run.status === "running" && run.threadId ? [waiting.get(run.threadId)] : [],
+  );
+  if (waits.includes("approval")) return { ...summary, awaitingApproval: true };
+  if (waits.includes("answer")) return { ...summary, awaitingAnswer: true };
+  return summary;
+}
 
 /** How many runs a summary reads; enough for the Overview's recent activity. */
 const SUMMARY_RUNS = 8;
@@ -63,7 +92,11 @@ export function useBotSummary(
     };
   }, [botId, bots]);
 
-  return state;
+  const waiting = useWaitingThreads();
+  return useMemo(
+    () => ({ ...state, summary: withWaiting(state.summary, waiting) }),
+    [state, waiting],
+  );
 }
 
 /** Every bot's summary, keyed by bot id, for the bots home. */
@@ -102,5 +135,14 @@ export function useBotSummaries(
     };
   }, [bots]);
 
-  return summaries;
+  const waiting = useWaitingThreads();
+  return useMemo(
+    () =>
+      waiting.size === 0
+        ? summaries
+        : new Map(
+            Array.from(summaries, ([id, summary]) => [id, withWaiting(summary, waiting)] as const),
+          ),
+    [summaries, waiting],
+  );
 }

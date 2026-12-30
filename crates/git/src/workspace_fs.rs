@@ -225,7 +225,9 @@ fn is_image_extension(path: &Path) -> bool {
     )
 }
 
-pub fn guess_mime_type(path: &Path) -> Option<String> {
+/// MIME types for previewable host media and document files that may be served
+/// outside a project workspace via `media-file` asset grants.
+pub fn host_preview_mime_type(path: &Path) -> Option<String> {
     let Some(ext_os) = path.extension().and_then(|e| e.to_str()) else {
         return None;
     };
@@ -238,15 +240,58 @@ pub fn guess_mime_type(path: &Path) -> Option<String> {
         "avif" => "image/avif",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "tif" | "tiff" => "image/tiff",
         "pdf" => "application/pdf",
-        "mp4" => "video/mp4",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "ogv" => "video/ogg",
         "mp3" => "audio/mpeg",
         "m4a" => "audio/mp4",
-        "ogg" => "audio/ogg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
-        "html" | "htm" => "text/html; charset=utf-8",
+        "flac" => "audio/flac",
+        "aac" => "audio/aac",
+        "aiff" => "audio/aiff",
+        "weba" => "audio/webm",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "zip" => "application/zip",
+        "jar" => "application/java-archive",
+        "tar" => "application/x-tar",
+        "gz" | "tgz" => "application/gzip",
+        "sqlite" | "sqlite3" | "db" => "application/vnd.sqlite3",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "rtf" => "application/rtf",
+        "epub" => "application/epub+zip",
+        "ipynb" => "application/x-ipynb+json",
+        _ => return None,
+    };
+    Some(mime.to_string())
+}
+
+pub fn guess_mime_type(path: &Path) -> Option<String> {
+    if let Some(mime) = host_preview_mime_type(path) {
+        return Some(mime);
+    }
+    let Some(ext_os) = path.extension().and_then(|e| e.to_str()) else {
+        return None;
+    };
+    let ext = ext_os.to_ascii_lowercase();
+    let mime = match ext.as_str() {
         "json" => "application/json",
         "md" | "txt" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "toml" | "yaml" | "yml" => {
             "text/plain; charset=utf-8"
@@ -552,6 +597,103 @@ pub fn read_asset_file_bytes(
         None => "application/octet-stream".to_string(),
     };
     Ok((root.join(&rel), bytes, mime))
+}
+
+/// Reads a previewable media or document asset file, allowing absolute/tilde host paths
+/// outside `cwd` (such as agent-generated images in CLI scratch directories) while keeping
+/// relative paths confined to `cwd` and rejecting non-previewable host files.
+pub fn read_host_media_asset_file_bytes(
+    cwd: Option<&str>,
+    requested_path: &str,
+) -> Result<(PathBuf, Vec<u8>, String), GitError> {
+    let trimmed = requested_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(GitError::InvalidInput("path must not be empty".to_string()));
+    }
+    let expanded = expand_tilde(trimmed);
+    if !expanded.is_absolute() {
+        let Some(root_cwd) = cwd.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Err(GitError::InvalidInput(
+                "cwd is required for relative media paths".to_string(),
+            ));
+        };
+        return read_asset_file_bytes(root_cwd, trimmed);
+    }
+
+    let canonical = match dunce::canonicalize(&expanded) {
+        Ok(p) => p,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(GitError::NotFound(format!(
+                "asset '{}'",
+                expanded.display()
+            )));
+        }
+        Err(err) => {
+            return Err(GitError::Io(format!(
+                "canonicalize '{}': {err}",
+                expanded.display()
+            )));
+        }
+    };
+
+    if let Some(root_cwd) = cwd.map(str::trim).filter(|value| !value.is_empty())
+        && let Ok(root) = canonical_root(root_cwd)
+        && canonical.starts_with(&root)
+    {
+        return read_asset_file_bytes(root_cwd, trimmed);
+    }
+
+    // Check the canonical target's extension so a symlink like `evil.png -> /etc/passwd`
+    // cannot bypass the previewable file-type allowlist.
+    let Some(mime) = host_preview_mime_type(&canonical) else {
+        return Err(GitError::InvalidInput(
+            "only previewable media and document files can be loaded outside the workspace"
+                .to_string(),
+        ));
+    };
+
+    let file = match fs::File::open(&canonical) {
+        Ok(f) => f,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(GitError::NotFound(format!(
+                "asset '{}'",
+                canonical.display()
+            )));
+        }
+        Err(err) => {
+            return Err(GitError::Io(format!(
+                "open asset '{}': {err}",
+                canonical.display()
+            )));
+        }
+    };
+    let meta = match file.metadata() {
+        Ok(m) => m,
+        Err(err) => return Err(GitError::Io(format!("stat asset: {err}"))),
+    };
+    if !meta.is_file() {
+        return Err(GitError::InvalidInput("asset is not a file".to_string()));
+    }
+    let max_u64 = match u64::try_from(MAX_ASSET_FILE_BYTES) {
+        Ok(n) => n,
+        Err(_) => u64::MAX,
+    };
+    if meta.len() > max_u64 {
+        return Err(GitError::InvalidInput(
+            "asset exceeds 50 MiB limit".to_string(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    let mut limited = file.take(max_u64.saturating_add(1));
+    if let Err(err) = limited.read_to_end(&mut bytes) {
+        return Err(GitError::Io(format!("read asset: {err}")));
+    }
+    if bytes.len() > MAX_ASSET_FILE_BYTES {
+        return Err(GitError::InvalidInput(
+            "asset exceeds 50 MiB limit".to_string(),
+        ));
+    }
+    Ok((canonical, bytes, mime))
 }
 
 /// A directory handle for transfer IO. The caller also rejects link components

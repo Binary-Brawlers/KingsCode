@@ -115,7 +115,7 @@ it("can preview Alba with no system voices and stop while preparing in a narrow 
     return undefined;
   });
   await using screen = await render(<BotCompanionControls selected={null} />, { router: false });
-  await userEvent.click(screen.getByRole("button", { name: "Companion" }));
+  await userEvent.click(screen.getByRole("button", { name: "Desktop and voice" }));
   await userEvent.click(page.getByRole("switch", { name: "Use Alba for spoken replies" }));
   await expect.element(page.getByRole("slider", { name: "Volume" })).toBeVisible();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);

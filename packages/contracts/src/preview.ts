@@ -343,7 +343,7 @@ export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopL
       case "unsupported":
         return "Stopping servers is not supported on this environment's platform.";
       case "signal-failed":
-        return "The server's processes could not be signaled.";
+        return "The server could not be stopped. It may still be running.";
     }
   }
 }

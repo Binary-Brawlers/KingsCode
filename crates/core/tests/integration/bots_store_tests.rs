@@ -3,15 +3,17 @@
 use std::fmt::Debug;
 
 use kingscode_core::bots::bot_slug_from_name;
+use kingscode_core::rules::RuleVerdict;
 use kingscode_core::{
     BotItemPatch, BotPatch, CoreDb, CoreError, CoreStore, NewBot, NewBotItem, NewBotMessage,
-    NewNotification,
+    NewNotification, UncertainAction, UncertainStatus, reconcile_on_startup,
 };
 use kingscode_protocol::{
     Bot, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
     BotItemQuestion, BotItemStatus, BotMessageKind, BotNotificationTone, BotRunStatus, BotTools,
-    NotificationAction, NotificationLevel, NotificationSourceKind, Project, ProjectAddParams,
-    RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
+    DurableEvent, KnightEmblem, KnightFinish, KnightHelmet, KnightItem, KnightLook, KnightNeck,
+    KnightSides, KnightTop, NotificationAction, NotificationLevel, NotificationSourceKind, Project,
+    ProjectAddParams, RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
 };
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -55,6 +57,7 @@ fn new_question(ask: &str, options: &[&str], recommended: Option<&str>) -> BotIt
         ask: ask.to_string(),
         options: options.iter().map(|option| option.to_string()).collect(),
         recommended: recommended.map(|value| value.to_string()),
+        only_options: false,
     }
 }
 
@@ -177,6 +180,19 @@ async fn update_bot_only_changes_given_fields() {
     let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
     let store = CoreStore::new(db.clone());
 
+    let knight = KnightLook {
+        finish: KnightFinish::DarkSteel,
+        helmet: KnightHelmet::Stern,
+        sides: KnightSides::Wings,
+        top: KnightTop::Brush,
+        neck: KnightNeck::Cape,
+        emblem: KnightEmblem::Bolt,
+        right_hand: KnightItem::Quill,
+        left_hand: KnightItem::Shield,
+        armor_color: "#6a6975".to_string(),
+        cloth_color: "#2f5daa".to_string(),
+        plume_color: "#f6c445".to_string(),
+    };
     let mut input = new_bot("PR Reviewer!", home_root.path());
     input.avatar = Some(BotAvatar {
         style: BotAvatarStyle::Face,
@@ -184,6 +200,7 @@ async fn update_bot_only_changes_given_fields() {
         seed: 7,
         bot_shape: Some(BotAvatarShape::NekoCore),
         finish: Some(BotAvatarFinish::PearlWhite),
+        knight: Some(knight.clone()),
     });
     let bot = ok_or_panic(store.create_bot(input).await, "create_bot");
     assert_eq!(
@@ -193,6 +210,10 @@ async fn update_bot_only_changes_given_fields() {
     assert_eq!(
         bot.avatar.as_ref().and_then(|avatar| avatar.finish),
         Some(BotAvatarFinish::PearlWhite)
+    );
+    assert_eq!(
+        bot.avatar.as_ref().and_then(|avatar| avatar.knight.clone()),
+        Some(knight)
     );
 
     let renamed = ok_or_panic(
@@ -730,6 +751,55 @@ async fn record_bot_run_result_pauses_at_the_limit() {
     assert_eq!(success.consecutive_failures, 0);
     assert!(!success.paused_now);
 
+    db.close().await;
+}
+
+#[tokio::test]
+async fn checkpoint_survives_restart_and_advances_once() {
+    let data_dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+    let home_root = ok_or_panic(tempfile::tempdir(), "home root");
+    let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
+    let store = CoreStore::new(db.clone());
+
+    let bot = ok_or_panic(
+        store
+            .create_bot(new_bot("PR Reviewer!", home_root.path()))
+            .await,
+        "create_bot",
+    );
+    let save = |parent| {
+        store.begin_checkpointed_run(
+            &bot.id,
+            None,
+            None,
+            None,
+            0,
+            Some(r#"{"remaining":[{}]}"#),
+            parent,
+        )
+    };
+    let first = ok_or_panic(save(None).await, "first");
+    assert_eq!(ok_or_panic(store.reconcile_bot_runs().await, "restart"), 0);
+    ok_or_panic(
+        store
+            .finish_bot_run(&first.id, BotRunStatus::Done, None, None)
+            .await,
+        "done",
+    );
+    let pending = ok_or_panic(store.knight_checkpoints().await, "pending");
+    assert_eq!(pending.first().map(|row| &row.0), Some(&first.id));
+    let next = ok_or_panic(save(Some(&first.id)).await, "next");
+    assert!(save(Some(&first.id)).await.is_err());
+    let pending = ok_or_panic(store.knight_checkpoints().await, "advanced");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.first().map(|row| &row.0), Some(&next.id));
+    ok_or_panic(
+        store
+            .finish_bot_run(&next.id, BotRunStatus::Cancelled, None, None)
+            .await,
+        "cancel",
+    );
+    assert!(ok_or_panic(store.knight_checkpoints().await, "finished").is_empty());
     db.close().await;
 }
 
@@ -1430,6 +1500,7 @@ async fn an_emoji_avatar_reads_as_an_orb_in_its_color() {
             seed: 0,
             bot_shape: None,
             finish: None,
+            knight: None,
         })
     );
 }
@@ -1470,15 +1541,21 @@ async fn bot_messages_and_collab_lineage_persist_and_filter() {
     let store = CoreStore::new(db.clone());
 
     let researcher = ok_or_panic(
-        store.create_bot(new_bot("UI/UX Researcher", home_root.path())).await,
+        store
+            .create_bot(new_bot("UI/UX Researcher", home_root.path()))
+            .await,
         "create researcher",
     );
     let designer = ok_or_panic(
-        store.create_bot(new_bot("UI Designer", home_root.path())).await,
+        store
+            .create_bot(new_bot("UI Designer", home_root.path()))
+            .await,
         "create designer",
     );
     let pd = ok_or_panic(
-        store.create_bot(new_bot("Senior PD", home_root.path())).await,
+        store
+            .create_bot(new_bot("Senior PD", home_root.path()))
+            .await,
         "create pd",
     );
 
@@ -1559,9 +1636,7 @@ async fn bot_messages_and_collab_lineage_persist_and_filter() {
     assert_eq!(designer_msgs.len(), 2);
 
     let count = ok_or_panic(
-        store
-            .count_bot_messages_from_since(&researcher.id, 0)
-            .await,
+        store.count_bot_messages_from_since(&researcher.id, 0).await,
         "count messages",
     );
     assert_eq!(count, 1);
@@ -1666,6 +1741,293 @@ async fn bot_message_history_keeps_pairs_rate_limits_and_chats() {
     );
     assert_eq!(pair.len(), 2, "{pair:?}");
     for message in &pair {
-        assert_eq!(message.to_thread_id.as_deref(), Some("chat-1"), "{message:?}");
+        assert_eq!(
+            message.to_thread_id.as_deref(),
+            Some("chat-1"),
+            "{message:?}"
+        );
     }
+}
+
+/// A command a knight ran, allowed or still waiting for permission, when KingsCode closed.
+async fn interrupted_command(
+    store: &CoreStore,
+    thread_id: &str,
+    call: &str,
+    command: &str,
+    allowed: bool,
+) {
+    let turn = ok_or_panic(store.create_turn(thread_id, None).await, "turn");
+    let input = serde_json::json!({ "command": command, "description": "Place the order" });
+    ok_or_panic(
+        store
+            .append_durable_event(
+                thread_id,
+                Some(&turn.id),
+                DurableEvent::ToolCallStarted {
+                    thread_id: thread_id.to_string(),
+                    turn_id: turn.id.clone(),
+                    call_id: call.to_string(),
+                    title: format!("Bash: {command}"),
+                    tool_kind: "execute".to_string(),
+                    raw_input: input.clone(),
+                    parent_call_id: None,
+                },
+            )
+            .await,
+        "tool call",
+    );
+    let approval = ok_or_panic(
+        store
+            .insert_pending_approval(
+                thread_id,
+                Some(&turn.id),
+                "Bash",
+                command,
+                serde_json::json!({ "input": input, "toolUseId": call }),
+                None,
+            )
+            .await,
+        "approval",
+    );
+    if allowed {
+        ok_or_panic(
+            store
+                .resolve_pending_approval(
+                    &approval.id,
+                    kingscode_protocol::ApprovalDecision::AllowOnce,
+                )
+                .await,
+            "allow",
+        );
+    }
+}
+
+const ORDER: &str = "curl -X POST http://shop.test/orders -d '{\"ref\":1}'";
+
+struct Interrupted {
+    db: CoreDb,
+    store: CoreStore,
+    run_id: String,
+    thread_id: String,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+}
+
+impl Interrupted {
+    /// A knight whose `commands` were running when KingsCode closed, after it opened again.
+    async fn during(commands: &[(&str, bool)]) -> Self {
+        let dirs = (
+            ok_or_panic(tempfile::tempdir(), "data"),
+            ok_or_panic(tempfile::tempdir(), "home"),
+        );
+        let db = ok_or_panic(CoreDb::open(dirs.0.path()).await, "CoreDb::open");
+        let store = CoreStore::new(db.clone());
+        let bot = ok_or_panic(
+            store.create_bot(new_bot("Rowan", dirs.1.path())).await,
+            "bot",
+        );
+        let (_, thread) = add_project_and_thread(&store).await;
+        let run = ok_or_panic(
+            store
+                .begin_checkpointed_run(&bot.id, None, None, None, 0, Some("{}"), None)
+                .await,
+            "run",
+        );
+        ok_or_panic(
+            store.set_bot_run_thread(&run.id, &thread.id).await,
+            "thread",
+        );
+        for (index, (command, allowed)) in commands.iter().enumerate() {
+            interrupted_command(
+                &store,
+                &thread.id,
+                &format!("call-{index}"),
+                command,
+                *allowed,
+            )
+            .await;
+        }
+        ok_or_panic(reconcile_on_startup(&store).await, "restart");
+        // Every restart looks again; what is known already stays one record.
+        for _ in 0..2 {
+            ok_or_panic(
+                store.record_uncertain_actions(&run.id, &thread.id, 0).await,
+                "record",
+            );
+        }
+        Self {
+            db,
+            store,
+            run_id: run.id,
+            thread_id: thread.id,
+            _dirs: dirs,
+        }
+    }
+
+    async fn actions(&self) -> Vec<UncertainAction> {
+        ok_or_panic(self.store.uncertain_actions(&self.run_id).await, "actions")
+    }
+
+    async fn settle(&self, to: UncertainStatus) -> Option<i64> {
+        let actions = self.actions().await;
+        let Some(action) = actions.first() else {
+            panic!("no action");
+        };
+        ok_or_panic(
+            self.store.settle_uncertain_action(action, to, None).await,
+            "settle",
+        )
+    }
+
+    /// What happens to a command the knight tries now, when its permissions say `verdict`.
+    async fn tries(&self, command: &str, verdict: RuleVerdict) -> RuleVerdict {
+        let input = serde_json::json!({ "command": command });
+        ok_or_panic(
+            self.store
+                .guard_tool_call(
+                    &self.thread_id,
+                    "execute",
+                    &format!("Bash: {command}"),
+                    &input,
+                    verdict,
+                )
+                .await,
+            "guard",
+        )
+        .0
+    }
+}
+
+#[tokio::test]
+async fn only_outside_actions_that_were_allowed_become_uncertain() {
+    let knight = Interrupted::during(&[
+        (ORDER, true),
+        ("curl -d x http://shop.test/never-allowed", false),
+        ("cargo test", true),
+        ("printf done >> notes.md", true),
+    ])
+    .await;
+    let actions = knight.actions().await;
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(
+        actions.first().map(UncertainAction::what),
+        Some("Place the order".to_string())
+    );
+    knight.db.close().await;
+}
+
+#[tokio::test]
+async fn nothing_leaves_while_an_action_is_undecided_even_with_full_access() {
+    let knight = Interrupted::during(&[(ORDER, true)]).await;
+    for command in [ORDER, "./order.sh", "curl -d x http://other.test/mail"] {
+        assert_eq!(
+            knight.tries(command, RuleVerdict::Allow).await,
+            RuleVerdict::Deny,
+            "{command}"
+        );
+    }
+    // It may look for proof and work on files.
+    assert_eq!(
+        knight
+            .tries("curl http://shop.test/orders/1", RuleVerdict::Allow)
+            .await,
+        RuleVerdict::Allow
+    );
+    assert_eq!(
+        knight.tries("ls files", RuleVerdict::Ask).await,
+        RuleVerdict::Ask
+    );
+    assert!(knight.store.guards_tool_calls(&knight.thread_id).await);
+    knight.db.close().await;
+}
+
+#[tokio::test]
+async fn an_allowed_retry_passes_once_and_keeps_the_assignments_permissions() {
+    // A knight that must ask still asks for the retry itself.
+    let strict = Interrupted::during(&[(ORDER, true)]).await;
+    assert_eq!(strict.settle(UncertainStatus::Retry).await, Some(0));
+    assert_eq!(
+        strict.tries(ORDER, RuleVerdict::Ask).await,
+        RuleVerdict::Ask
+    );
+    strict.db.close().await;
+
+    let knight = Interrupted::during(&[(ORDER, true)]).await;
+    assert_eq!(knight.settle(UncertainStatus::Retry).await, Some(0));
+    // A rule that forbids it wins, and does not use up the retry.
+    assert_eq!(
+        knight.tries(ORDER, RuleVerdict::Deny).await,
+        RuleVerdict::Deny
+    );
+    // One request means one: a command that repeats itself is refused.
+    assert_eq!(
+        knight
+            .tries(
+                "curl --retry 3 -d x http://shop.test/orders",
+                RuleVerdict::Allow
+            )
+            .await,
+        RuleVerdict::Deny
+    );
+    let reworded = "curl -sS -m 20 -X POST http://shop.test/orders -d '{\"ref\": 1}'";
+    let (first, second) = tokio::join!(
+        knight.tries(reworded, RuleVerdict::Allow),
+        knight.tries(reworded, RuleVerdict::Allow)
+    );
+    assert_eq!(
+        [first, second]
+            .iter()
+            .filter(|verdict| **verdict == RuleVerdict::Allow)
+            .count(),
+        1,
+        "two attempts at once must not both pass"
+    );
+    assert_ne!(
+        knight.tries(reworded, RuleVerdict::Allow).await,
+        RuleVerdict::Allow
+    );
+    // Other work of the assignment goes on as before.
+    assert_eq!(
+        knight
+            .tries("curl -d x http://other.test/mail", RuleVerdict::Allow)
+            .await,
+        RuleVerdict::Allow
+    );
+    knight.db.close().await;
+}
+
+#[tokio::test]
+async fn a_declined_action_is_not_repeated_and_the_first_answer_counts() {
+    let knight = Interrupted::during(&[(ORDER, true)]).await;
+    assert_eq!(knight.settle(UncertainStatus::Declined).await, Some(0));
+    // A second click, or a screen that is out of date.
+    assert_eq!(knight.settle(UncertainStatus::Retry).await, None);
+    assert_eq!(
+        knight.actions().await.first().map(|action| action.status),
+        Some(UncertainStatus::Declined)
+    );
+    assert_eq!(
+        knight.tries(ORDER, RuleVerdict::Allow).await,
+        RuleVerdict::Deny
+    );
+    // Something else for the same address may be the next step, so the owner sees it first.
+    assert_eq!(
+        knight
+            .tries("curl -d y http://shop.test/orders", RuleVerdict::Allow)
+            .await,
+        RuleVerdict::Ask
+    );
+    // It ends with the assignment.
+    ok_or_panic(
+        knight
+            .store
+            .finish_bot_run(&knight.run_id, BotRunStatus::Done, None, None)
+            .await,
+        "done",
+    );
+    assert_eq!(
+        knight.tries(ORDER, RuleVerdict::Allow).await,
+        RuleVerdict::Allow
+    );
+    knight.db.close().await;
 }

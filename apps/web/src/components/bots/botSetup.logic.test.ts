@@ -4,11 +4,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   addMemoryNote,
   capabilitySummaryBadges,
+  exportBotAsSkillMarkdown,
   isValidSkillFileName,
   normalizeSkillFileName,
   parseMemoryNotes,
   parseSoulSections,
   removeMemoryNote,
+  sanitizeExportFileName,
   serializeMemoryNotes,
   serializeSoulSections,
 } from "./botSetup.logic";
@@ -221,5 +223,31 @@ describe("Capability summary badges", () => {
       network: true,
       workers: true,
     });
+  });
+});
+
+describe("Skill pack export", () => {
+  it("normalizes export filenames into lowercase hyphenated SKILL.md names", () => {
+    expect(sanitizeExportFileName("Morning Recap!")).toBe("morning-recap-SKILL.md");
+    expect(sanitizeExportFileName("  ux_research / v2  ")).toBe("ux-research-v2-SKILL.md");
+    expect(sanitizeExportFileName("...")).toBe("knight-SKILL.md");
+  });
+
+  it("emits quoted YAML frontmatter, soul body, and optional playbooks", () => {
+    const basic = exportBotAsSkillMarkdown({
+      bot: { name: "PR Helper", slug: "pr-helper", purpose: 'Review "critical"\nPRs cleanly' },
+      soul: "# PR Helper\n\n## Purpose\nReview PRs.",
+      skills: [],
+    });
+    expect(basic).toBe(
+      '---\nname: "pr-helper"\ndescription: "Review \\"critical\\" PRs cleanly"\n---\n\n# PR Helper\n\n## Purpose\nReview PRs.\n',
+    );
+
+    const withSkills = exportBotAsSkillMarkdown({
+      bot: { name: "PR Helper", slug: "pr-helper", purpose: "Review PRs" },
+      soul: "# PR Helper",
+      skills: [{ name: "checklist.md", content: "- Check tests\n- Check types" }],
+    });
+    expect(withSkills).toContain("## Playbooks\n\n### checklist\n\n- Check tests\n- Check types");
   });
 });

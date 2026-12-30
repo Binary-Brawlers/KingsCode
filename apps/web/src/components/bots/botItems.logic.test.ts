@@ -86,7 +86,7 @@ describe("itemStatusLabel", () => {
 
 describe("itemEventActorLabel and itemEventKindLabel", () => {
   it("names the actor behind an event", () => {
-    expect(itemEventActorLabel("bot")).toBe("Bot");
+    expect(itemEventActorLabel("bot")).toBe("Knight");
     expect(itemEventActorLabel("user")).toBe("You");
     expect(itemEventActorLabel("someone")).toBe("someone");
   });

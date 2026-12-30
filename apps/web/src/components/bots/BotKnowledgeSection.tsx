@@ -280,7 +280,7 @@ export function BotKnowledgeSection({
         ? gt('Unlink folder "{name}"? Your files on disk will not be deleted.', {
             name: entry.title,
           })
-        : gt('Remove "{name}" from this specialist?', { name: entry.title });
+        : gt('Remove "{name}" from this knight?', { name: entry.title });
     if (busy || !window.confirm(prompt)) return;
     setBusy(true);
     setError(null);
@@ -405,7 +405,7 @@ export function BotKnowledgeSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
             {gt(
-              "Drop PDFs, docs, data files, or reference images here. Everything is indexed into this specialist's context automatically.",
+              "Drop PDFs, docs, data files, or reference images here. Everything is indexed into this knight's context automatically.",
             )}
           </p>
           <div className="flex items-center gap-2">

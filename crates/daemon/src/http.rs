@@ -119,6 +119,7 @@ pub struct PendingUploadToken {
 pub enum AssetTarget {
     Blob { blob_id: String },
     WorkspaceFile { cwd: String, path: String },
+    HostMediaFile { cwd: Option<String>, path: String },
 }
 
 #[derive(Debug, Clone)]
@@ -985,6 +986,48 @@ pub async fn asset_get_handler(
         AssetTarget::WorkspaceFile { cwd, path } => {
             let read_res = tokio::task::spawn_blocking(move || {
                 kingscode_git::workspace_fs::read_asset_file_bytes(&cwd, &path)
+            })
+            .await;
+            let (_abs_path, bytes, guessed_mime) = match read_res {
+                Ok(Ok(res)) => res,
+                Ok(Err(kingscode_git::GitError::OutsideRoot(msg))) => {
+                    return (StatusCode::FORBIDDEN, msg).into_response();
+                }
+                Ok(Err(kingscode_git::GitError::NotFound(msg))) => {
+                    return (StatusCode::NOT_FOUND, msg).into_response();
+                }
+                Ok(Err(err)) => {
+                    return (StatusCode::BAD_REQUEST, err.to_string()).into_response();
+                }
+                Err(err) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("asset task failed: {err}"),
+                    )
+                        .into_response();
+                }
+            };
+            let mime = match entry.mime_type {
+                Some(ref m) if !m.trim().is_empty() => m.as_str(),
+                _ => guessed_mime.as_str(),
+            };
+            let display_name = if entry.file_name.trim().is_empty() {
+                filename.as_str()
+            } else {
+                entry.file_name.as_str()
+            };
+            let bytes_len = u64::try_from(bytes.len()).ok();
+            build_asset_response(
+                Body::from(bytes),
+                bytes_len,
+                mime,
+                entry.disposition.as_deref(),
+                display_name,
+            )
+        }
+        AssetTarget::HostMediaFile { cwd, path } => {
+            let read_res = tokio::task::spawn_blocking(move || {
+                kingscode_git::workspace_fs::read_host_media_asset_file_bytes(cwd.as_deref(), &path)
             })
             .await;
             let (_abs_path, bytes, guessed_mime) = match read_res {

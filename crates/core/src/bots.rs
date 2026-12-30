@@ -244,13 +244,11 @@ fn truncate_chars(text: &str, max_chars: usize) -> &str {
 fn validate_bot_name(name: &str) -> Result<String, CoreError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err(CoreError::InvalidInput(
-            "bot name cannot be empty".to_string(),
-        ));
+        return Err(CoreError::InvalidInput("A knight needs a name".to_string()));
     }
     if trimmed.chars().count() > 80 {
         return Err(CoreError::InvalidInput(
-            "bot name must be 80 characters or fewer".to_string(),
+            "A knight's name can have at most 80 characters".to_string(),
         ));
     }
     Ok(trimmed.to_string())
@@ -341,6 +339,7 @@ fn validate_item_question(question: BotItemQuestion) -> Result<BotItemQuestion, 
         ask: ask.to_string(),
         options,
         recommended,
+        only_options: question.only_options,
     })
 }
 
@@ -1465,11 +1464,55 @@ impl CoreStore {
         summoned_by_bot_id: Option<&str>,
         collab_depth: i64,
     ) -> Result<BotRun, CoreError> {
+        self.begin_checkpointed_run(
+            bot_id,
+            automation_id,
+            subject,
+            summoned_by_bot_id,
+            collab_depth,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// # Errors
+    /// Returns a database error if saved requests cannot be read.
+    pub async fn knight_checkpoints(&self) -> Result<Vec<(String, String)>, CoreError> {
+        sqlx::query_as("SELECT id, checkpoint FROM bot_runs WHERE checkpoint IS NOT NULL")
+            .fetch_all(self.db().reader())
+            .await
+            .map_err(|err| db_err("knight_checkpoints", err))
+    }
+    /// # Errors
+    /// Returns a database error if the checkpoint cannot be removed.
+    pub async fn clear_knight_checkpoint(&self, id: &str) -> Result<(), CoreError> {
+        sqlx::query("UPDATE bot_runs SET checkpoint=NULL WHERE id=?")
+            .bind(id)
+            .execute(self.db().writer())
+            .await
+            .map(|_| ())
+            .map_err(|err| db_err("clear_knight_checkpoint", err))
+    }
+
+    /// # Errors
+    /// Returns a database error if this step already has a successor or cannot be saved.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn begin_checkpointed_run(
+        &self,
+        bot_id: &str,
+        automation_id: Option<&str>,
+        subject: Option<&str>,
+        summoned_by_bot_id: Option<&str>,
+        collab_depth: i64,
+        checkpoint: Option<&str>,
+        predecessor: Option<&str>,
+    ) -> Result<BotRun, CoreError> {
         let id = Uuid::new_v4().to_string();
         if let Err(err) = sqlx::query(
             "INSERT INTO bot_runs \
-             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms, checkpoint, predecessor) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(bot_id)
@@ -1479,6 +1522,8 @@ impl CoreStore {
         .bind(summoned_by_bot_id)
         .bind(collab_depth.max(0))
         .bind(now_epoch_ms())
+        .bind(checkpoint)
+        .bind(predecessor)
         .execute(self.db().writer())
         .await
         {
@@ -1821,7 +1866,7 @@ impl CoreStore {
         let now_ms = now_epoch_ms();
         match sqlx::query(
             "UPDATE bot_runs SET status = ?, error = ?, finished_at_ms = ? \
-             WHERE status IN (?, ?)",
+             WHERE checkpoint IS NULL AND status IN (?, ?)",
         )
         .bind(bot_run_status_str(BotRunStatus::Failed))
         .bind("KingsCode restarted during this run.")
@@ -1985,6 +2030,16 @@ impl CoreStore {
         {
             return Err(CoreError::InvalidInput(
                 "the item changed; read it again".to_string(),
+            ));
+        }
+
+        // KingsCode is waiting for this choice. Moving the item would leave its run waiting for good.
+        if existing.status == BotItemStatus::NeedsYou
+            && existing.question.as_ref().is_some_and(|question| question.only_options)
+            && (patch.status.is_some() || patch.question.is_some())
+        {
+            return Err(CoreError::InvalidInput(
+                "choose one of the answers to this question first".to_string(),
             ));
         }
 
@@ -2513,27 +2568,31 @@ impl CoreStore {
     ) -> Result<Vec<BotMessage>, CoreError> {
         let limit = limit.clamp(1, 200);
         let rows_res = match bot_id {
-            Some(id) => sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+            Some(id) => {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
                  LEFT JOIN bots fb ON fb.id = m.from_bot_id \
                  LEFT JOIN bots tb ON tb.id = m.to_bot_id \
                  WHERE m.from_bot_id = ? OR m.to_bot_id = ? \
                  ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT ?"
-            )))
-            .bind(id)
-            .bind(id)
-            .bind(limit)
-            .fetch_all(self.db().reader())
-            .await,
-            None => sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
+                )))
+                .bind(id)
+                .bind(id)
+                .bind(limit)
+                .fetch_all(self.db().reader())
+                .await
+            }
+            None => {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "SELECT {BOT_MESSAGE_COLUMNS} FROM bot_messages m \
                  LEFT JOIN bots fb ON fb.id = m.from_bot_id \
                  LEFT JOIN bots tb ON tb.id = m.to_bot_id \
                  ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT ?"
-            )))
-            .bind(limit)
-            .fetch_all(self.db().reader())
-            .await,
+                )))
+                .bind(limit)
+                .fetch_all(self.db().reader())
+                .await
+            }
         };
         let rows = match rows_res {
             Ok(rows) => rows,
@@ -2629,18 +2688,17 @@ impl CoreStore {
         to_run_id: &str,
         to_thread_id: Option<&str>,
     ) -> Result<(), CoreError> {
-        if let Err(err) =
-            sqlx::query(
-                "UPDATE bot_messages SET to_run_id = ?, \
+        if let Err(err) = sqlx::query(
+            "UPDATE bot_messages SET to_run_id = ?, \
                  to_thread_id = COALESCE(?, (SELECT thread_id FROM bot_runs WHERE id = ?)) \
                  WHERE id = ?",
-            )
-            .bind(to_run_id)
-            .bind(to_thread_id)
-            .bind(to_run_id)
-            .bind(message_id)
-            .execute(self.db().writer())
-            .await
+        )
+        .bind(to_run_id)
+        .bind(to_thread_id)
+        .bind(to_run_id)
+        .bind(message_id)
+        .execute(self.db().writer())
+        .await
         {
             return Err(db_err("set_bot_message_run", err));
         }

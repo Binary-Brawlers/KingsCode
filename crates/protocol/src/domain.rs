@@ -671,6 +671,10 @@ pub struct SystemInfo {
     #[serde(default)]
     #[ts(optional)]
     pub usage_budget: Option<bool>,
+    /// Can stop a discovered local dev server (`local_servers.stop`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub local_server_stop: Option<bool>,
     pub environment_id: String,
     pub app_name: String,
     pub version: String,

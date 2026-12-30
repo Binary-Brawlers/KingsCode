@@ -3,6 +3,8 @@
  * multi-agent desktop stage. Kept free of React and Tauri so it can be unit-tested directly.
  */
 import type { BotItem, BotMessageKind } from "@kingscode/protocol";
+import type { KnightLook } from "../knights/knightLook.logic";
+import type { KnightState } from "../knights/knightState.logic";
 import type { KingsBotEvent } from "./kingsBotEvents";
 import type { CompanionBot } from "./companion";
 import type { PetApproval, PetRequest, PetVoiceAction, PetWatchedThread } from "./botPet.logic";
@@ -39,10 +41,19 @@ export interface StageHitRect {
   readonly height: number;
 }
 
+export interface StageKnightView {
+  readonly look: KnightLook;
+  readonly state: KnightState;
+  /** How much of its reply has arrived. */
+  readonly writtenLength: number;
+}
+
 export interface StageAgent {
   readonly id: string;
   readonly kind: "bot" | "thread";
   readonly bot: CompanionBot;
+  /** How a specialist appears. Without it this is KingsBot, watching over a chat of KingsCode's own. */
+  readonly knight?: StageKnightView;
   readonly purpose?: string | null;
   readonly accentColor: string;
   readonly pinned: boolean;
@@ -238,6 +249,26 @@ export function computePeerGazeVector(
     x: Math.max(-1, Math.min(1, dx / dist)),
     y: Math.max(-1, Math.min(1, dy / dist)),
   };
+}
+
+/** From a character's top edge to its middle, where the line to its partner starts. */
+const LINK_START_Y = 68;
+/** How far the label stays above the higher of the two, clear of plumes and crowns. */
+const LINK_LABEL_GAP = 14;
+
+/** The line between two that work together, and the label on top of its bow. */
+export function peerLinkShape(
+  from: StagePosition,
+  to: StagePosition,
+): { readonly path: string; readonly label: StagePosition } {
+  const [x1, y1] = [from.x + STAGE_AGENT_WIDTH / 2, from.y + LINK_START_Y];
+  const [x2, y2] = [to.x + STAGE_AGENT_WIDTH / 2, to.y + LINK_START_Y];
+  const x = (x1 + x2) / 2;
+  const bow = Math.max(LINK_START_Y + LINK_LABEL_GAP, Math.hypot(x2 - x1, y2 - y1) * 0.11);
+  const y = Math.max(STAGE_MARGIN, Math.min(y1, y2) - bow);
+  // The middle of the curve lies halfway between its ends and its control point.
+  const pull = 2 * y - (y1 + y2) / 2;
+  return { path: `M ${x1} ${y1} Q ${x} ${pull} ${x2} ${y2}`, label: { x, y } };
 }
 
 /** Active collaboration links (< 12s old) where both sender and receiver are visible on stage. */

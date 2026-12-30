@@ -287,7 +287,7 @@ export function useThreadActionMenu(input: {
           return;
         case "allow-bots":
         case "disallow-bots":
-          await reportFailure(m(msg("Failed to change bot access")), () =>
+          await reportFailure(m(msg("Failed to change knight access")), () =>
             setThreadBotManager(threadRef, action === "allow-bots"),
           );
           return;

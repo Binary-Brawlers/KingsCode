@@ -37,7 +37,7 @@ use super::{
 use crate::ws::ConnectionSubscriptions;
 use crate::{DaemonState, bot_home, bot_rpc};
 
-const CARD_LABEL: &str = "KingsCode bots";
+const CARD_LABEL: &str = "KingsCode knights";
 const MAX_NAME_CHARS: usize = 80;
 const MAX_PURPOSE_CHARS: usize = 1_000;
 const MAX_INSTRUCTIONS_CHARS: usize = 16_000;
@@ -54,9 +54,9 @@ const MAX_CARD_CHARS: usize = 4_000;
 /// How much of a new bot's instructions its card quotes when the bot has no extra access.
 const CARD_EXCERPT_CHARS: usize = 400;
 
-const NOT_ALLOWED: &str = "This thread cannot manage bots. The user can allow it with \"Allow managing bots\" in this thread's menu.";
-const PLAN_MODE: &str = "Plan-mode threads can look at bots but not change them.";
-const BOT_CHANGED: &str = "The bot changed while waiting for the user. Nothing was changed.";
+const NOT_ALLOWED: &str = "This thread cannot manage knights (bots). The user can allow it with \"Allow managing knights\" in this thread's menu.";
+const PLAN_MODE: &str = "Plan-mode threads can look at knights (bots) but not change them.";
+const BOT_CHANGED: &str = "The knight changed while waiting for the user. Nothing was changed.";
 
 /// Whether `thread` may use these tools at all.
 pub(super) fn is_manager(thread: &Thread) -> bool {
@@ -119,7 +119,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "bots_list",
-            description: "List every bot: its id, purpose, access, whether it is paused, and how many of its items wait on the user.",
+            description: "List every knight. A knight is the user's own specialist agent; the app calls it a knight, these tools call it a bot. Gives its id, purpose, access, whether it is paused, and how many of its items wait on the user.",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         ToolSpec {
@@ -137,7 +137,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "bots_create",
-            description: "Create a bot. The user approves it on a card. A new bot does nothing until it has a schedule or trigger (bots_schedule_save, bots_trigger_save) or is run with bots_run_now.",
+            description: "Create a knight (a bot, in these tools): a specialist agent of the user's own. Call it a knight when you talk to the user. The user approves it on a card. A new knight does nothing until it has a schedule or trigger (bots_schedule_save, bots_trigger_save) or is run with bots_run_now.",
             input_schema: json!({
                 "type": "object",
                 "properties": profile_properties("What it may do without asking. Defaults to approval-required."),
@@ -568,7 +568,7 @@ async fn reach(ctx: &ToolContext, bot: &Bot) -> Result<RuntimeMode, String> {
 }
 
 /// Lets `caller` do something to `bot`, asking the user first when the bot has, or is about to
-/// get (`new_access`), more access than the thread. `action` completes "… the bot".
+/// get (`new_access`), more access than the thread. `action` completes "… the knight".
 async fn allow_change(
     ctx: &ToolContext,
     caller: &Thread,
@@ -604,14 +604,14 @@ async fn allow_change(
         ),
     };
     let question = format!(
-        "{action} the bot \"{}\". {access}{details}",
+        "{action} the knight \"{}\". {access}{details}",
         on_one_line(&bot.name)
     );
     if let Err(message) = ask_to_allow(
         ctx,
         caller,
         CARD_LABEL,
-        "Allow this change to a bot?",
+        "Allow this change to a knight?",
         &question,
     )
     .await
@@ -947,7 +947,7 @@ async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Err(message) => return Err(message),
     };
     let question = format!(
-        "Create the bot \"{}\". Access: {}{}.{details}",
+        "Create the knight \"{}\". Access: {}{}.{details}",
         on_one_line(&name),
         access_name(access),
         if has_extra_access {
@@ -957,7 +957,7 @@ async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         },
     );
     if let Err(message) =
-        ask_to_allow(ctx, &caller, CARD_LABEL, "Create this bot?", &question).await
+        ask_to_allow(ctx, &caller, CARD_LABEL, "Create this knight?", &question).await
     {
         return Err(message);
     }
@@ -1116,11 +1116,11 @@ async fn delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Err(message) => return Err(message),
     };
     let question = format!(
-        "Delete the bot \"{}\", with its schedules and triggers. Its chats are archived.",
+        "Delete the knight \"{}\", with its schedules and triggers. Its chats are archived.",
         on_one_line(&bot.name)
     );
     if let Err(message) =
-        ask_to_allow(ctx, &caller, CARD_LABEL, "Delete this bot?", &question).await
+        ask_to_allow(ctx, &caller, CARD_LABEL, "Delete this knight?", &question).await
     {
         return Err(message);
     }

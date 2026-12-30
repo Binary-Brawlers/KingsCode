@@ -17,6 +17,10 @@ const RECENT_FINISH_WINDOW_MS = 5 * 60_000;
 
 /** What the page knows about one bot beyond its row: its latest runs, open items and triggers. */
 export interface BotSummary {
+  /** Its running work asks for a permission. */
+  readonly awaitingApproval?: boolean;
+  /** Its running work asked a question in the chat. */
+  readonly awaitingAnswer?: boolean;
   /** Newest first. */
   readonly runs: ReadonlyArray<BotRun>;
   /** Open items only. */
@@ -38,14 +42,25 @@ export function activeBotRun(summary: BotSummary): BotRun | null {
   return summary.runs.find((run) => run.status === "running" || run.status === "queued") ?? null;
 }
 
+/** Whether the running work stands still until the user makes a choice about it. */
+export function runAwaitsChoice(run: BotRun, summary: BotSummary): boolean {
+  return needsYouItems(summary).some(
+    (item) =>
+      item.question?.onlyOptions === true &&
+      item.links.some((link) => link.type === "thread" && link.threadId === run.threadId),
+  );
+}
+
 /**
- * The mood a bot's avatar shows: paused beats working/backup, which beats a question, then
- * failure, then a recently finished run (when `nowMs` is passed), then idle.
+ * The mood a bot's avatar shows: paused first, then work that waits for the user, then
+ * working/backup, then an open question, then failure, then a recently finished run (when `nowMs` is passed), then idle.
  */
 export function botMood(bot: Bot, summary: BotSummary, nowMs?: number): BotMood {
   if (bot.paused) return "paused";
+  if (summary.awaitingApproval || summary.awaitingAnswer) return "needs-you";
   const running = activeBotRun(summary);
   if (running !== null) {
+    if (runAwaitsChoice(running, summary)) return "needs-you";
     return running.usedBackup ? "backup" : "working";
   }
   if (needsYouItems(summary).length > 0) return "needs-you";
