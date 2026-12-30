@@ -11,7 +11,7 @@ import type {
   ProjectListResult,
 } from "@kingscode/protocol";
 import type { EnvironmentId } from "@kingscode/contracts";
-import { ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { ShieldCheckIcon, TrashIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -207,7 +207,7 @@ export function ApprovalRulesPanel({
                     onClick={() => void handleDelete(rule.id)}
                     aria-label={gt("Delete approval rule {pattern}", { pattern: rule.pattern })}
                   >
-                    <Trash2Icon className="size-3.5" />
+                    <TrashIcon className="size-3.5" />
                     <span>{isDeleting ? gt("Deleting…") : gt("Delete")}</span>
                   </Button>
                 </div>

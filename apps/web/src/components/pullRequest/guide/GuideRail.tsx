@@ -1,6 +1,6 @@
 import type { PullRequestReviewGuideStop } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 

@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@kingscode/contracts";
 import { T, useGT } from "gt-react";
-import { LayersIcon } from "lucide-react";
+import { StackIcon } from "@phosphor-icons/react";
 
 import { Button } from "../ui/button";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
@@ -23,7 +23,7 @@ export function ProjectsSettings() {
               size="xs"
               onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
             >
-              <LayersIcon />
+              <StackIcon />
               <T>Show all environments</T>
             </Button>
           ) : null}

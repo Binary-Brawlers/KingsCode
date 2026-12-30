@@ -19,7 +19,7 @@ import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
 } from "@kingscode/contracts";
-import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, LockIcon, ChatIcon, MinusIcon } from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -58,7 +58,7 @@ export function FeedbackRequestCard(props: {
                   {m(TITLE)} · {display.label}
                 </>
               }
-              trailing={<ChevronDownIcon className="size-3.5 text-icon-muted" aria-hidden />}
+              trailing={<CaretDownIcon className="size-3.5 text-icon-muted" aria-hidden />}
             />
           }
         />
@@ -125,7 +125,7 @@ function PendingFeedbackRequest(props: {
     >
       <div className="flex min-w-0 flex-col gap-1">
         <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-          <MessageSquareIcon className="size-3.5 shrink-0 text-icon-muted" aria-hidden />
+          <ChatIcon className="size-3.5 shrink-0 text-icon-muted" aria-hidden />
           <T>Send this report to the KingsCode team?</T>
         </h3>
         <p className="text-xs text-muted-foreground">
@@ -194,7 +194,7 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
       {preview.trace !== null ? (
         <Collapsible>
           <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ChevronDownIcon className="size-3.5" aria-hidden />
+            <CaretDownIcon className="size-3.5" aria-hidden />
             {feedbackTraceSummary(preview.trace, m)}
           </CollapsibleTrigger>
           <CollapsiblePanel>

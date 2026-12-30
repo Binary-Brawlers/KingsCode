@@ -1,5 +1,5 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, CaretRightIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
@@ -90,7 +90,7 @@ function MenuSearchInput({
             className="pointer-events-none absolute top-1.5 left-0"
           />
         ) : (
-          <SearchIcon
+          <MagnifyingGlassIcon
             aria-hidden="true"
             className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"
           />
@@ -201,20 +201,11 @@ function MenuCheckboxItem({
           <MenuPrimitive.CheckboxItemIndicator
             className={cn("col-start-1", variant === "icon" && "-mx-0.5")}
           >
-            <svg
+            <CheckIcon
+              aria-hidden="true"
               className={variant === "icon" ? "size-3.5" : undefined}
-              fill="none"
-              height="24"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="1.75"
-              viewBox="0 0 24 24"
-              width="24"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
-            </svg>
+              weight="bold"
+            />
           </MenuPrimitive.CheckboxItemIndicator>
           <span className="col-start-2">{children}</span>
         </>
@@ -349,7 +340,7 @@ function MenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="-me-0.5 ms-auto opacity-80" />
+      <CaretRightIcon className="-me-0.5 ms-auto opacity-80" />
     </MenuPrimitive.SubmenuTrigger>
   );
 }

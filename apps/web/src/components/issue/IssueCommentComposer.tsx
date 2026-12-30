@@ -1,7 +1,7 @@
 import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import type { EnvironmentId, IssueRef } from "@kingscode/contracts";
 import { msg, useGT } from "gt-react";
-import { ArrowUpIcon } from "lucide-react";
+import { ArrowUpIcon } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";

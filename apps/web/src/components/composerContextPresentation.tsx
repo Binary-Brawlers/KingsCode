@@ -11,7 +11,7 @@ import type {
 } from "@kingscode/contracts";
 import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachments";
 import { videoMimeType } from "@kingscode/shared/video";
-import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+import { ChatCircleIcon, CursorClickIcon } from "@phosphor-icons/react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -350,7 +350,7 @@ function ReviewCommentContextChip(props: {
   const messages = useMessages();
   return (
     <ContextChip
-      icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
+      icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <ChatCircleIcon />}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={
         props.isPullRequest
@@ -441,7 +441,7 @@ function PreviewAnnotationContextChip(props: {
   const m = useMessages();
   return (
     <ContextChip
-      icon={<MousePointerClickIcon />}
+      icon={<CursorClickIcon />}
       label={previewAnnotationContextLabel(props.annotation, m)}
       kindLabel={msg("Preview annotation")}
       details={

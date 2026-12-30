@@ -23,13 +23,13 @@ import { resolveUserMessagePresentation } from "@kingscode/client-runtime/user-m
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
-  CalendarClockIcon,
-  ChevronDownIcon,
-  Clock3Icon,
-  MessagesSquareIcon,
-  PencilIcon,
+  CalendarDotsIcon,
+  CaretDownIcon,
+  ClockIcon,
+  ChatsIcon,
+  PencilSimpleIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
@@ -468,7 +468,7 @@ export function QueuedRunsControl({
                 ) : null}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
-                    <Clock3Icon aria-hidden className="size-3" />
+                    <ClockIcon aria-hidden className="size-3" />
                     <T>Saving</T>
                   </span>
                 ) : null}
@@ -512,7 +512,7 @@ export function QueuedRunsControl({
                             }
                           }}
                         >
-                          <PencilIcon />
+                          <PencilSimpleIcon />
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
@@ -589,7 +589,7 @@ export function QueuedRunsControl({
                     "{count, plural, one {Show all {count} queued} other {Show all {count} queued}}",
                     { count: items.length },
                   )}
-              <ChevronDownIcon
+              <CaretDownIcon
                 aria-hidden
                 className={cn(
                   "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
@@ -637,14 +637,14 @@ function QueuedMessage(props: {
   const fold =
     attribution === "automation"
       ? {
-          icon: CalendarClockIcon,
+          icon: CalendarDotsIcon,
           label: gt("Automation"),
           fitLabel: true,
           summary: taskTitle ?? props.previewText.split(/\r?\n/, 1)[0] ?? "",
         }
       : attribution === "agent"
         ? {
-            icon: MessagesSquareIcon,
+            icon: ChatsIcon,
             label:
               senderTitle ||
               gt("Agent", { $context: "fallback name of the agent that sent a message" }),

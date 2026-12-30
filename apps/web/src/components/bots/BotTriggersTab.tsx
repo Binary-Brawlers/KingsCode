@@ -11,7 +11,7 @@ import type {
   ScheduledTaskRunStatus,
 } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
-import { PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { PencilSimpleIcon, PlayIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 
 import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
@@ -161,11 +161,11 @@ function ScheduleRow({
           <span>{gt("Run now")}</span>
         </Button>
         <Button size="xs" variant="outline" disabled={busy} onClick={onEdit}>
-          <PencilIcon className="size-3" />
+          <PencilSimpleIcon className="size-3" />
           <span>{gt("Edit")}</span>
         </Button>
         <Button size="xs" variant="destructive-outline" disabled={busy} onClick={onDelete}>
-          <Trash2Icon className="size-3" />
+          <TrashIcon className="size-3" />
           <span>{gt("Delete")}</span>
         </Button>
       </div>
@@ -230,11 +230,11 @@ function EventTriggerRow({
           <span>{gt("Run now")}</span>
         </Button>
         <Button size="xs" variant="outline" disabled={busy} onClick={onEdit}>
-          <PencilIcon className="size-3" />
+          <PencilSimpleIcon className="size-3" />
           <span>{gt("Edit")}</span>
         </Button>
         <Button size="xs" variant="destructive-outline" disabled={busy} onClick={onDelete}>
-          <Trash2Icon className="size-3" />
+          <TrashIcon className="size-3" />
           <span>{gt("Delete")}</span>
         </Button>
       </div>

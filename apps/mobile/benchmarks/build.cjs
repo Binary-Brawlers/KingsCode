@@ -15,7 +15,7 @@ const Metro = require(expoRequire.resolve("metro"));
 
 const REAL_REACT_NATIVE = "react-native/Libraries/Renderer/implementations/ReactFabric-prod";
 const nativePackages =
-  /^(expo($|[-/])|@expo\/ui|react-native-(safe-area-context|screens|webview)|@react-native-async-storage\/)/;
+  /^(expo($|[-/])|@expo\/ui|react-native-(safe-area-context|screens|svg|webview)|@react-native-async-storage\/)/;
 
 async function build(output) {
   process.chdir(appRoot);

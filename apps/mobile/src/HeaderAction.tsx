@@ -2,23 +2,27 @@ import { Stack } from "expo-router";
 import { Platform, Pressable } from "react-native";
 
 import { useBrowserColors } from "./browserRows.tsx";
-import { SymbolView, type SymbolName } from "./SymbolView.tsx";
+import { nativeToolbarIcon, type NativeToolbarIconName } from "./nativeToolbarIcons.ts";
+import { SymbolView } from "./SymbolView.tsx";
 
 type HeaderActionProps = {
   placement?: "left" | "right";
-  icon: SymbolName;
+  icon: NativeToolbarIconName;
   accessibilityLabel: string;
   onPress: () => void;
   disabled?: boolean;
 };
 
-/** Android's native Stack.Toolbar silently drops buttons with SF Symbol strings. */
-export function HeaderAction({ placement = "right", ...button }: HeaderActionProps) {
+export function HeaderAction({ placement = "right", icon, ...button }: HeaderActionProps) {
   const colors = useBrowserColors();
   if (Platform.OS === "ios") {
     return (
       <Stack.Toolbar placement={placement}>
-        <Stack.Toolbar.Button {...button} />
+        <Stack.Toolbar.Button
+          {...button}
+          icon={nativeToolbarIcon(icon)}
+          iconRenderingMode="template"
+        />
       </Stack.Toolbar>
     );
   }
@@ -38,7 +42,7 @@ export function HeaderAction({ placement = "right", ...button }: HeaderActionPro
         opacity: button.disabled ? 0.4 : pressed ? 0.65 : 1,
       })}
     >
-      <SymbolView name={button.icon} size={24} tintColor={colors.accent} />
+      <SymbolView name={icon} size={24} tintColor={colors.accent} />
     </Pressable>
   );
   return (

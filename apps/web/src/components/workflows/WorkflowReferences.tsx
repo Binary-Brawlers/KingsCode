@@ -6,7 +6,7 @@ import {
 import type { EnvironmentId, WorkflowRunReference, WorkflowRunSubject } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
+import { CheckCircleIcon, RecordIcon, ArrowSquareOutIcon, LinkIcon } from "@phosphor-icons/react";
 
 import { isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
@@ -35,11 +35,11 @@ function referenceGlyph(reference: Shown) {
   if (workflowReferenceIssue(reference) !== null) {
     return reference.state === "closed"
       ? {
-          Icon: CircleCheckIcon,
+          Icon: CheckCircleIcon,
           toneClassName: PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
         }
       : {
-          Icon: CircleDotIcon,
+          Icon: RecordIcon,
           toneClassName: PULL_REQUEST_STATE_PRESENTATION.open.toneClassName,
           ...unknown,
         };
@@ -196,7 +196,7 @@ export function WorkflowReferencePanel({
           render={<a href={reference.url} target="_blank" rel="noreferrer" />}
         >
           <T>Open</T>
-          <ExternalLinkIcon aria-hidden />
+          <ArrowSquareOutIcon aria-hidden />
         </Button>
       )}
     </div>

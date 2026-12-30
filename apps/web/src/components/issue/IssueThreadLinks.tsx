@@ -9,7 +9,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@kingscode/contracts";
-import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
+import { LinkSimpleIcon, LinkSimpleBreakIcon, ChatIcon } from "@phosphor-icons/react";
 import { msg, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -144,7 +144,7 @@ export function IssueThreadLinks({
                 })
               }
             >
-              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <ChatIcon aria-hidden className="size-3.5" />
               <span aria-hidden>{linkedThreads.length || "?"}</span>
             </Button>
           }
@@ -177,9 +177,9 @@ export function IssueThreadLinks({
           }
         >
           {linkedHere ? (
-            <Link2OffIcon aria-hidden className="size-3.5" />
+            <LinkSimpleBreakIcon aria-hidden className="size-3.5" />
           ) : (
-            <Link2Icon aria-hidden className="size-3.5" />
+            <LinkSimpleIcon aria-hidden className="size-3.5" />
           )}
         </SharedTooltipTrigger>
       ) : null}

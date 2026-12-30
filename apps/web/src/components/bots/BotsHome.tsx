@@ -6,7 +6,7 @@ import type { Bot, BotTemplate } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, PictureInPicture2Icon, PlusIcon } from "lucide-react";
+import { CaretDownIcon, PictureInPictureIcon, PlusIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
@@ -85,7 +85,7 @@ function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
           className="absolute top-3 right-3 border-transparent bg-black/75 text-white shadow-none hover:bg-black/90 dark:bg-black/75 dark:hover:bg-black/90"
           onClick={() => void openWindow()}
         >
-          <PictureInPicture2Icon />
+          <PictureInPictureIcon />
           {gt("Open in a window")}
         </Button>
       ) : null}
@@ -161,7 +161,7 @@ function TableTalk() {
   return (
     <details className="group/talk px-3 text-sm">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden="true"
           className="size-4 -rotate-90 transition-transform group-open/talk:rotate-0"
         />

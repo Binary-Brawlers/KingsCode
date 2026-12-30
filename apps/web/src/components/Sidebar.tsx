@@ -77,12 +77,12 @@ import {
 
 import {
   CheckIcon,
-  ChevronDownIcon,
+  CaretDownIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
-  SettingsIcon,
-} from "lucide-react";
+  GearSixIcon,
+} from "@phosphor-icons/react";
 import {
   useCallback,
   useEffect,
@@ -978,7 +978,7 @@ function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }
       {props.children}
       {props.isSelected ? (
         <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
+          <CheckIcon className="size-2 text-primary-foreground" weight="bold" aria-hidden />
         </span>
       ) : null}
     </span>
@@ -4070,7 +4070,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       void handleProjectSettings(event, project);
                                     }}
                                   >
-                                    <SettingsIcon className="size-3.5" />
+                                    <GearSixIcon className="size-3.5" />
                                   </Button>
                                 }
                               />
@@ -4781,7 +4781,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
                       >
                         {/* Plus means "add", so revealing more uses a chevron. */}
-                        <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                        <CaretDownIcon aria-hidden className="size-4 shrink-0" />
                         {olderSettledShelf.loading
                           ? gt("Loading")
                           : olderSettledShelf.failed

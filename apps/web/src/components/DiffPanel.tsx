@@ -16,17 +16,17 @@ import {
 import {
   ArrowRightIcon,
   CheckIcon,
-  ChevronDownIcon,
-  Columns2Icon,
-  FlaskConicalOffIcon,
-  FolderTreeIcon,
-  PilcrowIcon,
-  Rows3Icon,
-  TextWrapIcon,
-  ChevronRightIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  ColumnsIcon,
+  TestTubeIcon,
+  TreeViewIcon,
+  ParagraphIcon,
+  RowsIcon,
+  KeyReturnIcon,
+  CaretRightIcon,
+  ArrowsInLineVerticalIcon,
+  CaretUpDownIcon,
+} from "@phosphor-icons/react";
 import * as Schema from "effect/Schema";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
@@ -188,9 +188,9 @@ function DiffFileCollapseToggle({
       label={collapsed ? gt("Expand diff") : gt("Collapse diff")}
     >
       {collapsed ? (
-        <ChevronRightIcon className="size-4 text-muted-foreground/80" />
+        <CaretRightIcon className="size-4 text-muted-foreground/80" />
       ) : (
-        <ChevronDownIcon className="size-4 text-muted-foreground/80" />
+        <CaretDownIcon className="size-4 text-muted-foreground/80" />
       )}
     </SharedTooltipTrigger>
   );
@@ -992,7 +992,7 @@ export default function DiffPanel({
             data-workspace-focus-default
           >
             <span className="truncate">{selectedScopeLabel}</span>
-            <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+            <CaretDownIcon className="size-3.5 shrink-0 opacity-70" />
           </DropdownMenuTrigger>
           {headerCommitSha !== null ? (
             selectedCommitUrl ? (
@@ -1181,7 +1181,7 @@ export default function DiffPanel({
               })}
             >
               <span className="truncate">{gitRepository?.name ?? threadFolderName}</span>
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+              <CaretDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 max-w-72">
               <DropdownMenuRadioGroup
@@ -1216,7 +1216,7 @@ export default function DiffPanel({
               })}
             >
               <span className="truncate">{selectedSection?.name ?? gt("All repositories")}</span>
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+              <CaretDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 max-w-72">
               <DropdownMenuRadioGroup
@@ -1293,7 +1293,7 @@ export default function DiffPanel({
                 })}
               >
                 <span className="min-w-0 truncate">{comparisonBaseRef}</span>
-                <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+                <CaretDownIcon className="size-3.5 shrink-0 opacity-70" />
               </ComboboxTrigger>
               <ComboboxPopup
                 align="start"
@@ -1435,9 +1435,9 @@ export default function DiffPanel({
             label={allDiffFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
           >
             {allDiffFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
+              <CaretUpDownIcon className="size-3.5" />
             ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
+              <ArrowsInLineVerticalIcon className="size-3.5" />
             )}
           </SharedTooltipTrigger>
         )}
@@ -1455,10 +1455,10 @@ export default function DiffPanel({
             }}
           >
             <Toggle aria-label={gt("Stacked diff view")} value="stacked">
-              <Rows3Icon className="size-3.5" />
+              <RowsIcon className="size-3.5" />
             </Toggle>
             <Toggle aria-label={gt("Split diff view")} value="split">
-              <Columns2Icon className="size-3.5" />
+              <ColumnsIcon className="size-3.5" />
             </Toggle>
           </ToggleGroup>
         </span>
@@ -1478,7 +1478,7 @@ export default function DiffPanel({
           }
           label={wordWrap ? gt("Disable line wrapping") : gt("Enable line wrapping")}
         >
-          <TextWrapIcon className="size-3.5" />
+          <KeyReturnIcon className="size-3.5" />
         </SharedTooltipTrigger>
         <SharedTooltipTrigger
           render={
@@ -1498,7 +1498,7 @@ export default function DiffPanel({
             diffIgnoreWhitespace ? gt("Show whitespace changes") : gt("Hide whitespace changes")
           }
         >
-          <PilcrowIcon className="size-3.5" />
+          <ParagraphIcon className="size-3.5" />
         </SharedTooltipTrigger>
         {testFileCount > 0 && (
           <SharedTooltipTrigger
@@ -1520,7 +1520,7 @@ export default function DiffPanel({
                 : gt("Hide test files")
             }
           >
-            <FlaskConicalOffIcon className="size-3.5" />
+            <TestTubeIcon className="size-3.5" />
           </SharedTooltipTrigger>
         )}
         {diffFileKeys.length > 0 && (
@@ -1536,7 +1536,7 @@ export default function DiffPanel({
             }
             label={fileTreeOpen ? gt("Hide file tree") : gt("Show file tree")}
           >
-            <FolderTreeIcon className="size-3.5" />
+            <TreeViewIcon className="size-3.5" />
           </SharedTooltipTrigger>
         )}
       </div>

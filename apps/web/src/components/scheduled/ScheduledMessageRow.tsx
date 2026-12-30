@@ -8,7 +8,7 @@ import {
 import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { formatSendLaterRemaining } from "@kingscode/client-runtime/send-later-time";
 import { T, useGT } from "gt-react";
-import { ArrowUpIcon, CalendarClockIcon, PencilIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CalendarDotsIcon, PencilSimpleIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -65,7 +65,7 @@ export function ScheduledMessageRow({
   const sentAtMs = message.delivery?.startedAtMs ?? null;
   const problem = scheduledMessageProblem(message, format.resolve);
   const needsUser = scheduledMessageOpenView(message) === "attention";
-  const Icon = needsUser ? TriangleAlertIcon : CalendarClockIcon;
+  const Icon = needsUser ? WarningIcon : CalendarDotsIcon;
   const disabled = !canOperate || actions.busy;
   return (
     <article
@@ -125,7 +125,7 @@ export function ScheduledMessageRow({
                 disabled={disabled}
                 onClick={() => setEditing(true)}
               >
-                <PencilIcon />
+                <PencilSimpleIcon />
                 <T context="verb">Edit</T>
               </Button>
               <Button
@@ -134,7 +134,7 @@ export function ScheduledMessageRow({
                 disabled={disabled}
                 onClick={() => void actions.reschedule()}
               >
-                <CalendarClockIcon />
+                <CalendarDotsIcon />
                 <T context="verb">Reschedule</T>
               </Button>
             </>

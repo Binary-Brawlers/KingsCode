@@ -1,19 +1,19 @@
 import { Spinner } from "~/components/ui/spinner";
 
 import {
-  AlertTriangleIcon,
+  WarningIcon,
   CheckIcon,
-  ArrowUpCircleIcon,
+  ArrowCircleUpIcon,
   CopyIcon,
-  DownloadIcon,
-  ExternalLinkIcon,
-  LayersIcon,
+  DownloadSimpleIcon,
+  ArrowSquareOutIcon,
+  StackIcon,
   PlusIcon,
-  Trash2Icon,
+  TrashIcon,
   XIcon,
   LockIcon,
   LockOpenIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
@@ -645,7 +645,7 @@ function ProjectOverrideInheritance({
           </>
         }
       >
-        <LayersIcon className="size-3 text-primary" />
+        <StackIcon className="size-3 text-primary" />
       </SharedTooltipTrigger>
       <PopoverPopup align="end" width="md" padding="none">
         <ol role="list" className="px-3 py-2.5 text-sm">
@@ -840,7 +840,7 @@ export function ProviderInstanceCard({
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
-  const VersionAdvisoryIcon = hasCompatibilityWarning ? AlertTriangleIcon : ArrowUpCircleIcon;
+  const VersionAdvisoryIcon = hasCompatibilityWarning ? WarningIcon : ArrowCircleUpIcon;
   const onRunVersionAction = readOnly
     ? undefined
     : versionAdvisory?.targetVersion
@@ -1099,7 +1099,7 @@ export function ProviderInstanceCard({
               disabled={isUpdating}
               onClick={onRunVersionAction}
             >
-              {isUpdating ? <Spinner /> : <DownloadIcon />}
+              {isUpdating ? <Spinner /> : <DownloadSimpleIcon />}
               {isUpdating
                 ? gt("Updating")
                 : versionAdvisory.targetVersion
@@ -1268,7 +1268,7 @@ export function ProviderInstanceCard({
             onClick={onDelete}
             aria-label={gt("Delete instance {instanceId}", { instanceId })}
           >
-            <Trash2Icon />
+            <TrashIcon />
           </Button>
         ) : null}
       </span>
@@ -1309,7 +1309,7 @@ export function ProviderInstanceCard({
             className="w-fit"
             disabled={readOnly}
           >
-            <ExternalLinkIcon />
+            <ArrowSquareOutIcon />
             <T>Continue authentication</T>
           </Button>
         </div>

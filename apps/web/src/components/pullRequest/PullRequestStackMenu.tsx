@@ -5,7 +5,7 @@ import type {
   PullRequestMergeMethod,
 } from "@kingscode/contracts";
 import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
-import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ClockIcon, ArrowsClockwiseIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
@@ -237,7 +237,7 @@ export function PullRequestStackMenu({
             >
               <PullRequestGlyph.stack aria-hidden className="size-3.5" /> {position}/
               {stack.layers.length}
-              {onRetry ? <TriangleAlertIcon aria-hidden className="size-3 text-warning" /> : null}
+              {onRetry ? <WarningIcon aria-hidden className="size-3 text-warning" /> : null}
             </MenuTrigger>
           }
           label={
@@ -305,7 +305,7 @@ export function PullRequestStackMenu({
                   disabled={rebaseDisabled}
                   onClick={() => setConfirmation("update-branch")}
                 >
-                  <RefreshCwIcon aria-hidden />
+                  <ArrowsClockwiseIcon aria-hidden />
                   <T>Rebase stack</T>
                 </MenuItem>
               ) : null}

@@ -1,7 +1,7 @@
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@kingscode/contracts";
 import { getProviderOptionCurrentValue } from "@kingscode/shared/model";
 import { msg, T } from "gt-react";
-import { ZapIcon } from "lucide-react";
+import { LightningIcon, type IconProps } from "@phosphor-icons/react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { UltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";
@@ -46,6 +46,10 @@ export function getTraitsSpeedDisplay(
   return null;
 }
 
+function FastLightningIcon(props: IconProps) {
+  return <LightningIcon weight="fill" {...props} />;
+}
+
 export function TraitsSpeedIcon({
   provider,
   speedIcon,
@@ -58,10 +62,10 @@ export function TraitsSpeedIcon({
   return (
     <>
       <ComposerControlIcon
-        icon={speedIcon === "ultrafast" ? UltrafastIcon : ZapIcon}
+        icon={speedIcon === "ultrafast" ? UltrafastIcon : FastLightningIcon}
         size={size}
         className={cn(
-          "fill-current opacity-80",
+          "opacity-80",
           size === "xs"
             ? "text-current"
             : provider === "claudeAgent"

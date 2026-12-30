@@ -1,6 +1,6 @@
 import type { DesktopPreviewColorScheme } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
+import { MinusIcon, DotsThreeVerticalIcon, PlusIcon, ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -72,7 +72,7 @@ const MenuTriggerButton = () => {
         </>
       }
     >
-      <MoreVertical />
+      <DotsThreeVerticalIcon />
     </SharedTooltipTrigger>
   );
 };
@@ -158,7 +158,7 @@ export function PreviewMoreMenu({
               aria-label={gt("Zoom out")}
               disabled={disabled}
             >
-              <Minus />
+              <MinusIcon />
             </Button>
             <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
               {zoomLabel}
@@ -181,7 +181,7 @@ export function PreviewMoreMenu({
               aria-label={gt("Reset zoom")}
               disabled={disabled}
             >
-              <RotateCcw />
+              <ArrowCounterClockwiseIcon />
             </Button>
           </span>
         </MenuItem>

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
+import { DownloadSimpleIcon, ArrowSquareOutIcon } from "@phosphor-icons/react";
 
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { Button } from "../ui/button";
@@ -41,7 +41,7 @@ export function OpenMediaLink(props: {
         />
       }
     >
-      {isBlob ? <DownloadIcon /> : <ExternalLinkIcon />}
+      {isBlob ? <DownloadSimpleIcon /> : <ArrowSquareOutIcon />}
       {originalUrl ? gt("Open original") : isBlob ? gt("Download video") : gt("Open in browser")}
     </Button>
   );

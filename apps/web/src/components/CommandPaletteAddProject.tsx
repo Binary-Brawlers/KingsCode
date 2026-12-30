@@ -4,7 +4,7 @@ import {
 } from "@kingscode/client-runtime/operations/projects";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import type { SourceControlProviderKind } from "@kingscode/contracts";
-import { FolderGit2Icon, LinkIcon } from "lucide-react";
+import { FolderDashedIcon, LinkIcon } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -134,7 +134,7 @@ export function NewProjectSummary(props: {
     <div className="p-2 pb-0">
       <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">
         <CommandPaletteTitleIcon>
-          <FolderGit2Icon className={ITEM_ICON_CLASS} />
+          <FolderDashedIcon className={ITEM_ICON_CLASS} />
         </CommandPaletteTitleIcon>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-foreground text-sm">

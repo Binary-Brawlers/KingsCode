@@ -1,27 +1,27 @@
 import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@kingscode/contracts";
 import {
   ArchiveIcon,
-  BotIcon,
-  CircleCheckIcon,
+  RobotIcon,
+  CheckCircleIcon,
   ClockIcon,
   CopyIcon,
-  DownloadIcon,
+  DownloadSimpleIcon,
   FolderIcon,
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
-  ListTreeIcon,
-  type LucideIcon,
-  MailOpenIcon,
-  MessageSquareIcon,
-  MessageSquarePlusIcon,
-  PinIcon,
-  PinOffIcon,
-  RefreshCwIcon,
+  TreeStructureIcon,
+  type Icon as PhosphorIcon,
+  EnvelopeOpenIcon,
+  ChatIcon,
+  ChatTextIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  ArrowsClockwiseIcon,
   TimerIcon,
-  Trash2Icon,
-  UngroupIcon,
-} from "lucide-react";
+  TrashIcon,
+  SubtractSquareIcon,
+} from "@phosphor-icons/react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
@@ -32,27 +32,27 @@ import {
 } from "./CommandPalette.logic";
 import type { ThreadActionMenuId } from "./threadActionMenu.logic";
 
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<string, PhosphorIcon> = {
   archive: ArchiveIcon,
-  bot: BotIcon,
-  "circle-check": CircleCheckIcon,
+  bot: RobotIcon,
+  "circle-check": CheckCircleIcon,
   clock: ClockIcon,
   copy: CopyIcon,
-  download: DownloadIcon,
+  download: DownloadSimpleIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
-  "list-tree": ListTreeIcon,
-  "mail-open": MailOpenIcon,
-  "message-square": MessageSquareIcon,
-  "message-square-plus": MessageSquarePlusIcon,
-  pin: PinIcon,
-  "pin-off": PinOffIcon,
-  "refresh-cw": RefreshCwIcon,
+  "list-tree": TreeStructureIcon,
+  "mail-open": EnvelopeOpenIcon,
+  "message-square": ChatIcon,
+  "message-square-plus": ChatTextIcon,
+  pin: PushPinIcon,
+  "pin-off": PushPinSlashIcon,
+  "refresh-cw": ArrowsClockwiseIcon,
   timer: TimerIcon,
-  trash: Trash2Icon,
-  ungroup: UngroupIcon,
+  trash: TrashIcon,
+  ungroup: SubtractSquareIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.

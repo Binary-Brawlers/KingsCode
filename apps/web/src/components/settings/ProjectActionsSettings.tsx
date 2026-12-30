@@ -8,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@kingscode/shared/keybindings";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { CaretDownIcon, PlusIcon } from "@phosphor-icons/react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useKingsCodeProjectFileState } from "../../hooks/useKingsCodeProjectFileScripts";
@@ -141,7 +141,7 @@ export function ProjectActionsSettings() {
                   }
                 >
                   <T>Import scripts</T>
-                  <ChevronDownIcon className="size-3.5" />
+                  <CaretDownIcon className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup align="end">
                   <MenuGroup>

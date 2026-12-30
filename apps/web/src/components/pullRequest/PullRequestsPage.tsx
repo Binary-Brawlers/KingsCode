@@ -26,7 +26,7 @@ import type {
 } from "@kingscode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
+import { ArrowsDownUpIcon, StackIcon, PlugsIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -1345,7 +1345,7 @@ export function PullRequestsPage() {
   );
   const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: "", label: gt("All", { $context: "all hosts" }), Icon: Plug2Icon },
+    { value: "", label: gt("All", { $context: "all hosts" }), Icon: PlugsIcon },
     ...hostEntries.map((entry) => {
       const summary = hosts.find((host) => host.host === entry.host);
       return {
@@ -1359,7 +1359,7 @@ export function PullRequestsPage() {
     }),
   ];
   const serverMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: "", label: gt("All servers"), Icon: LayersIcon },
+    { value: "", label: gt("All servers"), Icon: StackIcon },
     ...capableEnvironments.map((environment) => ({
       value: environment.environmentId,
       label: environment.label,
@@ -1369,7 +1369,7 @@ export function PullRequestsPage() {
   const sortMenu = (
     <PullRequestCompactFilterMenu
       label={gt("Sort pull requests")}
-      triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+      triggerIcon={<ArrowsDownUpIcon aria-hidden className="size-4" />}
       triggerLabel={gt("Sort", { $context: "verb, sort a list" })}
       outlined
       value={sort}

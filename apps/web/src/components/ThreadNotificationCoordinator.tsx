@@ -14,11 +14,11 @@ import type { ClientSettings } from "@kingscode/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  MessageCircleQuestionIcon,
-  ShieldQuestionIcon,
-} from "lucide-react";
+  WarningCircleIcon,
+  CheckCircleIcon,
+  ChatCircleDotsIcon,
+  ShieldWarningIcon,
+} from "@phosphor-icons/react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
@@ -177,15 +177,15 @@ export function startThreadNotifications(
           hideCopyButton: true,
           leadingIcon:
             kind === "completion" ? (
-              <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+              <CheckCircleIcon aria-hidden className="size-4 text-success-foreground" />
             ) : status === "approval" ? (
-              <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
+              <ShieldWarningIcon aria-hidden className="size-4 text-warning-foreground" />
             ) : status === "limited" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
+              <WarningCircleIcon aria-hidden className="size-4 text-warning-foreground" />
             ) : status === "failed" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
+              <WarningCircleIcon aria-hidden className="size-4 text-destructive-foreground" />
             ) : (
-              <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
+              <ChatCircleDotsIcon aria-hidden className="size-4 text-info-foreground" />
             ),
         },
         actionProps: {

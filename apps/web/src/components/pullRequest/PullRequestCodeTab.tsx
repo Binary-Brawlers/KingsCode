@@ -34,21 +34,21 @@ import type {
 } from "@kingscode/contracts";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@kingscode/contracts";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  Columns2Icon,
-  FlaskConicalOffIcon,
-  FolderTreeIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  ColumnsIcon,
+  TestTubeIcon,
+  TreeViewIcon,
   InfoIcon,
-  MessageSquareOffIcon,
-  PilcrowIcon,
-  Rows3Icon,
-  Settings2Icon,
-  TextWrapIcon,
-  TriangleAlertIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-} from "lucide-react";
+  ChatSlashIcon,
+  ParagraphIcon,
+  RowsIcon,
+  FadersHorizontalIcon,
+  KeyReturnIcon,
+  WarningIcon,
+  ArrowsInLineVerticalIcon,
+  CaretUpDownIcon,
+} from "@phosphor-icons/react";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -1211,9 +1211,9 @@ function PullRequestCodeTab({
         }}
       >
         {collapsed ? (
-          <ChevronRightIcon className="size-4" />
+          <CaretRightIcon className="size-4" />
         ) : (
-          <ChevronDownIcon className="size-4" />
+          <CaretDownIcon className="size-4" />
         )}
       </Button>
     );
@@ -1482,7 +1482,7 @@ function PullRequestCodeTab({
                   {selectedCommit.oid.slice(0, 7)}
                 </span>
               ) : null}
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+              <CaretDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-w-[min(28rem,calc(100vw-2rem))]">
               <DropdownMenuRadioGroup
@@ -1591,7 +1591,7 @@ function PullRequestCodeTab({
                   }
                   side="bottom"
                 >
-                  <TriangleAlertIcon
+                  <WarningIcon
                     aria-label={gt("Your ticks could not be read")}
                     className="size-3.5 text-warning-foreground"
                   />
@@ -1610,7 +1610,7 @@ function PullRequestCodeTab({
                   }
                   side="bottom"
                 >
-                  <TriangleAlertIcon
+                  <WarningIcon
                     aria-label={gt("This count covers only part of the change")}
                     className="size-3.5 text-warning-foreground"
                   />
@@ -1631,7 +1631,7 @@ function PullRequestCodeTab({
               }
               side="bottom"
             >
-              <TriangleAlertIcon
+              <WarningIcon
                 aria-label={gt("Some of this diff was not shown")}
                 className="size-3.5 text-warning-foreground"
               />
@@ -1650,7 +1650,7 @@ function PullRequestCodeTab({
               }
               side="bottom"
             >
-              <MessageSquareOffIcon
+              <ChatSlashIcon
                 aria-label={gt("Line comments are written from the whole change")}
                 className="size-3.5"
               />
@@ -1674,7 +1674,7 @@ function PullRequestCodeTab({
               </>
             }
           >
-            <Settings2Icon className="size-3.5" />
+            <FadersHorizontalIcon className="size-3.5" />
           </SharedTooltipTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuCheckboxItem
@@ -1722,7 +1722,7 @@ function PullRequestCodeTab({
             }
             label={ignoreWhitespace ? gt("Show whitespace changes") : gt("Hide whitespace changes")}
           >
-            <PilcrowIcon className="size-3.5" />
+            <ParagraphIcon className="size-3.5" />
           </SharedTooltipTrigger>
           <ToggleGroup
             aria-label={gt("Diff layout")}
@@ -1737,10 +1737,10 @@ function PullRequestCodeTab({
             }}
           >
             <Toggle aria-label={gt("Stacked diff view")} value="stacked">
-              <Rows3Icon className="size-3.5" />
+              <RowsIcon className="size-3.5" />
             </Toggle>
             <Toggle aria-label={gt("Split diff view")} value="split">
-              <Columns2Icon className="size-3.5" />
+              <ColumnsIcon className="size-3.5" />
             </Toggle>
           </ToggleGroup>
           <SharedTooltipTrigger
@@ -1759,7 +1759,7 @@ function PullRequestCodeTab({
             }
             label={wordWrap ? gt("Disable line wrapping") : gt("Enable line wrapping")}
           >
-            <TextWrapIcon className="size-3.5" />
+            <KeyReturnIcon className="size-3.5" />
           </SharedTooltipTrigger>
         </div>
         {fileKeys.length > 0 ? (
@@ -1776,9 +1776,9 @@ function PullRequestCodeTab({
             label={allFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
           >
             {allFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
+              <CaretUpDownIcon className="size-3.5" />
             ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
+              <ArrowsInLineVerticalIcon className="size-3.5" />
             )}
           </SharedTooltipTrigger>
         ) : null}
@@ -1795,7 +1795,7 @@ function PullRequestCodeTab({
             }
             label={hideTestFiles ? gt("Show test files") : gt("Hide test files")}
           >
-            <FlaskConicalOffIcon className="size-3.5" />
+            <TestTubeIcon className="size-3.5" />
           </SharedTooltipTrigger>
         ) : null}
         {fileKeys.length > 0 ? (
@@ -1811,7 +1811,7 @@ function PullRequestCodeTab({
             }
             label={fileTreeOpen ? gt("Hide file tree") : gt("Show file tree")}
           >
-            <FolderTreeIcon className="size-3.5" />
+            <TreeViewIcon className="size-3.5" />
           </SharedTooltipTrigger>
         ) : null}
       </div>
@@ -1980,7 +1980,7 @@ function PullRequestCodeTab({
                     ? gt("Conversations not on the current diff")
                     : gt("Conversations not on the diff loaded so far")}
                 </span>
-                <ChevronRightIcon
+                <CaretRightIcon
                   aria-hidden
                   className={cn("size-3.5 transition-transform", orphansOpen && "rotate-90")}
                 />
@@ -2133,7 +2133,7 @@ function WithheldFileNotice({
   const gt = useGT();
   return (
     <div className="flex items-center gap-2 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
-      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+      <WarningIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
       <span>
         {status === "error"
           ? gt("Couldn't load this diff.")

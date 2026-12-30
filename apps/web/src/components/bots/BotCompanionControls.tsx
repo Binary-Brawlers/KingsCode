@@ -3,7 +3,7 @@ import type { Bot } from "@kingscode/protocol";
 import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { MonitorIcon, PawPrintIcon, Volume2Icon, SquareIcon } from "lucide-react";
+import { MonitorIcon, PawPrintIcon, SpeakerHighIcon, SquareIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { isTauriRuntime } from "../../bridge/tauriNative";
@@ -89,7 +89,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
       }}
     >
       <PopoverTrigger render={<Button size="sm" variant="ghost" aria-label={label} />}>
-        {desktop ? <MonitorIcon /> : <Volume2Icon />}
+        {desktop ? <MonitorIcon /> : <SpeakerHighIcon />}
         <span className="hidden sm:inline">{label}</span>
       </PopoverTrigger>
       <PopoverPopup width="lg" align="end">
@@ -278,7 +278,7 @@ export function BotCompanionControls({ selected }: { readonly selected: Bot | nu
                   )
                 }
               >
-                <Volume2Icon />
+                <SpeakerHighIcon />
                 <span role="status">
                   {voice.preparing === bot.id
                     ? gt("Preparing voice…")

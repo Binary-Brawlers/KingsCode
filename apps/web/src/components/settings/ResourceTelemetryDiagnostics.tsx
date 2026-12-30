@@ -3,17 +3,17 @@ import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@kingscode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  ActivityIcon,
-  AlertTriangleIcon,
-  BatteryIcon,
+  PulseIcon,
+  WarningIcon,
+  BatteryFullIcon,
   CpuIcon,
   DatabaseIcon,
   GaugeIcon,
   HardDriveIcon,
-  MemoryStickIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+  MemoryIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+} from "@phosphor-icons/react";
 import type {
   BackgroundBooleanState,
   EnvironmentId,
@@ -501,9 +501,9 @@ function ProcessTreeName({
           aria-label={collapsed ? gt("Expand {name}", { name }) : gt("Collapse {name}", { name })}
         >
           {collapsed ? (
-            <ChevronRightIcon className="size-3.5" />
+            <CaretRightIcon className="size-3.5" />
           ) : (
-            <ChevronDownIcon className="size-3.5" />
+            <CaretDownIcon className="size-3.5" />
           )}
         </Button>
       ) : (
@@ -1059,7 +1059,7 @@ function ResourceTelemetryDiagnosticsBody({
     <>
       <SettingsSection
         title={gt("Resource monitor")}
-        icon={<ActivityIcon className="size-4 text-muted-foreground" />}
+        icon={<PulseIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <div className="flex items-center gap-2">
             {snapshot ? (
@@ -1128,7 +1128,7 @@ function ResourceTelemetryDiagnosticsBody({
               }
             />
             <IconStat
-              icon={<MemoryStickIcon className="size-3.5" />}
+              icon={<MemoryIcon className="size-3.5" />}
               label={gt("Resident memory")}
               value={allKingsCode ? formatBytes(allKingsCode.currentRssBytes) : "..."}
               detail={
@@ -1138,7 +1138,7 @@ function ResourceTelemetryDiagnosticsBody({
               }
             />
             <IconStat
-              icon={<ActivityIcon className="size-3.5" />}
+              icon={<PulseIcon className="size-3.5" />}
               label={gt("Process count")}
               value={allKingsCode ? String(allKingsCode.processCount) : "..."}
               detail={
@@ -1191,7 +1191,7 @@ function ResourceTelemetryDiagnosticsBody({
           </div>
           {telemetry.error ? (
             <div className="flex items-start gap-2 border-t border-destructive/20 bg-destructive/5 px-4 py-3 text-xs text-destructive sm:px-5">
-              <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+              <WarningIcon className="size-3.5 h-lh shrink-0" />
               <span>{telemetry.error}</span>
             </div>
           ) : null}
@@ -1233,7 +1233,7 @@ function ResourceTelemetryDiagnosticsBody({
           <div className="px-4 py-4 sm:px-5">
             <div className="mb-3 flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
               <span className="flex size-6 items-center justify-center rounded-md bg-muted/60">
-                <BatteryIcon className="size-3.5" />
+                <BatteryFullIcon className="size-3.5" />
               </span>
               <T>Host state</T>
             </div>
@@ -1384,7 +1384,7 @@ function ResourceTelemetryDiagnosticsBody({
         <div className="overflow-hidden rounded-[inherit]">
           {history.error ? (
             <div className="flex items-start gap-2 border-b border-destructive/20 bg-destructive/5 px-4 py-3 text-xs text-destructive sm:px-5">
-              <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+              <WarningIcon className="size-3.5 h-lh shrink-0" />
               <span>{history.error}</span>
             </div>
           ) : null}

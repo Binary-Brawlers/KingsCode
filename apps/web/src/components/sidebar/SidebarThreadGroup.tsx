@@ -16,19 +16,19 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import {
-  AlarmClockOffIcon,
-  ChevronDownIcon,
-  CircleCheckIcon,
+  BellSlashIcon,
+  CaretDownIcon,
+  CheckCircleIcon,
   ClockIcon,
-  Columns2Icon,
-  EllipsisIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
-  SquarePenIcon,
-  Undo2Icon,
-  UngroupIcon,
-} from "lucide-react";
+  ColumnsIcon,
+  DotsThreeIcon,
+  PencilSimpleIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  NotePencilIcon,
+  ArrowUUpLeftIcon,
+  SubtractSquareIcon,
+} from "@phosphor-icons/react";
 import { useLayoutEffect, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -400,7 +400,7 @@ export function SidebarThreadGroup(props: {
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
+        <CaretDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
@@ -490,7 +490,7 @@ export function SidebarThreadGroup(props: {
               />
             }
           >
-            <EllipsisIcon />
+            <DotsThreeIcon />
           </MenuTrigger>
         </span>
         <MenuPopup
@@ -508,7 +508,7 @@ export function SidebarThreadGroup(props: {
           {destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
-                <SquarePenIcon />
+                <NotePencilIcon />
                 <T>New thread in group</T>
               </MenuSubTrigger>
               <MenuSubPopup>
@@ -531,30 +531,30 @@ export function SidebarThreadGroup(props: {
                 if (destination) props.onNewThread(destination.projectRef);
               }}
             >
-              <SquarePenIcon />
+              <NotePencilIcon />
               <T>New thread in group</T>
             </MenuItem>
           )}
           {props.onCompare ? (
             <MenuItem onClick={props.onCompare}>
-              <Columns2Icon />
+              <ColumnsIcon />
               <T>Compare results</T>
             </MenuItem>
           ) : null}
           <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
-              {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
+              {section === "pinned" ? <PushPinSlashIcon /> : <PushPinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
           ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
-            {settled ? <Undo2Icon /> : <CircleCheckIcon />}
+            {settled ? <ArrowUUpLeftIcon /> : <CheckCircleIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
           {snoozed ? (
             <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
-              <AlarmClockOffIcon />
+              <BellSlashIcon />
               <T>Wake group</T>
             </MenuItem>
           ) : (
@@ -599,11 +599,11 @@ export function SidebarThreadGroup(props: {
           )}
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
-            <PencilIcon />
+            <PencilSimpleIcon />
             <T>Edit group</T>
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
-            <UngroupIcon />
+            <SubtractSquareIcon />
             <T>Ungroup threads</T>
           </MenuItem>
         </MenuPopup>

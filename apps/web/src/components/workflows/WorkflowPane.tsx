@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { workflowReferenceLabel } from "@kingscode/client-runtime/workflows";
 import { EnvironmentId, ThreadId, type WorkflowRunReference } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { BotIcon, Maximize2Icon, XIcon } from "lucide-react";
+import { RobotIcon, ArrowsOutSimpleIcon, XIcon } from "@phosphor-icons/react";
 
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -110,7 +110,7 @@ export default function WorkflowPane({
               >
                 {"thread" in tab ? (
                   <>
-                    <BotIcon aria-hidden className="size-3 shrink-0" />
+                    <RobotIcon aria-hidden className="size-3 shrink-0" />
                     <span className="truncate">
                       <WorkflowThreadTabLabel threadRef={threadOf(tab)} />
                     </span>
@@ -141,7 +141,7 @@ export default function WorkflowPane({
             }
             onClick={openFull}
           >
-            <Maximize2Icon />
+            <ArrowsOutSimpleIcon />
           </Button>
         )}
         <Button

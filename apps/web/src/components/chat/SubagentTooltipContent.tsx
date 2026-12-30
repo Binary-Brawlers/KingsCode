@@ -17,14 +17,14 @@ import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
 import { useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 import {
-  BotIcon,
+  RobotIcon,
   CheckIcon,
   CircleDashedIcon,
-  CircleXIcon,
+  XCircleIcon,
   FolderIcon,
   GitBranchIcon,
   TerminalIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { ThreadHoverCard } from "../ThreadHoverCard";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -127,7 +127,7 @@ export function SubagentTooltipContent(props: {
   const StatusIcon = working
     ? CircleDashedIcon
     : failed
-      ? CircleXIcon
+      ? XCircleIcon
       : props.status === "completed"
         ? CheckIcon
         : CircleDashedIcon;
@@ -146,7 +146,7 @@ export function SubagentTooltipContent(props: {
             iconClassName="size-3 shrink-0 opacity-60"
           />
         ) : (
-          <BotIcon className="size-3 shrink-0" />
+          <RobotIcon className="size-3 shrink-0" />
         )}
         <span className="inline-flex min-w-0 items-center gap-1 text-foreground/75">
           <span className="min-w-0 truncate">

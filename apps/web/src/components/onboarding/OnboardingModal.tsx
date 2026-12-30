@@ -24,17 +24,17 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  BotIcon,
-  CheckCircle2Icon,
+  RobotIcon,
+  CheckCircleIcon,
   CheckIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   LockIcon,
-  SettingsIcon,
+  GearSixIcon,
   ShieldCheckIcon,
-  SparklesIcon,
+  SparkleIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 
 import { APP_BASE_NAME } from "../../branding";
@@ -452,7 +452,7 @@ export function OnboardingModal({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Badge size="sm" variant="secondary" className="gap-1 font-medium">
-                    <SparklesIcon className="size-3" aria-hidden />
+                    <SparkleIcon className="size-3" aria-hidden />
                     <span>{environmentLabel}</span>
                   </Badge>
                   <span className="text-xs text-muted-foreground tabular-nums">
@@ -561,7 +561,7 @@ export function OnboardingModal({
                         className="kc-onboarding-stagger flex items-start gap-3 rounded-xl border border-border/70 bg-background/55 px-3.5 py-3"
                       >
                         <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-foreground">
-                          <BotIcon className="size-3.5" aria-hidden />
+                          <RobotIcon className="size-3.5" aria-hidden />
                         </span>
                         <div className="min-w-0 space-y-0.5">
                           <p className="text-sm font-medium text-foreground">
@@ -648,7 +648,7 @@ export function OnboardingModal({
                           onClick={onClose}
                           render={<Link to="/settings/providers" search={{ environmentId }} />}
                         >
-                          <SettingsIcon className="size-3" aria-hidden />
+                          <GearSixIcon className="size-3" aria-hidden />
                           <T>Providers</T>
                         </Button>
                       </div>
@@ -827,7 +827,7 @@ export function OnboardingModal({
                               className="kc-onboarding-check-pop flex items-center justify-between gap-3 py-2 text-xs"
                             >
                               <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
-                                <CheckCircle2Icon
+                                <CheckCircleIcon
                                   className="size-3.5 shrink-0 text-success-foreground"
                                   aria-hidden
                                 />

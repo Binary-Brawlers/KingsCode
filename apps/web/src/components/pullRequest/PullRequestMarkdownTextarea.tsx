@@ -16,7 +16,7 @@ import {
   type PullRequestComposerTrigger,
 } from "@kingscode/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
+import { CheckCircleIcon, RecordIcon } from "@phosphor-icons/react";
 import { useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 
@@ -103,12 +103,12 @@ function ReferenceStateIcon({ candidate }: { candidate: PullRequestReferenceCand
       : candidate.state === "open"
         ? {
             label: m(msg("Open issue")),
-            Icon: CircleDotIcon,
+            Icon: RecordIcon,
             toneClassName: PULL_REQUEST_STATE_PRESENTATION.open.toneClassName,
           }
         : {
             label: m(msg("Closed issue")),
-            Icon: CircleCheckIcon,
+            Icon: CheckCircleIcon,
             toneClassName: PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
           };
   return (

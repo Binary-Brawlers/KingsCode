@@ -1,6 +1,6 @@
+import { DotsThreeIcon, ListIcon, PaperclipIcon } from "@phosphor-icons/react";
 import Image from "next/image";
 import { ArrowUp, Check, Cable, LayoutPanelLeft, Laptop, Monitor, Database, ShieldCheck, Terminal } from "./LineIcons";
-import { CLIP, Glyph } from "./WorkflowSection";
 
 /*
  * The phone on the train's table: a metal frame around glass, and the app as
@@ -8,14 +8,12 @@ import { CLIP, Glyph } from "./WorkflowSection";
  * it scales as one piece. RemoteSection's painter slides the screens.
  */
 
-const DOTS = "M5 12h.01M12 12h.01M19 12h.01";
-
 function Header({ title }: { title: string }) {
   return (
     <div className="phone-header">
       <LayoutPanelLeft size={18} />
       <p><span>fieldnotes</span><i>/</i><b>{title}</b></p>
-      <Glyph d={DOTS} size={18} />
+      <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
     </div>
   );
 }
@@ -25,7 +23,7 @@ function Composer() {
     <div className="phone-composer">
       <p>Ask anything...</p>
       <div>
-        <Glyph d={CLIP} size={17} />
+        <PaperclipIcon size={17} aria-hidden="true" />
         <span><Image src="/claude.svg" alt="" width={14} height={14} /> Claude Code</span>
         <i><ArrowUp size={16} /></i>
       </div>
@@ -94,7 +92,7 @@ export function PhoneMock() {
             </div>
             <div className="phone-page claude">
               <div className="phone-claude">
-                <span><Glyph d="M4 7h16M4 12h11M4 17h16" size={18} /></span>
+                <span><ListIcon size={18} aria-hidden="true" /></span>
                 <Image src="/claude.svg" alt="" width={26} height={26} />
               </div>
               <p className="phone-you">Fix the menu on phones in storefront. It covers the page and won’t close.</p>

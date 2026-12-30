@@ -1,7 +1,7 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@kingscode/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@kingscode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { EyeIcon, PlugIcon } from "lucide-react";
+import { EyeIcon, PlugIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";

@@ -1,5 +1,5 @@
 import type { ServerUpdateState } from "@kingscode/client-runtime/state/server";
-import { CircleAlertIcon, DownloadIcon } from "lucide-react";
+import { WarningCircleIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 
 // Static on purpose: the title says when an update is running, and spinners repaint every frame.
 export function ComposerServerUpdateIcon({
@@ -8,7 +8,7 @@ export function ComposerServerUpdateIcon({
   readonly status: ServerUpdateState["status"];
 }) {
   if (status === "failed") {
-    return <CircleAlertIcon aria-hidden className="text-error" />;
+    return <WarningCircleIcon aria-hidden className="text-error" />;
   }
-  return <DownloadIcon aria-hidden />;
+  return <DownloadSimpleIcon aria-hidden />;
 }

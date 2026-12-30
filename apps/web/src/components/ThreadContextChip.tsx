@@ -1,7 +1,7 @@
 import { scopeProjectRef } from "@kingscode/client-runtime/environment";
 import type { ThreadContextRecord, ProjectId } from "@kingscode/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { MessagesSquareIcon } from "lucide-react";
+import { ChatsIcon } from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
@@ -70,7 +70,7 @@ export function ThreadContextChip(props: {
             {project ? (
               <ProjectFavicon project={project} className="size-[1em] self-center" />
             ) : (
-              <MessagesSquareIcon />
+              <ChatsIcon />
             )}
             <ContextChipLabel>{title}</ContextChipLabel>
           </ContextChip>

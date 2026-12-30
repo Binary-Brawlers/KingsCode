@@ -29,13 +29,13 @@ import { hasFeatureFlag } from "@kingscode/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
-  ExternalLinkIcon,
+  ArrowSquareOutIcon,
   EyeIcon,
-  EyeOffIcon,
+  EyeSlashIcon,
   LockIcon,
   MinusIcon,
   ShieldCheckIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
@@ -224,7 +224,7 @@ function PendingSecretRequestForm(props: {
             <T>
               Open <Var>{link.host}</Var>
             </T>
-            <ExternalLinkIcon aria-hidden />
+            <ArrowSquareOutIcon aria-hidden />
           </Button>
           {/* A link found in the reason is already shown there. */}
           {item.url !== undefined ? (
@@ -363,7 +363,7 @@ function SecretRequestField(props: {
             onMouseDown={(event) => event.preventDefault()}
             onClick={toggleRevealed}
           >
-            {revealed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
+            {revealed ? <EyeSlashIcon aria-hidden /> : <EyeIcon aria-hidden />}
           </Button>
         </InputGroupAddon>
       ) : null}

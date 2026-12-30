@@ -41,22 +41,22 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
 import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  Bot,
-  CircleDotIcon,
-  LayoutDashboard,
-  Smartphone,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  FileDiff,
-  Files,
-  Globe2,
-  MessagesSquare,
-  Plus,
-  TerminalSquare,
-  Volume2Icon,
-  VolumeOffIcon,
-} from "lucide-react";
+  RobotIcon,
+  RecordIcon,
+  SquaresFourIcon,
+  DeviceMobileIcon,
+  CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  GitDiffIcon,
+  FilesIcon,
+  GlobeHemisphereWestIcon,
+  ChatsIcon,
+  PlusIcon,
+  TerminalWindowIcon,
+  SpeakerHighIcon,
+  SpeakerSlashIcon,
+} from "@phosphor-icons/react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -382,7 +382,7 @@ function RightPanelEmptyState(props: {
   const actions = [
     {
       label: msg("Browser"),
-      icon: Globe2,
+      icon: GlobeHemisphereWestIcon,
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
@@ -390,7 +390,7 @@ function RightPanelEmptyState(props: {
     },
     {
       label: msg("Terminal"),
-      icon: TerminalSquare,
+      icon: TerminalWindowIcon,
       shortcut: "T",
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
@@ -398,7 +398,7 @@ function RightPanelEmptyState(props: {
     },
     {
       label: msg("Files"),
-      icon: Files,
+      icon: FilesIcon,
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
@@ -408,7 +408,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: msg("Board"),
-            icon: LayoutDashboard,
+            icon: SquaresFourIcon,
             shortcut: "W",
             available: props.boardAvailable !== false,
             disabledReason: messages(msg("Open a project to use Excalidraw boards.")),
@@ -418,7 +418,7 @@ function RightPanelEmptyState(props: {
       : []),
     {
       label: msg("Diff"),
-      icon: FileDiff,
+      icon: GitDiffIcon,
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
@@ -443,7 +443,7 @@ function RightPanelEmptyState(props: {
     {
       label: msg("Device"),
       description: msg("Watch an iOS Simulator or Android Emulator."),
-      icon: Smartphone,
+      icon: DeviceMobileIcon,
       shortcut: "M",
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
@@ -454,7 +454,7 @@ function RightPanelEmptyState(props: {
           {
             label: msg("Side chat"),
             description: msg("Ask a side question while this thread keeps working."),
-            icon: MessagesSquare,
+            icon: ChatsIcon,
             shortcut: "S",
             available: props.sideChatAvailable && !props.sideChatDisabledReason,
             disabledReason:
@@ -586,7 +586,7 @@ function RightPanelEmptyState(props: {
                         />
                       }
                     >
-                      <ChevronDown className="size-3.5" />
+                      <CaretDownIcon className="size-3.5" />
                     </MenuTrigger>
                     <MenuPopup align="end" side="bottom" sideOffset={6} className="max-w-56">
                       {props.browserProfiles.map((profile) => (
@@ -682,7 +682,7 @@ function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url:
   return (
     <FaviconImage
       sources={[capturedUrl, publicProviderUrl]}
-      fallback={<Globe2 className="size-3 shrink-0" />}
+      fallback={<GlobeHemisphereWestIcon className="size-3 shrink-0" />}
       className="size-3 shrink-0 rounded-sm object-contain"
     />
   );
@@ -728,9 +728,9 @@ function SurfaceIcon({
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
-      return <FileDiff className="size-3 shrink-0" />;
+      return <GitDiffIcon className="size-3 shrink-0" />;
     case "files":
-      return <Files className="size-3 shrink-0" />;
+      return <FilesIcon className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -741,7 +741,7 @@ function SurfaceIcon({
         />
       );
     case "terminal":
-      return <TerminalSquare className="size-3 shrink-0" />;
+      return <TerminalWindowIcon className="size-3 shrink-0" />;
     case "pull-request":
       return (
         <PullRequestSurfaceIcon
@@ -755,18 +755,18 @@ function SurfaceIcon({
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "board":
-      return <LayoutDashboard className="size-3 shrink-0" />;
+      return <SquaresFourIcon className="size-3 shrink-0" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
-      return <MessagesSquare className="size-3 shrink-0" />;
+      return <ChatsIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
       ) : surface.target?.platform === "android" ? (
         <AndroidIcon className="size-3 shrink-0" />
       ) : (
-        <Smartphone className="size-3 shrink-0" />
+        <DeviceMobileIcon className="size-3 shrink-0" />
       );
   }
 }
@@ -795,7 +795,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
   const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const Icon = shell !== null && shell.lineage.sideChat !== true ? RobotIcon : ChatsIcon;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -860,7 +860,7 @@ function IssueSurfaceIcon({
           },
         }),
   ).data;
-  if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
+  if (detail === null) return <RecordIcon className="size-3 shrink-0" />;
   const presentation = issueStatePresentation(detail.state);
   return (
     <presentation.Icon
@@ -1061,9 +1061,9 @@ function RightPanelTab(
               }}
             >
               {audio === "muted" ? (
-                <VolumeOffIcon className="size-3" />
+                <SpeakerSlashIcon className="size-3" />
               ) : (
-                <Volume2Icon className="size-3" />
+                <SpeakerHighIcon className="size-3" />
               )}
             </button>
           }
@@ -1199,7 +1199,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const addSurfaceActions = [
     {
       label: msg("Browser"),
-      icon: Globe2,
+      icon: GlobeHemisphereWestIcon,
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
@@ -1207,7 +1207,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Terminal"),
-      icon: TerminalSquare,
+      icon: TerminalWindowIcon,
       shortcut: "T",
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
@@ -1215,7 +1215,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Files"),
-      icon: Files,
+      icon: FilesIcon,
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
@@ -1225,7 +1225,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       ? [
           {
             label: msg("Board"),
-            icon: LayoutDashboard,
+            icon: SquaresFourIcon,
             shortcut: "W",
             available: props.boardAvailable !== false,
             disabledReason: messages(msg("Open a project to use Excalidraw boards.")),
@@ -1235,7 +1235,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       : []),
     {
       label: msg("Diff"),
-      icon: FileDiff,
+      icon: GitDiffIcon,
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
@@ -1259,7 +1259,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Device"),
-      icon: Smartphone,
+      icon: DeviceMobileIcon,
       shortcut: "M",
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
@@ -1269,7 +1269,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       ? [
           {
             label: msg("Side chat"),
-            icon: MessagesSquare,
+            icon: ChatsIcon,
             shortcut: "S",
             available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
             disabledReason:
@@ -1607,7 +1607,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     />
                   }
                 >
-                  <Plus className="size-3.5" />
+                  <PlusIcon className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup
                   align="start"
@@ -1686,7 +1686,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     size="icon-xs"
                     variant="ghost"
                   >
-                    <ChevronLeft />
+                    <CaretLeftIcon />
                   </Button>
                 </span>
               }
@@ -1706,7 +1706,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     size="icon-xs"
                     variant="ghost"
                   >
-                    <ChevronRight />
+                    <CaretRightIcon />
                   </Button>
                 </span>
               }

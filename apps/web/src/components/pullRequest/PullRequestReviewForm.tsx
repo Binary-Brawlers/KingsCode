@@ -1,6 +1,6 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@kingscode/contracts";
-import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
+import { CheckIcon, ChatIcon, XCircleIcon } from "@phosphor-icons/react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
@@ -37,7 +37,7 @@ const VERDICTS: ReadonlyArray<{
     value: "comment",
     label: msg("Comment", { $context: "review verdict" }),
     sent: () => m(msg("Review submitted")),
-    icon: <MessageSquareIcon className="size-3" />,
+    icon: <ChatIcon className="size-3" />,
   },
   {
     value: "approve",

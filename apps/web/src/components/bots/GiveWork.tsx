@@ -5,7 +5,7 @@
 import type { ModelSelection } from "@kingscode/contracts";
 import type { Bot } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react";
 import { type Ref, useId, useState } from "react";
 
 import { cn } from "../../lib/utils";

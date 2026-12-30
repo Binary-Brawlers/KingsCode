@@ -10,7 +10,7 @@ import {
 } from "@kingscode/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
+import { CaretDownIcon, ArrowSquareOutIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useState, type ElementType } from "react";
 import type {
   EnvironmentId,
@@ -190,7 +190,7 @@ function TrackerRow({
           aria-expanded={isExpanded}
           aria-label={gt("Toggle {tracker} details", { tracker: tracker.displayName })}
         >
-          <ChevronDownIcon
+          <CaretDownIcon
             className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
           />
         </Button>
@@ -219,7 +219,7 @@ function TrackerRow({
                           }
                         >
                           <T>Create one</T>
-                          <ExternalLinkIcon aria-hidden className="size-3" />
+                          <ArrowSquareOutIcon aria-hidden className="size-3" />
                         </InlineButton>
                       </>
                     ) : null}

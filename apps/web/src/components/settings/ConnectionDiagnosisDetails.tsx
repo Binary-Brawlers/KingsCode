@@ -10,7 +10,7 @@ import {
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
+import { CaretRightIcon } from "@phosphor-icons/react";
 
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
@@ -119,7 +119,7 @@ export function ConnectionDiagnosisSummary({
           className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <T>Details</T>
-          <ChevronRightIcon
+          <CaretRightIcon
             aria-hidden
             className={cn(
               "size-3 transition-transform duration-150 motion-reduce:transition-none",

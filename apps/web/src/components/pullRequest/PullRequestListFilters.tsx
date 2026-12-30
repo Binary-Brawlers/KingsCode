@@ -9,18 +9,18 @@ import type {
   SourceControlProviderKind,
 } from "@kingscode/contracts";
 import {
-  CircleCheckIcon,
+  CheckCircleIcon,
   CircleDashedIcon,
-  CircleSlashIcon,
-  CircleXIcon,
-  EyeOffIcon,
-  FolderGit2Icon,
-  LayersIcon,
-  ListFilterIcon,
-  SearchIcon,
+  ProhibitIcon,
+  XCircleIcon,
+  EyeSlashIcon,
+  FolderDashedIcon,
+  StackIcon,
+  FunnelSimpleIcon,
+  MagnifyingGlassIcon,
   TagIcon,
-  UserRoundIcon,
-} from "lucide-react";
+  UserCircleIcon,
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ElementType, useState } from "react";
 
@@ -115,7 +115,7 @@ export function PullRequestSearchInput({
   return (
     <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
       <InputGroupAddon>
-        {busy ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
+        {busy ? <Spinner aria-hidden /> : <MagnifyingGlassIcon aria-hidden />}
       </InputGroupAddon>
       {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
@@ -164,36 +164,36 @@ const DRAFT_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),
-    Icon: LayersIcon,
+    Icon: StackIcon,
   },
   { value: "only", label: msg("Drafts only"), Icon: PullRequestGlyph.draft },
-  { value: "hide", label: msg("Hide drafts"), Icon: EyeOffIcon },
+  { value: "hide", label: msg("Hide drafts"), Icon: EyeSlashIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
 
 const REVIEW_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),
-    Icon: LayersIcon,
+    Icon: StackIcon,
   },
   {
     value: "approved",
     label: msg("Approved", { $context: "review decision" }),
-    Icon: CircleCheckIcon,
+    Icon: CheckCircleIcon,
   },
-  { value: "changes-requested", label: msg("Changes requested"), Icon: CircleXIcon },
+  { value: "changes-requested", label: msg("Changes requested"), Icon: XCircleIcon },
   { value: "review-required", label: msg("Review required"), Icon: CircleDashedIcon },
-  { value: "none", label: msg("No reviews"), Icon: CircleSlashIcon },
+  { value: "none", label: msg("No reviews"), Icon: ProhibitIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
 
 const CHECKS_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),
-    Icon: LayersIcon,
+    Icon: StackIcon,
   },
-  { value: "passing", label: msg("Passing", { $context: "checks filter" }), Icon: CircleCheckIcon },
-  { value: "failing", label: msg("Failing", { $context: "checks filter" }), Icon: CircleXIcon },
+  { value: "passing", label: msg("Passing", { $context: "checks filter" }), Icon: CheckCircleIcon },
+  { value: "failing", label: msg("Failing", { $context: "checks filter" }), Icon: XCircleIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
 
 function PullRequestFilterRadioGroup<Value extends string>({
@@ -337,7 +337,7 @@ function PullRequestAuthorChoices({
       <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
         <MenuRadioItem value="">
           <span className="flex min-w-0 items-center gap-2">
-            <LayersIcon aria-hidden className="size-3.5" />
+            <StackIcon aria-hidden className="size-3.5" />
             <T>Anyone</T>
           </span>
         </MenuRadioItem>
@@ -383,7 +383,7 @@ function PullRequestAuthorFilter({
   return (
     <MenuSub>
       <MenuSubTrigger>
-        <UserRoundIcon aria-hidden className="size-3.5" />
+        <UserCircleIcon aria-hidden className="size-3.5" />
         <span className="flex-1">
           <T>Author</T>
         </span>
@@ -593,7 +593,7 @@ export function PullRequestFiltersMenu({
       ? ALL_PROJECTS_VALUE
       : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: ALL_PROJECTS_VALUE, label: gt("All projects"), Icon: LayersIcon },
+    { value: ALL_PROJECTS_VALUE, label: gt("All projects"), Icon: StackIcon },
     ...projects
       .toSorted(
         (left, right) =>
@@ -603,7 +603,7 @@ export function PullRequestFiltersMenu({
       .map((project) => ({
         value: pullRequestProjectKey(project),
         label: project.title,
-        Icon: FolderGit2Icon,
+        Icon: FolderDashedIcon,
         project,
         ...(unavailable.has(pullRequestProjectKey(project))
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
@@ -613,7 +613,7 @@ export function PullRequestFiltersMenu({
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger render={<Button variant="outline" />}>
-        <ListFilterIcon className="size-4" />
+        <FunnelSimpleIcon className="size-4" />
         <span>
           <T>Filters</T>
         </span>

@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@kingscode/contracts";
-import { CheckIcon, MessageSquareIcon } from "lucide-react";
+import { CheckIcon, ChatIcon } from "@phosphor-icons/react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -61,7 +61,7 @@ export function ThreadLinkPicker({
                 disabled={pending || linked}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+                <ChatIcon aria-hidden className="size-4 shrink-0" />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{thread.title || gt("Untitled thread")}</span>
                   <span className="truncate text-xs text-muted-foreground">

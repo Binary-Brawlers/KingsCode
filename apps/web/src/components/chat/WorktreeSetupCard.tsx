@@ -8,17 +8,17 @@ import {
 } from "@kingscode/client-runtime/worktree-setup";
 import { formatDuration } from "@kingscode/shared/orchestrationTimingCopy";
 import {
-  CircleAlertIcon,
-  CircleCheckIcon,
+  WarningCircleIcon,
+  CheckCircleIcon,
   CircleDashedIcon,
-  CircleXIcon,
+  XCircleIcon,
   LaptopIcon,
   MinusIcon,
   TerminalIcon,
   XIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  CaretRightIcon,
+} from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -74,7 +74,7 @@ function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
   switch (status) {
     case "done":
       return (
-        <CircleCheckIcon
+        <CheckCircleIcon
           aria-hidden
           className={cn(
             className,
@@ -85,9 +85,9 @@ function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
     case "running":
       return <Spinner size="md" className="shrink-0 text-foreground" />;
     case "failed":
-      return <CircleXIcon aria-hidden className={cn(className, "text-destructive-foreground")} />;
+      return <XCircleIcon aria-hidden className={cn(className, "text-destructive-foreground")} />;
     case "warning":
-      return <CircleAlertIcon aria-hidden className={cn(className, "text-warning-foreground")} />;
+      return <WarningCircleIcon aria-hidden className={cn(className, "text-warning-foreground")} />;
     case "skipped":
       return <MinusIcon aria-hidden className={className} />;
     case "pending":
@@ -477,7 +477,7 @@ export function WorktreeSetupCard({
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((open) => !open)}
         >
-          {detailsOpen ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+          {detailsOpen ? <CaretDownIcon aria-hidden /> : <CaretRightIcon aria-hidden />}
           <T>Details</T>
         </Button>
         {showTerminal ? (

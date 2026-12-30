@@ -2,7 +2,7 @@ import { resolveAssetUrl } from "@kingscode/client-runtime/state/assets";
 import type { EnvironmentId, ScopedThreadRef } from "@kingscode/contracts";
 import type { BoardToolReference } from "@kingscode/shared/boardRef";
 import { T, Var } from "gt-react";
-import { ExternalLinkIcon, LayoutDashboardIcon } from "lucide-react";
+import { ArrowSquareOutIcon, SquaresFourIcon } from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -62,7 +62,7 @@ export function BoardRenderCard(props: {
     <div className="my-2 overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <LayoutDashboardIcon className="size-4 shrink-0 text-primary" />
+          <SquaresFourIcon className="size-4 shrink-0 text-primary" />
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground text-xs">{board.title}</p>
             <p className="text-[11px] text-muted-foreground">
@@ -81,7 +81,7 @@ export function BoardRenderCard(props: {
         </div>
         {threadRef ? (
           <Button size="xs" variant="secondary" onClick={handleOpenBoard}>
-            <ExternalLinkIcon className="size-3" />
+            <ArrowSquareOutIcon className="size-3" />
             <T>Open Board</T>
           </Button>
         ) : null}

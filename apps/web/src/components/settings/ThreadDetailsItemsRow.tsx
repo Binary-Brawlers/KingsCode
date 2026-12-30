@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
@@ -55,7 +55,7 @@ export function ThreadDetailsItemsRow() {
             <T>
               <Var>{enabled}</Var> of <Var>{offered.length}</Var> on
             </T>
-            <ChevronDownIcon aria-hidden />
+            <CaretDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
             <ThreadDetailsItemsMenuItems />

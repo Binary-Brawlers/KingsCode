@@ -1,4 +1,4 @@
-import { RefreshCwIcon } from "lucide-react";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "~/lib/utils";
@@ -21,10 +21,10 @@ export function RefreshIcon({
   className,
   size,
   ...props
-}: React.ComponentPropsWithoutRef<typeof RefreshCwIcon> &
+}: React.ComponentPropsWithoutRef<typeof ArrowsClockwiseIcon> &
   VariantProps<typeof refreshIconVariants> & { refreshing?: boolean }) {
   return (
-    <RefreshCwIcon
+    <ArrowsClockwiseIcon
       aria-hidden
       ref={refreshing ? observeVisibleAnimation : undefined}
       className={cn(

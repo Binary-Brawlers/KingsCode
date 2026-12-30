@@ -7,7 +7,7 @@ import { ThreadId } from "@kingscode/contracts";
 import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { MessageSquarePlusIcon } from "lucide-react";
+import { ChatTextIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -113,7 +113,7 @@ export function BotChatTab({ bot }: { readonly bot: Bot }) {
           </Select>
         )}
         <Button size="sm" variant="outline" disabled={creating} onClick={() => void startChat()}>
-          <MessageSquarePlusIcon className="size-3.5" />
+          <ChatTextIcon className="size-3.5" />
           {creating ? gt("Starting…") : gt("New chat")}
         </Button>
         {error === null ? null : (

@@ -6,14 +6,14 @@ import type { Bot } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
-  BellRingIcon,
-  CalendarClockIcon,
+  BellRingingIcon,
+  CalendarDotsIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  MessageCircleIcon,
-  SparklesIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  CaretRightIcon,
+  ChatCircleIcon,
+  SparkleIcon,
+} from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -58,19 +58,19 @@ export function BotPipelineStrip({
       trigger={
         <PipelineNode
           kicker={gt("When it checks in")}
-          icon={<CalendarClockIcon />}
+          icon={<CalendarDotsIcon />}
           onClick={() => openSetup("schedule")}
           actionLabel={gt("Change when it works")}
         >
           {wakes.length === 0 ? (
             <>
-              <Chip icon={<MessageCircleIcon />}>{gt("Only when you ask")}</Chip>
+              <Chip icon={<ChatCircleIcon />}>{gt("Only when you ask")}</Chip>
               <span className="text-xs text-muted-foreground">{gt("Set a schedule →")}</span>
             </>
           ) : (
             <>
               {wakes.slice(0, SHOWN_WAKES).map((wake, index) => (
-                <Chip key={index} icon={<CalendarClockIcon />}>
+                <Chip key={index} icon={<CalendarDotsIcon />}>
                   {wake}
                 </Chip>
               ))}
@@ -86,7 +86,7 @@ export function BotPipelineStrip({
       brain={
         <PipelineNode
           kicker={gt("What it looks after")}
-          icon={<SparklesIcon />}
+          icon={<SparkleIcon />}
           onClick={() => openSetup("instructions")}
           actionLabel={gt("Edit instructions")}
           centered
@@ -110,7 +110,7 @@ export function BotPipelineStrip({
       output={
         <PipelineNode
           kicker={gt("How it updates you")}
-          icon={<BellRingIcon />}
+          icon={<BellRingingIcon />}
           onClick={() => openSetup("notifications")}
           actionLabel={gt("Change notifications")}
         >
@@ -118,7 +118,7 @@ export function BotPipelineStrip({
             <Chip icon={<CheckIcon />}>{gt("Quiet · updates stay in chat")}</Chip>
           ) : (
             outputs.map((line) => (
-              <Chip key={line} icon={<BellRingIcon />}>
+              <Chip key={line} icon={<BellRingingIcon />}>
                 {line}
               </Chip>
             ))
@@ -176,7 +176,7 @@ function PipelineWire({
 }) {
   return (
     <div aria-hidden="true" className="flex items-center justify-center sm:w-12 sm:shrink-0">
-      <ChevronDownIcon className="size-3.5 text-muted-foreground/60 sm:hidden" />
+      <CaretDownIcon className="size-3.5 text-muted-foreground/60 sm:hidden" />
       <div className="relative hidden h-0.5 flex-1 overflow-hidden rounded-full bg-border sm:block">
         {/* The keyframes animate the pulse's own opacity, so hover fades this wrapper instead. */}
         <span
@@ -194,7 +194,7 @@ function PipelineWire({
           />
         </span>
       </div>
-      <ChevronRightIcon className="-ml-1 hidden size-3 text-muted-foreground/60 sm:block" />
+      <CaretRightIcon className="-ml-1 hidden size-3 text-muted-foreground/60 sm:block" />
     </div>
   );
 }

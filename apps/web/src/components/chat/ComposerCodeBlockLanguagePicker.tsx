@@ -1,5 +1,5 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import {
@@ -85,7 +85,7 @@ export function ComposerCodeBlockLanguagePicker(props: {
         >
           <LanguageIcon language={current} theme={props.theme} />
           <span className="max-w-40 truncate">{codeLanguageLabel(props.language, messages)}</span>
-          <ChevronDownIcon className="opacity-60" />
+          <CaretDownIcon className="opacity-60" />
         </ComboboxTrigger>
         <ComboboxPopup align="start" className="w-56">
           <ComboboxSearchInput

@@ -6,13 +6,13 @@ import { fileDisplayName } from "@kingscode/shared/path";
 import {
   CircleDashedIcon,
   ImageIcon,
-  MessageCircleIcon,
-  MessagesSquareIcon,
+  ChatCircleIcon,
+  ChatsIcon,
   MonitorIcon,
-  MousePointerClickIcon,
-  QuoteIcon,
+  CursorClickIcon,
+  QuotesIcon,
   TerminalIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import type { ReactElement } from "react";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
@@ -36,9 +36,9 @@ const CONTEXT_REFERENCE_ICONS: Record<
   image: () => <ImageIcon />,
   file: (label, theme) => <PierreEntryIcon pathValue={label} kind="file" theme={theme} />,
   terminal: () => <TerminalIcon />,
-  "preview-annotation": () => <MousePointerClickIcon />,
-  "review-comment": () => <MessageCircleIcon />,
-  thread: () => <MessagesSquareIcon />,
+  "preview-annotation": () => <CursorClickIcon />,
+  "review-comment": () => <ChatCircleIcon />,
+  thread: () => <ChatsIcon />,
   environment: () => <MonitorIcon />,
 };
 
@@ -77,7 +77,7 @@ export function CollapsedComposerPromptPreview(props: {
       case "citation":
         return (
           <ContextChip key={key} kind="citation">
-            <QuoteIcon aria-hidden="true" />
+            <QuotesIcon aria-hidden="true" />
             <ContextChipLabel className="max-w-[16em]">
               {assistantCitationLabel(segment.citation)}
             </ContextChipLabel>

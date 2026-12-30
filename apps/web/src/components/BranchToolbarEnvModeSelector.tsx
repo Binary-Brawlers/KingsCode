@@ -1,6 +1,6 @@
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
+import { FolderDashedIcon, FolderSimpleIcon, FolderIcon } from "@phosphor-icons/react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -80,9 +80,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         data-composer-context-control
       >
         {activeWorktreePath ? (
-          <FolderGitIcon className="size-3" />
+          <FolderSimpleIcon className="size-3" />
         ) : effectiveEnvMode === "worktree" ? (
-          <FolderGit2Icon className="size-3" />
+          <FolderDashedIcon className="size-3" />
         ) : (
           <FolderIcon className="size-3" />
         )}
@@ -141,9 +141,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         }
       >
         {effectiveEnvMode === "worktree" ? (
-          <FolderGit2Icon className="size-3" />
+          <FolderDashedIcon className="size-3" />
         ) : activeWorktreePath ? (
-          <FolderGitIcon className="size-3" />
+          <FolderSimpleIcon className="size-3" />
         ) : (
           <FolderIcon className="size-3" />
         )}
@@ -163,7 +163,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <SelectItem value="local">
             <span className="inline-flex items-center gap-1.5">
               {activeWorktreePath ? (
-                <FolderGitIcon className="size-3" />
+                <FolderSimpleIcon className="size-3" />
               ) : (
                 <FolderIcon className="size-3" />
               )}
@@ -172,7 +172,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           </SelectItem>
           <SelectItem value="worktree">
             <span className="inline-flex items-center gap-1.5">
-              <FolderGit2Icon className="size-3" />
+              <FolderDashedIcon className="size-3" />
               {resolveEnvModeLabel("worktree", m)}
             </span>
           </SelectItem>

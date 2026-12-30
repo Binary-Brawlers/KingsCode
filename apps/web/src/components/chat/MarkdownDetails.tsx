@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
+import { CaretRightIcon } from "@phosphor-icons/react";
 import { flushSync } from "react-dom";
 import {
   Children,
@@ -62,7 +62,7 @@ export function MarkdownDetails({
               setIsOpen(true);
             }}
           >
-            <ChevronRightIcon
+            <CaretRightIcon
               className="size-4 shrink-0 text-muted-foreground transition-transform"
               aria-hidden
             />
@@ -87,7 +87,7 @@ export function MarkdownDetails({
           // Keyboard focus armed it, and the swap replaced the focused button.
           ref={armed === "focus" ? focusOnMount : undefined}
         >
-          <ChevronRightIcon
+          <CaretRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform"
             aria-hidden
           />

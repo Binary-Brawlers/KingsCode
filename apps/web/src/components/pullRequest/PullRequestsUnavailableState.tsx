@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@kingscode/contracts";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { T, useGT } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -60,7 +60,7 @@ export function PullRequestsUnavailableState({
                 void openLink(host.url, { event }).catch(console.error);
               }}
             >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
+              <ArrowSquareOutIcon aria-hidden className="size-3.5" />
               {host.openLabel}
             </Button>
           ) : null}

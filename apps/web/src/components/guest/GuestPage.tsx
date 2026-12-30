@@ -16,7 +16,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachments";
-import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, PaperclipIcon, XIcon } from "@phosphor-icons/react";
 import {
   useEffect,
   useReducer,

@@ -5,7 +5,7 @@ import {
 } from "@kingscode/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
-import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
+import { DotsThreeIcon, WarningIcon } from "@phosphor-icons/react";
 import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -74,7 +74,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         };
         const content = (
           <>
-            {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
+            {option.warning ? <WarningIcon className="size-3 shrink-0" /> : null}
             <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
               {optionLabel(option.label)}
             </span>
@@ -120,7 +120,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             {presentation === "inline" ? (
               gt("More", { $context: "button that opens more approval options" })
             ) : (
-              <EllipsisIcon />
+              <DotsThreeIcon />
             )}
           </MenuTrigger>
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
@@ -135,7 +135,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                       void onRespondToApproval(requestId, option.decision);
                   }}
                 >
-                  {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
+                  {option.warning ? <WarningIcon className="size-3 text-warning" /> : null}
                   <span className="min-w-0 whitespace-normal wrap-break-word">
                     {optionLabel(option.label)}
                   </span>

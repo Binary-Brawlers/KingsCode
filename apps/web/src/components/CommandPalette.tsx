@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { LayoutDashboardIcon, PenToolIcon } from "lucide-react";
+import { SquaresFourIcon, PenNibIcon } from "@phosphor-icons/react";
 import { openExcalidrawSketchDialog } from "./excalidraw/excalidrawSketchBus";
 import { threadPullRequestLinkMode } from "@kingscode/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@kingscode/shared/threadPullRequests";
@@ -66,30 +66,30 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
-  CalendarClockIcon,
-  ChartNoAxesColumnIcon,
+  CalendarDotsIcon,
+  ChartBarIcon,
   CheckIcon,
-  ChevronRightIcon,
-  CornerLeftUpIcon,
-  FileSearchIcon,
-  FolderGit2Icon,
+  CaretRightIcon,
+  ArrowElbowLeftUpIcon,
+  FileMagnifyingGlassIcon,
+  FolderDashedIcon,
   FolderIcon,
   FolderPlusIcon,
-  MessageSquareDashedIcon,
+  ChatCenteredDotsIcon,
   LinkIcon,
-  MessageSquareIcon,
+  ChatIcon,
   PaletteIcon,
-  RotateCcwIcon,
-  SettingsIcon,
+  ArrowCounterClockwiseIcon,
+  GearSixIcon,
   MonitorIcon,
-  PinIcon,
-  PinOffIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
   PlugIcon,
-  SquarePenIcon,
-  TextSearchIcon,
+  NotePencilIcon,
+  ListMagnifyingGlassIcon,
   UserPlusIcon,
-  WorkflowIcon,
-} from "lucide-react";
+  FlowArrowIcon,
+} from "@phosphor-icons/react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { isTauriRuntime } from "../bridge/tauriNative";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -326,7 +326,7 @@ function openIntentView(
       };
     case "new-thread-in":
       return {
-        addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
+        addonIcon: <NotePencilIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: NEW_THREAD_IN_GROUP, label: resolve(msg("Projects")), items: [] }],
       };
     case "change-theme":
@@ -982,7 +982,7 @@ function OpenCommandPaletteDialog(props: {
           value: NEW_THREAD_NO_PROJECT_VALUE,
           searchTerms: ["no project", "without project", "none"],
           title: gt("No project"),
-          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
+          icon: <ChatCenteredDotsIcon className={ITEM_ICON_CLASS} />,
           shortcutCommand: "chat.newWithoutProject" as const,
           run: () => startScratchThread(scratchTargetEnvironmentId),
         },
@@ -1123,7 +1123,7 @@ function OpenCommandPaletteDialog(props: {
     setNewProjectPublishes(false);
     setNewProjectPublishKind(null);
     pushPaletteView({
-      addonIcon: <FolderGit2Icon className={ADDON_ICON_CLASS} />,
+      addonIcon: <FolderDashedIcon className={ADDON_ICON_CLASS} />,
       groups: [],
     });
   };
@@ -1159,7 +1159,7 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: ["new project", "create", "empty", "repository", "git init"],
         title: gt("New project"),
         description: gt("Start a new Git repository from a name"),
-        icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+        icon: <FolderDashedIcon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
         run: async () => {
           startNewProject(environmentId, environmentId);
@@ -1358,7 +1358,7 @@ function OpenCommandPaletteDialog(props: {
                 searchTerms: ["connect", "environment", "connection", "settings"],
                 title: gt("Connect an environment"),
                 description: gt("No connected environment can add a project"),
-                icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+                icon: <GearSixIcon className={ITEM_ICON_CLASS} />,
                 keepOpen: true,
                 run: async () => {
                   openConnectionSettings();
@@ -1409,7 +1409,7 @@ function OpenCommandPaletteDialog(props: {
           </T>
         ),
         searchTitle: gt("New thread in {project}", { project: activeProjectTitle }),
-        icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+        icon: <NotePencilIcon className={ITEM_ICON_CLASS} />,
         shortcutCommand: "chat.newLocal",
         run: async () => {
           await startNewThreadFromContext({
@@ -1427,8 +1427,8 @@ function OpenCommandPaletteDialog(props: {
       value: "action:new-thread-in",
       searchTerms: ["new thread", "project", "pick", "choose", "select"],
       title: gt("New thread in..."),
-      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
+      icon: <NotePencilIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <NotePencilIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],
     });
   }
@@ -1439,7 +1439,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:new-thread-without-project",
       searchTerms: ["new thread", "no project", "without project", "none", "chat"],
       title: gt("New thread without a project"),
-      icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
+      icon: <ChatCenteredDotsIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
     });
@@ -1463,7 +1463,7 @@ function OpenCommandPaletteDialog(props: {
       value: "find-current-thread",
       title: gt("Find in current thread"),
       searchTerms: ["find", "search", "messages", "plans"],
-      icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
+      icon: <ListMagnifyingGlassIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.find",
       run: async () => {
         openThreadFind(activeThreadKey);
@@ -1477,7 +1477,7 @@ function OpenCommandPaletteDialog(props: {
       value: "find-in-browser-page",
       title: gt("Find on page in browser"),
       searchTerms: ["find", "search", "browser", "preview", "page"],
-      icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
+      icon: <ListMagnifyingGlassIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "preview.find",
       run: async () => {
         dispatchPreviewAction("find");
@@ -1593,7 +1593,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:excalidraw-sketch",
       searchTerms: ["excalidraw", "sketch", "draw", "diagram", "whiteboard", "wireframe"],
       title: gt("Sketch in Excalidraw"),
-      icon: <PenToolIcon className={ITEM_ICON_CLASS} />,
+      icon: <PenNibIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openExcalidrawSketchDialog({ mode: "sketch" });
       },
@@ -1610,7 +1610,7 @@ function OpenCommandPaletteDialog(props: {
         value: "action:excalidraw-board",
         searchTerms: ["excalidraw", "board", "canvas", "diagram", "whiteboard", "architecture"],
         title: gt("Open Excalidraw Board"),
-        icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+        icon: <SquaresFourIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           useRightPanelStore.getState().openBoard(targetThreadRef, {
             boardId: "new",
@@ -1643,7 +1643,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:restart-agent-session",
       searchTerms: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
       title: gt("Restart agent session"),
-      icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+      icon: <ArrowCounterClockwiseIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         const { environmentId } = thread;
         if (thread.runtime !== null) {
@@ -1680,7 +1680,7 @@ function OpenCommandPaletteDialog(props: {
     value: "action:open-file-picker",
     searchTerms: ["go to file", "open file", "file picker", "find file", "quick open"],
     title: gt("Go to file"),
-    icon: <FileSearchIcon className={ITEM_ICON_CLASS} />,
+    icon: <FileMagnifyingGlassIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     shortcutCommand: "filePicker.toggle",
     run: async () => {
@@ -1693,7 +1693,7 @@ function OpenCommandPaletteDialog(props: {
     value: "action:search-project-contents",
     searchTerms: ["search project", "find in files", "grep", "content search", "text search"],
     title: gt("Search project contents"),
-    icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
+    icon: <ListMagnifyingGlassIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     shortcutCommand: "projectSearch.toggle",
     run: async () => {
@@ -1707,7 +1707,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:new-project",
       searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
       title: gt("New project"),
-      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+      icon: <FolderDashedIcon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {
         openNewProjectFlow();
@@ -1850,7 +1850,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:workflows",
       searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
       title: gt("Open workflows"),
-      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      icon: <FlowArrowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/workflows" });
       },
@@ -1863,7 +1863,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:scheduled",
       searchTerms: ["scheduled", "schedule", "send later", "messages", "pending", "missed"],
       title: gt("Open scheduled messages"),
-      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      icon: <CalendarDotsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/scheduled" });
       },
@@ -1876,7 +1876,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:usage",
       searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
       title: gt("Open usage"),
-      icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+      icon: <ChartBarIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "usage.open",
       run: async () => {
         await navigate({ to: "/usage" });
@@ -1905,7 +1905,7 @@ function OpenCommandPaletteDialog(props: {
     value: "action:settings",
     searchTerms: ["settings", "preferences", "configuration", "keybindings"],
     title: gt("Open settings"),
-    icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+    icon: <GearSixIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings" });
     },
@@ -1930,9 +1930,9 @@ function OpenCommandPaletteDialog(props: {
       title: currentProjectGroup.pinned ? gt("Unpin project") : gt("Pin project"),
       description: currentProjectGroup.displayName,
       icon: currentProjectGroup.pinned ? (
-        <PinOffIcon className={ITEM_ICON_CLASS} />
+        <PushPinSlashIcon className={ITEM_ICON_CLASS} />
       ) : (
-        <PinIcon className={ITEM_ICON_CLASS} />
+        <PushPinIcon className={ITEM_ICON_CLASS} />
       ),
       run: async () => toggleProjectGroupPin(currentProjectGroup),
     });
@@ -2027,7 +2027,7 @@ function OpenCommandPaletteDialog(props: {
                   hidingAnywhere,
                 ),
                 query: linkedThreadSearch.query,
-                icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+                icon: <ChatIcon className={ITEM_ICON_CLASS} />,
                 runThread: async (thread) => {
                   await navigate({
                     to: "/$environmentId/$threadId",
@@ -2512,7 +2512,7 @@ function OpenCommandPaletteDialog(props: {
       browseEntries: visibleBrowseEntries,
       browseQuery: query,
       canBrowseUp,
-      upIcon: <CornerLeftUpIcon className={ITEM_ICON_CLASS} />,
+      upIcon: <ArrowElbowLeftUpIcon className={ITEM_ICON_CLASS} />,
       directoryIcon: <FolderIcon className={ITEM_ICON_CLASS} />,
       browseUp,
       browseTo,
@@ -2595,7 +2595,7 @@ function OpenCommandPaletteDialog(props: {
               description: gt("Open a folder or clone a repository"),
               icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
               titleTrailingContent: (
-                <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
+                <CaretRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
               ),
               keepOpen: true,
               run: async () => {

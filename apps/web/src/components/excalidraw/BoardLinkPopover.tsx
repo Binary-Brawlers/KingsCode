@@ -4,7 +4,7 @@ import {
   sanitizeExcalidrawLink,
 } from "@kingscode/shared/excalidraw";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon, GlobeIcon, Link2Icon, MessageSquareIcon, UnlinkIcon } from "lucide-react";
+import { FileCodeIcon, GlobeIcon, LinkSimpleIcon, ChatIcon, LinkBreakIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -80,7 +80,7 @@ export function BoardLinkPopover(props: {
           />
         }
       >
-        <Link2Icon className="size-3.5" />
+        <LinkSimpleIcon className="size-3.5" />
         <span className="hidden sm:inline">
           <T>Link</T>
         </span>
@@ -99,7 +99,7 @@ export function BoardLinkPopover(props: {
                 setOpen(false);
               }}
             >
-              <UnlinkIcon className="size-3" />
+              <LinkBreakIcon className="size-3" />
               <T>Clear</T>
             </Button>
           </div>
@@ -109,7 +109,7 @@ export function BoardLinkPopover(props: {
               variant={mode === "file" ? "secondary" : "ghost"}
               onClick={() => setMode("file")}
             >
-              <FileCode2Icon className="size-3" />
+              <FileCodeIcon className="size-3" />
               <T>File</T>
             </Button>
             <Button
@@ -117,7 +117,7 @@ export function BoardLinkPopover(props: {
               variant={mode === "thread" ? "secondary" : "ghost"}
               onClick={() => setMode("thread")}
             >
-              <MessageSquareIcon className="size-3" />
+              <ChatIcon className="size-3" />
               <T>Thread</T>
             </Button>
             <Button

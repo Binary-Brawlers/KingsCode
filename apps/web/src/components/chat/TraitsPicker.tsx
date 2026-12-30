@@ -24,7 +24,7 @@ import {
 } from "@kingscode/shared/model";
 import { msg, T, useMessages } from "gt-react";
 import { memo } from "react";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon } from "@phosphor-icons/react";
 import {
   Menu,
   MenuGroup,

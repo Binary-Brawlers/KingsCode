@@ -2,13 +2,13 @@ import { memo, useEffect, useRef, useState, type ReactNode, type KeyboardEvent }
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
   ImageIcon,
   PlayIcon,
-  TextIcon,
+  TextAlignLeftIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { observeIntersection } from "~/lib/observeIntersection";
@@ -217,7 +217,7 @@ const ExpandedFilmstripTile = memo(function ExpandedFilmstripTile({
     >
       {item.type === "video" ? (
         <span className="flex size-full items-center justify-center text-white/80">
-          <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+          <PlayIcon weight="fill" className="size-4" aria-hidden="true" />
         </span>
       ) : src ? (
         <AttachmentImage
@@ -369,7 +369,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             aria-label={gt("Previous media")}
             onClick={() => navigateImage(-1)}
           >
-            <ChevronLeftIcon className="size-5" />
+            <CaretLeftIcon className="size-5" />
           </Button>
         )}
         <MediaActions source={{ ...actionsSource, onAnnotate: close }} showTooltip={false}>
@@ -429,7 +429,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   {showingAccessibilityDetails ? (
                     <ImageIcon className="size-3" aria-hidden="true" />
                   ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
+                    <TextAlignLeftIcon className="size-3" aria-hidden="true" />
                   )}
                 </SharedTooltipTrigger>
               ) : item.source ? (
@@ -471,7 +471,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             aria-label={gt("Next media")}
             onClick={() => navigateImage(1)}
           >
-            <ChevronRightIcon className="size-5" />
+            <CaretRightIcon className="size-5" />
           </Button>
         )}
       </DialogPopup>

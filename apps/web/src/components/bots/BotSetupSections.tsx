@@ -13,10 +13,10 @@ import {
   CheckIcon,
   CopyIcon,
   PlusIcon,
-  SparklesIcon,
-  Volume2Icon,
+  SparkleIcon,
+  SpeakerHighIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { Activity, createContext, use, useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -636,7 +636,7 @@ function InstructionsSection({ bot }: { readonly bot: Bot }) {
                 disabled={file.saving}
                 onClick={handleAutoFill}
               >
-                <SparklesIcon aria-hidden="true" className="size-3.5 text-primary" />
+                <SparkleIcon aria-hidden="true" className="size-3.5 text-primary" />
                 {gt("Auto-fill from role")}
               </Button>
             ) : null}
@@ -1195,7 +1195,7 @@ export function NotificationsSection({ bot }: { readonly bot: Bot }) {
                   aria-label={gt("Play sound")}
                   onClick={() => playBotTone(bot.notifications.tone)}
                 >
-                  <Volume2Icon className="size-4" />
+                  <SpeakerHighIcon className="size-4" />
                 </Button>
               </>
             ) : null}

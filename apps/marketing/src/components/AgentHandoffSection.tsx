@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowsLeftRightIcon, CaretRightIcon, PaperclipIcon } from "@phosphor-icons/react";
 import { ArrowUp, ArrowUpRight, GitBranch, Terminal } from "./LineIcons";
 import Image from "next/image";
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -9,7 +10,6 @@ import { ACP_SPEC_URL, AGENT_PROVIDERS } from "@/lib/kingscode-data";
 import { useNear } from "@/lib/near";
 import { companionAt, dawnAt, journeyAt, lanternAt, litAt, nameAt, readView, ridgeAt, TOWERS, towers, travelledAt, turnAt, wordsAt } from "@/lib/ridge";
 import { CopyCommand } from "./CopyCommand";
-import { CHEVRON, CLIP, Glyph } from "./WorkflowSection";
 import type { BotAct } from "./KingsBot";
 
 /*
@@ -32,7 +32,6 @@ const marks: Record<string, string> = {
 const darkMarks = new Set(["codex", "opencode", "custom-acp"]);
 
 const WORKED = ["41s", "1m 12s", "58s", "36s", "49s"];
-const HANDOFF = "M7 7h13l-4-4M17 17H4l4 4";
 const JOBS = [
   "Fixes slow search",
   "Tests the fix",
@@ -68,7 +67,7 @@ const Thread = memo(function Thread() {
           ) : (
             <div className="kc-divider">
               <span className="rule" />
-              <Glyph d={HANDOFF} size={12} />
+              <ArrowsLeftRightIcon size={12} aria-hidden="true" />
               <b>Context handoff</b>
               <span className="ends">
                 <Mark id={AGENT_PROVIDERS[i - 1].id} size={12} /> {AGENT_PROVIDERS[i - 1].name}
@@ -79,7 +78,7 @@ const Thread = memo(function Thread() {
             </div>
           )}
           <div className="kc-worked">
-            Worked for {WORKED[i]} <Glyph d={CHEVRON} size={12} />
+            Worked for {WORKED[i]} <CaretRightIcon size={12} aria-hidden="true" />
           </div>
           <div className="kc-tool">
             <Terminal size={14} />
@@ -353,7 +352,7 @@ export function AgentHandoffSection() {
                 <div className="kc-composer">
                   <span className="placeholder">Ask anything. @ files, $ skills, / commands</span>
                   <div className="kc-composer-bar">
-                    <Glyph d={CLIP} />
+                    <PaperclipIcon size={14} aria-hidden="true" />
                     <span className="model" key={index}>
                       <Mark id={AGENT_PROVIDERS[index].id} size={13} /> {AGENT_PROVIDERS[index].name}
                     </span>

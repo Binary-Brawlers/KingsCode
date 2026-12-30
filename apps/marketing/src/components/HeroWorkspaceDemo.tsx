@@ -1,30 +1,51 @@
 "use client";
 
+import {
+  ArrowUpIcon,
+  CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  ChartBarIcon,
+  CheckIcon,
+  FileTextIcon,
+  FolderIcon,
+  GearSixIcon,
+  GitDiffIcon,
+  GitPullRequestIcon,
+  MagnifyingGlassIcon,
+  NotePencilIcon,
+  PaperclipIcon,
+  PlusIcon,
+  RecordIcon,
+  ShieldCheckIcon,
+  SidebarSimpleIcon,
+  TerminalWindowIcon,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react";
 import { motion, type MotionStyle, type MotionValue } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ADDED, CLOSING, demoAt, LENGTH, MOMENTS, type Demo } from "@/lib/demo";
 import { KingsCodeCrown } from "./KingsCodeMark";
-import { CHEVRON, CLIP, Glyph } from "./WorkflowSection";
 
 const ICON = {
-  panel: "M4 4h16v16H4zM9 4v16",
-  search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14ZM16 16l4 4",
-  folder: "M3 7V5h6l2 2h10v12H3z",
-  compose: "M12 5H5v14h14v-7M18 3l3 3-9 9H9v-3z",
-  back: "m15 6-6 6 6 6",
-  down: "m6 9 6 6 6-6",
-  terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h4",
-  file: "M6 3h8l4 4v14H6zM14 3v4h4",
-  diff: "M6 3h8l4 4v14H6zM9.5 11h5M12 8.5v5M9.5 17h5",
-  up: "M12 19V5M6 11l6-6 6 6",
-  plus: "M12 5v14M5 12h14",
-  check: "m5 12.5 4.5 4.5L19 7.5",
-  shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4",
-  pull: "M6 8.5v7M6 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM6 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM18 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM18 15.5V9a3 3 0 0 0-3-3h-3M14 3.5 11.5 6 14 8.5",
-  gear: "M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1",
-  issue: "M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16ZM12 11.5h.01",
-  chart: "M5 20v-8M12 20V5M19 20v-6",
-};
+  panel: SidebarSimpleIcon,
+  search: MagnifyingGlassIcon,
+  folder: FolderIcon,
+  compose: NotePencilIcon,
+  back: CaretLeftIcon,
+  down: CaretDownIcon,
+  terminal: TerminalWindowIcon,
+  file: FileTextIcon,
+  diff: GitDiffIcon,
+  up: ArrowUpIcon,
+  plus: PlusIcon,
+  check: CheckIcon,
+  shield: ShieldCheckIcon,
+  pull: GitPullRequestIcon,
+  gear: GearSixIcon,
+  issue: RecordIcon,
+  chart: ChartBarIcon,
+} satisfies Record<string, PhosphorIcon>;
 
 const THREADS = [
   { project: "fieldnotes", tag: "FN", title: "Speed up search", agent: "Claude Code", logo: "claude", time: "now", reaction: "Search" },
@@ -152,12 +173,12 @@ function Logo({ thread }: { thread: number }) {
 }
 
 /** One thing an agent did: what, to which file or command, and how it went. */
-function Did({ icon, verb, code, children, late }: {
-  icon: string; verb: string; code: string; children?: ReactNode; late?: boolean;
+function Did({ icon: IconComp, verb, code, children, late }: {
+  icon: PhosphorIcon; verb: string; code: string; children?: ReactNode; late?: boolean;
 }) {
   return (
     <div className={late ? "live-did live-in" : "live-did"}>
-      <Glyph d={icon} size={16} />
+      <IconComp size={16} aria-hidden="true" />
       <span>{verb}</span>
       <code>{code}</code>
       {children}
@@ -214,9 +235,9 @@ function RefundThread({ demo, answer, onAnswer }: { demo: Demo; answer: Answer; 
         <div className="live-card live-in" ref={card} tabIndex={-1}>
           <Did icon={ICON.terminal} verb="Run" code="pnpm test refunds" />
           <div className="live-ask" data-answer={answer}>
-            {answer === "none" && <><Glyph d={ICON.shield} size={17} />Waiting for approval</>}
+            {answer === "none" && <><ICON.shield size={17} aria-hidden="true" />Waiting for approval</>}
             {answer === "running" && <><Spinner />Running</>}
-            {answer === "passed" && <><Glyph d={ICON.check} size={17} />6 passed</>}
+            {answer === "passed" && <><ICON.check size={17} aria-hidden="true" />6 passed</>}
             {answer === "declined" && "Declined. The command didn’t run."}
             <span className="live-buttons">
               {answer === "none" && (
@@ -247,22 +268,22 @@ function ShippingThread({ demo, merged, onMerge }: { demo: Demo; merged: boolean
   return (
     <>
       <div className="live-pull" data-merged={merged}>
-        <Glyph d={ICON.pull} size={20} />
+        <ICON.pull size={20} aria-hidden="true" />
         <div>
           <strong>Show shipping before payment <span>#214</span></strong>
           <small>1 file changed</small>
         </div>
       </div>
       <ul className="live-checks">
-        <li><Glyph d={ICON.check} size={17} />Tests<small>31 passed</small></li>
-        <li>{ready ? <Glyph d={ICON.check} size={17} /> : <Spinner />}Preview<small>{ready ? "Ready" : "Building"}</small></li>
-        <li><Glyph d={ICON.check} size={17} />Review<small>Approved by you</small></li>
+        <li><ICON.check size={17} aria-hidden="true" />Tests<small>31 passed</small></li>
+        <li>{ready ? <ICON.check size={17} aria-hidden="true" /> : <Spinner />}Preview<small>{ready ? "Ready" : "Building"}</small></li>
+        <li><ICON.check size={17} aria-hidden="true" />Review<small>Approved by you</small></li>
       </ul>
       {ready && <p className="live-in">Shipping now shows above the total, before the customer pays. Nothing else on the page moves.</p>}
       <div className="live-merge" ref={row} tabIndex={-1}>
         {merged ? (
           <>
-            <span className="live-merged"><Glyph d={ICON.check} size={17} />Merged into main</span>
+            <span className="live-merged"><ICON.check size={17} aria-hidden="true" />Merged into main</span>
             <button type="button" className="live-quiet" onClick={() => choose(false)}>Reset</button>
           </>
         ) : (
@@ -285,11 +306,11 @@ function DiffPanel({ thread, added }: { thread: number; added: number }) {
   return (
     <div className="live-diff">
       <div className="live-tabs" aria-hidden="true">
-        <b><Glyph d={ICON.diff} size={16} />Diff</b>
-        <Glyph d={ICON.plus} size={16} />
+        <b><ICON.diff size={16} aria-hidden="true" />Diff</b>
+        <ICON.plus size={16} aria-hidden="true" />
       </div>
       <div className="live-file">
-        <Glyph d={ICON.down} size={15} />
+        <ICON.down size={15} aria-hidden="true" />
         <b>{file}</b>
         <Count added={lines.filter(([kind]) => kind === "add").length} removed={removed} />
       </div>
@@ -348,15 +369,15 @@ export function HeroWorkspaceDemo({ windowScale }: { windowScale: MotionValue<nu
           <div className="live" ref={live} data-open={open}>
             <div className="live-side">
               <div className="live-brand">
-                <Glyph d={ICON.panel} size={18} />
+                <ICON.panel size={18} aria-hidden="true" />
                 <KingsCodeCrown width={19} aria-hidden="true" />
                 <b>KingsCode</b>
               </div>
               <div className="live-find" aria-hidden="true">
-                <Glyph d={ICON.search} size={17} />
+                <ICON.search size={17} aria-hidden="true" />
                 <span>Search</span>
-                <Glyph d={ICON.folder} size={17} />
-                <Glyph d={ICON.compose} size={17} />
+                <ICON.folder size={17} aria-hidden="true" />
+                <ICON.compose size={17} aria-hidden="true" />
               </div>
               <div className="live-needs" data-waiting={waiting > 0}>
                 Needs you{waiting > 0 && <b>{waiting}</b>}
@@ -376,7 +397,7 @@ export function HeroWorkspaceDemo({ windowScale }: { windowScale: MotionValue<nu
                       <Tag thread={i} />
                       {item.project}
                       <span className="live-status" data-status={statuses[i]}>
-                        {statuses[i] === "working" ? <Spinner /> : <Glyph d={statuses[i] === "done" ? ICON.check : ICON.shield} />}
+                        {statuses[i] === "working" ? <Spinner /> : statuses[i] === "done" ? <ICON.check size={14} aria-hidden="true" /> : <ICON.shield size={14} aria-hidden="true" />}
                         {STATUS[statuses[i]]}
                       </span>
                     </span>
@@ -386,17 +407,17 @@ export function HeroWorkspaceDemo({ windowScale }: { windowScale: MotionValue<nu
                 ))}
               </div>
               <div className="live-foot" aria-hidden="true">
-                <div>Settled<span>12</span><Glyph d={CHEVRON} /></div>
+                <div>Settled<span>12</span><CaretRightIcon size={14} aria-hidden="true" /></div>
                 <div>
-                  <Glyph d={ICON.gear} size={18} /><Glyph d={ICON.pull} size={18} />
-                  <Glyph d={ICON.issue} size={18} /><Glyph d={ICON.chart} size={18} />
+                  <ICON.gear size={18} aria-hidden="true" /><ICON.pull size={18} aria-hidden="true" />
+                  <ICON.issue size={18} aria-hidden="true" /><ICON.chart size={18} aria-hidden="true" />
                 </div>
               </div>
             </div>
             <div className="live-main">
               <div className="live-head">
                 <button ref={back} type="button" className="live-back" aria-label="Back to the conversations" onClick={close}>
-                  <Glyph d={ICON.back} size={20} />
+                  <ICON.back size={20} aria-hidden="true" />
                 </button>
                 <Tag thread={thread} />
                 <span>{project}</span>
@@ -411,9 +432,9 @@ export function HeroWorkspaceDemo({ windowScale }: { windowScale: MotionValue<nu
               <div className="live-composer" aria-hidden="true">
                 Ask anything. @ files, $ skills, / commands
                 <div>
-                  <Glyph d={CLIP} size={18} />
+                  <PaperclipIcon size={18} aria-hidden="true" />
                   <span><Logo thread={thread} />{agent}</span>
-                  <i><Glyph d={ICON.up} size={16} /></i>
+                  <i><ICON.up size={16} aria-hidden="true" /></i>
                 </div>
               </div>
             </div>

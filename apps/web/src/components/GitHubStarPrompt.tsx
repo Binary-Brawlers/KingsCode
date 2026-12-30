@@ -2,7 +2,7 @@ import { type EnvironmentId, SourceControlProviderKind } from "@kingscode/contra
 import { runAtomCommand } from "@kingscode/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { StarIcon } from "lucide-react";
+import { StarIcon } from "@phosphor-icons/react";
 
 import { m } from "../i18n/messages";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";

@@ -1,5 +1,5 @@
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@kingscode/contracts";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 

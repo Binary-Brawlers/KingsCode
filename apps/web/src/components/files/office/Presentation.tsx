@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
 import {
   FileSurfaceAction,
   FileSurfaceLoading,
@@ -109,7 +109,7 @@ export default function Presentation(props: {
           disabled={page === 0}
           onPress={() => select(page - 1)}
         >
-          <ChevronLeftIcon className="size-3.5" />
+          <CaretLeftIcon className="size-3.5" />
         </FileSurfaceAction>
         <span className="flex-1 text-center text-xs tabular-nums" aria-live="polite">
           {gt("Slide {page} of {count}", {
@@ -122,7 +122,7 @@ export default function Presentation(props: {
           disabled={page + 1 === opened.slides.length}
           onPress={() => select(page + 1)}
         >
-          <ChevronRightIcon className="size-3.5" />
+          <CaretRightIcon className="size-3.5" />
         </FileSurfaceAction>
       </div>
       <OfficePages

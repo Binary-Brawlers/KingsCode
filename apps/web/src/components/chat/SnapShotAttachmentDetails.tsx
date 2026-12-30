@@ -1,6 +1,6 @@
 import type { SnapShotSource } from "@kingscode/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ImageIcon, TextAlignLeftIcon } from "@phosphor-icons/react";
 import { Suspense, useRef, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
@@ -140,7 +140,7 @@ export function SnapShotContentsButton({
 }) {
   const gt = useGT();
   const includesAccessibility = snapShotIncludesAccessibility(source);
-  const ContentsIcon = includesAccessibility ? TextIcon : ImageIcon;
+  const ContentsIcon = includesAccessibility ? TextAlignLeftIcon : ImageIcon;
   const accessibilityDetails = snapShotAccessibilityDetails(source);
   const tooltip = includesAccessibility ? gt("Accessibility data") : gt("No accessibility data");
 

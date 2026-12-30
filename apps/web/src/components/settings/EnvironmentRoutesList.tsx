@@ -26,7 +26,7 @@ import {
   isLearned,
   pendingRouteOrder,
 } from "@kingscode/client-runtime/connection";
-import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { DotsSixVerticalIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -212,7 +212,7 @@ function SortableRouteRow({
         aria-label={gt("Reorder {route}, position {position}", { route: label, position })}
         className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
       >
-        <GripVerticalIcon className="size-3.5" />
+        <DotsSixVerticalIcon className="size-3.5" />
       </button>
       {removable ? (
         <SharedTooltipTrigger

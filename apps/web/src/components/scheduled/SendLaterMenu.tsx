@@ -6,14 +6,14 @@ import type { EnvironmentId } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
-  CalendarClockIcon,
-  CalendarIcon,
-  ChevronDownIcon,
+  CalendarDotsIcon,
+  CalendarBlankIcon,
+  CaretDownIcon,
   GaugeIcon,
   ListIcon,
-  MessagesSquareIcon,
+  ChatsIcon,
   TimerIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -77,7 +77,7 @@ export function SendLaterMenu({
           />
         }
       >
-        {scheduling ? <Spinner size="sm" aria-hidden="true" /> : <ChevronDownIcon />}
+        {scheduling ? <Spinner size="sm" aria-hidden="true" /> : <CaretDownIcon />}
       </MenuTrigger>
       <MenuPopup side="top" align="end" className="w-72">
         {open ? (
@@ -137,7 +137,7 @@ function SendLaterMenuItems({
         <T>Custom delay…</T>
       </MenuItem>
       <MenuItem disabled={disabled} onClick={() => onChoose("date")}>
-        <CalendarIcon />
+        <CalendarBlankIcon />
         <T>Pick a date and time…</T>
       </MenuItem>
       {triggers.includes("usage_reset") ? (
@@ -148,13 +148,13 @@ function SendLaterMenuItems({
       ) : null}
       {triggers.includes("after_turn") ? (
         <MenuItem disabled={disabled} onClick={() => onChoose("after_turn")}>
-          <MessagesSquareIcon />
+          <ChatsIcon />
           <T>After another thread…</T>
         </MenuItem>
       ) : null}
       <MenuSeparator />
       <MenuItem onClick={() => void navigate({ to: "/scheduled" })}>
-        {waiting > 0 ? <CalendarClockIcon /> : <ListIcon />}
+        {waiting > 0 ? <CalendarDotsIcon /> : <ListIcon />}
         <MenuItemLabel>
           <T>View scheduled messages</T>
         </MenuItemLabel>

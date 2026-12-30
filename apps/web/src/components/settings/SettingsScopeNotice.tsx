@@ -1,7 +1,7 @@
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@kingscode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronRightIcon, LayersIcon } from "lucide-react";
+import { CaretRightIcon, StackIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -121,7 +121,7 @@ export function SettingsScopeNotice({
           : [
               {
                 label: gt("Open all environments"),
-                icon: <LayersIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />,
+                icon: <StackIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />,
                 search: {},
               },
             ];
@@ -160,7 +160,7 @@ export function SettingsScopeNotice({
             </SharedTooltipTrigger>
           ) : null}
         </span>
-        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <CaretRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       </button>
     ));
   };

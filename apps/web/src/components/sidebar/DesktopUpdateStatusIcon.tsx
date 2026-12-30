@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "lucide-react";
+import { CheckIcon, ArrowCircleUpIcon, DownloadSimpleIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
 import type { AnimationEventHandler } from "react";
 
 const DOWNLOAD_PROGRESS_RADIUS = 14;
@@ -43,7 +43,7 @@ export function shouldContinueDesktopUpdateCheckAnimation({
 function DesktopUpdateAvailableIcon() {
   return (
     <span className="relative grid size-4 place-items-center">
-      <DownloadIcon className="size-4" />
+      <DownloadSimpleIcon className="size-4" />
       <span
         aria-hidden="true"
         className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-current ring-2 ring-sidebar-control-surface"
@@ -84,7 +84,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | 
           className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
         />
       </svg>
-      <DownloadIcon className="size-4" />
+      <DownloadSimpleIcon className="size-4" />
     </span>
   );
 }
@@ -92,9 +92,9 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | 
 function DesktopUpdateDownloadedIcon() {
   return (
     <span className="relative grid size-4 place-items-center">
-      <RotateCwIcon className="size-4" />
+      <ArrowClockwiseIcon className="size-4" />
       <span className="absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-foreground text-background ring-2 ring-background">
-        <CheckIcon className="size-2" strokeWidth={3} />
+        <CheckIcon className="size-2" weight="bold" />
       </span>
     </span>
   );
@@ -116,7 +116,7 @@ export function DesktopUpdateStatusIcon({
     return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
   }
   if (status === "downloaded") return <DesktopUpdateDownloadedIcon />;
-  if (status === "everything") return <CircleArrowUpIcon className="size-4" />;
+  if (status === "everything") return <ArrowCircleUpIcon className="size-4" />;
 
   return (
     <RefreshIcon

@@ -1,4 +1,4 @@
-import { LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
+import { CircleNotchIcon, PauseIcon, PlayIcon, WarningIcon } from "@phosphor-icons/react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
 
@@ -107,9 +107,9 @@ function AudioChip(props: AudioPreviewProps) {
         ? gt("Pause {name}", { name: props.name })
         : gt("Play {name}", { name: props.name });
   const Icon = props.failed
-    ? TriangleAlertIcon
+    ? WarningIcon
     : loading
-      ? LoaderCircleIcon
+      ? CircleNotchIcon
       : playing
         ? PauseIcon
         : PlayIcon;

@@ -8,35 +8,35 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  ApertureIcon,
   ArchiveIcon,
-  FlaskConicalIcon,
-  BotIcon,
-  BotMessageSquareIcon,
-  createLucideIcon,
-  CalendarClockIcon,
-  ZapIcon,
-  FileDiffIcon,
-  FolderTreeIcon,
+  FlaskIcon,
+  RobotIcon,
+  ChatsCircleIcon,
+  CalendarDotsIcon,
+  LightningIcon,
+  GitDiffIcon,
+  TreeViewIcon,
   GitBranchIcon,
   GlobeIcon,
   InfoIcon,
-  MessageSquareTextIcon,
-  MessagesSquareIcon,
-  PanelsTopLeftIcon,
+  ChatTextIcon,
+  ChatsIcon,
+  LayoutIcon,
   KeyboardIcon,
-  KeyRoundIcon,
-  MicIcon,
+  KeyIcon,
+  MicrophoneIcon,
   MonitorIcon,
   PaletteIcon,
-  SearchIcon,
-  ServerIcon,
-  Settings2Icon,
+  MagnifyingGlassIcon,
+  HardDrivesIcon,
+  FadersHorizontalIcon,
   ShieldCheckIcon,
-  SmartphoneIcon,
+  DeviceMobileIcon,
   WrenchIcon,
   XIcon,
-  RocketIcon,
-} from "lucide-react";
+  RocketLaunchIcon,
+} from "@phosphor-icons/react";
 import { resolveEventKeys } from "@kingscode/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -72,17 +72,7 @@ import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
-const SnapShotIcon = createLucideIcon("snap-shot", [
-  [
-    "path",
-    {
-      d: "M8 3H6a3 3 0 0 0-3 3v2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2",
-      key: "capture-frame",
-    },
-  ],
-  ["rect", { width: "10", height: "8", x: "7", y: "8", rx: "2", key: "window" }],
-  ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
-]);
+const SnapShotIcon = ApertureIcon;
 
 const KingsCodeConnectSidebarSignIn = lazy(() =>
   import("../clerk/KingsCodeConnectSidebarSignIn").then((module) => ({
@@ -98,31 +88,31 @@ const KingsCodeConnectSidebarAvatar = lazy(() =>
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
-  "/settings/general": Settings2Icon,
+  "/settings/general": FadersHorizontalIcon,
   "/settings/diagnostics": WrenchIcon,
-  "/settings/voice": MicIcon,
+  "/settings/voice": MicrophoneIcon,
   "/settings/appearance": PaletteIcon,
-  "/settings/chat": MessageSquareTextIcon,
-  "/settings/diffs": FileDiffIcon,
-  "/settings/projects": PanelsTopLeftIcon,
+  "/settings/chat": ChatTextIcon,
+  "/settings/diffs": GitDiffIcon,
+  "/settings/projects": LayoutIcon,
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
-  "/settings/providers": BotIcon,
-  "/settings/threads": MessagesSquareIcon,
-  "/settings/bots": BotMessageSquareIcon,
+  "/settings/providers": RobotIcon,
+  "/settings/threads": ChatsIcon,
+  "/settings/bots": ChatsCircleIcon,
   "/settings/browser": GlobeIcon,
   "/settings/computer-use": MonitorIcon,
-  "/settings/devices": SmartphoneIcon,
-  "/settings/scheduled-tasks": CalendarClockIcon,
-  "/settings/automations": ZapIcon,
+  "/settings/devices": DeviceMobileIcon,
+  "/settings/scheduled-tasks": CalendarDotsIcon,
+  "/settings/automations": LightningIcon,
   "/settings/source-control": GitBranchIcon,
-  "/settings/worktrees": FolderTreeIcon,
-  "/settings/deployments": RocketIcon,
-  "/settings/connections": ServerIcon,
+  "/settings/worktrees": TreeViewIcon,
+  "/settings/deployments": RocketLaunchIcon,
+  "/settings/connections": HardDrivesIcon,
   "/settings/access": ShieldCheckIcon,
-  "/settings/secrets": KeyRoundIcon,
+  "/settings/secrets": KeyIcon,
   "/settings/maintenance": WrenchIcon,
-  "/settings/labs": FlaskConicalIcon,
+  "/settings/labs": FlaskIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
 };
@@ -294,7 +284,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 !compactSearchOpen && "max-md:hidden",
               )}
             >
-              <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
+              <MagnifyingGlassIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
               {/* Native search inputs clear on Escape even during IME composition. */}
               <SidebarInput
                 ref={searchInputRef}
@@ -395,7 +385,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         aria-label={gt("Search settings")}
                         onClick={() => setCompactSearchOpen(true)}
                       >
-                        <SearchIcon />
+                        <MagnifyingGlassIcon />
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   </SidebarMenu>

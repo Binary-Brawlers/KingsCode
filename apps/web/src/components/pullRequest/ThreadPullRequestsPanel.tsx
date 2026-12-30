@@ -13,11 +13,11 @@ import { canStartThreadPullRequestWatch } from "@kingscode/client-runtime/thread
 import {
   ArrowUpRightIcon,
   EyeIcon,
-  EyeOffIcon,
+  EyeSlashIcon,
   LinkIcon,
-  MoreHorizontalIcon,
+  DotsThreeIcon,
   PlusIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
@@ -348,7 +348,7 @@ function LinkRowImpl({
                 aria-label={gt("Actions for #{number}", { number: link.number })}
                 className="relative"
               >
-                <MoreHorizontalIcon className="size-3.5" />
+                <DotsThreeIcon className="size-3.5" />
               </Button>
             }
           />
@@ -376,7 +376,7 @@ function LinkRowImpl({
             </MenuItem>
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
-                {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+                {watching ? <EyeSlashIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
                 {watching ? gt("Stop watching") : gt("Watch for changes")}
               </MenuItem>
             ) : null}

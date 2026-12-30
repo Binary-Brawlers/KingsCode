@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { MinusIcon, PlusIcon, ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -122,7 +122,7 @@ export default function DocumentPages(props: {
             disabled={zoom === 1}
             onPress={() => setZoom(1)}
           >
-            <RotateCcwIcon className="size-3.5" />
+            <ArrowCounterClockwiseIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
       ) : null}

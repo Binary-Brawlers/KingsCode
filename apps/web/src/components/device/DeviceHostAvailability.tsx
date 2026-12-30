@@ -1,6 +1,6 @@
 import type { DevicePlatformAvailability } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { Check, Minus } from "lucide-react";
+import { CheckIcon, MinusIcon } from "@phosphor-icons/react";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function DeviceHostAvailability({
@@ -22,7 +22,7 @@ export function DeviceHostAvailability({
             })
           }
         >
-          {platform.available ? <Check className="size-3" /> : <Minus className="size-3" />}
+          {platform.available ? <CheckIcon className="size-3" /> : <MinusIcon className="size-3" />}
           {platform.available
             ? gt("{platform} available", {
                 platform: platform.platform === "ios" ? "iOS" : "Android",

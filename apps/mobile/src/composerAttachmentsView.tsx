@@ -20,7 +20,7 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
   type ImagePickerAsset,
 } from "expo-image-picker";
-import { SymbolView } from "expo-symbols";
+import { SymbolView } from "./SymbolView.tsx";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ActionSheetIOS,
@@ -325,11 +325,7 @@ export function AttachmentButton({
       {isPicking ? (
         <ActivityIndicator size="small" color={colors.accent} />
       ) : (
-        <SymbolView
-          name={{ ios: "paperclip", android: "attach_file" }}
-          size={21}
-          tintColor={colors.accent}
-        />
+        <SymbolView name="paperclip" size={21} tintColor={colors.accent} />
       )}
     </Pressable>
   );
@@ -355,11 +351,7 @@ export function AttachmentStrip({
           {file.type === "image" ? (
             <Image source={{ uri: file.uri }} style={styles.thumbnail} resizeMode="cover" />
           ) : (
-            <SymbolView
-              name={{ ios: "doc", android: "description" }}
-              size={20}
-              tintColor={colors.muted}
-            />
+            <SymbolView name="doc" size={20} tintColor={colors.muted} />
           )}
           <Text numberOfLines={1} style={[styles.filename, { color: colors.text }]}>
             {file.name}
@@ -372,11 +364,7 @@ export function AttachmentStrip({
             onPress={() => onRemove(file.uri)}
             style={({ pressed }) => [styles.remove, { opacity: pressed || disabled ? 0.45 : 1 }]}
           >
-            <SymbolView
-              name={{ ios: "xmark", android: "close" }}
-              size={13}
-              tintColor={colors.muted}
-            />
+            <SymbolView name="xmark" size={13} tintColor={colors.muted} />
           </Pressable>
         </View>
       ))}

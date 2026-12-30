@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import { DownloadSimpleIcon, CopyIcon, CheckIcon, CodeSimpleIcon, EyeIcon, TableIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -48,7 +48,7 @@ import {
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
 import { mediaFileReference } from "@kingscode/client-runtime/media-reference";
-import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
+import { TreeViewIcon, GlobeHemisphereWestIcon, KeyReturnIcon } from "@phosphor-icons/react";
 import * as Schema from "effect/Schema";
 import {
   lazy,
@@ -407,7 +407,7 @@ function WorkspacePdfSaveAction(props: {
           .finally(() => setSaving(false));
       }}
     >
-      <DownloadIcon className="size-3.5" />
+      <DownloadSimpleIcon className="size-3.5" />
     </FileSurfaceAction>
   );
 }
@@ -1682,9 +1682,9 @@ export default function FilePreviewPanel({
               }}
             >
               {rendered ? (
-                <Code2Icon className="size-3.5" />
+                <CodeSimpleIcon className="size-3.5" />
               ) : renderedMode === "table" ? (
-                <Table2Icon className="size-3.5" />
+                <TableIcon className="size-3.5" />
               ) : (
                 <EyeIcon className="size-3.5" />
               )}
@@ -1696,7 +1696,7 @@ export default function FilePreviewPanel({
               pressed={wordWrap}
               onPress={() => setWordWrapOverride(!wordWrap)}
             >
-              <WrapTextIcon className="size-3.5" />
+              <KeyReturnIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {copyableContents !== null ? (
@@ -1722,7 +1722,7 @@ export default function FilePreviewPanel({
               label={gt("Open file in preview browser")}
               onPress={handleOpenInBrowser}
             >
-              <Globe2 className="size-3.5" />
+              <GlobeHemisphereWestIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {!isHostFile && previewPath !== null ? (
@@ -1731,7 +1731,7 @@ export default function FilePreviewPanel({
               pressed={explorerOpen}
               onPress={toggleExplorer}
             >
-              <FolderTree className="size-3.5" />
+              <TreeViewIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
         </div>
@@ -2096,7 +2096,7 @@ function LargeFileActions(props: {
             .finally(() => setSaving(false));
         }}
       >
-        <DownloadIcon className="size-3.5" />
+        <DownloadSimpleIcon className="size-3.5" />
       </FileSurfaceAction>
     </>
   );

@@ -12,11 +12,11 @@ import {
 } from "@kingscode/shared/excalidraw";
 import { T, useGT } from "gt-react";
 import {
-  DownloadIcon,
+  DownloadSimpleIcon,
   ImageIcon,
-  LayoutDashboardIcon,
+  SquaresFourIcon,
   PaperclipIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -283,7 +283,7 @@ export function ExcalidrawFilePreview(props: {
           ) : null}
           {boardsSupported && props.projectId && props.threadRef ? (
             <Button size="xs" variant="ghost" onClick={() => void handleCopyAsBoard()}>
-              <LayoutDashboardIcon className="size-3.5" />
+              <SquaresFourIcon className="size-3.5" />
               <T>Copy as Board</T>
             </Button>
           ) : null}
@@ -297,7 +297,7 @@ export function ExcalidrawFilePreview(props: {
             onClick={() => void handleExportSvg()}
             title={gt("Download editable .excalidraw.svg")}
           >
-            <DownloadIcon className="size-3.5" />
+            <DownloadSimpleIcon className="size-3.5" />
             <span className="hidden md:inline">SVG</span>
           </Button>
         </div>

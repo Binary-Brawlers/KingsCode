@@ -1,5 +1,5 @@
 import type { EnvironmentId, SourceControlProviderAuth } from "@kingscode/contracts";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
@@ -120,7 +120,7 @@ export function SourceControlAccountSettings({
           }
           aria-pressed={revealed}
         >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          {revealed ? <EyeSlashIcon /> : <EyeIcon />}
         </Button>
       </div>
       {groups.map((group) => {

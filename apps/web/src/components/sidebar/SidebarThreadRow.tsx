@@ -42,28 +42,28 @@ import {
 
 import type { TimestampFormat } from "@kingscode/contracts/settings";
 import {
-  AlarmClockIcon,
-  AlarmClockOffIcon,
-  ArrowRightLeftIcon,
-  BotIcon,
+  AlarmIcon,
+  BellSlashIcon,
+  ArrowsLeftRightIcon,
+  RobotIcon,
   CheckIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
+  WarningCircleIcon,
+  CheckCircleIcon,
   CircleDashedIcon,
-  CircleDotDashedIcon,
+  SpinnerGapIcon,
   ClockIcon,
-  FolderGit2Icon,
+  FolderDashedIcon,
   GitBranchIcon,
-  MessageCircleQuestionIcon,
-  PinIcon,
-  PinOffIcon,
-  ShieldQuestionIcon,
-  SquarePenIcon,
+  ChatCircleDotsIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  ShieldWarningIcon,
+  NotePencilIcon,
   TerminalIcon,
-  Undo2Icon,
-  UserRoundIcon,
+  ArrowUUpLeftIcon,
+  UserCircleIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import {
   memo,
   useRef,
@@ -356,13 +356,13 @@ function SidebarThreadTooltip({
         ) : null}
         {worktreePath ? (
           <div className="flex min-w-0 items-center gap-2">
-            <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
+            <FolderDashedIcon className="size-3 shrink-0 stroke-muted-foreground" />
             <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
           </div>
         ) : null}
         {branchMismatch ? (
           <div className="flex min-w-0 items-start gap-2 text-warning">
-            <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
+            <WarningCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
             <div className="min-w-0 flex-1 wrap-break-word">
               <T>You're currently checked out on another branch.</T>
             </div>
@@ -392,7 +392,7 @@ function SidebarThreadTooltip({
         ) : null}
         {previousProviderNames.length > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
-            <ArrowRightLeftIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <ArrowsLeftRightIcon className="size-3 shrink-0 stroke-muted-foreground" />
             <div className="min-w-0 truncate text-foreground/75">
               <T>
                 Handed off from <Var>{previousProviderNames.join(", ")}</Var>
@@ -418,7 +418,7 @@ function SidebarThreadTooltip({
               thread.runtime.lastErrorClass === "usage_limit" ? "text-warning" : "text-error",
             )}
           >
-            <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
+            <WarningCircleIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
               {thread.runtime.lastErrorClass === "usage_limit"
                 ? gt("Usage limit reached")
@@ -567,31 +567,31 @@ export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (
     <>
-      <PinIcon aria-hidden className="size-3" />
+      <PushPinIcon aria-hidden className="size-3" />
       <T>Pin</T>
     </>
   ),
   unpin: (
     <>
-      <PinOffIcon aria-hidden className="size-3" />
+      <PushPinSlashIcon aria-hidden className="size-3" />
       <T>Unpin</T>
     </>
   ),
   settle: (
     <>
-      <CircleCheckIcon aria-hidden className="size-3" />
+      <CheckCircleIcon aria-hidden className="size-3" />
       <T>Settle</T>
     </>
   ),
   unsettle: (
     <>
-      <Undo2Icon aria-hidden className="size-3" />
+      <ArrowUUpLeftIcon aria-hidden className="size-3" />
       <T>Un-settle</T>
     </>
   ),
   wake: (
     <>
-      <AlarmClockOffIcon aria-hidden className="size-3" />
+      <BellSlashIcon aria-hidden className="size-3" />
       <T>Wake</T>
     </>
   ),
@@ -599,13 +599,13 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 
 const TOP_STATUS_ICONS = {
   working: CircleDashedIcon,
-  waiting: CircleDotDashedIcon,
-  input: MessageCircleQuestionIcon,
-  request: UserRoundIcon,
-  approval: ShieldQuestionIcon,
-  failed: CircleAlertIcon,
-  done: CircleCheckIcon,
-  woke: AlarmClockIcon,
+  waiting: SpinnerGapIcon,
+  input: ChatCircleDotsIcon,
+  request: UserCircleIcon,
+  approval: ShieldWarningIcon,
+  failed: WarningCircleIcon,
+  done: CheckCircleIcon,
+  woke: AlarmIcon,
 } as const;
 
 export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
@@ -1292,7 +1292,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         </>
       }
     >
-      <SquarePenIcon aria-hidden className={draftPenClassName} />
+      <NotePencilIcon aria-hidden className={draftPenClassName} />
     </SharedTooltipTrigger>
   ) : null;
   const showPin =
@@ -1312,7 +1312,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         </>
       }
     >
-      <BotIcon aria-hidden className="size-3" />
+      <RobotIcon aria-hidden className="size-3" />
     </SharedTooltipTrigger>
   ) : null;
   const pinIndicator = showPin ? (
@@ -1332,17 +1332,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </>
         }
       >
-        <PinIcon
+        <PushPinIcon
           aria-hidden
           className="size-3 shrink-0 group-hover/unpin:hidden group-focus-visible/unpin:hidden"
         />
-        <PinOffIcon
+        <PushPinSlashIcon
           aria-hidden
           className="hidden size-3 shrink-0 group-hover/unpin:block group-focus-visible/unpin:block"
         />
       </SharedTooltipTrigger>
     ) : (
-      <PinIcon
+      <PushPinIcon
         aria-label={gt("Pinned")}
         role="img"
         className="size-3 shrink-0 text-muted-foreground/65"
@@ -1566,7 +1566,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
                     <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                       {/* The clock tells a wake time from an age at a glance. */}
-                      <AlarmClockIcon aria-hidden className="size-3" />
+                      <AlarmIcon aria-hidden className="size-3" />
                       {props.snoozeWakeLabelText}
                     </span>
                   ) : (inFolder || outline ? isWokeStatus : isWoke) ? (
@@ -1578,7 +1578,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           onClick={handleAcknowledgeWokeClick}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         >
-                          <AlarmClockIcon aria-hidden className="size-3" />
+                          <AlarmIcon aria-hidden className="size-3" />
                           <span role="status">
                             <T context="thread status: woke from snooze">Woke</T>
                           </span>
@@ -1625,7 +1625,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         isWoke && "group-any-hover/sidebar-row:static",
                       )}
                     >
-                      <AlarmClockOffIcon className="mb-px size-3" />
+                      <BellSlashIcon className="mb-px size-3" />
                     </button>
                   )
                 ) : !props.settlementSupported ? null : variantAction === "unsettle" ? (
@@ -1649,7 +1649,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </>
                     }
                   >
-                    <Undo2Icon className="mb-px size-3.5" />
+                    <ArrowUUpLeftIcon className="mb-px size-3.5" />
                   </SharedTooltipTrigger>
                 ) : (
                   <SharedTooltipTrigger
@@ -1777,7 +1777,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                               topStatus.className,
                             )}
                           >
-                            <AlarmClockIcon aria-hidden className="size-4 shrink-0" />
+                            <AlarmIcon aria-hidden className="size-4 shrink-0" />
                             <span role="status">{topStatus.label}</span>
                           </button>
                         }

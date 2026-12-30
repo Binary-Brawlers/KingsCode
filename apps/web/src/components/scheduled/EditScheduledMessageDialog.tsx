@@ -14,7 +14,7 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
 } from "@kingscode/shared/composerContextReferences";
 import { T, useGT, useMessages } from "gt-react";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import { PaperclipIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";

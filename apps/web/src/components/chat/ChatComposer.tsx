@@ -161,7 +161,7 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
-import { PenToolIcon } from "lucide-react";
+import { PenNibIcon } from "@phosphor-icons/react";
 import {
   openExcalidrawSketchDialog,
   readRememberedSketch,
@@ -283,7 +283,7 @@ import { observeResize } from "~/lib/observeResize";
 
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowUpIcon, BuildingIcon, PlayIcon, ArrowBendUpLeftIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@kingscode/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -3156,7 +3156,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         {
           id: "reply-to",
           variant: "default",
-          icon: <ReplyIcon />,
+          icon: <ArrowBendUpLeftIcon />,
           title: replyTo.subagents
             ? gt("Replying to {titles}", {
                 titles: replyTo.subagents.map((subagent) => subagent.title).join(", "),
@@ -4263,23 +4263,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {composerSendHeld || isSendBusy ? (
                       <Spinner size="sm" aria-hidden="true" />
                     ) : showResumeAction ? (
-                      <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                      <PlayIcon weight="fill" className="size-4" aria-hidden="true" />
                     ) : (
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M8 3L8 13M8 3L4 7M8 3L12 7"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <ArrowUpIcon weight="bold" className="size-4" aria-hidden="true" />
                     )}
                   </button>
                 </CollapsedComposerStopAction>
@@ -4699,7 +4685,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         openExcalidrawSketchDialog({ mode: "sketch", onAttach: onAttachSketch })
                       }
                     >
-                      <PenToolIcon className="size-3.5" />
+                      <PenNibIcon className="size-3.5" />
                     </Button>
                     {speechInput.available ? (
                       <>

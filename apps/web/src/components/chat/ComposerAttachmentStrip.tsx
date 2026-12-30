@@ -9,15 +9,15 @@ import { formatAttachmentSize } from "@kingscode/client-runtime/state/attachment
 import { parseScopedThreadKey } from "@kingscode/client-runtime/environment";
 import { T, useGT, useMessages } from "gt-react";
 import {
-  CircleAlertIcon,
+  WarningCircleIcon,
   FileIcon,
   FolderIcon,
   ImageIcon,
   PaperclipIcon,
-  PencilIcon,
+  PencilSimpleIcon,
   PlayIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -373,7 +373,7 @@ export function ComposerAttachmentMediaRow({
                       aria-label={gt("Draft attachment may not persist")}
                       className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
                     >
-                      <CircleAlertIcon className="size-3" />
+                      <WarningCircleIcon className="size-3" />
                     </span>
                   }
                   label={
@@ -436,7 +436,7 @@ export function ComposerAttachmentMediaRow({
                     }}
                     aria-label={gt("Annotate {name}", { name: image.name })}
                   >
-                    <PencilIcon />
+                    <PencilSimpleIcon />
                   </Button>
                 ) : null}
                 <Button
@@ -498,7 +498,7 @@ export function ComposerAttachmentMediaRow({
                   <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/10" />
                 </>
               )}
-              <PlayIcon className="relative z-10 size-4 fill-current drop-shadow-md" />
+              <PlayIcon weight="fill" className="relative z-10 size-4 drop-shadow-md" />
             </button>
             {upload?.status === "uploading" && (
               <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 text-center text-3xs text-foreground">
@@ -796,7 +796,7 @@ export function ComposerRestingImagePreviews({
               }}
               aria-label={gt("Annotate {name}", { name: image.name })}
             >
-              <PencilIcon />
+              <PencilSimpleIcon />
             </Button>
           ) : null}
         </div>

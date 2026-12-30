@@ -10,12 +10,12 @@ import type {
 } from "@kingscode/contracts";
 import {
   HammerIcon,
-  MessageSquareIcon,
-  MessageSquarePlusIcon,
-  Trash2Icon,
-  CircleCheckIcon,
+  ChatIcon,
+  ChatTextIcon,
+  TrashIcon,
+  CheckCircleIcon,
   CircleIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
@@ -107,7 +107,7 @@ export function PendingReviewCommentCard({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <MessageSquareIcon className="size-3.5" />
+        <ChatIcon className="size-3.5" />
         <span>
           <T>Pending. Sent when you submit the review</T>
         </span>
@@ -118,7 +118,7 @@ export function PendingReviewCommentCard({
           aria-label={gt("Discard this comment")}
           onClick={onRemove}
         >
-          <Trash2Icon className="size-3.5" />
+          <TrashIcon className="size-3.5" />
         </Button>
       </div>
       <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
@@ -316,7 +316,7 @@ export function ReviewThreadCard({
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {thread.isResolved ? (
-          <CircleCheckIcon className="size-3.5 text-success-foreground" />
+          <CheckCircleIcon className="size-3.5 text-success-foreground" />
         ) : (
           <CircleIcon className="size-3.5" />
         )}
@@ -354,7 +354,7 @@ export function ReviewThreadCard({
             className={onFix ? undefined : "ml-auto"}
             onClick={() => onAddToChat({ ...thread, comments })}
           >
-            <MessageSquarePlusIcon className="size-3" />
+            <ChatTextIcon className="size-3" />
             <T>Add to chat</T>
           </Button>
         ) : null}

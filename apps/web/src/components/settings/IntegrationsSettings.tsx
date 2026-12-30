@@ -40,7 +40,7 @@ import { isTauriRuntime } from "~/bridge/tauriNative";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@kingscode/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@kingscode/shared/previewViewport";
-import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import { DotsThreeVerticalIcon, PlusIcon } from "@phosphor-icons/react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -1539,7 +1539,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                     />
                   }
                 >
-                  <MoreVertical />
+                  <DotsThreeVerticalIcon />
                 </MenuTrigger>
                 <MenuPopup align="end">
                   <MenuItem

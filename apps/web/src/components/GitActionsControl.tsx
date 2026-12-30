@@ -33,16 +33,16 @@ import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
 import {
   CheckIcon,
-  ChevronDownIcon,
-  CloudDownloadIcon,
-  CloudUploadIcon,
-  FileDiffIcon,
-  GitBranchPlusIcon,
+  CaretDownIcon,
+  CloudArrowDownIcon,
+  CloudArrowUpIcon,
+  GitDiffIcon,
+  GitBranchIcon,
   GitCommitIcon,
   InfoIcon,
   LockIcon,
   GlobeIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
@@ -294,7 +294,7 @@ function GitActionItemIcon({
   SourceControlIcon: ReturnType<typeof getSourceControlPresentation>["Icon"];
 }) {
   if (icon === "commit") return <GitCommitIcon />;
-  if (icon === "push") return <CloudUploadIcon />;
+  if (icon === "push") return <CloudArrowUpIcon />;
   return <SourceControlIcon />;
 }
 
@@ -308,12 +308,12 @@ function GitQuickActionIcon({
   SourceControlIcon: ReturnType<typeof getSourceControlPresentation>["Icon"];
 }) {
   const messages = useMessages();
-  if (quickAction.kind === "open_publish") return <CloudUploadIcon className={className} />;
-  if (quickAction.kind === "run_pull") return <CloudDownloadIcon className={className} />;
+  if (quickAction.kind === "open_publish") return <CloudArrowUpIcon className={className} />;
+  if (quickAction.kind === "run_pull") return <CloudArrowDownIcon className={className} />;
   if (quickAction.kind === "run_action") {
     if (quickAction.action === "commit") return <GitCommitIcon className={className} />;
     if (quickAction.action === "push" || quickAction.action === "commit_push") {
-      return <CloudUploadIcon className={className} />;
+      return <CloudArrowUpIcon className={className} />;
     }
     return <SourceControlIcon className={className} />;
   }
@@ -322,7 +322,7 @@ function GitQuickActionIcon({
     return <GitCommitIcon className={className} />;
   }
   if (quickAction.label === messages(msg("Push", { $context: "verb, git action" }))) {
-    return <CloudUploadIcon className={className} />;
+    return <CloudArrowUpIcon className={className} />;
   }
   return <InfoIcon className={className} />;
 }
@@ -813,7 +813,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 aria-expanded={publishAdvancedOpen}
                 className="flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                <ChevronDownIcon
+                <CaretDownIcon
                   className={cn(
                     "size-3.5 transition-transform",
                     publishAdvancedOpen ? "" : "-rotate-90",
@@ -1516,7 +1516,7 @@ function CheckoutGitActionsControl({
             setIsPublishDialogOpen(true);
           }}
         >
-          <CloudUploadIcon />
+          <CloudArrowUpIcon />
           <MenuItemLabel>
             <T>Publish repository...</T>
           </MenuItemLabel>
@@ -1552,7 +1552,7 @@ function CheckoutGitActionsControl({
           disabled={!canWriteSourceControl || initAction.isPending}
           onClick={initializeGit}
         >
-          <GitBranchPlusIcon className="size-3.5" aria-hidden />
+          <GitBranchIcon className="size-3.5" aria-hidden />
           <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
             {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
           </span>
@@ -1682,7 +1682,7 @@ function CheckoutGitActionsControl({
                     </>
                   }
                 >
-                  <ChevronDownIcon
+                  <CaretDownIcon
                     aria-hidden="true"
                     className={THREAD_DETAILS_PANEL_CHEVRON_CLASS}
                   />
@@ -1710,7 +1710,7 @@ function CheckoutGitActionsControl({
               />
             }
           >
-            <FileDiffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+            <GitDiffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
               <span className="shrink-0">
                 <T>Changes</T>

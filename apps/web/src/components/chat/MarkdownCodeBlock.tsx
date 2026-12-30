@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
+import { PlayIcon, KeyReturnIcon, CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
@@ -245,7 +245,7 @@ export function MarkdownCodeBlock({
                 />
               }
             >
-              <WrapTextIcon className="size-3" />
+              <KeyReturnIcon className="size-3" />
             </SharedTooltipTrigger>
           ) : null}
           {canRun ? (

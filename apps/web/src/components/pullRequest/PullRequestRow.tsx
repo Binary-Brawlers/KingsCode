@@ -2,7 +2,7 @@ import type { PullRequestAction } from "@kingscode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { T } from "gt-react";
-import { SearchIcon } from "lucide-react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import {
@@ -230,7 +230,7 @@ function PullRequestRowImpl({
                   <span className="sr-only">
                     <T>matched in the description</T>
                   </span>
-                  <SearchIcon aria-hidden className="size-3 shrink-0" />
+                  <MagnifyingGlassIcon aria-hidden className="size-3 shrink-0" />
                   <span aria-hidden className="hidden truncate @xs/pr-row-meta:block">
                     <T>matched in the description</T>
                   </span>

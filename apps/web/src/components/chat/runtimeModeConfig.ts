@@ -10,16 +10,16 @@ import type {
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
-  type LucideIcon,
+  type Icon,
   LockIcon,
-  PenLineIcon,
+  PencilLineIcon,
   ShieldCheckIcon,
-  ShieldOffIcon,
-} from "lucide-react";
+  ShieldSlashIcon,
+} from "@phosphor-icons/react";
 
 export const runtimeModeConfig: Record<
   RuntimeMode,
-  { label: string; description: string; icon: LucideIcon }
+  { label: string; description: string; icon: Icon }
 > = {
   "approval-required": {
     label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
@@ -29,7 +29,7 @@ export const runtimeModeConfig: Record<
   "auto-accept-edits": {
     label: msg("Auto-accept edits"),
     description: msg("Auto-approve edits, ask before other actions."),
-    icon: PenLineIcon,
+    icon: PencilLineIcon,
   },
   auto: {
     label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
@@ -40,7 +40,7 @@ export const runtimeModeConfig: Record<
     label: msg("Full access"),
     description: msg("Allow commands and edits without prompts."),
     // An open lock reads like a closed one at small sizes; a crossed shield does not.
-    icon: ShieldOffIcon,
+    icon: ShieldSlashIcon,
   },
 };
 
@@ -105,7 +105,7 @@ export function resolveRuntimeModeOption(
   mode: RuntimeMode;
   label: string;
   description: string;
-  icon: LucideIcon;
+  icon: Icon;
   disabledReason?: string;
 } {
   const config = runtimeModeConfig[mode];

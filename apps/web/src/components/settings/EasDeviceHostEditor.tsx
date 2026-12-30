@@ -12,7 +12,7 @@ import {
   type EnvironmentId,
   type SettingsSecretValue,
 } from "@kingscode/contracts";
-import { XIcon } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react";
 
 import { deviceEasAccountCheck, deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";

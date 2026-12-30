@@ -1,12 +1,12 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Camera,
-  ExternalLink,
-  MousePointerClick,
-  PictureInPicture2,
-} from "lucide-react";
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CameraIcon,
+  ArrowSquareOutIcon,
+  CursorClickIcon,
+  PictureInPictureIcon,
+} from "@phosphor-icons/react";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -117,7 +117,7 @@ export function PreviewChromeRow({
               </>
             }
           >
-            <ArrowLeft />
+            <ArrowLeftIcon />
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             render={
@@ -136,7 +136,7 @@ export function PreviewChromeRow({
               </>
             }
           >
-            <ArrowRight />
+            <ArrowRightIcon />
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             render={
@@ -219,7 +219,7 @@ export function PreviewChromeRow({
                     </>
                   }
                 >
-                  <ExternalLink />
+                  <ArrowSquareOutIcon />
                 </SharedTooltipTrigger>
               </span>
             </InputGroupAddon>
@@ -247,7 +247,7 @@ export function PreviewChromeRow({
                   : gt("Annotate elements, regions, and drawings")
             }
           >
-            <MousePointerClick className={cn(pickActive && "text-primary")} />
+            <CursorClickIcon className={cn(pickActive && "text-primary")} />
           </SharedTooltipTrigger>
         ) : null}
         {onCapture ? (
@@ -265,7 +265,7 @@ export function PreviewChromeRow({
             }
             label={recording ? gt("Stop recording") : gt("Screenshot · Shift-click to record")}
           >
-            <Camera className={cn(recording && "text-destructive")} />
+            <CameraIcon className={cn(recording && "text-destructive")} />
             {recording ? (
               <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
             ) : null}
@@ -288,7 +288,7 @@ export function PreviewChromeRow({
             }
             label={pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
           >
-            <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
+            <PictureInPictureIcon className={cn(pictureInPicture && "text-primary")} />
           </SharedTooltipTrigger>
         ) : null}
         {trailingActions}

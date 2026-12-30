@@ -26,7 +26,7 @@ import {
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
 } from "@kingscode/shared/cloneUrl";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";

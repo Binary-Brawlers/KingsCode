@@ -29,21 +29,21 @@ import {
   encodeComposerContextClipboardHtml,
 } from "@kingscode/shared/composerContextClipboard";
 import {
-  FileSpreadsheetIcon,
+  FileXlsIcon,
   FileTextIcon,
   GlobeIcon,
   ImageIcon,
   InfoIcon,
   LightbulbIcon,
-  MailIcon,
-  MessageSquareIcon,
-  MessageSquareWarningIcon,
-  OctagonAlertIcon,
+  EnvelopeIcon,
+  ChatIcon,
+  ChatCenteredIcon,
+  WarningOctagonIcon,
   PresentationIcon,
   StarIcon,
-  TriangleAlertIcon,
-  type LucideIcon,
-} from "lucide-react";
+  WarningIcon,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react";
 import {
   AssetWorkspaceAssetNotFoundError,
   AuthPreviewOperateScope,
@@ -288,15 +288,15 @@ const shownStreamingIds = new Set<string>();
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
   presentation: PresentationIcon,
-  spreadsheet: FileSpreadsheetIcon,
+  spreadsheet: FileXlsIcon,
   site: GlobeIcon,
   "google-docs": FileTextIcon,
   "google-slides": PresentationIcon,
-  "google-sheets": FileSpreadsheetIcon,
+  "google-sheets": FileXlsIcon,
   image: ImageIcon,
-  email: MailIcon,
-  slack: MessageSquareIcon,
-} satisfies Record<CodexArtifactTemplateKind, LucideIcon>;
+  email: EnvelopeIcon,
+  slack: ChatIcon,
+} satisfies Record<CodexArtifactTemplateKind, PhosphorIcon>;
 
 function CodexArtifactTemplateCard(props: {
   readonly template: CodexArtifactTemplate;
@@ -391,19 +391,19 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
   },
   important: {
     label: msg("Important"),
-    Icon: MessageSquareWarningIcon,
+    Icon: ChatCenteredIcon,
     borderClassName: "border-purple-500/70",
     titleClassName: "text-purple-600 dark:text-purple-400",
   },
   warning: {
     label: msg("Warning"),
-    Icon: TriangleAlertIcon,
+    Icon: WarningIcon,
     borderClassName: "border-amber-500/70",
     titleClassName: "text-amber-600 dark:text-amber-500",
   },
   caution: {
     label: msg("Caution"),
-    Icon: OctagonAlertIcon,
+    Icon: WarningOctagonIcon,
     borderClassName: "border-red-500/70",
     titleClassName: "text-red-600 dark:text-red-400",
   },

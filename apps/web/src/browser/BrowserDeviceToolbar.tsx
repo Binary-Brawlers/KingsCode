@@ -5,7 +5,7 @@ import {
   type PreviewViewportSetting,
 } from "@kingscode/contracts";
 import { PREVIEW_VIEWPORT_PRESETS, resolvePreviewViewport } from "@kingscode/shared/previewViewport";
-import { Link2, Unlink2, X } from "lucide-react";
+import { LinkSimpleIcon, LinkSimpleBreakIcon, XIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -313,9 +313,9 @@ export function BrowserDeviceToolbar({
         label={aspectRatio === null ? <T>Lock aspect ratio</T> : <T>Unlock aspect ratio</T>}
       >
         {aspectRatio === null ? (
-          <Unlink2 className={cn(aspectRatio !== null && "text-foreground")} />
+          <LinkSimpleBreakIcon className={cn(aspectRatio !== null && "text-foreground")} />
         ) : (
-          <Link2 className={cn(aspectRatio !== null && "text-foreground")} />
+          <LinkSimpleIcon className={cn(aspectRatio !== null && "text-foreground")} />
         )}
       </SharedTooltipTrigger>
       <Button
@@ -339,7 +339,7 @@ export function BrowserDeviceToolbar({
             apply({ _tag: "fill" }, null);
           }}
         >
-          <X />
+          <XIcon />
         </Button>
       </span>
     </div>
