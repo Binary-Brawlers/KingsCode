@@ -10,7 +10,7 @@ handleChunkLoadErrors();
 
 // Install the Tauri bridge and daemon bootstrap before `main` initializes the connection runtime.
 export const boot = (
-  isBotCompanionWindow() || new URLSearchParams(window.location.search).get("knightWindow") === "1"
+  isBotCompanionWindow()
     ? import("./companionMain")
     : isBotPetWindow()
       ? import("./petMain")
