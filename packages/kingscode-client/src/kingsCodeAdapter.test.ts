@@ -1511,6 +1511,93 @@ describe("kingsCodeAdapter", () => {
     expect(result.refreshProbes).toBe(sampleAppSettings().acpAgents.length);
   });
 
+  it("scopes server.refreshProviders to instanceId and caps concurrent agent probes", async () => {
+    const settings = sampleAppSettings();
+    const expectedAgentIds = settings.acpAgents.map((agent) => agent.id).toSorted();
+
+    const probedAgents: Array<{ readonly agentId: string; readonly refresh: boolean }> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let resolveInitialProbes: (() => void) | null = null;
+    const initialProbesDone = new Promise<void>((resolve) => {
+      resolveInitialProbes = resolve;
+    });
+
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: async <T>(method: string, params?: unknown): Promise<T> => {
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") return sampleEnvHealth() as T;
+        if (method === "system.settings_get") {
+          return { settings } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return { settings: null } satisfies SystemUiSettingsGetResult as T;
+        }
+        if (method === "system.keybindings_get") return { rules: [] } as T;
+        if (method === "agent.list_skills") return { agents: [] } as T;
+        if (method === "agent.install.status") {
+          const { agentId } = params as { agentId: string };
+          return {
+            install: {
+              agentId,
+              installId: null,
+              phase: "idle",
+              canInstall: false,
+              downloadedBytes: 0,
+              totalBytes: null,
+              version: null,
+              installedVersion: null,
+              message: null,
+            },
+          } as T;
+        }
+        if (method === "agent.probe") {
+          const { agentId, refresh } = params as { agentId: string; refresh: boolean };
+          probedAgents.push({ agentId, refresh });
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          inFlight -= 1;
+          if (!refresh && probedAgents.length >= expectedAgentIds.length) {
+            resolveInitialProbes?.();
+          }
+          return {
+            probe: sampleClaudeProbe({ agentId }),
+          } as T;
+        }
+        throw new Error(`Unexpected mock RPC method: ${method}`);
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          yield* Effect.promise(() => initialProbesDone);
+          expect(probedAgents.map((entry) => entry.agentId).toSorted()).toEqual(expectedAgentIds);
+          expect(maxInFlight).toBeLessThanOrEqual(2);
+
+          probedAgents.length = 0;
+          maxInFlight = 0;
+          yield* session.client[WS_METHODS.serverRefreshProviders]({
+            instanceId: ProviderInstanceId.make("opencode"),
+            refreshModels: true,
+          });
+          expect(probedAgents).toEqual([{ agentId: "opencode", refresh: true }]);
+
+          probedAgents.length = 0;
+          maxInFlight = 0;
+          yield* session.client[WS_METHODS.serverRefreshProviders]({});
+          expect(probedAgents.map((entry) => entry.agentId).toSorted()).toEqual(expectedAgentIds);
+          expect(probedAgents.every((entry) => entry.refresh)).toBe(true);
+          expect(maxInFlight).toBeLessThanOrEqual(2);
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+  });
+
   it("opens a pull request through git.run_stacked_action and resolves pull request references", async () => {
     const calls: Array<[string, unknown]> = [];
     const pullRequest = {
