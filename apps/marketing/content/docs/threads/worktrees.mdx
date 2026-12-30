@@ -52,7 +52,7 @@ Choose which local changes protect a worktree from cleanup:
 
 | Setting | What is lost when a worktree is deleted |
 | --- | --- |
-| **Any local files** | Nothing you made. Worktrees with local files are kept, apart from `node_modules` |
+| **Any local files** | Ignored files, including `.env`. Worktrees with uncommitted changes or new files are kept |
 | **Uncommitted changes** | Ignored files, including `.env` |
 | **Edited tracked files** | New files you never committed, and ignored files, including `.env` |
 

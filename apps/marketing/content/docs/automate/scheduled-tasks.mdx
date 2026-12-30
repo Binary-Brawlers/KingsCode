@@ -51,7 +51,7 @@ Set the schedule, save, then choose **Run now** to try it.
 The address appears after you save. In the prompt, use placeholders to include parts of the request. Only what you name reaches the agent:
 
 ```text
-A deploy finished. Check whether anything looks wrong: {body}
+A deploy finished. Check whether anything looks wrong: {{body}}
 ```
 
 Anyone with the address can start the task, so treat it like a password. If it leaks, choose **Rotate**. For services that sign their requests, turn on **Require signature**. Filters can skip requests you don't care about.

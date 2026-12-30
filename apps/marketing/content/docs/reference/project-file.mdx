@@ -39,9 +39,9 @@ Commit the file. Scripts in it aren't added by themselves: each person imports t
 | `iconPath` | The project's icon, as a path in the repository |
 | `defaultThreadEnvMode` | `worktree` or `local`, for where new threads start |
 | `worktreeSubmodules` | `recursive`, `top-level` or `none`. The default is `recursive` |
-| `worktreeSparsePatternsPath` | A sparse-checkout pattern file, so new worktrees contain only matching files |
+| `worktreeSparsePatternsPath` | A sparse-checkout pattern file, for new worktrees. Not applied yet: they still contain every file |
 | `ignoreRepositories` | Paths of nested repositories to leave out |
-| `worktreeLayout` | `create` and `remove` commands, for projects that build their own worktree folders |
+| `worktreeLayout` | `create` and `remove` commands, for projects that build their own worktree folders. Not run yet |
 | `scripts` | Up to 50 shared actions |
 
 Your own project settings in KingsCode take priority over the file.
