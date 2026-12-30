@@ -3,9 +3,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::{ConnectOptions, Connection, SqlitePool};
 
 use crate::CoreError;
@@ -27,6 +29,35 @@ const SQLITE_READER_CACHE_SIZE_PRAGMA: &str = "-4000";
 const SQLITE_TEMP_STORE_PRAGMA: &str = "MEMORY";
 /// Memory-mapped I/O window per connection (64 MiB).
 const SQLITE_MMAP_SIZE_PRAGMA: &str = "67108864";
+/// `PRAGMA auto_vacuum` value of a database that can give freed pages back without a rebuild.
+const AUTO_VACUUM_INCREMENTAL: i64 = 2;
+/// Freed space left in the file, since new writes soon use it again.
+const KEPT_FREE_BYTES: i64 = 16 * 1024 * 1024;
+/// Freeing a page can take 0.02 ms or over 1 ms, so batches grow only while they hold the writer
+/// for less than half this long.
+const RETURN_BATCH_TARGET: Duration = Duration::from_millis(5);
+const RETURN_BATCH_PAGES: std::ops::RangeInclusive<i64> = 4..=256;
+/// Resting 3x as long as each batch leaves the writer free 75% of the time.
+const RETURN_REST_FACTOR: u32 = 3;
+/// While a reader holds an old snapshot the WAL only grows, so stop before it fills the disk.
+const MAX_WAL_BYTES: u64 = 128 * 1024 * 1024;
+
+/// How much of the database file holds data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatabaseSpace {
+    pub total_bytes: i64,
+    /// Pages freed by deletes, still part of the file.
+    pub free_bytes: i64,
+    /// Whether [`CoreDb::return_free_space`] can shrink the file. False for a database created
+    /// before this was the default, until [`CoreDb::rebuild`] runs once.
+    pub incremental_vacuum: bool,
+}
+
+impl DatabaseSpace {
+    pub fn live_bytes(&self) -> i64 {
+        self.total_bytes.saturating_sub(self.free_bytes)
+    }
+}
 
 /// Holds separated SQLite writer (`max_connections = 1`) and reader pools.
 #[derive(Clone)]
@@ -94,6 +125,8 @@ impl CoreDb {
             .create_if_missing(true)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5))
+            // Only a new database takes this on; an existing one needs `rebuild`.
+            .auto_vacuum(SqliteAutoVacuum::Incremental)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .pragma("cache_size", SQLITE_WRITER_CACHE_SIZE_PRAGMA)
@@ -197,6 +230,126 @@ impl CoreDb {
             return Err(CoreError::Database(format!("pragma optimize: {err}")));
         }
         Ok(())
+    }
+
+    /// Reads the size of the database and how much of it is free.
+    pub async fn space(&self) -> Result<DatabaseSpace, CoreError> {
+        // `auto_vacuum` is cached per connection and refreshed by its next read, so the connection
+        // that reads `page_count` has to be the one that answers it after a rebuild.
+        let mut reader = match self.reader.acquire().await {
+            Ok(reader) => reader,
+            Err(err) => return Err(CoreError::Database(format!("acquire reader: {err}"))),
+        };
+        let mut values = [0_i64; 4];
+        for (value, pragma) in values.iter_mut().zip([
+            "PRAGMA page_size",
+            "PRAGMA page_count",
+            "PRAGMA freelist_count",
+            "PRAGMA auto_vacuum",
+        ]) {
+            *value = match sqlx::query_scalar(pragma).fetch_one(&mut *reader).await {
+                Ok(read) => read,
+                Err(err) => return Err(CoreError::Database(format!("{pragma}: {err}"))),
+            };
+        }
+        let [page_size, page_count, free_pages, auto_vacuum] = values;
+        Ok(DatabaseSpace {
+            total_bytes: page_count.saturating_mul(page_size),
+            free_bytes: free_pages.saturating_mul(page_size),
+            incremental_vacuum: auto_vacuum == AUTO_VACUUM_INCREMENTAL,
+        })
+    }
+
+    /// Gives freed pages back to the disk in small batches, so other writes keep going, and
+    /// returns the bytes given back. Does nothing when `incremental_vacuum` is off.
+    pub async fn return_free_space(&self) -> Result<i64, CoreError> {
+        let before = match self.space().await {
+            Ok(space) => space,
+            Err(err) => return Err(err),
+        };
+        if !before.incremental_vacuum {
+            return Ok(0);
+        }
+        let mut free_bytes = before.free_bytes;
+        let mut batch = *RETURN_BATCH_PAGES.start();
+        while free_bytes > KEPT_FREE_BYTES && !self.wal_is_over_limit() {
+            let started = Instant::now();
+            if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA incremental_vacuum({batch})"
+            )))
+            .execute(&self.writer)
+            .await
+            {
+                return Err(CoreError::Database(format!("incremental_vacuum: {err}")));
+            }
+            let held = started.elapsed();
+            let after = match self.space().await {
+                Ok(space) => space.free_bytes,
+                Err(err) => return Err(err),
+            };
+            // New writes can use the free pages up faster than they are given back.
+            if after >= free_bytes {
+                break;
+            }
+            free_bytes = after;
+            if held < RETURN_BATCH_TARGET / 2 {
+                batch = (batch * 2).min(*RETURN_BATCH_PAGES.end());
+            } else if held > RETURN_BATCH_TARGET {
+                batch = (batch / 2).max(*RETURN_BATCH_PAGES.start());
+            }
+            let rest = held.saturating_mul(RETURN_REST_FACTOR);
+            tokio::time::sleep(rest.max(Duration::from_millis(2))).await;
+        }
+        match self.space().await {
+            Ok(after) => Ok(before.total_bytes.saturating_sub(after.total_bytes)),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn wal_is_over_limit(&self) -> bool {
+        let mut wal = self.db_path.clone().into_os_string();
+        wal.push("-wal");
+        fs::metadata(wal).is_ok_and(|wal| wal.len() > MAX_WAL_BYTES)
+    }
+
+    /// Rewrites the whole database without its free pages, and turns `incremental_vacuum` on.
+    ///
+    /// Every other write waits until this is done, and one that waits longer than
+    /// `WRITER_ACQUIRE_TIMEOUT` fails, so call it only while no agent works. Needs about twice
+    /// the live size in free disk space. A failure leaves the database as it was.
+    pub async fn rebuild(&self) -> Result<(), CoreError> {
+        let mut writer = match self.writer.acquire().await {
+            Ok(writer) => writer,
+            Err(err) => return Err(CoreError::Database(format!("acquire writer: {err}"))),
+        };
+        // `VACUUM` copies the database into a temporary one, which must not end up in memory.
+        let mut result = Ok(());
+        for statement in [
+            "PRAGMA temp_store = FILE",
+            "PRAGMA auto_vacuum = INCREMENTAL",
+            "VACUUM",
+        ] {
+            if let Err(err) = sqlx::query(statement).execute(&mut *writer).await {
+                result = Err(CoreError::Database(format!("{statement}: {err}")));
+                break;
+            }
+        }
+        if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA temp_store = {SQLITE_TEMP_STORE_PRAGMA}"
+        )))
+        .execute(&mut *writer)
+        .await
+        {
+            tracing::warn!("could not restore temp_store after a rebuild: {err}");
+        }
+        if result.is_ok()
+            && let Err(err) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                .execute(&mut *writer)
+                .await
+        {
+            tracing::warn!("could not empty the WAL after a rebuild: {err}");
+        }
+        result
     }
 
     /// Closes both pools cleanly.

@@ -8354,12 +8354,11 @@
   "3e90738d0ff19a29": "Base de datos",
   "9e28cb72cb075933": "Recuperar espacio liberado de la base de datos",
   "881b21a84162fe36": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial.",
-  "4c75e75471826566": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial. Ejecuta el comando en cada máquina para recuperarlo. Reinicia el servicio en segundo plano. Si la app de escritorio aloja el entorno, ciérrala primero.",
   "5b5c8fcf447e3aa7": "{amount} en {environment}",
   "449c116994815baf": "Recuperando {amount} en {environment}",
-  "4b9b5a3009b27694": "KingsCode se reinicia allí y vuelve en unos {minutes} min.",
+  "2996949b86c6e387": "Los agentes de ese equipo podrán volver a iniciarse en unos {minutes} min.",
   "2f0da3b306994f11": "No se pudo recuperar espacio en {environment}",
-  "09be2705751b5900": "Reinicia KingsCode allí. Estará sin conexión unos {minutes} min.",
+  "4bbc3cdab4547cda": "Reconstruye la base de datos de ese equipo. Los agentes no podrán trabajar durante unos {minutes} min.",
   "184b96013883725b": "El último intento falló: {reason}",
   "974953ec2f4fd3e4": "Recuperar",
   "32441d85d8403ba4": "Copiar comando",
@@ -8378,22 +8377,22 @@
     },
     "?"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     "KingsCode en ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " se detiene, reconstruye su base de datos y vuelve a arrancar. Estará sin conexión unos ",
+    " reconstruye su base de datos. Durante unos ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " min. Los agentes en ejecución se detienen al reiniciarse."
+    " min no se pueden enviar mensajes ni iniciar agentes."
   ],
-  "c56b618d212bf018": "Reiniciar y recuperar",
+  "122087af46a952ea": "Recuperar",
   "6b6ac43d7def4a04": "Comprobando entornos…",
   "ec617524d49f21be": "{failed} de {total} fallaron",
   "c3a1c907ccb50ecf": "Comprobaciones de conexión superadas",
@@ -11198,6 +11197,7 @@
   "568556fb7ba81f65": "Aumentar {label}",
   "4889f7885396c26b": "Worktrees",
   "2d96fe39105aae8f": "Registros rotados",
+  "728e440d3a450805": "Llamadas a herramientas antiguas",
   "1214c77f4bf1ee81": "Artefactos del navegador",
   "d9e33a2a8d404a96": "{omitted, plural, one {{environment}: {count} resultado más.} other {{environment}: {count} resultados más.}}",
   "c8192b219451a0d0": "{removed} quitados, {kept} conservados, {failed} fallidos",
@@ -11241,6 +11241,8 @@
   "4257cdcb9c317795": "Eliminar artefactos antiguos del navegador",
   "b0d0aebadc521ed1": "Elimina las capturas del navegador guardadas tras este número de días. Los enlaces a capturas antiguas dejarán de abrirse.",
   "fe4208562792c313": "Eliminar registros rotados antiguos",
+  "e4b79429a7216262": "Eliminar llamadas a herramientas antiguas",
+  "a31ec7452e19d145": "Elimina de forma permanente las llamadas a herramientas, su salida y el razonamiento de los hilos tras este número de días, o tras 2 días en subagentes inactivos. Se conservan los mensajes, los planes, los pasos fallidos y los puntos de control.",
   "8debac9c8e9cff47": "Elimina los archivos de registro rotados inactivos tras este número de días. Se conservan los registros actuales.",
   "80d58a3fd4e4212a": "Proyecto",
   "de770505be25f1ff": "Carpeta",
@@ -11930,7 +11932,7 @@
   "2678550365a59e17": "Limpieza de worktrees",
   "8deb2b0fd308fc26": "disco almacenamiento eliminar automáticamente eliminados archivados hilos antiguos inactivos fusionados resueltos sin cambios worktrees retención días proyecto heredar desactivado personalizado",
   "c875f7fa9a48560a": "worktree ubicación carpeta directorio ruta unidad disco externo",
-  "c7254dc82b23d291": "disco almacenamiento eliminar artefactos antiguos del navegador capturas de pantalla registros rotados limpieza retención",
+  "ea3c8bca9dedef68": "disco almacenamiento eliminar artefactos antiguos del navegador capturas registros rotados llamadas a herramientas razonamiento historial tamaño base de datos limpieza retención",
   "3af3a34e376082c7": "Valores predeterminados y anulaciones del proyecto",
   "d740ad2790bbe164": "modelo espacio de trabajo entornos proyectos herencia checkout",
   "67cd0f5e8f1978a9": "Resumen del proyecto",
@@ -13095,5 +13097,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "Recuperando…"
 }

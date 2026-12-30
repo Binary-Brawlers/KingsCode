@@ -8372,12 +8372,11 @@
   "3e90738d0ff19a29": "数据库",
   "9e28cb72cb075933": "回收数据库空闲空间",
   "881b21a84162fe36": "这些数据库仍占用历史清理后腾出的空间。",
-  "4c75e75471826566": "这些数据库仍占用历史清理后腾出的空间。在各机器上运行此命令即可回收。命令会重启后台服务。如果此环境由桌面应用托管，请先退出桌面应用。",
   "5b5c8fcf447e3aa7": "{environment} 上的 {amount}",
   "449c116994815baf": "正在回收 {environment} 上的 {amount}",
-  "4b9b5a3009b27694": "该设备上的 KingsCode 会重启，约 {minutes} 分钟后恢复。",
+  "2996949b86c6e387": "约 {minutes} 分钟后，那里的智能体可以再次启动。",
   "2f0da3b306994f11": "无法回收 {environment} 上的空间",
-  "09be2705751b5900": "会重启该设备上的 KingsCode，大约离线 {minutes} 分钟。",
+  "4bbc3cdab4547cda": "重建该机器上的数据库。约 {minutes} 分钟内智能体无法工作。",
   "184b96013883725b": "上次尝试失败：{reason}",
   "974953ec2f4fd3e4": "回收",
   "32441d85d8403ba4": "复制命令",
@@ -8396,21 +8395,21 @@
     },
     "）？"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " 上的 KingsCode 将停止、重建数据库并重新启动，约 ",
+    " 上的 KingsCode 将重建其数据库。约 ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " 分钟内处于离线状态。重启时正在运行的智能体会停止。"
+    " 分钟内无法发送消息，也无法启动智能体。"
   ],
-  "c56b618d212bf018": "重启并回收",
+  "122087af46a952ea": "回收",
   "6b6ac43d7def4a04": "正在检查环境…",
   "ec617524d49f21be": "{total} 个中有 {failed} 个失败",
   "c3a1c907ccb50ecf": "连接检查通过",
@@ -11224,6 +11223,7 @@
   "568556fb7ba81f65": "增加 {label}",
   "4889f7885396c26b": "工作树",
   "2d96fe39105aae8f": "轮转日志",
+  "728e440d3a450805": "旧工具调用",
   "1214c77f4bf1ee81": "浏览器产物",
   "d9e33a2a8d404a96": "{omitted, plural, other {{environment}：另有 {count} 个结果。}}",
   "c8192b219451a0d0": "已移除 {removed} 项，保留 {kept} 项，失败 {failed} 项",
@@ -11267,6 +11267,8 @@
   "4257cdcb9c317795": "删除旧浏览器产物",
   "b0d0aebadc521ed1": "删除保存超过设定天数的浏览器截图和录制。旧的截图和录制链接将无法打开。",
   "fe4208562792c313": "删除旧轮转日志",
+  "e4b79429a7216262": "删除旧工具调用",
+  "a31ec7452e19d145": "超过此天数后，从会话中永久删除工具调用、其输出和推理；空闲子智能体中为 2 天后。消息、计划、失败的步骤和检查点会保留。",
   "8debac9c8e9cff47": "删除超过设定天数且不再写入的轮转日志文件。保留当前日志。",
   "80d58a3fd4e4212a": "项目",
   "de770505be25f1ff": "文件夹",
@@ -11959,7 +11961,7 @@
   "2678550365a59e17": "工作树清理",
   "8deb2b0fd308fc26": "磁盘 存储 自动 删除 已删除 已归档 会话 旧 不活跃 已合并 已收尾 未更改 工作树 保留 天数 项目 继承 关闭 自定义",
   "c875f7fa9a48560a": "工作树 位置 文件夹 目录 路径 驱动器 外部 磁盘",
-  "c7254dc82b23d291": "磁盘 存储 删除 旧 浏览器 产物 截图 捕获 轮换 日志 清理 保留",
+  "ea3c8bca9dedef68": "磁盘 存储 删除 旧 浏览器 产物 截图 捕获 轮转日志 工具调用 推理 历史 数据库 大小 清理 保留",
   "3af3a34e376082c7": "项目默认设置与覆盖",
   "d740ad2790bbe164": "模型 工作区 环境 项目 继承 工作副本",
   "67cd0f5e8f1978a9": "项目概览",
@@ -13114,5 +13116,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "正在回收…"
 }

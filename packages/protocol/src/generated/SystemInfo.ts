@@ -15,7 +15,12 @@ usageBudget?: boolean,
 /**
  * Can stop a discovered local dev server (`local_servers.stop`).
  */
-localServerStop?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
+localServerStop?: boolean, 
+/**
+ * Whether the daemon deletes old tool calls (`storageCleanup.toolCallsAfterDays`) and
+ * reports its database size. Missing from daemons that came before it.
+ */
+toolCallCleanup?: boolean, environmentId: string, appName: string, version: string, os: string, arch: string, protocolVersion: number, dataDir: string, 
 /**
  * Folder that "New project" creates projects in (`~/KingsCode Projects`).
  */

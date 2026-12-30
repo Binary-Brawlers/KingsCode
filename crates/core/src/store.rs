@@ -1103,7 +1103,10 @@ fn has_non_empty_string_field(
 /// Conservatively matches provider-native subagent calls (Claude `Task`/`Agent`, Antigravity
 /// `invoke_subagent`, Codex `spawn_agent`) whose client projection computes live `progress` from
 /// child tool-call events.
-fn is_potential_native_subagent_call(title: &str, raw_input: &serde_json::Value) -> bool {
+pub(crate) fn is_potential_native_subagent_call(
+    title: &str,
+    raw_input: &serde_json::Value,
+) -> bool {
     let Some(fields) = raw_input.as_object() else {
         return false;
     };
@@ -5325,6 +5328,17 @@ impl CoreStore {
             }
         }
         Ok(list)
+    }
+
+    /// Whether an agent is working in any thread.
+    pub async fn has_running_turn(&self) -> Result<bool, CoreError> {
+        match sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM turns WHERE status = 'running')")
+            .fetch_one(self.db.reader())
+            .await
+        {
+            Ok(running) => Ok(running),
+            Err(err) => Err(db_err("has_running_turn", err)),
+        }
     }
 
     /// Counts approvals still waiting on the user, across all threads, without loading them.

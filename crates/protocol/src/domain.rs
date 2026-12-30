@@ -675,6 +675,11 @@ pub struct SystemInfo {
     #[serde(default)]
     #[ts(optional)]
     pub local_server_stop: Option<bool>,
+    /// Whether the daemon deletes old tool calls (`storageCleanup.toolCallsAfterDays`) and
+    /// reports its database size. Missing from daemons that came before it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub tool_call_cleanup: Option<bool>,
     pub environment_id: String,
     pub app_name: String,
     pub version: String,

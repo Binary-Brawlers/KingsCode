@@ -315,6 +315,8 @@ import {
   type RepositoryIdentity,
   type ServerProviderSkill,
   type StorageCleanupReport,
+  DatabaseReclaimError,
+  type DatabaseStorageStatus,
   type ServerProviderWorkspaceSnapshot,
   type ProjectIconOverride,
   ReceivedProjectIcon,
@@ -572,6 +574,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import { RpcClientError } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -2788,6 +2791,8 @@ export function mapSystemToServerConfig(
       localServerStop: info.localServerStop === true,
       storageCleanup: true,
       storageCleanupRun: true,
+      databaseStorage: info.toolCallCleanup === true,
+      toolCallCleanup: info.toolCallCleanup === true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
@@ -7533,6 +7538,7 @@ function createProviderSignInController({
 }
 
 const INSTALL_POLL_INTERVAL = "400 millis";
+const DATABASE_STATUS_POLL_INTERVAL = "10 seconds";
 /** Auto-settle thresholds are whole days, so an hourly sweep is plenty. */
 const AUTO_SETTLE_SWEEP_INTERVAL = "1 hour";
 const AUTO_SETTLE_FIRST_SWEEP_DELAY = "30 seconds";
@@ -12718,6 +12724,19 @@ export function createKingsCodeRpcSessionLayer(
                   }),
                   (listener) => Effect.sync(() => storageReportListeners.delete(listener)),
                 ),
+              );
+            case WS_METHODS.serverGetDatabaseStorage:
+              // Only read while Settings shows it. A daemon from before this was added has no answer.
+              return Stream.fromEffectSchedule(
+                runDaemonRpc<DatabaseStorageStatus>("storage.database_status").pipe(
+                  Effect.orElseSucceed(() => null),
+                ),
+                Schedule.spaced(DATABASE_STATUS_POLL_INTERVAL),
+              );
+            case WS_METHODS.serverReclaimDatabaseSpace:
+              return runDaemonRpc<unknown>("storage.database_reclaim").pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => new DatabaseReclaimError({ reason: error.message })),
               );
             case WS_METHODS.serverGetHostResources:
               return runDaemonRpc<DaemonSystemHostResourcesResult>("system.host_resources").pipe(

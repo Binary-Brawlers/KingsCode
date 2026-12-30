@@ -8355,12 +8355,11 @@
   "3e90738d0ff19a29": "Datenbank",
   "9e28cb72cb075933": "Freigegebenen Datenbankspeicher zurückgewinnen",
   "881b21a84162fe36": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde.",
-  "4c75e75471826566": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Führe den Befehl auf jedem Rechner aus, um ihn zurückzugewinnen. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
   "5b5c8fcf447e3aa7": "{amount} auf {environment}",
   "449c116994815baf": "{amount} auf {environment} wird zurückgewonnen",
-  "4b9b5a3009b27694": "KingsCode wird dort neu gestartet und ist in etwa {minutes} Min. wieder da.",
+  "2996949b86c6e387": "Agenten dort können in etwa {minutes} Min. wieder starten.",
   "2f0da3b306994f11": "Speicher auf {environment} konnte nicht zurückgewonnen werden",
-  "09be2705751b5900": "Startet KingsCode dort neu. Es ist etwa {minutes} Min. offline.",
+  "4bbc3cdab4547cda": "Baut die Datenbank dort neu auf. Agenten können etwa {minutes} Min. lang nicht arbeiten.",
   "184b96013883725b": "Der letzte Versuch ist fehlgeschlagen: {reason}",
   "974953ec2f4fd3e4": "Zurückgewinnen",
   "32441d85d8403ba4": "Befehl kopieren",
@@ -8378,22 +8377,22 @@
     },
     " zurückgewinnen?"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     "KingsCode auf ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " wird beendet, baut seine Datenbank neu auf und startet erneut. Es ist etwa ",
+    " baut seine Datenbank neu auf. Etwa ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " Min. offline. Laufende Agenten werden beim Neustart beendet."
+    " Min. lang können keine Nachrichten gesendet und keine Agenten gestartet werden."
   ],
-  "c56b618d212bf018": "Neu starten und zurückgewinnen",
+  "122087af46a952ea": "Zurückgewinnen",
   "6b6ac43d7def4a04": "Umgebungen werden geprüft…",
   "ec617524d49f21be": "{failed} von {total} fehlgeschlagen",
   "c3a1c907ccb50ecf": "Verbindungsprüfungen erfolgreich",
@@ -11204,6 +11203,7 @@
   "568556fb7ba81f65": "{label} erhöhen",
   "4889f7885396c26b": "Worktrees",
   "2d96fe39105aae8f": "Rotierte Logs",
+  "728e440d3a450805": "Alte Tool-Aufrufe",
   "1214c77f4bf1ee81": "Browser-Artefakte",
   "d9e33a2a8d404a96": "{omitted, plural, one {{environment}: {count} weiteres Ergebnis.} other {{environment}: {count} weitere Ergebnisse.}}",
   "c8192b219451a0d0": "{removed} entfernt, {kept} behalten, {failed} fehlgeschlagen",
@@ -11247,6 +11247,8 @@
   "4257cdcb9c317795": "Alte Browser-Artefakte löschen",
   "b0d0aebadc521ed1": "Gespeicherte Browser-Aufnahmen nach so vielen Tagen löschen. Ältere Aufnahme-Links öffnen sich dann nicht mehr.",
   "fe4208562792c313": "Alte rotierte Logs löschen",
+  "e4b79429a7216262": "Alte Tool-Aufrufe löschen",
+  "a31ec7452e19d145": "Tool-Aufrufe, ihre Ausgabe und Denkschritte nach so vielen Tagen endgültig aus Threads löschen, in inaktiven Subagenten nach 2 Tagen. Nachrichten, Pläne, fehlgeschlagene Schritte und Checkpoints bleiben erhalten.",
   "8debac9c8e9cff47": "Inaktive rotierte Log-Dateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Ordner",
@@ -11937,7 +11939,7 @@
   "2678550365a59e17": "Worktree-Bereinigung",
   "8deb2b0fd308fc26": "festplatte speicher automatisch löschen gelöscht archivierte threads alt inaktiv gemergt erledigt unverändert worktrees aufbewahrung tage projekt erben aus benutzerdefiniert",
   "c875f7fa9a48560a": "worktree speicherort ordner verzeichnis pfad laufwerk externe festplatte",
-  "c7254dc82b23d291": "festplatte speicher löschen alte browser-artefakte bildschirmfotos aufnahmen rotierte logs bereinigung aufbewahrung",
+  "ea3c8bca9dedef68": "speicherplatz festplatte alte browser-artefakte löschen screenshots aufnahmen rotierte logs tool-aufrufe denkschritte verlauf datenbankgröße bereinigung aufbewahrung",
   "3af3a34e376082c7": "Projektstandards und Überschreibungen",
   "d740ad2790bbe164": "modell arbeitsbereich umgebungen projekte vererbung checkout",
   "67cd0f5e8f1978a9": "Projektübersicht",
@@ -13100,5 +13102,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "Wird zurückgewonnen…"
 }

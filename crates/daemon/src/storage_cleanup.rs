@@ -2,14 +2,15 @@
 //! removes managed worktrees by the configured rules, keeping ones with local changes, and old
 //! log files. Rules come from the UI's server settings (`storageCleanup`, and per project
 //! `projectSettingsOverrides[<id>].worktreeCleanup`). Runs daily and on "Delete now".
+//! Also deletes old tool calls from thread history.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use kingscode_core::DEFAULT_HISTORY_RETENTION_MS;
+use kingscode_core::{DEFAULT_HISTORY_RETENTION_MS, ToolHistoryPruneReport};
 use kingscode_git::runner::DEFAULT_GIT_READ_TIMEOUT;
 use kingscode_git::worktree;
 use kingscode_protocol::{Thread, ThreadStatus, WorkspaceMode};
@@ -85,6 +86,7 @@ pub struct CleanupPolicy {
     pub global: WorktreeRules,
     pub projects: HashMap<String, WorktreeRules>,
     pub logs_after_days: Option<i64>,
+    pub tool_calls_after_days: Option<i64>,
 }
 
 impl CleanupPolicy {
@@ -111,11 +113,15 @@ impl CleanupPolicy {
                 }
             }
         }
-        Self {
-            logs_after_days: storage
-                .and_then(|value| value.get("logsAfterDays"))
+        let days = |key: &str| {
+            storage
+                .and_then(|value| value.get(key))
                 .and_then(Value::as_i64)
-                .filter(|days| *days >= 0),
+                .filter(|days| *days >= 0)
+        };
+        Self {
+            logs_after_days: days("logsAfterDays"),
+            tool_calls_after_days: days("toolCallsAfterDays"),
             global,
             projects,
         }
@@ -130,6 +136,7 @@ impl CleanupPolicy {
 
     pub fn any_enabled(&self) -> bool {
         self.logs_after_days.is_some()
+            || self.tool_calls_after_days.is_some()
             || self.global.any_enabled()
             || self.projects.values().any(WorktreeRules::any_enabled)
     }
@@ -544,6 +551,51 @@ pub async fn run_cleanup(state: &Arc<DaemonState>, trigger: &str) -> Value {
         }
     }
 
+    if let Some(days) = policy.tool_calls_after_days {
+        let names = crate::mcp::tools::names();
+        let kept_tools: HashSet<&str> = names.iter().copied().collect();
+        match state
+            .store
+            .prune_tool_history(started, days.saturating_mul(DAY_MS), &kept_tools)
+            .await
+        {
+            Ok(pruned) if pruned == ToolHistoryPruneReport::default() => {}
+            Ok(pruned) => {
+                let deleted = pruned.tool_calls + pruned.reasoning + pruned.approvals;
+                removed += deleted;
+                bytes_freed += pruned.bytes_freed;
+                entries.push(entry(
+                    "tool-calls",
+                    "removed",
+                    &format!(
+                        "Tool calls: {}, reasoning steps: {}, approved requests: {}",
+                        pruned.tool_calls, pruned.reasoning, pruned.approvals
+                    ),
+                    None,
+                    None,
+                    None,
+                    Some(pruned.bytes_freed),
+                    None,
+                ));
+            }
+            Err(err) => {
+                failed += 1;
+                entries.push(entry(
+                    "tool-calls",
+                    "failed",
+                    &err.to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ));
+            }
+        }
+        // Deleted rows only free pages inside the file. Giving them back can take minutes.
+        crate::database_space::spawn_return_free_space(state);
+    }
+
     let omitted = entries.len().saturating_sub(MAX_REPORT_ENTRIES);
     entries.truncate(MAX_REPORT_ENTRIES);
     let report = json!({
@@ -601,6 +653,15 @@ pub fn spawn_daily_cleanup(state: Arc<DaemonState>) {
             {
                 warn!(error = %err, "could not prune old scheduled messages");
             }
+            // The request's event keeps the payload this copy repeats.
+            if let Err(err) = state
+                .store
+                .trim_answered_approvals(crate::now_ms().saturating_sub(DAY_MS))
+                .await
+            {
+                warn!(error = %err, "could not trim answered approvals");
+            }
+            crate::database_space::spawn_return_free_space(&state);
             if let Err(err) = state.store.db().passive_checkpoint_and_optimize().await {
                 warn!(error = %err, "could not checkpoint and optimize the database");
             }
@@ -654,7 +715,7 @@ mod tests {
     #[test]
     fn reads_global_and_project_rules() {
         let view = UiSettingsView::new(Some(json!({
-            "storageCleanup": { "worktreeKeepWhen": "tracked-changes", "worktreeOnDelete": true, "logsAfterDays": 30 },
+            "storageCleanup": { "worktreeKeepWhen": "tracked-changes", "worktreeOnDelete": true, "logsAfterDays": 30, "toolCallsAfterDays": 14 },
             "projectSettingsOverrides": {
                 "p1": { "worktreeCleanup": { "mode": "off" } },
                 "p2": { "worktreeCleanup": { "mode": "custom", "rules": { "worktreeAfterDays": 7 } } }
@@ -667,6 +728,7 @@ mod tests {
         assert_eq!(policy.rules_for("p2").after_days, Some(7));
         assert_eq!(policy.rules_for("p2").keep_when, "tracked-changes");
         assert_eq!(policy.logs_after_days, Some(30));
+        assert_eq!(policy.tool_calls_after_days, Some(14));
         assert_eq!(
             removal_reason(&policy.global, None, false, false, 0),
             Some("Its thread was deleted")

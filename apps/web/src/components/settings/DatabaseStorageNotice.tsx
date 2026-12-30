@@ -11,10 +11,9 @@ import {
   type EnvironmentId,
 } from "@kingscode/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
@@ -57,79 +56,45 @@ export function DatabaseStorageNotice({
     [],
     DismissedEnvironmentIds,
   );
-  const { copyToClipboard } = useCopyToClipboard({
-    target: {
-      target: "command",
-      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
-      failureMessage: msg("Failed to copy command to the clipboard."),
-    },
-  });
+  // Only someone who may maintain a machine can do anything about its database.
   const visible = recommendations
-    .filter((recommendation) => !dismissed.includes(recommendation.environmentId))
+    .filter(
+      ({ environmentId, status }) =>
+        !dismissed.includes(environmentId) &&
+        status.canReclaim === true &&
+        permissions[environmentIds.indexOf(environmentId)] === true,
+    )
     .map((recommendation) => ({
       ...recommendation,
       label:
         environments.find(
           (environment) => environment.environmentId === recommendation.environmentId,
         )?.label ?? recommendation.environmentId,
-      reclaimable:
-        recommendation.status.canReclaim === true &&
-        permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
   if (visible.length === 0) return null;
   return (
     <SettingsSection id="storage-database" title={gt("Database")}>
       <SettingsRow
         title={gt("Reclaim freed database space")}
-        description={
-          visible.every((recommendation) => recommendation.reclaimable)
-            ? gt("These databases still hold space freed by history cleanup.")
-            : gt(
-                "These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
-              )
-        }
+        description={gt("These databases still hold space freed by history cleanup.")}
       />
-      {visible.map(({ environmentId, status, label, reclaimable }) => {
-        const dismiss = (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setDismissed((current) => [...current, environmentId])}
-          >
-            <T>Dismiss</T>
-          </Button>
-        );
-        return reclaimable ? (
-          <ReclaimRow
-            key={environmentId}
-            environmentId={environmentId}
-            label={label}
-            status={status}
-            dismiss={dismiss}
-          />
-        ) : (
-          <SettingsRow
-            key={environmentId}
-            title={gt("{amount} on {environment}", {
-              amount: formatGiB(status.reclaimableBytes),
-              environment: label,
-            })}
-            description={<code className="select-text break-all">{status.compactCommand}</code>}
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => copyToClipboard(status.compactCommand, undefined)}
-                >
-                  <T>Copy command</T>
-                </Button>
-                {dismiss}
-              </div>
-            }
-          />
-        );
-      })}
+      {visible.map(({ environmentId, status, label }) => (
+        <ReclaimRow
+          key={environmentId}
+          environmentId={environmentId}
+          label={label}
+          status={status}
+          dismiss={
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setDismissed((current) => [...current, environmentId])}
+            >
+              <T>Dismiss</T>
+            </Button>
+          }
+        />
+      ))}
     </SettingsSection>
   );
 }
@@ -149,8 +114,8 @@ function ReclaimRow({
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
   const [requested, setRequested] = useState(false);
-  // A failed repair reports back after the restart, which ends the wait.
-  const restarting = requested && status.reclaimFailure === undefined;
+  // A failed rebuild reports back, which ends the wait. A finished one removes this row.
+  const reclaiming = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
   const amount = formatGiB(status.reclaimableBytes);
   const start = async () => {
@@ -161,9 +126,7 @@ function ReclaimRow({
       toastManager.add({
         type: "success",
         title: gt("Reclaiming {amount} on {environment}", { amount, environment: label }),
-        description: gt("KingsCode there restarts and is back in about {minutes} min.", {
-          minutes,
-        }),
+        description: gt("Agents there can start again in about {minutes} min.", { minutes }),
       });
       return;
     }
@@ -184,7 +147,9 @@ function ReclaimRow({
       title={gt("{amount} on {environment}", { amount, environment: label })}
       description={
         status.reclaimFailure === undefined
-          ? gt("Restarts KingsCode there. It will be offline for about {minutes} min.", { minutes })
+          ? gt("Rebuilds the database there. Agents can't work for about {minutes} min.", {
+              minutes,
+            })
           : gt("The last attempt failed: {reason}", { reason: status.reclaimFailure })
       }
       control={
@@ -192,10 +157,10 @@ function ReclaimRow({
           <Button
             variant="outline"
             size="xs"
-            disabled={restarting}
+            disabled={reclaiming}
             onClick={() => setConfirming(true)}
           >
-            {restarting ? gt("Restarting…") : gt("Reclaim")}
+            {reclaiming ? gt("Reclaiming…") : gt("Reclaim")}
           </Button>
           {dismiss}
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
@@ -208,9 +173,8 @@ function ReclaimRow({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   <T>
-                    KingsCode on <Var>{label}</Var> stops, rebuilds its database, and starts again.
-                    It will be offline for about <Var>{minutes}</Var> min. Running agents stop when
-                    it restarts.
+                    KingsCode on <Var>{label}</Var> rebuilds its database. For about{" "}
+                    <Var>{minutes}</Var> min, messages can't be sent and agents can't start.
                   </T>
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -219,7 +183,7 @@ function ReclaimRow({
                   <T>Cancel</T>
                 </AlertDialogClose>
                 <Button onClick={() => void start()}>
-                  <T>Restart and reclaim</T>
+                  <T>Reclaim</T>
                 </Button>
               </AlertDialogFooter>
             </AlertDialogPopup>
