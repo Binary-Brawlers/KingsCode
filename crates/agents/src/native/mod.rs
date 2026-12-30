@@ -1598,6 +1598,8 @@ impl TurnRunner {
                 RuleVerdict::Ask
             }
         };
+        let verdict =
+            crate::acp::guard_uncertain_action(&shared.store, &thread_id, &params, verdict).await;
         let approval = match shared
             .store
             .insert_pending_approval(

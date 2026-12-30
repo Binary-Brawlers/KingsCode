@@ -27,6 +27,8 @@ const DRAG_PIXELS = 4;
 const CLICK_MS = 80;
 
 export function KnightsHallStage({
+  camera = "YourSeat",
+  focusId,
   seats,
   scenes,
   night = false,
@@ -36,6 +38,8 @@ export function KnightsHallStage({
   fallback = null,
   className,
 }: {
+  readonly camera?: "YourSeat" | "Auto" | "Speaker";
+  readonly focusId?: string | undefined;
   /** One entry for each place at the table. */
   readonly seats: ReadonlyArray<StageKnight | null>;
   /** New things between two knights. Each array is acted out once. */
@@ -60,6 +64,9 @@ export function KnightsHallStage({
 
   const seatsNow = useEffectEvent(() => seats);
   const settings = useEffectEvent((model: ViewModelInstance) => {
+    const focus = seats.findIndex((seat) => seat?.id === focusId);
+    model.enum("shot")!.value = camera === "Speaker" && focus < 0 ? "YourSeat" : camera;
+    model.number("speaker")!.value = camera === "Speaker" ? focus + 1 : 0;
     model.boolean("night")!.value = night;
     model.boolean("reducedMotion")!.value = still;
   });
@@ -104,7 +111,7 @@ export function KnightsHallStage({
         label.dataset.seen = String(seen);
         label.style.transform =
           `translate(${(x * box.clientWidth).toFixed(1)}px, ` +
-          `${((y + size * 1.12) * box.clientHeight).toFixed(1)}px) translateX(-50%)`;
+          `${((y + size * 1.32) * box.clientHeight).toFixed(1)}px) translateX(-50%)`;
       }
     };
 
@@ -201,7 +208,7 @@ export function KnightsHallStage({
   useEffect(() => {
     if (!hall) return;
     settings(hall);
-  }, [hall, night, still]);
+  }, [hall, night, still, camera, focusId, seats]);
 
   const point = (event: React.PointerEvent, pressed?: boolean) => {
     if (!hall || !host.current) return;
@@ -278,10 +285,18 @@ export function KnightsHallStage({
                   names.current[index] = element;
                 }}
                 type="button"
-                className="absolute top-0 left-0 max-w-40 truncate rounded-md bg-background/85 px-2 py-0.5 text-xs font-medium text-foreground opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[seen=true]:opacity-100"
+                className="absolute top-0 left-0 max-w-40 truncate rounded-full border border-amber-100/30 bg-slate-950/80 shadow-sm px-2 py-0.5 text-[11px] font-medium text-amber-50 opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[seen=true]:opacity-100"
+                title={knight.status}
                 aria-label={`${knight.name}, ${knight.status}`}
                 onClick={() => onOpen(knight.id)}
               >
+                {knight.state.needsYou > 0 || knight.state.activity === "AskPermission"
+                  ? "⚑ "
+                  : knight.state.activity === "Error"
+                    ? "! "
+                    : knight.state.worksFor
+                      ? "↗ "
+                      : ""}
                 {knight.name}
               </button>
             ),

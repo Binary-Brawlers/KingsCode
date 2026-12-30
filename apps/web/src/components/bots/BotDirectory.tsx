@@ -30,6 +30,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useCallback,
   useMemo,
   useReducer,
   useRef,
@@ -65,13 +66,7 @@ import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
 import type { BotMessage } from "@kingscode/protocol";
 import * as Schema from "effect/Schema";
-import {
-  answerBotItem,
-  runBotNow,
-  type BotsState,
-  useBotMessages,
-  useBots,
-} from "./useBots";
+import { answerBotItem, runBotNow, type BotsState, useBotMessages, useBots } from "./useBots";
 import {
   activePeerLinks,
   clampStagePosition,
@@ -141,7 +136,49 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const environmentId = usePrimaryEnvironmentId();
   const summaries = useBotSummaries(snapshot.bots);
   const voice = useBotVoice();
-  const [companion, showCompanion] = useState<string | null>();
+  const [companion, setCompanion] = useState<string | null>();
+  const restored = useRef(false);
+  const showCompanion = useCallback((id: string | null | undefined) => {
+    restored.current = true;
+    setCompanion(id);
+    if (!isTauriRuntime()) return;
+    try {
+      if (id === undefined) localStorage.removeItem("knights.window");
+      else localStorage.setItem("knights.window", JSON.stringify(id));
+    } catch {
+      // Keep the live window usable when storage is unavailable.
+    }
+  }, []);
+  useEffect(() => {
+    if (!isTauriRuntime() || restored.current || !snapshot.loaded) return;
+    restored.current = true;
+    try {
+      const raw = localStorage.getItem("knights.window");
+      if (!raw || !snapshot.bots.length) return;
+      const saved: unknown = JSON.parse(raw);
+      const known = (id: unknown) => snapshot.bots.some((b) => b.id === id);
+      if (saved !== null) {
+        if (typeof saved !== "string") return;
+        if (saved.startsWith("team:")) {
+          const team: unknown = JSON.parse(saved.slice(5));
+          if (
+            !Array.isArray(team) ||
+            !team.length ||
+            !team.every(
+              (p) => Array.isArray(p) && p.length === 2 && known(p[0]) && typeof p[1] === "string",
+            )
+          )
+            return;
+        } else if (!known(saved)) return;
+      }
+      setCompanion(saved);
+      void invoke("open_bot_companion", { monitorIndex: null }).catch(() =>
+        setCompanion((current) => (current === saved ? undefined : current)),
+      );
+    } catch {
+      // Ignore corrupt or inaccessible saved window state.
+    }
+  }, [snapshot.loaded, snapshot.bots]);
   const [targets, setTarget] = useReducer(updatePetThreads, []);
   const target = targets.at(-1) ?? null;
   // Remembered on this device, so the pet/stage preferences come back when KingsCode starts again.
@@ -171,10 +208,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
     snapshot.error === null &&
     !snapshot.bots.some((b) => b.id === saved.botId);
   const petTarget = missing ? null : saved;
-  const pet =
-    petTarget?.kind === "bot"
-      ? petTarget.botId
-      : (pinnedBotIds.at(0) ?? null);
+  const pet = petTarget?.kind === "bot" ? petTarget.botId : (pinnedBotIds.at(0) ?? null);
 
   // One-time migration: fold a legacy single bot pet into pinnedBotIds.
   const migrateLegacyPet = useEffectEvent(() => {
@@ -294,7 +328,9 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
           onClearWatched={() => selectPet(null)}
         />
       )}
-      <PetThreadContext value={pinnedBotIds.length > 0 || petTarget?.kind === "bot" ? setTarget : null}>
+      <PetThreadContext
+        value={pinnedBotIds.length > 0 || petTarget?.kind === "bot" ? setTarget : null}
+      >
         {children}
       </PetThreadContext>
     </BotDirectory>
@@ -317,30 +353,29 @@ function useCompanionSnapshot(): readonly CompanionBot[] {
   const gt = useGT();
   return useMemo(
     () =>
-      bots
-        .map((bot): CompanionBot => {
-          const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
-          const mood = botMood(bot, summary, nowMs);
-          const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
-          return {
-            id: bot.id,
-            name: bot.name,
-            avatar: bot.avatar,
-            mood,
-            activity: offline
-              ? "Offline"
-              : speaking === bot.id
-                ? "Speaking"
-                : queued
-                  ? "Thinking"
-                  : undefined,
-            status: offline
-              ? gt("Offline")
-              : speaking === bot.id
-                ? gt("Speaking")
-                : botStatusLine(bot, summary, nowMs, messages),
-          };
-        }),
+      bots.map((bot): CompanionBot => {
+        const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+        const mood = botMood(bot, summary, nowMs);
+        const queued = mood === "working" && activeBotRun(summary)?.status === "queued";
+        return {
+          id: bot.id,
+          name: bot.name,
+          avatar: bot.avatar,
+          mood,
+          activity: offline
+            ? "Offline"
+            : speaking === bot.id
+              ? "Speaking"
+              : queued
+                ? "Thinking"
+                : undefined,
+          status: offline
+            ? gt("Offline")
+            : speaking === bot.id
+              ? gt("Speaking")
+              : botStatusLine(bot, summary, nowMs, messages),
+        };
+      }),
     [bots, summaries, nowMs, offline, speaking, messages, gt],
   );
 }
@@ -572,7 +607,10 @@ interface WatchedHandlers {
   readonly projectName: string | null;
   readonly open: () => void;
   readonly send: (text: string) => Promise<void>;
-  readonly approve: (approvalId: PetApprovalAnswer["approvalId"], decision: PetApprovalAnswer["decision"]) => Promise<void>;
+  readonly approve: (
+    approvalId: PetApprovalAnswer["approvalId"],
+    decision: PetApprovalAnswer["decision"],
+  ) => Promise<void>;
 }
 
 /** How long an agent celebrates a finished run on the stage. */
@@ -608,7 +646,7 @@ function StagePublisher({
   readonly onTogglePin: (botId: string) => void;
   readonly onClearWatched: () => void;
 }) {
-  const { bots, summaries, botMessages, offline, environmentId } = useBotDirectory();
+  const { bots, summaries, botMessages, offline, environmentId, companion } = useBotDirectory();
   const companionBots = useCompanionSnapshot();
   const navigate = useNavigate();
   const gt = useGT();
@@ -638,9 +676,13 @@ function StagePublisher({
 
   const nowMs = Date.now();
   const candidateAgents = useMemo(() => {
+    const seated = companion?.startsWith("team:")
+      ? new Map<string, string>(JSON.parse(companion.slice(5)))
+      : undefined;
     const result: StageAgent[] = [];
     const compMap = new Map(companionBots.map((c) => [c.id, c]));
     for (const bot of bots) {
+      if (seated?.has(bot.id)) continue;
       const comp = compMap.get(bot.id);
       if (!comp) continue;
       const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
@@ -676,10 +718,8 @@ function StagePublisher({
         runId: activeRun?.id ?? null,
         liveEvent: null,
         detail:
-          (activeRun
-            ? activeRun.subject
-            : latestRun?.error || latestRun?.summary
-          )?.slice(0, 320) ?? null,
+          (activeRun ? activeRun.subject : latestRun?.error || latestRun?.summary)?.slice(0, 320) ??
+          null,
         canSend: !offline && !activeRun && !bot.paused,
         ...(target ? { thread: target.thread } : {}),
         pendingQuestion: questionItem,
@@ -689,6 +729,7 @@ function StagePublisher({
     return result;
   }, [
     bots,
+    companion,
     companionBots,
     summaries,
     pinnedBotIds,
@@ -852,7 +893,8 @@ function StagePublisher({
     } else if (raw.type === "open") {
       const watched = watchedHandlersRef.current;
       if (watched) watched.open();
-      else if (visibleAgents[0]) void navigate({ to: "/bots", search: { bot: visibleAgents[0].id } });
+      else if (visibleAgents[0])
+        void navigate({ to: "/bots", search: { bot: visibleAgents[0].id } });
       showMainWindow();
     } else if (raw.type === "send") {
       let error: string | null = null;
@@ -899,11 +941,8 @@ function StagePublisher({
   }, [snapshot, shouldOpenWindow]);
 
   // Periodically re-broadcast when peer links are expiring so arcs/gaze fade cleanly.
-  const hasActiveLinks = activePeerLinks(
-    peerActivities,
-    new Set(visibleAgents.map((a) => a.id)),
-    nowMs,
-  ).length > 0;
+  const hasActiveLinks =
+    activePeerLinks(peerActivities, new Set(visibleAgents.map((a) => a.id)), nowMs).length > 0;
   useEffect(() => {
     if (!hasActiveLinks) return;
     const timer = window.setTimeout(() => portRef.current?.postMessage(currentSnapshot()), 4_000);

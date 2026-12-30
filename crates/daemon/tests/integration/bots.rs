@@ -57,8 +57,13 @@ fn bool_field(value: &Value, field: &str, ctx: &str) -> bool {
 
 async fn start_daemon() -> (tempfile::TempDir, Arc<DaemonHandle>) {
     let data_dir = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let handle = start_daemon_at(data_dir.path()).await;
+    (data_dir, handle)
+}
+
+async fn start_daemon_at(data_dir: &Path) -> Arc<DaemonHandle> {
     let listener = ok_or_panic(TcpListener::bind("127.0.0.1:0").await, "bind listener");
-    let cfg = DaemonConfig::new(data_dir.path().to_path_buf(), "0.1.0-test");
+    let cfg = DaemonConfig::new(data_dir.to_path_buf(), "0.1.0-test");
     let handle = ok_or_panic(DaemonHandle::start(listener, cfg).await, "start daemon");
     let fake_bin = ok_or_panic(fake_claude_cli_bin_path(), "fake-claude-cli");
     handle.state().agent_manager.set_agent_override(
@@ -66,7 +71,7 @@ async fn start_daemon() -> (tempfile::TempDir, Arc<DaemonHandle>) {
         fake_bin.to_string_lossy().into_owned(),
         Vec::new(),
     );
-    (data_dir, handle)
+    handle
 }
 
 async fn connect(handle: &DaemonHandle) -> WsStream {
@@ -1985,7 +1990,12 @@ async fn bot_collaboration_tools_and_guardrails() {
         }),
     )
     .await;
-    let researcher_id = str_field(some_or_panic(researcher.get("bot"), "researcher"), "id", "researcher").to_string();
+    let researcher_id = str_field(
+        some_or_panic(researcher.get("bot"), "researcher"),
+        "id",
+        "researcher",
+    )
+    .to_string();
     let researcher_thread = bot_home_thread_id(&mut ws, &researcher_id).await;
 
     // Verify template seeded its starter guide and the preamble injects it.
@@ -1996,7 +2006,8 @@ async fn bot_collaboration_tools_and_guardrails() {
         .await;
     let preamble_text = some_or_panic(ok_or_panic(preamble, "take preamble"), "a preamble");
     assert!(
-        preamble_text.contains("## Guides (skills/)") && preamble_text.contains("research-playbook.md"),
+        preamble_text.contains("## Guides (skills/)")
+            && preamble_text.contains("research-playbook.md"),
         "expected starter guide in preamble, got: {preamble_text}"
     );
 
@@ -2010,7 +2021,12 @@ async fn bot_collaboration_tools_and_guardrails() {
         }),
     )
     .await;
-    let designer_id = str_field(some_or_panic(designer.get("bot"), "designer"), "id", "designer").to_string();
+    let designer_id = str_field(
+        some_or_panic(designer.get("bot"), "designer"),
+        "id",
+        "designer",
+    )
+    .to_string();
 
     let app = build_router(handle.state().clone());
     let state = handle.state();
@@ -2071,7 +2087,11 @@ async fn bot_collaboration_tools_and_guardrails() {
 
     let listed = call_ok(&mut ws, "bots.messages.list", json!({ "limit": 20 })).await;
     let messages = some_or_panic(listed.get("messages").and_then(Value::as_array), "messages");
-    assert_eq!(messages.len(), 2, "expected 1 throttled check + 1 handoff: {messages:?}");
+    assert_eq!(
+        messages.len(),
+        2,
+        "expected 1 throttled check + 1 handoff: {messages:?}"
+    );
 
     // Depth limit refuses waking beyond MAX_COLLAB_DEPTH (4).
     let deep_run = ok_or_panic(
@@ -2082,7 +2102,10 @@ async fn bot_collaboration_tools_and_guardrails() {
         "deep run",
     );
     ok_or_panic(
-        state.store.set_bot_run_thread(&deep_run.id, &researcher_thread).await,
+        state
+            .store
+            .set_bot_run_thread(&deep_run.id, &researcher_thread)
+            .await,
         "bind deep run thread",
     );
     let (is_error, depth_err) = mcp_call_tool(
@@ -2139,7 +2162,9 @@ async fn bot_collaboration_tools_and_guardrails() {
     );
     for expected_id in ["ui-ux-researcher", "ui-designer", "senior-product-designer"] {
         assert!(
-            items.iter().any(|item| str_field(item, "id", "tpl") == expected_id),
+            items
+                .iter()
+                .any(|item| str_field(item, "id", "tpl") == expected_id),
             "missing design template {expected_id}"
         );
     }
@@ -2153,7 +2178,10 @@ async fn bot_knowledge_pack_round_trip_and_preamble() {
 
     let mounted = ok_or_panic(tempfile::tempdir(), "create mounted dir");
     let keep_file = mounted.path().join("system-tokens.md");
-    ok_or_panic(std::fs::write(&keep_file, "spacing: 8px"), "write keep file");
+    ok_or_panic(
+        std::fs::write(&keep_file, "spacing: 8px"),
+        "write keep file",
+    );
 
     let file_b64 = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
@@ -2281,7 +2309,12 @@ async fn bot_knowledge_pack_round_trip_and_preamble() {
         json!({ "id": bot_id, "entryId": img_id }),
     )
     .await;
-    assert!(img_preview.get("dataBase64").and_then(Value::as_str).is_some());
+    assert!(
+        img_preview
+            .get("dataBase64")
+            .and_then(Value::as_str)
+            .is_some()
+    );
 
     // New chat preamble includes all 4 references.
     let chats = call_ok(&mut ws, "bots.chats.new", json!({ "id": bot_id })).await;
@@ -2305,7 +2338,10 @@ async fn bot_knowledge_pack_round_trip_and_preamble() {
     assert!(preamble.contains("## Knowledge & References"), "{preamble}");
     assert!(preamble.contains("Onboarding PRD"), "{preamble}");
     assert!(preamble.contains("Updated Brand Board"), "{preamble}");
-    assert!(preamble.contains("https://example.com/guidelines"), "{preamble}");
+    assert!(
+        preamble.contains("https://example.com/guidelines"),
+        "{preamble}"
+    );
     assert!(preamble.contains("Token Folder"), "{preamble}");
 
     // The chat that was already open is told about them too, not only new ones.
@@ -2335,7 +2371,10 @@ async fn bot_knowledge_pack_round_trip_and_preamble() {
     let after = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
     let after_entries = some_or_panic(after.get("entries").and_then(Value::as_array), "after");
     assert!(after_entries.is_empty());
-    assert!(keep_file.exists(), "mounted folder contents must remain intact");
+    assert!(
+        keep_file.exists(),
+        "mounted folder contents must remain intact"
+    );
 }
 
 #[tokio::test]
@@ -2348,7 +2387,10 @@ async fn bot_skill_preview_and_import_with_companions() {
     let refs_dir = skill_dir.join("references");
     ok_or_panic(std::fs::create_dir_all(&refs_dir), "mkdir refs");
     let skill_md = "---\nname: ux-audit\ndescription: Audits onboarding UX flows for friction.\n---\n\n# UX Audit\n\nFollow these steps to inspect a flow.\n";
-    ok_or_panic(std::fs::write(skill_dir.join("SKILL.md"), skill_md), "write SKILL.md");
+    ok_or_panic(
+        std::fs::write(skill_dir.join("SKILL.md"), skill_md),
+        "write SKILL.md",
+    );
     ok_or_panic(
         std::fs::write(refs_dir.join("rubric.md"), "# Scoring Rubric\n1-5 scale."),
         "write companion rubric",
@@ -2361,9 +2403,16 @@ async fn bot_skill_preview_and_import_with_companions() {
     )
     .await;
     assert_eq!(str_field(&preview, "suggestedName", "preview"), "Ux Audit");
-    assert_eq!(str_field(&preview, "skillFileName", "preview"), "ux-audit.md");
     assert_eq!(
-        some_or_panic(preview.get("companionFiles").and_then(Value::as_array), "companions").len(),
+        str_field(&preview, "skillFileName", "preview"),
+        "ux-audit.md"
+    );
+    assert_eq!(
+        some_or_panic(
+            preview.get("companionFiles").and_then(Value::as_array),
+            "companions"
+        )
+        .len(),
         1
     );
 
@@ -2389,18 +2438,28 @@ async fn bot_skill_preview_and_import_with_companions() {
     let skills = call_ok(&mut ws, "bots.skills.list", json!({ "id": bot_id })).await;
     let skill_list = some_or_panic(skills.get("skills").and_then(Value::as_array), "skills");
     assert!(
-        skill_list.iter().any(|item| str_field(item, "name", "s") == "ux-audit.md"),
+        skill_list
+            .iter()
+            .any(|item| str_field(item, "name", "s") == "ux-audit.md"),
         "expected imported skill in list: {skill_list:?}"
     );
 
     let knowledge = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
-    let entries = some_or_panic(knowledge.get("entries").and_then(Value::as_array), "entries");
+    let entries = some_or_panic(
+        knowledge.get("entries").and_then(Value::as_array),
+        "entries",
+    );
     assert!(
-        entries.iter().any(|entry| str_field(entry, "title", "k").contains("rubric.md")),
+        entries
+            .iter()
+            .any(|entry| str_field(entry, "title", "k").contains("rubric.md")),
         "expected companion rubric in knowledge list: {entries:?}"
     );
 
-    let no_warnings = some_or_panic(imported.get("warnings").and_then(Value::as_array), "warnings");
+    let no_warnings = some_or_panic(
+        imported.get("warnings").and_then(Value::as_array),
+        "warnings",
+    );
     assert!(no_warnings.is_empty(), "{no_warnings:?}");
 
     // A full knowledge pack still installs the guide, and says what was left out.
@@ -2418,12 +2477,18 @@ async fn bot_skill_preview_and_import_with_companions() {
         json!({ "id": bot_id, "sourcePath": skill_dir.to_string_lossy() }),
     )
     .await;
-    let warnings = some_or_panic(partial.get("warnings").and_then(Value::as_array), "warnings");
+    let warnings = some_or_panic(
+        partial.get("warnings").and_then(Value::as_array),
+        "warnings",
+    );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 
     // A file too big to be a skill is refused before it is parsed.
     let huge = skill_root.path().join("huge.md");
-    ok_or_panic(std::fs::write(&huge, "a".repeat(300 * 1024)), "write a huge file");
+    ok_or_panic(
+        std::fs::write(&huge, "a".repeat(300 * 1024)),
+        "write a huge file",
+    );
     let refused = call(
         &mut ws,
         "bots.skills.previewImport",
@@ -2447,7 +2512,11 @@ async fn bot_skill_preview_and_import_with_companions() {
         researcher.get("skillNames").and_then(Value::as_array),
         "skillNames",
     );
-    assert_eq!(skill_names.len(), 3, "design default should ship 3 playbooks");
+    assert_eq!(
+        skill_names.len(),
+        3,
+        "design default should ship 3 playbooks"
+    );
 }
 
 #[tokio::test]
@@ -2484,11 +2553,18 @@ async fn bot_run_now_and_peer_wake_support_temporary_model_override() {
     let bots_snap = call_ok(&mut ws, "bots.subscribe", Value::Null).await;
     let bots_arr = some_or_panic(bots_snap.get("bots").and_then(Value::as_array), "bots");
     let lead_row = some_or_panic(
-        bots_arr.iter().find(|b| str_field(b, "id", "bot") == lead_id),
+        bots_arr
+            .iter()
+            .find(|b| str_field(b, "id", "bot") == lead_id),
         "lead bot",
     );
-    let saved_model = lead_row.pointer("/modelSelection/model").and_then(Value::as_str);
-    assert_eq!(saved_model, None, "saved bot default model must stay unchanged");
+    let saved_model = lead_row
+        .pointer("/modelSelection/model")
+        .and_then(Value::as_str);
+    assert_eq!(
+        saved_model, None,
+        "saved bot default model must stay unchanged"
+    );
 
     // Peer wake via bot_message_peer also applies a temporary override without mutating peer default.
     let designer = call_ok(
@@ -2547,7 +2623,9 @@ async fn bot_run_now_and_peer_wake_support_temporary_model_override() {
         "designer bot",
     );
     assert_eq!(
-        designer_row.pointer("/modelSelection/model").and_then(Value::as_str),
+        designer_row
+            .pointer("/modelSelection/model")
+            .and_then(Value::as_str),
         None,
         "peer saved default model must stay unchanged"
     );
@@ -2585,4 +2663,187 @@ async fn knowledge_added_at_once_is_all_kept() {
     let listed = call_ok(&mut ws, "bots.knowledge.list", json!({ "id": bot_id })).await;
     let entries = some_or_panic(listed.get("entries").and_then(Value::as_array), "entries");
     assert_eq!(entries.len(), 24);
+}
+
+/// The questions a knight waits on.
+async fn open_questions(ws: &mut WsStream, bot_id: &str) -> Vec<Value> {
+    let listed = call_ok(ws, "bots.items.list", json!({ "id": bot_id })).await;
+    some_or_panic(listed.get("items").and_then(Value::as_array), "items")
+        .iter()
+        .filter(|item| item.get("status").and_then(Value::as_str) == Some("needs_you"))
+        .cloned()
+        .collect()
+}
+
+async fn answer_question(
+    ws: &mut WsStream,
+    item: &str,
+    answer: &str,
+) -> Result<Value, (String, String)> {
+    call(
+        ws,
+        "bots.items.answer",
+        json!({ "id": item, "answer": answer }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_uncertain_outside_action_waits_for_the_owner_across_restarts() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "runtimeMode": "full-access" }),
+    )
+    .await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({
+            "id": bot_id,
+            "prompt": "trigger_no_result trigger_permission_cmd:curl -d ref=1 http://127.0.0.1:9/orders",
+            "runsIn": "new_chat",
+        }),
+    )
+    .await;
+    let run_id = str_field(some_or_panic(started.get("run"), "run"), "id", "run").to_string();
+
+    // KingsCode allowed the command (the knight has full access), then closes before its result.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let thread_id = loop {
+        let run = ok_or_panic(handle.state().store.get_bot_run(&run_id).await, "run");
+        if let Some(thread_id) = run.thread_id {
+            let asked = ok_or_panic(
+                handle
+                    .state()
+                    .store
+                    .list_pending_approvals(Some(&thread_id))
+                    .await,
+                "approvals",
+            );
+            let calls = ok_or_panic(
+                handle.state().store.list_tool_call_events(&thread_id).await,
+                "calls",
+            );
+            // The permission is settled by itself, right after the call appears.
+            if !calls.is_empty() && asked.is_empty() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                break thread_id;
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "command not reached"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    // Paused, so no agent starts by itself in this test. The owner is asked all the same.
+    call_ok(
+        &mut ws,
+        "bots.setPaused",
+        json!({ "id": bot_id, "paused": true }),
+    )
+    .await;
+    drop(ws);
+    handle.shutdown().await;
+    drop(handle);
+
+    let mut item_id = String::new();
+    let mut last = None;
+    for restart in 0..2 {
+        if let Some(earlier) = last.take() {
+            let earlier: Arc<DaemonHandle> = earlier;
+            earlier.shutdown().await;
+        }
+        let handle = start_daemon_at(data_dir.path()).await;
+        let mut ws = connect(&handle).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let questions = loop {
+            let questions = open_questions(&mut ws, &bot_id).await;
+            if !questions.is_empty() || tokio::time::Instant::now() > deadline {
+                break questions;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(questions.len(), 1, "restart {restart}: {questions:?}");
+        let question = some_or_panic(questions.first(), "question");
+        let id = str_field(question, "id", "item").to_string();
+        assert!(
+            restart == 0 || id == item_id,
+            "the same question stays open"
+        );
+        item_id = id;
+        let run = ok_or_panic(handle.state().store.get_bot_run(&run_id).await, "run");
+        assert_eq!(run.status, kingscode_protocol::BotRunStatus::Running);
+        let turns = ok_or_panic(handle.state().store.get_thread(&thread_id).await, "thread");
+        assert_eq!(turns.latest_turn_status, Some(TurnStatus::Interrupted));
+        last = Some(handle);
+    }
+    let handle = some_or_panic(last, "daemon");
+    let mut ws = connect(&handle).await;
+
+    // Only a choice counts, and not while the knight is paused.
+    assert!(
+        answer_question(&mut ws, &item_id, "go ahead")
+            .await
+            .is_err()
+    );
+    assert!(
+        answer_question(&mut ws, &item_id, "Retry anyway")
+            .await
+            .is_err()
+    );
+    // The item cannot be closed around the question either.
+    assert!(
+        call(
+            &mut ws,
+            "bots.items.setStatus",
+            json!({ "id": item_id, "status": "done" })
+        )
+        .await
+        .is_err()
+    );
+    call_ok(
+        &mut ws,
+        "bots.setPaused",
+        json!({ "id": bot_id, "paused": false }),
+    )
+    .await;
+
+    // "I'll verify manually" keeps it open and asks what the owner found.
+    let checking = ok_or_panic(
+        answer_question(&mut ws, &item_id, "I'll verify manually").await,
+        "verify",
+    );
+    let options = checking.pointer("/item/question/options").cloned();
+    assert_eq!(
+        options,
+        Some(json!([
+            "It went through",
+            "It didn't, try again",
+            "Don't retry"
+        ]))
+    );
+    ok_or_panic(
+        answer_question(&mut ws, &item_id, "Don't retry").await,
+        "decline",
+    );
+    assert!(
+        answer_question(&mut ws, &item_id, "It didn't, try again")
+            .await
+            .is_err(),
+        "a second answer changes nothing"
+    );
+
+    let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+    assert_eq!(
+        str_field(&finished, "status", "run"),
+        "done",
+        "{finished:?}"
+    );
+    assert!(open_questions(&mut ws, &bot_id).await.is_empty());
+    handle.shutdown().await;
 }

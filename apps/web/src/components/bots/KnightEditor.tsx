@@ -9,7 +9,7 @@ import { KnightScene } from "../knights/KnightScene";
 import { knightLookLine } from "../knights/knightLook.labels";
 import { type KnightLook, knightLook, sameKnightLook } from "../knights/knightLook.logic";
 import { KnightWardrobe } from "../knights/KnightWardrobe";
-import { useKnightLive } from "../knights/useKnightLive";
+import { useKnightLive, useTemperament } from "../knights/useKnightLive";
 import { Button } from "../ui/button";
 import { BotCapabilityMatrix } from "./BotCapabilityMatrix";
 import {
@@ -97,6 +97,7 @@ interface Edits {
 }
 
 export function KnightEditor({
+  initialModel,
   bot,
   bots,
   summary,
@@ -104,6 +105,7 @@ export function KnightEditor({
   reaction,
   onReaction,
 }: {
+  readonly initialModel?: KnightLimits["model"];
   readonly bot: Bot;
   /** The `useBots` snapshot; its identity changes whenever the daemon pushes on the `bots` topic. */
   readonly bots: ReadonlyArray<Bot>;
@@ -118,8 +120,10 @@ export function KnightEditor({
   const navigate = useNavigate();
   const { nowMs } = useBotDirectory();
   const { state } = useKnightLive(bot);
+  const [temperament, setTemperament] = useTemperament(bot.id);
 
-  const rowOfSection = section === undefined ? null : (ROW_OF[section as BotSetupSectionId] ?? null);
+  const rowOfSection =
+    section === undefined ? null : (ROW_OF[section as BotSetupSectionId] ?? null);
   const [open, setOpen] = useState<KnightRowId | null>(rowOfSection);
   const [shownSection, setShownSection] = useState(section);
   if (section !== shownSection) {
@@ -128,7 +132,9 @@ export function KnightEditor({
   }
   const toggle = (row: KnightRowId) => setOpen(open === row ? null : row);
 
-  const [edits, setEdits] = useState<Edits>({});
+  const [edits, setEdits] = useState<Edits>(() =>
+    initialModel ? { limits: { ...knightLimits(bot), model: initialModel } } : {},
+  );
   const edit = (part: Edits) => setEdits((current) => ({ ...current, ...part }));
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -143,10 +149,7 @@ export function KnightEditor({
   );
 
   const soul = useBotHomeFile(bot.id, "soul");
-  const saved = useMemo(
-    () => ({ look: knightLook(bot), limits: knightLimits(bot) }),
-    [bot],
-  );
+  const saved = useMemo(() => ({ look: knightLook(bot), limits: knightLimits(bot) }), [bot]);
   const stored = useMemo(
     () => whenFromTriggers(summary.schedules, summary.triggers),
     [summary.schedules, summary.triggers],
@@ -317,6 +320,22 @@ export function KnightEditor({
                 open={open === "look"}
                 onToggle={() => toggle("look")}
               >
+                <label className="mb-3 flex items-center justify-between gap-3 text-sm">
+                  {gt("Movement on this device")}
+                  <select
+                    className="rounded-md border bg-background p-1"
+                    value={temperament}
+                    onChange={(e) => setTemperament(Number(e.target.value))}
+                  >
+                    {[gt("Individual"), gt("Deliberate"), gt("Curious"), gt("Eager")].map(
+                      (name, i) => (
+                        <option key={i} value={i}>
+                          {name}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
                 <KnightWardrobe
                   figure={false}
                   value={look}

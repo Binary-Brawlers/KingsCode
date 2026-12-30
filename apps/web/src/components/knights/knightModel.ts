@@ -39,6 +39,8 @@ export function applyLook(knight: ViewModelInstance, look: KnightLook) {
 }
 
 export function applyState(knight: ViewModelInstance, state: KnightState) {
+  if (state.temperament !== undefined) setNumber(knight, "temperament", state.temperament);
+  if (state.identity) setNumber(knight, "who", state.identity);
   setNumber(knight, "needsYou", state.needsYou);
   setFlag(knight, "onBackup", state.onBackup);
   setNumber(knight, "contextUsage", state.contextUsage);

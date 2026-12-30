@@ -1037,6 +1037,12 @@ fn handle_user_turn(msg: &Value, rx: &Receiver<Value>, state: &mut SessionState)
             == Some(true);
 
         if behavior == Some("allow") {
+            if prompt_text.contains("trigger_no_result") {
+                // The command runs and never answers, until the user stops it or the app closes.
+                wait_for_control_response_or_interrupt(rx, "none", Duration::from_secs(60), state);
+                send_result_interrupted(&state.session_id);
+                return;
+            }
             write_frame(&json!({
                 "type": "user",
                 "session_id": state.session_id,

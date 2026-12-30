@@ -1918,6 +1918,7 @@ pub fn run() {
             }
         }
         RunEvent::ExitRequested { api, .. } => {
+            bot_companion::save_before_exit(app_handle);
             if let Some(state) = app_handle.try_state::<DesktopDaemonState>() {
                 if state.shutdown_done.load(Ordering::SeqCst) {
                     return;

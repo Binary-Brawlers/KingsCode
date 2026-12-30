@@ -54,9 +54,14 @@ export interface KnightsTableState {
 
 /** Follows the agents and seats them. `children` draws the table, or `null` before it is known. */
 export function KnightsTable({
+  roster,
+  runs,
+
   only = null,
   children,
 }: {
+  readonly roster?: readonly string[] | undefined;
+  readonly runs?: ReadonlyMap<string, string> | undefined;
   /** Seats just this agent. */
   readonly only?: string | null;
   readonly children: (
@@ -67,9 +72,13 @@ export function KnightsTable({
   const resolve = useMessages();
   const { bots: everyone, summaries, botMessages, loaded, nowMs } = useBotDirectory();
   const bots = useMemo(
-    () => (only === null ? everyone : everyone.filter((bot) => bot.id === only)),
-    [everyone, only],
+    () =>
+      everyone.filter(
+        (bot) => (!roster || roster.includes(bot.id)) && (only === null || bot.id === only),
+      ),
+    [everyone, only, roster],
   );
+  const localSeen = useRef(new Set<string>());
   const [motion] = useKingsBotMotion();
   const systemStill = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [live, setLive] = useState<ReadonlyMap<string, KnightLive>>(() => new Map());
@@ -98,12 +107,14 @@ export function KnightsTable({
           status:
             known.state.needsYou > 0
               ? resolve(msg("Needs your answer"))
-              : botStatusLine(bot, summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY, nowMs, resolve),
+              : runs
+                ? known.state.activity
+                : botStatusLine(bot, summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY, nowMs, resolve),
           look: knightLook(bot),
           ...known,
         };
       }),
-    [places, bots, live, summaries, nowMs, resolve],
+    [places, bots, live, summaries, nowMs, resolve, runs],
   );
 
   const [scenes, setScenes] = useState(NO_SCENES);
@@ -112,13 +123,26 @@ export function KnightsTable({
     // One knight has nobody to act with, and must not use up a message the full table still shows.
     if (only !== null) return;
     const next = newScenes({
-      messages: botMessages,
-      seen: ACTED_OUT,
+      messages: !runs
+        ? botMessages
+        : botMessages.filter((message) => {
+            const id = runs.get(message.fromBotId);
+            return (
+              id &&
+              runs.has(message.toBotId) &&
+              ((message.fromThreadId &&
+                summaries
+                  .get(message.fromBotId)
+                  ?.runs.some((r) => r.id === id && r.threadId === message.fromThreadId)) ||
+                message.toRunId === runs.get(message.toBotId))
+            );
+          }),
+      seen: runs ? localSeen.current : ACTED_OUT,
       activityOf: (id) => live.get(id)?.state.activity,
       nowMs: Date.now(),
     });
     if (next.length > 0) setScenes(next);
-  }, [botMessages, only]);
+  }, [botMessages, only, runs, summaries]);
 
   const still = motion === "reduced" || (motion === "system" && systemStill);
   const hour = new Date(nowMs).getHours();
@@ -133,6 +157,7 @@ export function KnightsTable({
       {bots.map((bot) => (
         <KnightFeed
           key={bot.id}
+          runId={runs?.get(bot.id)}
           bot={bot}
           onChange={(next) =>
             setLive((current) => {
@@ -151,13 +176,15 @@ export function KnightsTable({
 
 /** Reports what one agent's knight shows to the picture that holds them all. */
 function KnightFeed({
+  runId,
   bot,
   onChange,
 }: {
+  readonly runId: string | undefined;
   readonly bot: Bot;
   readonly onChange: (live: KnightLive | null) => void;
 }) {
-  const live = useKnightLive(bot);
+  const live = useKnightLive(bot, runId);
   const report = useEffectEvent(onChange);
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- hands each agent's live state to the one picture that shows them all
   useEffect(() => {

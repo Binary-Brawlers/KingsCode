@@ -352,7 +352,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "bots.schedules.upsert" => AuthScope::OrchestrationOperate,
         "bots.schedules.delete" => AuthScope::OrchestrationOperate,
         "bots.schedules.runNow" => AuthScope::OrchestrationOperate,
-        "bots.runNow" => AuthScope::OrchestrationOperate,
+        "bots.runNow" | "bots.runOrder" => AuthScope::OrchestrationOperate,
         "bots.items.setStatus" => AuthScope::OrchestrationOperate,
         "bots.items.comment" => AuthScope::OrchestrationOperate,
         "bots.items.answer" => AuthScope::OrchestrationOperate,
