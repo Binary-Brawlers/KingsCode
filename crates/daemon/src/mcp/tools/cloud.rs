@@ -88,7 +88,9 @@ const PAID_TOOLS: [&str; 14] = [
 ];
 
 /// Free, but each can lose data or take a live app offline, so the user approves it on a card.
-const FREE_TOOLS_NEEDING_APPROVAL: [&str; 5] = [
+const FREE_TOOLS_NEEDING_APPROVAL: [&str; 7] = [
+    "connect_storage",
+    "delete_storage_file",
     "remove_custom_domain",
     "restore_service_volume",
     "run_service_command",
@@ -98,7 +100,7 @@ const FREE_TOOLS_NEEDING_APPROVAL: [&str; 5] = [
 
 /// Cloud's look-up tools, the only ones Plan mode allows. Exact names, so a later `get_*` tool that
 /// changes something is not let through.
-const LOOK_UP_TOOLS: [&str; 23] = [
+const LOOK_UP_TOOLS: [&str; 25] = [
     "diff_infra_versions",
     "get_app",
     "get_autoscaling_policy",
@@ -120,6 +122,8 @@ const LOOK_UP_TOOLS: [&str; 23] = [
     "list_environments",
     "list_infra_versions",
     "list_regions",
+    "list_storage",
+    "list_storage_files",
     "list_workspaces",
     "watch_deployment",
 ];
@@ -248,7 +252,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_tools",
-            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them.",
+            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them. If a KingsCode Cloud app needs uploads and cloud_tools lists list_storage, create or pick a store, connect it to the app and use @kingscode/storage. Keep KINGSCODE_STORAGE_KEY server-only. Never put it in browser code or ask for it in chat. Static sites cannot accept visitor uploads.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -263,7 +267,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_call",
-            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. The values of an app's `custom_envs` are hidden in every answer. `update_app` with `payload.custom_envs` keeps the variables you leave out: `{\"key\": \"X\", \"value\": \"1\"}` sets one, a null value removes it, and an entry without `value` keeps its current value. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. To change the address of a site when the user asks, call `set_site_address` with its `service_tag` and `name`, only the part before `.kingscode.site`; it is free, and choosing again replaces the earlier chosen name. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. If the computer tools are unavailable, ask the user to enable Settings → Computer use and grant the required OS permissions, or give them the records for manual entry; never type passwords. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. Calls that incur a wallet charge show the user the price and ask first. `remove_custom_domain`, `restore_service_volume`, `run_service_command`, `stop_service` and `upgrade_database_version` are free but also ask first; other free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
+            description: "Run one KingsCode Cloud tool on the user's account, such as `list_regions`, `list_apps`, `watch_deployment`, `get_service_status` or `get_service_logs`. Look up its arguments with cloud_tools first, and use exact IDs from KingsCode Cloud's answers. To deploy the project's files use deploy_project. The values of an app's `custom_envs` are hidden in every answer. `update_app` with `payload.custom_envs` keeps the variables you leave out: `{\"key\": \"X\", \"value\": \"1\"}` sets one, a null value removes it, and an entry without `value` keeps its current value. `watch_deployment` waits until the deployment ends, up to 10 minutes, in one call. To change the address of a site when the user asks, call `set_site_address` with its `service_tag` and `name`, only the part before `.kingscode.site`; it is free, and choosing again replaces the earlier chosen name. For the user's own domain or subdomain (on every plan, for any deployed static site or server app), find the service and the plan's limit with `list_custom_domains`, then call `add_custom_domain`. At the user's DNS provider, add exactly the records it returns, with any DNS proxy turned off: a CNAME to `edge.kingscode.site` and a TXT at `_kingscode-cloud.<hostname>`. If the user asks you to add them on their computer, use the computer_* tools in the browser where they are signed in; otherwise give them the records. If the computer tools are unavailable, ask the user to enable Settings → Computer use and grant the required OS permissions, or give them the records for manual entry; never type passwords. Ask before changing or deleting existing DNS records. Then call `verify_custom_domain` to connect the domain; if the records have not propagated yet, wait before trying again. Calls that incur a wallet charge show the user the price and ask first. `connect_storage` (changes environment variables and may restart the app), `delete_storage_file` (permanent), `remove_custom_domain`, `restore_service_volume`, `run_service_command`, `stop_service` and `upgrade_database_version` are free but also ask first; other free calls proceed automatically. If KingsCode Cloud refuses (for example, a low balance), tell the user its message and do not retry.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -423,6 +427,7 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     } else {
         Vec::new()
     };
+    let mut user_approved = false;
     let mut max_charge_micros = None;
     // The quote and approval are for this account; the call is refused if it changes meanwhile.
     let session = ctx.state.cloud.session_id();
@@ -441,6 +446,7 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
             if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
                 return ToolResult::Err(message);
             }
+            user_approved = true;
         }
     } else if FREE_TOOLS_NEEDING_APPROVAL.contains(&name.as_str()) {
         let question = match call_question(&name, &arguments, &reason) {
@@ -450,6 +456,7 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
         if let Err(message) = ask_user(ctx, &thread, &title, &question).await {
             return ToolResult::Err(message);
         }
+        user_approved = true;
     }
     let mut sent_variables = Vec::new();
     let mut _app_changes = None;
@@ -470,7 +477,13 @@ pub(super) async fn cloud_call(ctx: &ToolContext, args: &Value) -> ToolResult {
     match ctx
         .state
         .cloud
-        .call_in(Some(session), &name, sent_arguments, max_charge_micros)
+        .call_with_approval(
+            Some(session),
+            &name,
+            sent_arguments,
+            max_charge_micros,
+            user_approved,
+        )
         .await
     {
         Ok(mut result) => {
@@ -1119,8 +1132,13 @@ fn call_question(tool: &str, arguments: &Value, reason: &str) -> Result<String, 
                 .to_string(),
         );
     }
+    let warning = match tool {
+        "connect_storage" => " This changes the app's environment variables and may restart it.",
+        "delete_storage_file" => " This permanently deletes the file.",
+        _ => "",
+    };
     Ok(format!(
-        "Run {tool} with {shown_arguments}. Reason: {}",
+        "Run {tool} with {shown_arguments}.{warning} Reason: {}",
         on_one_line(reason)
     ))
 }
@@ -1920,7 +1938,13 @@ pub(super) async fn deploy_project(ctx: &ToolContext, args: &Value) -> ToolResul
     match ctx
         .state
         .cloud
-        .call_in(Some(session), tool, arguments, Some(quote.price_micros))
+        .call_with_approval(
+            Some(session),
+            tool,
+            arguments,
+            Some(quote.price_micros),
+            quote.price_micros > 0,
+        )
         .await
     {
         Ok(mut result) => {
@@ -2326,11 +2350,16 @@ mod tests {
             "list_custom_domains",
             "get_service_logs",
             "watch_deployment",
+            "list_storage",
+            "list_storage_files",
         ] {
             assert!(is_read_only(tool), "{tool}");
         }
         for tool in [
             "stop_service",
+            "create_storage",
+            "connect_storage",
+            "delete_storage_file",
             "get_app_and_restart",
             "list_new_things",
             "set_site_address",
