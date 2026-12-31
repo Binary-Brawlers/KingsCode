@@ -93,8 +93,23 @@ it("keeps an hour that crosses midnight in one row, dated by its start in the pa
   const [header, ...rows] = lines(
     buildUsageCsv(usage.modelPeriods, { ...days, resolution: "hour" }, english),
   );
-  expect(header).toMatch(/^Hour \(Africa\/Lagos\),/);
-  expect(rows).toEqual(["2026-01-01 23:10,Claude Code,claude-opus,20,400,60,8,488,0,0.5"]);
+  expect(header).toMatch(/^Hour \(Africa\/Lagos\),UTC offset,/);
+  expect(rows).toEqual([
+    "2026-01-01 23:10,GMT+01:00,Claude Code,claude-opus,20,400,60,8,488,0,0.5",
+  ]);
+});
+
+it("tells apart the hour that repeats when clocks go back", () => {
+  const usage = merge([
+    bucket({ hourStart: "2026-11-01T06:10:00.000Z" }),
+    bucket({ hourStart: "2026-11-01T05:10:00.000Z" }),
+  ]);
+  const window = { ...days, resolution: "hour", timeZone: "America/New_York" } as const;
+  const [, ...rows] = lines(buildUsageCsv(usage.modelPeriods, window, english));
+  expect(rows.map((row) => row.split(",").slice(0, 2))).toEqual([
+    ["2026-11-01 01:10", "GMT-04:00"],
+    ["2026-11-01 01:10", "GMT-05:00"],
+  ]);
 });
 
 it("keeps odd model names in one cell and never as a formula", () => {

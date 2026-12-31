@@ -4,7 +4,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
-interface ExportWindow {
+export interface UsageExportWindow {
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly timeZone: string;
@@ -17,14 +17,14 @@ function csvCell(value: string): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-export function usageCsvFilename({ sinceDay, untilDay }: ExportWindow): string {
+export function usageCsvFilename({ sinceDay, untilDay }: UsageExportWindow): string {
   return `kingscode-usage-${sinceDay}-to-${untilDay}.csv`;
 }
 
 /** One row per day (or hour), provider and model, with plain numbers a spreadsheet can add up. */
 export function buildUsageCsv(
   rows: readonly ModelPeriodTotals[],
-  { timeZone, resolution }: ExportWindow,
+  { timeZone, resolution }: UsageExportWindow,
   m: MessageResolver,
 ): string {
   // Swedish writes 2026-01-31 14:05, which spreadsheets read as a date in any language.
@@ -33,8 +33,15 @@ export function buildUsageCsv(
     timeStyle: "short",
     timeZone,
   });
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" });
+  // The offset tells the two hours apart that share a time when clocks go back.
+  const hourCells = (start: Date) => [
+    dateAndTime.format(start),
+    offset.formatToParts(start).find((part) => part.type === "timeZoneName")?.value ?? "",
+  ];
+  const hourly = resolution === "hour";
   const header = [
-    resolution === "hour" ? `${m(msg("Hour"))} (${timeZone})` : m(msg("Day")),
+    ...(hourly ? [`${m(msg("Hour"))} (${timeZone})`, m(msg("UTC offset"))] : [m(msg("Day"))]),
     m(msg("Provider")),
     m(msg("Model")),
     m(msg("Input")),
@@ -46,7 +53,7 @@ export function buildUsageCsv(
     m(msg("Estimated cost (USD)")),
   ];
   const lines = rows.map((row) => [
-    resolution === "hour" ? dateAndTime.format(new Date(row.start)) : row.start,
+    ...(hourly ? hourCells(new Date(row.start)) : [row.start]),
     PROVIDER_PRESENTATION[row.provider].label,
     row.model,
     String(row.tokens.uncachedInputTokens),
