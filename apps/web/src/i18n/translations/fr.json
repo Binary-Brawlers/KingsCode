@@ -8355,12 +8355,11 @@
   "3e90738d0ff19a29": "Base de données",
   "9e28cb72cb075933": "Récupérer l’espace libéré de la base de données",
   "881b21a84162fe36": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
-  "4c75e75471826566": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Lancez la commande sur chaque machine pour le récupérer. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
   "5b5c8fcf447e3aa7": "{amount} sur {environment}",
   "449c116994815baf": "Récupération de {amount} sur {environment}",
-  "4b9b5a3009b27694": "KingsCode y redémarre et revient dans environ {minutes} min.",
+  "2996949b86c6e387": "Les agents pourront y redémarrer dans environ {minutes} min.",
   "2f0da3b306994f11": "Impossible de récupérer l’espace sur {environment}",
-  "09be2705751b5900": "Redémarre KingsCode sur cette machine. Il sera hors ligne pendant environ {minutes} min.",
+  "4bbc3cdab4547cda": "Reconstruit la base de données de cette machine. Les agents ne pourront pas travailler pendant environ {minutes} min.",
   "184b96013883725b": "La dernière tentative a échoué : {reason}",
   "974953ec2f4fd3e4": "Récupérer",
   "32441d85d8403ba4": "Copier la commande",
@@ -8379,22 +8378,22 @@
     },
     " ?"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     "KingsCode sur ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " s’arrête, reconstruit sa base de données et redémarre. Il sera hors ligne pendant environ ",
+    " reconstruit sa base de données. Pendant environ ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " min. Les agents en cours s’arrêtent au redémarrage."
+    " min, il est impossible d'envoyer des messages ou de démarrer des agents."
   ],
-  "c56b618d212bf018": "Redémarrer et récupérer",
+  "122087af46a952ea": "Récupérer",
   "6b6ac43d7def4a04": "Vérification des environnements…",
   "ec617524d49f21be": "{failed} sur {total} en échec",
   "c3a1c907ccb50ecf": "Vérifications de connexion réussies",
@@ -11203,6 +11202,7 @@
   "568556fb7ba81f65": "Augmenter {label}",
   "4889f7885396c26b": "Worktrees",
   "2d96fe39105aae8f": "Journaux archivés",
+  "728e440d3a450805": "Anciens appels d'outils",
   "1214c77f4bf1ee81": "Artefacts du navigateur",
   "d9e33a2a8d404a96": "{omitted, plural, one {{environment} : {count} autre résultat.} other {{environment} : {count} autres résultats.}}",
   "c8192b219451a0d0": "{removed} supprimés, {kept} conservés, {failed} en échec",
@@ -11246,6 +11246,8 @@
   "4257cdcb9c317795": "Supprimer les anciens artefacts du navigateur",
   "b0d0aebadc521ed1": "Supprime les captures du navigateur enregistrées après ce nombre de jours. Les liens vers les anciennes captures ne s’ouvriront plus.",
   "fe4208562792c313": "Supprimer les anciens journaux archivés",
+  "e4b79429a7216262": "Supprimer les anciens appels d'outils",
+  "a31ec7452e19d145": "Supprime définitivement des fils les appels d'outils, leur sortie et le raisonnement après ce nombre de jours, ou après 2 jours dans les sous-agents inactifs. Les messages, les plans, les étapes en échec et les points de contrôle sont conservés.",
   "8debac9c8e9cff47": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "80d58a3fd4e4212a": "Projet",
   "de770505be25f1ff": "Dossier",
@@ -11935,7 +11937,7 @@
   "2678550365a59e17": "Nettoyage des worktrees",
   "8deb2b0fd308fc26": "disque stockage automatique supprimer supprimés fils archivés anciens inactifs fusionnés clos inchangés worktrees conservation jours projet hériter désactivé personnalisé",
   "c875f7fa9a48560a": "emplacement worktree dossier répertoire chemin lecteur disque externe",
-  "c7254dc82b23d291": "disque stockage supprimer anciens artefacts navigateur captures d’écran captures journaux archivés nettoyage conservation",
+  "ea3c8bca9dedef68": "disque stockage supprimer anciens artefacts navigateur captures d'écran captures d’écran journaux archivés appels d'outils raisonnement historique taille base de données nettoyage conservation",
   "3af3a34e376082c7": "Valeurs par défaut et remplacements du projet",
   "d740ad2790bbe164": "modèle espace de travail environnements projets héritage extraction",
   "67cd0f5e8f1978a9": "Vue d’ensemble du projet",
@@ -13100,5 +13102,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "Récupération…"
 }

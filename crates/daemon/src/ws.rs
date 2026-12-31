@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{RawQuery, State};
 use axum::response::Response;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
@@ -80,6 +80,120 @@ const WS_PTY_OUTBOUND_CAPACITY: usize = 256;
 const MAX_WS_WRITE_BATCH: usize = 64;
 /// Queued stream deltas stop joining once a frame's text reaches this size.
 const MAX_MERGED_DELTA_BYTES: usize = 64 * 1024;
+/// Max wire size per WebSocket part when the client opts into `frameParts=1`.
+/// Matches `SOCKET_FRAME_PART_BYTES` in `packages/shared/src/socketFrameParts.ts`: at 4 KB/s each
+/// part arrives in ~12s, resetting the client's 15s liveness timer during multi-MB syncs.
+const SOCKET_FRAME_PART_BYTES: usize = 48 * 1024;
+/// Record separator prefix marking every non-final text part (no JSON value starts with `\u001e`).
+const FRAME_PART_PREFIX: char = '\u{001e}';
+/// Binary frame tag for a complete or final gzip-compressed JSON `ServerFrame` payload.
+const WS_BINARY_GZIP_JSON_FINAL: u8 = 2;
+/// Binary frame tag for a non-final gzip-compressed JSON `ServerFrame` chunk.
+const WS_BINARY_GZIP_JSON_PART: u8 = 3;
+
+/// Per-connection framing options negotiated via `/ws` query parameters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct WsWireOptions {
+    frame_parts: bool,
+    gzip_frames: bool,
+}
+
+fn parse_ws_wire_options(raw_query: Option<&str>) -> WsWireOptions {
+    let mut options = WsWireOptions::default();
+    let Some(query) = raw_query else {
+        return options;
+    };
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == "frameParts" {
+            options.frame_parts = value == "1";
+        } else if key == "frameEncoding" {
+            options.gzip_frames = value.eq_ignore_ascii_case("gzip");
+        }
+    }
+    options
+}
+
+/// Splits UTF-8 JSON text into `\u001e`-prefixed parts no larger than `part_bytes` UTF-8 bytes,
+/// followed by an unprefixed final part. Never splits inside a multi-byte UTF-8 character.
+fn split_text_frame_parts(text: &str, part_bytes: usize) -> Vec<String> {
+    if text.len() <= part_bytes {
+        return vec![text.to_string()];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut chunk_bytes = FRAME_PART_PREFIX.len_utf8();
+    for (idx, ch) in text.char_indices() {
+        let ch_len = ch.len_utf8();
+        if chunk_bytes + ch_len > part_bytes && idx > start {
+            if let Some(slice) = text.get(start..idx) {
+                let mut part = String::with_capacity(FRAME_PART_PREFIX.len_utf8() + slice.len());
+                part.push(FRAME_PART_PREFIX);
+                part.push_str(slice);
+                parts.push(part);
+            }
+            start = idx;
+            chunk_bytes = FRAME_PART_PREFIX.len_utf8();
+        }
+        chunk_bytes += ch_len;
+    }
+    if let Some(tail) = text.get(start..) {
+        parts.push(tail.to_string());
+    }
+    parts
+}
+
+/// Wraps a gzip-compressed JSON frame in binary tag `2` (complete/final) and optional `3`
+/// continuation chunks so each wire frame stays within `part_bytes` when `frame_parts` is enabled.
+fn encode_gzip_frame_parts(
+    compressed: Vec<u8>,
+    frame_parts: bool,
+    part_bytes: usize,
+) -> Vec<Message> {
+    let max_payload = part_bytes.saturating_sub(1).max(1);
+    if !frame_parts || compressed.len() <= max_payload {
+        let mut frame = Vec::with_capacity(1 + compressed.len());
+        frame.push(WS_BINARY_GZIP_JSON_FINAL);
+        frame.extend_from_slice(&compressed);
+        return vec![Message::Binary(frame.into())];
+    }
+    let chunks: Vec<&[u8]> = compressed.chunks(max_payload).collect();
+    let last_index = chunks.len().saturating_sub(1);
+    let mut messages = Vec::with_capacity(chunks.len());
+    for (index, chunk) in chunks.into_iter().enumerate() {
+        let mut frame = Vec::with_capacity(1 + chunk.len());
+        frame.push(if index == last_index {
+            WS_BINARY_GZIP_JSON_FINAL
+        } else {
+            WS_BINARY_GZIP_JSON_PART
+        });
+        frame.extend_from_slice(chunk);
+        messages.push(Message::Binary(frame.into()));
+    }
+    messages
+}
+
+fn encode_json_text_for_wire(
+    text: String,
+    wire_options: WsWireOptions,
+    part_bytes: usize,
+) -> Vec<Message> {
+    if wire_options.gzip_frames
+        && text.len() >= crate::gzip::MIN_GZIP_BYTES
+        && let Some(compressed) = crate::gzip::compress_gzip(text.as_bytes())
+    {
+        return encode_gzip_frame_parts(compressed, wire_options.frame_parts, part_bytes);
+    }
+    if wire_options.frame_parts && text.len() > part_bytes {
+        return split_text_frame_parts(&text, part_bytes)
+            .into_iter()
+            .map(|part| Message::Text(part.into()))
+            .collect();
+    }
+    vec![Message::Text(text.into())]
+}
 
 /// Parse a notification destination without including its value in diagnostics.
 /// Empty destinations disable that delivery channel.
@@ -160,10 +274,12 @@ fn redact_notification_destinations(auth: &crate::auth::AuthContext, settings: &
 
 pub async fn ws_upgrade_handler(
     ws: WebSocketUpgrade,
+    RawQuery(raw_query): RawQuery,
     State(state): State<Arc<DaemonState>>,
 ) -> Response {
+    let wire_options = parse_ws_wire_options(raw_query.as_deref());
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(socket, state))
+        .on_upgrade(move |socket| handle_ws_connection(socket, state, wire_options))
 }
 
 fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
@@ -288,6 +404,8 @@ pub(crate) enum WsOutbound {
     /// A frame already encoded as JSON by the task that produced it, so large RPC results
     /// don't hold up the connection's single writer while they serialize.
     Json(String),
+    /// A JSON frame already gzip-compressed off the writer task for a `frameEncoding=gzip` peer.
+    GzipJson(Vec<u8>),
     Binary(Vec<u8>),
     /// Asks the client for a sign of life. Browsers and WebSocket libraries answer by themselves.
     Ping,
@@ -296,6 +414,16 @@ pub(crate) enum WsOutbound {
 impl WsOutbound {
     pub(crate) fn text(frame: ServerFrame) -> Self {
         Self::Text(Box::new(frame))
+    }
+
+    fn encoded_json(json: String, gzip_frames: bool) -> Self {
+        if gzip_frames
+            && json.len() >= crate::gzip::MIN_GZIP_BYTES
+            && let Some(compressed) = crate::gzip::compress_gzip(json.as_bytes())
+        {
+            return Self::GzipJson(compressed);
+        }
+        Self::Json(json)
     }
 }
 
@@ -973,6 +1101,7 @@ async fn run_ws_writer<S, E>(
     mut out_rx: mpsc::Receiver<WsOutbound>,
     mut pty_rx: mpsc::Receiver<WsOutbound>,
     mut shutdown_rx: tokio::sync::oneshot::Receiver<Option<ServerFrame>>,
+    wire_options: WsWireOptions,
 ) where
     S: futures_util::Sink<Message, Error = E> + Unpin,
 {
@@ -1018,23 +1147,50 @@ async fn run_ws_writer<S, E>(
             }
         }
         let write_batch = async {
+            let mut has_unflushed = false;
             for item in batch {
-                let msg = match item {
+                let messages = match item {
                     WsOutbound::Text(frame) => {
                         let Ok(text) = serde_json::to_string(&frame) else {
                             continue;
                         };
-                        Message::Text(text.into())
+                        encode_json_text_for_wire(text, wire_options, SOCKET_FRAME_PART_BYTES)
                     }
-                    WsOutbound::Json(text) => Message::Text(text.into()),
-                    WsOutbound::Binary(bytes) => Message::Binary(bytes.into()),
-                    WsOutbound::Ping => Message::Ping(Vec::new().into()),
+                    WsOutbound::Json(text) => {
+                        encode_json_text_for_wire(text, wire_options, SOCKET_FRAME_PART_BYTES)
+                    }
+                    WsOutbound::GzipJson(compressed) => encode_gzip_frame_parts(
+                        compressed,
+                        wire_options.frame_parts,
+                        SOCKET_FRAME_PART_BYTES,
+                    ),
+                    WsOutbound::Binary(bytes) => vec![Message::Binary(bytes.into())],
+                    WsOutbound::Ping => vec![Message::Ping(Vec::new().into())],
                 };
-                if let Err(err) = ws_sink.feed(msg).await {
-                    return Err(err);
+                if messages.len() > 1 {
+                    // Flush each part immediately so slow links deliver progress chunks before the
+                    // client's liveness timeout and stop sending promptly on disconnect.
+                    for msg in messages {
+                        if let Err(err) = ws_sink.feed(msg).await {
+                            return Err(err);
+                        }
+                        if let Err(err) = ws_sink.flush().await {
+                            return Err(err);
+                        }
+                    }
+                    has_unflushed = false;
+                } else if let Some(msg) = messages.into_iter().next() {
+                    if let Err(err) = ws_sink.feed(msg).await {
+                        return Err(err);
+                    }
+                    has_unflushed = true;
                 }
             }
-            ws_sink.flush().await
+            if has_unflushed {
+                ws_sink.flush().await
+            } else {
+                Ok(())
+            }
         };
         let send_result = tokio::select! {
             biased;
@@ -1095,7 +1251,11 @@ async fn authenticate_ws_token(
     crate::auth::resolve_bearer(state, token).await
 }
 
-async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
+async fn handle_ws_connection(
+    socket: WebSocket,
+    state: Arc<DaemonState>,
+    wire_options: WsWireOptions,
+) {
     let (mut ws_sink, mut ws_stream) = socket.split();
 
     // First-frame authentication with bounded timeout.
@@ -1205,7 +1365,13 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
     let (out_tx, out_rx) = mpsc::channel::<WsOutbound>(WS_MAIN_OUTBOUND_CAPACITY);
     let (pty_tx, pty_rx) = mpsc::channel::<WsOutbound>(WS_PTY_OUTBOUND_CAPACITY);
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let writer_task = tokio::spawn(run_ws_writer(ws_sink, out_rx, pty_rx, shutdown_rx));
+    let writer_task = tokio::spawn(run_ws_writer(
+        ws_sink,
+        out_rx,
+        pty_rx,
+        shutdown_rx,
+        wire_options,
+    ));
 
     let subs = ConnectionSubscriptions::with_pty_sender(pty_tx.downgrade());
     let expires_at_ms = auth_ctx.expires_at_ms;
@@ -1315,10 +1481,13 @@ async fn handle_ws_connection(socket: WebSocket, state: Arc<DaemonState>) {
                             )
                             .await;
                             if let Some(tx) = reply_tx.upgrade() {
-                                // Serialize here, in parallel with other requests, not on the
-                                // writer. A frame that fails to serialize is dropped, as before.
+                                // Serialize and compress here, in parallel with other requests,
+                                // not on the writer. A frame that fails to serialize is dropped,
+                                // as before.
                                 if let Ok(json) = encode_response_frame(&id, response) {
-                                    let _ = tx.send(WsOutbound::Json(json)).await;
+                                    let outbound =
+                                        WsOutbound::encoded_json(json, wire_options.gzip_frames);
+                                    let _ = tx.send(outbound).await;
                                 }
                             }
                             let _ = post_response_tx.send(());
@@ -1684,6 +1853,14 @@ async fn dispatch_rpc_inner(
         "storage.cleanup_report" => {
             serialize_result(crate::storage_cleanup::last_report(state).await)
         }
+        "storage.database_status" => match crate::database_space::status(state).await {
+            Ok(status) => serialize_result(status),
+            Err(message) => Err(rpc_error("internal_error", message)),
+        },
+        "storage.database_reclaim" => match crate::database_space::start_rebuild(state).await {
+            Ok(()) => serialize_result(serde_json::json!({})),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
         "system.background_status" => {
             let policy = crate::background::UiSettingsView::load(&state.store)
                 .await
@@ -5216,8 +5393,11 @@ mod ws_writer_tests {
     use crate::auth_scope::AuthScope;
 
     use super::{
-        ConnectionSubscriptions, WsOutbound, has_notification_settings_param, notification_url,
-        preserve_omitted_notification_settings, redact_notification_destinations, run_ws_writer,
+        ConnectionSubscriptions, FRAME_PART_PREFIX, SOCKET_FRAME_PART_BYTES,
+        WS_BINARY_GZIP_JSON_FINAL, WS_BINARY_GZIP_JSON_PART, WsOutbound, WsWireOptions,
+        encode_gzip_frame_parts, has_notification_settings_param, notification_url,
+        parse_ws_wire_options, preserve_omitted_notification_settings,
+        redact_notification_destinations, run_ws_writer, split_text_frame_parts,
     };
 
     struct RecordingSink {
@@ -5289,7 +5469,13 @@ mod ws_writer_tests {
             closed: Arc::clone(&closed),
         };
         let (_shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-        let handle = tokio::spawn(run_ws_writer(sink, out_rx, pty_rx, shutdown_rx));
+        let handle = tokio::spawn(run_ws_writer(
+            sink,
+            out_rx,
+            pty_rx,
+            shutdown_rx,
+            WsWireOptions::default(),
+        ));
 
         let mut received = Vec::with_capacity(6);
         for _ in 0..6 {
@@ -5326,7 +5512,7 @@ mod ws_writer_tests {
             closed: Arc::clone(&closed),
         };
         let (_shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-        run_ws_writer(sink, out_rx, pty_rx, shutdown_rx).await;
+        run_ws_writer(sink, out_rx, pty_rx, shutdown_rx, WsWireOptions::default()).await;
 
         assert!(closed.load(Ordering::SeqCst));
     }
@@ -5344,7 +5530,13 @@ mod ws_writer_tests {
             closed: Arc::clone(&closed),
         };
         let (_shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-        let handle = tokio::spawn(run_ws_writer(sink, out_rx, pty_rx, shutdown_rx));
+        let handle = tokio::spawn(run_ws_writer(
+            sink,
+            out_rx,
+            pty_rx,
+            shutdown_rx,
+            WsWireOptions::default(),
+        ));
 
         let frame = WsOutbound::text(ServerFrame::Res {
             id: "after-pty-close".to_string(),
@@ -5389,7 +5581,13 @@ mod ws_writer_tests {
         }
         assert!(pty_tx.try_send(WsOutbound::Binary(vec![3])).is_ok());
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
-        let writer = tokio::spawn(run_ws_writer(sink, out_rx, pty_rx, shutdown_rx));
+        let writer = tokio::spawn(run_ws_writer(
+            sink,
+            out_rx,
+            pty_rx,
+            shutdown_rx,
+            WsWireOptions::default(),
+        ));
         assert!(matches!(
             tokio::time::timeout(Duration::from_secs(1), write_started_rx).await,
             Ok(Ok(()))
@@ -5433,7 +5631,7 @@ mod ws_writer_tests {
                 }))
                 .is_ok()
         );
-        run_ws_writer(sink, out_rx, pty_rx, shutdown_rx).await;
+        run_ws_writer(sink, out_rx, pty_rx, shutdown_rx, WsWireOptions::default()).await;
 
         let Some(Message::Text(text)) = sent_rx.recv().await else {
             panic!("expected the terminal error");
@@ -5455,6 +5653,235 @@ mod ws_writer_tests {
         drop(pty_tx);
         assert!(subs.upgrade_pty_sender().is_none());
         assert!(pty_rx.is_closed());
+    }
+
+    #[test]
+    fn parse_ws_wire_options_ignores_unknown_params_and_parses_opt_ins() {
+        assert_eq!(parse_ws_wire_options(None), WsWireOptions::default());
+        assert_eq!(
+            parse_ws_wire_options(Some("clientLabel=Browser&orchestrationProtocol=2")),
+            WsWireOptions::default()
+        );
+        assert_eq!(
+            parse_ws_wire_options(Some("frameParts=1")),
+            WsWireOptions {
+                frame_parts: true,
+                gzip_frames: false,
+            }
+        );
+        assert_eq!(
+            parse_ws_wire_options(Some(
+                "connectionMethod=ssh&frameParts=1&frameEncoding=GZIP&foo"
+            )),
+            WsWireOptions {
+                frame_parts: true,
+                gzip_frames: true,
+            }
+        );
+        assert_eq!(
+            parse_ws_wire_options(Some("frameParts=0&frameEncoding=br")),
+            WsWireOptions::default()
+        );
+    }
+
+    #[test]
+    fn split_text_frame_parts_respects_utf8_boundaries_and_round_trips() {
+        let payload = format!(r#"{{"text":"{}"}}"#, "héllo🚀".repeat(25));
+        let parts = split_text_frame_parts(&payload, 32);
+        assert!(parts.len() > 3);
+        let mut reassembled = String::new();
+        for (index, part) in parts.iter().enumerate() {
+            assert!(
+                part.len() <= 32,
+                "part {index} exceeded limit: {} bytes",
+                part.len()
+            );
+            if index + 1 < parts.len() {
+                let Some(stripped) = part.strip_prefix(FRAME_PART_PREFIX) else {
+                    panic!("non-final part {index} missing prefix");
+                };
+                reassembled.push_str(stripped);
+            } else {
+                assert!(!part.starts_with(FRAME_PART_PREFIX));
+                reassembled.push_str(part);
+            }
+        }
+        assert_eq!(reassembled, payload);
+    }
+
+    #[test]
+    fn encode_gzip_frame_parts_chunks_with_continuation_and_final_tags() {
+        let raw_bytes: Vec<u8> = (0..120u8).collect();
+        let messages = encode_gzip_frame_parts(raw_bytes.clone(), true, 32);
+        assert_eq!(messages.len(), 4);
+        let mut reassembled = Vec::new();
+        for (index, msg) in messages.into_iter().enumerate() {
+            let Message::Binary(bytes) = msg else {
+                panic!("expected binary gzip frame part");
+            };
+            assert!(bytes.len() <= 32);
+            let expected_tag = if index == 3 {
+                WS_BINARY_GZIP_JSON_FINAL
+            } else {
+                WS_BINARY_GZIP_JSON_PART
+            };
+            assert_eq!(bytes.first().copied(), Some(expected_tag));
+            if let Some(chunk) = bytes.get(1..) {
+                reassembled.extend_from_slice(chunk);
+            }
+        }
+        assert_eq!(reassembled, raw_bytes);
+    }
+
+    #[tokio::test]
+    async fn writer_splits_large_text_frames_without_interleaving_pty_when_frame_parts_enabled() {
+        let (out_tx, out_rx) = mpsc::channel::<WsOutbound>(8);
+        let (pty_tx, pty_rx) = mpsc::channel::<WsOutbound>(8);
+
+        let large_json = format!(
+            r#"{{"type":"res","id":"big","ok":true,"result":"{}","error":null}}"#,
+            "a".repeat(SOCKET_FRAME_PART_BYTES * 2 + 500)
+        );
+        assert!(
+            out_tx
+                .send(WsOutbound::Json(large_json.clone()))
+                .await
+                .is_ok()
+        );
+        assert!(
+            pty_tx
+                .send(WsOutbound::Binary(vec![1, 1, b'p', b'x']))
+                .await
+                .is_ok()
+        );
+        drop(out_tx);
+        drop(pty_tx);
+
+        let (sent_tx, mut sent_rx) = mpsc::unbounded_channel();
+        let sink = RecordingSink {
+            sent_tx,
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        let (_shutdown_tx, shutdown_rx) = oneshot::channel();
+        run_ws_writer(
+            sink,
+            out_rx,
+            pty_rx,
+            shutdown_rx,
+            WsWireOptions {
+                frame_parts: true,
+                gzip_frames: false,
+            },
+        )
+        .await;
+
+        let mut text_parts = Vec::new();
+        let mut saw_pty = false;
+        while let Some(msg) = sent_rx.recv().await {
+            match msg {
+                Message::Text(text) => {
+                    assert!(
+                        !saw_pty,
+                        "PTY binary frame must not split a multi-part text frame"
+                    );
+                    text_parts.push(text.to_string());
+                }
+                Message::Binary(bytes) => {
+                    assert_eq!(bytes.first().copied(), Some(1));
+                    saw_pty = true;
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        assert!(text_parts.len() >= 3);
+        assert!(saw_pty);
+        let mut reassembled = String::new();
+        for (index, part) in text_parts.iter().enumerate() {
+            if index + 1 < text_parts.len() {
+                let Some(stripped) = part.strip_prefix(FRAME_PART_PREFIX) else {
+                    panic!("expected record separator prefix on part {index}");
+                };
+                reassembled.push_str(stripped);
+            } else {
+                assert!(!part.starts_with(FRAME_PART_PREFIX));
+                reassembled.push_str(part);
+            }
+        }
+        assert_eq!(reassembled, large_json);
+    }
+
+    #[tokio::test]
+    async fn writer_gzips_large_json_frames_and_keeps_small_frames_plain_text() {
+        use std::io::Read;
+
+        let (out_tx, out_rx) = mpsc::channel::<WsOutbound>(8);
+        let (_pty_tx, pty_rx) = mpsc::channel::<WsOutbound>(8);
+        let small_json =
+            r#"{"type":"res","id":"small","ok":true,"result":{"ok":true},"error":null}"#
+                .to_string();
+        let large_json = format!(
+            r#"{{"type":"res","id":"big","ok":true,"result":"{}","error":null}}"#,
+            "compressible-thread-event-payload-".repeat(2_000)
+        );
+        assert!(
+            out_tx
+                .send(WsOutbound::encoded_json(small_json.clone(), true))
+                .await
+                .is_ok()
+        );
+        assert!(
+            out_tx
+                .send(WsOutbound::encoded_json(large_json.clone(), true))
+                .await
+                .is_ok()
+        );
+        drop(out_tx);
+
+        let (sent_tx, mut sent_rx) = mpsc::unbounded_channel();
+        let sink = RecordingSink {
+            sent_tx,
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        let (_shutdown_tx, shutdown_rx) = oneshot::channel();
+        run_ws_writer(
+            sink,
+            out_rx,
+            pty_rx,
+            shutdown_rx,
+            WsWireOptions {
+                frame_parts: true,
+                gzip_frames: true,
+            },
+        )
+        .await;
+
+        let Some(Message::Text(first)) = sent_rx.recv().await else {
+            panic!("expected small frame to stay uncompressed text");
+        };
+        assert_eq!(first.as_str(), small_json);
+
+        let mut gzip_bytes = Vec::new();
+        loop {
+            match sent_rx.recv().await {
+                Some(Message::Binary(bytes)) => {
+                    let tag = bytes.first().copied();
+                    if let Some(chunk) = bytes.get(1..) {
+                        gzip_bytes.extend_from_slice(chunk);
+                    }
+                    if tag == Some(WS_BINARY_GZIP_JSON_FINAL) {
+                        break;
+                    }
+                    assert_eq!(tag, Some(WS_BINARY_GZIP_JSON_PART));
+                }
+                other => panic!("expected gzip binary frame, got {other:?}"),
+            }
+        }
+        assert!(gzip_bytes.len() < large_json.len() / 5);
+        let mut decoder = flate2::read::GzDecoder::new(gzip_bytes.as_slice());
+        let mut decoded = String::new();
+        assert!(decoder.read_to_string(&mut decoded).is_ok());
+        assert_eq!(decoded, large_json);
     }
 
     #[test]

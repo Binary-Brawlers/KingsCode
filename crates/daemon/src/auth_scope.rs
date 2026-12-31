@@ -183,6 +183,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "system.settings_subscribe" => AuthScope::OrchestrationRead,
         "system.ui_settings_get" => AuthScope::OrchestrationRead,
         "storage.cleanup_report" => AuthScope::OrchestrationRead,
+        "storage.database_status" => AuthScope::OrchestrationRead,
         "telemetry.status" => AuthScope::OrchestrationRead,
         "project.list" => AuthScope::OrchestrationRead,
         "thread.list" => AuthScope::OrchestrationRead,
@@ -383,6 +384,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "agent.install.remove" => AuthScope::ProvidersManage,
 
         "storage.cleanup_run" => AuthScope::EnvironmentMaintain,
+        "storage.database_reclaim" => AuthScope::EnvironmentMaintain,
         "server.update_start" => AuthScope::EnvironmentMaintain,
         // Every client reads it on connect to learn how the last update ended.
         "server.update_status" => AuthScope::OrchestrationRead,

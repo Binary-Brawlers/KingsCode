@@ -20,6 +20,7 @@ mod bot_templates;
 pub mod cloud;
 pub mod computer_use;
 pub mod connect;
+pub mod database_space;
 pub mod diagnostics;
 pub mod exposure;
 pub mod fetch_pause;
@@ -328,6 +329,7 @@ impl DaemonState {
             project_transfer: Some(true),
             usage_budget: Some(true),
             local_server_stop: Some(local_servers::CAN_STOP_SERVERS),
+            tool_call_cleanup: Some(true),
             environment_id: self.environment_id.clone(),
             app_name: "KingsCode".to_string(),
             version: self.app_version.clone(),
@@ -882,6 +884,7 @@ impl DaemonHandle {
         background::spawn_idle_compaction_loop(Arc::clone(&state));
         http::spawn_capability_token_sweeper(Arc::clone(&state));
         storage_cleanup::spawn_daily_cleanup(Arc::clone(&state));
+        database_space::spawn_automatic_rebuild(Arc::clone(&state));
         bot_rpc::recover_knights(&state, &mut threads_to_continue).await;
         background::spawn_restart_continuation(Arc::clone(&state), threads_to_continue);
         usage_limit_resume::spawn_usage_limit_resume_loop(Arc::clone(&state));

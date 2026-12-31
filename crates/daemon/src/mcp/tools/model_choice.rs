@@ -20,8 +20,12 @@ use serde_json::{Map, Value, json};
 use crate::DaemonState;
 
 /// How long one agent may take to report its choices. Probes are cached, so this is only spent
-/// the first time an agent is asked about (or after its settings or sign-in change).
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// the first time an agent is asked about (or after its settings or sign-in change). Kept slightly
+/// above `probe::SHORT_SESSION_TIMEOUT` so per-model option discovery fits inside the budget.
+#[cfg(windows)]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(50);
+#[cfg(not(windows))]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_OPTIONS: usize = 16;
 const MAX_OPTION_CHARS: usize = 200;
 

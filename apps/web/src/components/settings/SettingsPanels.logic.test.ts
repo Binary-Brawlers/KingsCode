@@ -1,10 +1,12 @@
-import { DEFAULT_UNIFIED_SETTINGS } from "@kingscode/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, EnvironmentId } from "@kingscode/contracts";
 import * as Duration from "effect/Duration";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
   type AutoSettleDaysField,
   backgroundActivitySharedPolicySettings,
+  canShowDatabaseReclaim,
+  supportsToolCallCleanup,
   cancelAutoSettleDaysField,
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
@@ -13,6 +15,29 @@ import {
   hasChangedBackgroundActivitySettings,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
+
+describe("storage cleanup", () => {
+  it("matches permissions by environment even if recommendations arrive in reverse order", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const server = EnvironmentId.make("server");
+    const ids = [laptop, server];
+    const permissions = [false, true];
+    const allowed = (id: EnvironmentId, canReclaim: boolean) =>
+      canShowDatabaseReclaim(id, { canReclaim }, ids, permissions);
+    expect([server, laptop].filter((id) => allowed(id, true))).toEqual([server]);
+    expect(allowed(server, false)).toBe(false);
+    expect(allowed(EnvironmentId.make("unknown"), true)).toBe(false);
+  });
+
+  it("only shows tool retention when every selected machine supports it", () => {
+    const current = { serverConfig: { environment: { capabilities: { toolCallCleanup: true } } } };
+    const older = { serverConfig: { environment: { capabilities: {} } } };
+    expect(supportsToolCallCleanup([current])).toBe(true);
+    expect(supportsToolCallCleanup([older])).toBe(false);
+    expect(supportsToolCallCleanup([current, older])).toBe(false);
+    expect(supportsToolCallCleanup([current, { serverConfig: null }])).toBe(false);
+  });
+});
 
 describe("background activity settings restore", () => {
   it("detects legacy interval values even when the structured setting is at its default", () => {

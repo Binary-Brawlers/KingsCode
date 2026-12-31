@@ -315,6 +315,8 @@ import {
   type RepositoryIdentity,
   type ServerProviderSkill,
   type StorageCleanupReport,
+  DatabaseReclaimError,
+  type DatabaseStorageStatus,
   type ServerProviderWorkspaceSnapshot,
   type ProjectIconOverride,
   ReceivedProjectIcon,
@@ -572,6 +574,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import { RpcClientError } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -2788,6 +2791,8 @@ export function mapSystemToServerConfig(
       localServerStop: info.localServerStop === true,
       storageCleanup: true,
       storageCleanupRun: true,
+      databaseStorage: info.toolCallCleanup === true,
+      toolCallCleanup: info.toolCallCleanup === true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
@@ -7553,6 +7558,7 @@ function createProviderSignInController({
 }
 
 const INSTALL_POLL_INTERVAL = "400 millis";
+const DATABASE_STATUS_POLL_INTERVAL = "10 seconds";
 /** Auto-settle thresholds are whole days, so an hourly sweep is plenty. */
 const AUTO_SETTLE_SWEEP_INTERVAL = "1 hour";
 const AUTO_SETTLE_FIRST_SWEEP_DELAY = "30 seconds";
@@ -8817,6 +8823,7 @@ export function createKingsCodeRpcSessionLayer(
             if (storeProbe(probe)) publishServerConfig();
           },
         });
+        const MAX_CONCURRENT_AGENT_PROBES = 2;
         // A failed probe is only logged, so the previous result stays in use.
         const probeAgent = (agentId: string, refresh: boolean): Effect.Effect<boolean> =>
           runDaemonRpc<AgentProbeResult>("agent.probe", { agentId, refresh }).pipe(
@@ -8827,15 +8834,22 @@ export function createKingsCodeRpcSessionLayer(
               ),
             ),
           );
-        const probeAgentInBackground = (agentId: string, refresh: boolean) =>
+        const probeAgentsInBackground = (agentIds: ReadonlyArray<string>, refresh: boolean) =>
           Effect.forkIn(
-            probeAgent(agentId, refresh).pipe(
-              Effect.map((isStored) => {
-                if (isStored) publishServerConfig();
-              }),
+            Effect.forEach(
+              agentIds,
+              (agentId) =>
+                probeAgent(agentId, refresh).pipe(
+                  Effect.map((isStored) => {
+                    if (isStored) publishServerConfig();
+                  }),
+                ),
+              { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
             ),
             sessionScope,
           );
+        const probeAgentInBackground = (agentId: string, refresh: boolean) =>
+          probeAgentsInBackground([agentId], refresh);
         const enabledAgentIds = () =>
           selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
             .filter((agent) => agent.enabled)
@@ -8856,10 +8870,11 @@ export function createKingsCodeRpcSessionLayer(
         };
         if (!platform.skipHostMaintenance) {
           const reprobeErroredAgentsOnOnline = () => {
-            for (const agentId of enabledAgentIds()) {
-              if (probesByAgentId.get(agentId)?.error?.trim()) {
-                runSessionFork(probeAgentInBackground(agentId, true));
-              }
+            const erroredIds = enabledAgentIds().filter((agentId) =>
+              Boolean(probesByAgentId.get(agentId)?.error?.trim()),
+            );
+            if (erroredIds.length > 0) {
+              runSessionFork(probeAgentsInBackground(erroredIds, true));
             }
           };
           yield* Effect.acquireRelease(
@@ -8889,7 +8904,7 @@ export function createKingsCodeRpcSessionLayer(
                     }
                     return probeAgent(affectedId, true);
                   },
-                  { concurrency: "unbounded", discard: true },
+                  { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
                 );
               }),
               Effect.tap(() => Effect.sync(publishServerConfig)),
@@ -8995,10 +9010,9 @@ export function createKingsCodeRpcSessionLayer(
           });
 
         // Each client needs provider data. Prefer the daemon's cached probes and let connecting
-        // proceed in case a cache miss has to start an agent process.
-        yield* Effect.forEach(enabledAgentIds(), (agentId) =>
-          probeAgentInBackground(agentId, false),
-        );
+        // proceed in case a cache miss has to start an agent process. Cap concurrency so slow
+        // cold starts (e.g. OpenCode on Windows) do not stampede alongside every other CLI.
+        yield* probeAgentsInBackground(enabledAgentIds(), false);
         yield* Effect.forkIn(
           refreshSkills().pipe(
             Effect.tap((changed) => (changed ? Effect.sync(publishServerConfig) : Effect.void)),
@@ -9044,10 +9058,9 @@ export function createKingsCodeRpcSessionLayer(
             Effect.andThen(() => {
               publishServerConfig();
               const enabledIds = enabledAgentIds();
-              return Effect.forEach(
+              return probeAgentsInBackground(
                 agentIds.filter((agentId) => enabledIds.includes(agentId)),
-                (agentId) => probeAgentInBackground(agentId, false),
-                { discard: true },
+                false,
               );
             }),
           );
@@ -12699,27 +12712,22 @@ export function createKingsCodeRpcSessionLayer(
                 readonly instanceId?: string;
                 readonly modelCatalogOnly?: boolean;
               };
-              const targetAgentIds = () => {
+              // Each forced probe starts an agent process. When a single `instanceId` is requested
+              // (e.g. clicking Refresh on one provider's banner), probe only that agent.
+              const probeTargetAgents = Effect.suspend(() => {
                 const enabled = enabledAgentIds();
-                if (instanceId === undefined) return enabled;
-                const requested = agentIdForInstanceId(instanceId);
-                return enabled.includes(requested) ? [requested] : enabled;
-              };
+                const requested =
+                  instanceId === undefined ? undefined : agentIdForInstanceId(instanceId);
+                return Effect.forEach(
+                  requested === undefined ? enabled : enabled.filter((id) => id === requested),
+                  (agentId) => probeAgent(agentId, true),
+                  { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
+                );
+              });
               // Per-folder (`cwd`) checks only rescan workspace skills; they must not re-run
               // `system.env_health` or spawn every provider binary.
-              if (cwd !== undefined) {
-                return refreshSkills(cwd).pipe(
-                  Effect.map(() => {
-                    publishServerConfig();
-                    return { providers: latestServerConfig.providers };
-                  }),
-                );
-              }
-              if (modelCatalogOnly === true) {
-                return Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
-                  concurrency: "unbounded",
-                  discard: true,
-                }).pipe(
+              if (cwd !== undefined || modelCatalogOnly === true) {
+                return (cwd !== undefined ? refreshSkills(cwd) : probeTargetAgents).pipe(
                   Effect.map(() => {
                     publishServerConfig();
                     return { providers: latestServerConfig.providers };
@@ -12736,10 +12744,7 @@ export function createKingsCodeRpcSessionLayer(
                 ),
               ]).pipe(
                 Effect.tap(() =>
-                  Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
-                    concurrency: "unbounded",
-                    discard: true,
-                  }).pipe(
+                  probeTargetAgents.pipe(
                     Effect.andThen(refreshManagedVersions(true)),
                     Effect.andThen(() => refreshSkills()),
                   ),
@@ -12773,6 +12778,19 @@ export function createKingsCodeRpcSessionLayer(
                   }),
                   (listener) => Effect.sync(() => storageReportListeners.delete(listener)),
                 ),
+              );
+            case WS_METHODS.serverGetDatabaseStorage:
+              // Only read while Settings shows it. A daemon from before this was added has no answer.
+              return Stream.fromEffectSchedule(
+                runDaemonRpc<DatabaseStorageStatus>("storage.database_status").pipe(
+                  Effect.orElseSucceed(() => null),
+                ),
+                Schedule.spaced(DATABASE_STATUS_POLL_INTERVAL),
+              );
+            case WS_METHODS.serverReclaimDatabaseSpace:
+              return runDaemonRpc<unknown>("storage.database_reclaim").pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => new DatabaseReclaimError({ reason: error.message })),
               );
             case WS_METHODS.serverGetHostResources:
               return runDaemonRpc<DaemonSystemHostResourcesResult>("system.host_resources").pipe(

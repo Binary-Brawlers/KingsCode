@@ -35,6 +35,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { supportsToolCallCleanup } from "./SettingsPanels.logic";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -303,7 +304,9 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt("Worktrees"))
             : entry.kind === "logs"
               ? gt("Rotated logs")
-              : gt("Browser artifacts");
+              : entry.kind === "tool-calls"
+                ? gt("Old tool calls")
+                : gt("Browser artifacts");
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -435,6 +438,7 @@ function CleanupSection() {
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.toolCallsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -857,14 +861,24 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
+  const toolCallsMixed =
+    targets.length > 1 &&
+    targets.some(
+      (target) => target.settings.storageCleanup.toolCallsAfterDays !== settings.toolCallsAfterDays,
+    );
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
+  const settledToolCallsStatus = useDebouncedValue(`${targetIdsKey}:${toolCallsMixed}`, 300);
   const artifactsStatus =
     targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
       ? gt("Mixed across selected machines")
       : undefined;
   const logsStatus =
     targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
+      ? gt("Mixed across selected machines")
+      : undefined;
+  const toolCallsStatus =
+    targets.length > 1 && settledToolCallsStatus === `${targetIdsKey}:true`
       ? gt("Mixed across selected machines")
       : undefined;
   if (scope.kind === "project" || scope.kind === "checkout") return null;
@@ -923,6 +937,29 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
+        {/* A machine from before this rule would save it and delete nothing. */}
+        {supportsToolCallCleanup(connectedEnvironments) && (
+          <AnimatedHeight>
+            <SettingsRow
+              title={gt("Delete old tool calls")}
+              status={toolCallsStatus}
+              managedPaths={["storageCleanup.toolCallsAfterDays"]}
+              description={gt(
+                "Permanently delete tool calls, their output and reasoning from threads after this many days, or after 2 days in idle subagents. Messages, plans, failed steps and checkpoints are kept.",
+              )}
+              serverScoped
+              control={
+                <RetentionControl
+                  label={gt("Delete old tool calls")}
+                  value={settings.toolCallsAfterDays}
+                  onChange={(toolCallsAfterDays, onFailed) =>
+                    update({ toolCallsAfterDays }, { onFailed })
+                  }
+                />
+              }
+            />
+          </AnimatedHeight>
+        )}
       </SettingsSection>
       <CleanupSection />
       {databaseStorageNotice}

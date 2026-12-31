@@ -1135,7 +1135,10 @@ fn has_non_empty_string_field(
 /// Conservatively matches provider-native subagent calls (Claude `Task`/`Agent`, Antigravity
 /// `invoke_subagent`, Codex `spawn_agent`) whose client projection computes live `progress` from
 /// child tool-call events.
-fn is_potential_native_subagent_call(title: &str, raw_input: &serde_json::Value) -> bool {
+pub(crate) fn is_potential_native_subagent_call(
+    title: &str,
+    raw_input: &serde_json::Value,
+) -> bool {
     let Some(fields) = raw_input.as_object() else {
         return false;
     };
@@ -4110,6 +4113,16 @@ impl CoreStore {
                 raw_output,
                 images,
             } => {
+                // Drop `raw_output` when it is a verbatim string copy of `output` so the same
+                // tool payload is not stored, spilled, and replayed twice.
+                let raw_output = match raw_output {
+                    Some(serde_json::Value::String(ref raw_text))
+                        if output.as_deref() == Some(raw_text.as_str()) =>
+                    {
+                        None
+                    }
+                    other => other,
+                };
                 let output = match output {
                     Some(text) => {
                         match self.spill_text_string(thread_id, "tool_output", text).await {
@@ -4151,6 +4164,16 @@ impl CoreStore {
                 raw_output,
                 images,
             } => {
+                // Drop `raw_output` when it is a verbatim string copy of `output` so the same
+                // tool payload is not stored, spilled, and replayed twice.
+                let raw_output = match raw_output {
+                    Some(serde_json::Value::String(ref raw_text))
+                        if output.as_deref() == Some(raw_text.as_str()) =>
+                    {
+                        None
+                    }
+                    other => other,
+                };
                 let output = match output {
                     Some(text) => {
                         match self.spill_text_string(thread_id, "tool_output", text).await {
@@ -5385,6 +5408,17 @@ impl CoreStore {
             }
         }
         Ok(list)
+    }
+
+    /// Whether an agent is working in any thread.
+    pub async fn has_running_turn(&self) -> Result<bool, CoreError> {
+        match sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM turns WHERE status = 'running')")
+            .fetch_one(self.db.reader())
+            .await
+        {
+            Ok(running) => Ok(running),
+            Err(err) => Err(db_err("has_running_turn", err)),
+        }
     }
 
     /// Counts approvals still waiting on the user, across all threads, without loading them.

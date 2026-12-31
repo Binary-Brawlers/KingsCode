@@ -1014,6 +1014,69 @@ async fn append_durable_event_spills_large_tool_payloads_to_blobs() {
         other => panic!("unexpected event variant: {other:?}"),
     }
 
+    // Identical string `raw_output` duplicates `output` and should be dropped before persisting,
+    // while distinct string `raw_output` values are preserved.
+    let repeated = "R".repeat(32 * 1024);
+    let deduped = ok_or_panic(
+        store
+            .append_durable_event(
+                &thread.id,
+                Some(&turn.id),
+                DurableEvent::ToolCallFinished {
+                    thread_id: thread.id.clone(),
+                    turn_id: turn.id.clone(),
+                    call_id: "call-dedup".to_string(),
+                    status: "completed".to_string(),
+                    output: Some(repeated.clone()),
+                    raw_output: Some(serde_json::Value::String(repeated.clone())),
+                    images: Vec::new(),
+                },
+            )
+            .await,
+        "append deduped ToolCallFinished",
+    );
+    match &deduped.event {
+        DurableEvent::ToolCallFinished {
+            output, raw_output, ..
+        } => {
+            assert_eq!(output.as_deref(), Some(repeated.as_str()));
+            assert_eq!(raw_output, &None);
+        }
+        other => panic!("unexpected event variant: {other:?}"),
+    }
+
+    let distinct = ok_or_panic(
+        store
+            .append_durable_event(
+                &thread.id,
+                Some(&turn.id),
+                DurableEvent::ToolCallUpdated {
+                    thread_id: thread.id.clone(),
+                    turn_id: turn.id.clone(),
+                    call_id: "call-distinct".to_string(),
+                    status: "in_progress".to_string(),
+                    title: None,
+                    output: Some("summary".to_string()),
+                    raw_output: Some(serde_json::Value::String("full raw text".to_string())),
+                    images: Vec::new(),
+                },
+            )
+            .await,
+        "append distinct ToolCallUpdated",
+    );
+    match &distinct.event {
+        DurableEvent::ToolCallUpdated {
+            output, raw_output, ..
+        } => {
+            assert_eq!(output.as_deref(), Some("summary"));
+            assert_eq!(
+                raw_output,
+                &Some(serde_json::Value::String("full raw text".to_string()))
+            );
+        }
+        other => panic!("unexpected event variant: {other:?}"),
+    }
+
     db.close().await;
 }
 
