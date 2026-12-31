@@ -186,14 +186,22 @@ export function createUploadHandler(routes: Record<string, Route>, options: Stor
       }
       return Response.json({ uploads });
     } catch (e) {
-      if (e instanceof StorageError) return failure(e.status, e.code);
+      // An unreadable answer keeps its status, which may be a success.
+      if (e instanceof StorageError) return failure(e.status >= 400 ? e.status : 502, e.code);
       return failure(500, "upload_failed");
     }
   }
   return { GET, POST };
 }
 
-export function nodeHandler(handler: ReturnType<typeof createUploadHandler>) {
+/**
+ * Adapts the handler to `node:http`. Set `origin` to the app's public origin when `authorize`
+ * reads `req.url`: Node only knows the path, and the Host header is up to the client.
+ */
+export function nodeHandler(
+  handler: ReturnType<typeof createUploadHandler>,
+  { origin = "http://localhost" }: { origin?: string } = {},
+) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const headers = new Headers();
@@ -206,7 +214,7 @@ export function nodeHandler(handler: ReturnType<typeof createUploadHandler>) {
           ? await handler.GET()
           : req.method === "POST"
             ? await handler.POST(
-                new Request(new URL(req.url ?? "/", "http://localhost"), {
+                new Request(new URL(req.url ?? "/", origin), {
                   ...init,
                   body: Readable.toWeb(req) as ReadableStream,
                 }),

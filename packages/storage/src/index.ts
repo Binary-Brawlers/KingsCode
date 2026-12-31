@@ -57,6 +57,11 @@ export function createStorage(options: StorageOptions = {}) {
   if (!key || !/^kcst_[a-f0-9]{64}$/i.test(key))
     throw new Error("Set a valid KINGSCODE_STORAGE_KEY on the server.");
   const base = (options.baseUrl ?? "https://cloud.kingscode.dev").replace(/\/$/, "");
+  // Every request carries the key, so only a server on this machine may be reached without TLS.
+  const { protocol, hostname } = new URL(base);
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  if (protocol !== "https:" && !(protocol === "http:" && isLoopback))
+    throw new Error("The storage baseUrl must use https.");
   async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     const response = await fetch(base + "/v1/storage/" + path, {
       method,

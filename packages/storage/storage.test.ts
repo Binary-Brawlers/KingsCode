@@ -1,6 +1,7 @@
+import { Readable } from "node:stream";
 import { afterEach, describe, it, expect, vi } from "vite-plus/test";
 import { createStorage, StorageError } from "./src/index.js";
-import { createUploadHandler, upload } from "./src/server.js";
+import { createUploadHandler, nodeHandler, upload } from "./src/server.js";
 import { uploadFiles } from "./src/react.js";
 
 const key = "kcst_" + "a".repeat(64);
@@ -62,6 +63,32 @@ function setup() {
   return { cloud, complete, post, start };
 }
 describe("upload handler", () => {
+  it("reports an unreadable Cloud answer as a bad gateway", async () => {
+    const { cloud, post } = setup();
+    cloud.mockResolvedValueOnce(new Response("<html>", { status: 200 }));
+    expect((await post({ action: "start", files: [input] })).status).toBe(502);
+  });
+  it("gives Node routes the configured origin", async () => {
+    const seen: string[] = [];
+    const handle = nodeHandler(
+      {
+        GET: async () => Response.json({}),
+        POST: async (req: Request) => {
+          seen.push(req.url);
+          return Response.json({});
+        },
+      },
+      { origin: "https://app.test" },
+    );
+    const req = Object.assign(Readable.from([]), {
+      method: "POST",
+      url: "/api/upload",
+      headers: {},
+    });
+    const res = { writeHead: vi.fn(), end: vi.fn() };
+    await handle(req as never, res as never);
+    expect(seen).toEqual(["https://app.test/api/upload"]);
+  });
   it("checks identity and validates every limit before issuing tickets", async () => {
     const { cloud, post } = setup();
     expect((await post({ action: "start", files: [input] }, "")).status).toBe(403);
@@ -155,7 +182,7 @@ it("uploads raw bytes with progress and skips finish after a failed PUT", async 
       status = status;
       onload = () => {};
       send(data: File) {
-        expect(data).toBe(browserFile);
+        expect(data).toBeInstanceOf(File);
         this.upload.onprogress({ loaded: 2 });
         this.onload();
       }
@@ -167,13 +194,21 @@ it("uploads raw bytes with progress and skips finish after a failed PUT", async 
   expect(open).toHaveBeenCalledWith("PUT", ticket.upload.url);
   expect(headers.mock.calls).toEqual([["content-type", "image/png"]]);
   expect(onProgress.mock.calls).toEqual([[50], [100]]);
+  await uploadFiles([new File(["data"], "notes")], { route: "avatar" }).catch(() => {});
+  expect(JSON.parse(String(post.mock.calls[2]?.[1].body)).files[0].content_type).toBe(
+    "application/octet-stream",
+  );
+  post.mockClear();
   status = 409;
   await expect(run()).rejects.toThrow("409");
-  expect(post).toHaveBeenCalledTimes(3);
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 it("requests private links with an explicit lifetime and handles empty delete responses", async () => {
   expect(() => createStorage({ key: "" })).toThrow("KINGSCODE_STORAGE_KEY");
+  // The key must not leave this machine unencrypted.
+  expect(() => createStorage({ key, baseUrl: "http://cloud.test" })).toThrow("https");
+  expect(() => createStorage({ key, baseUrl: "http://127.0.0.1:8787" })).not.toThrow();
   const storage = createStorage(options);
   const link = { url: "https://download.test/temporary", expires_at: "2026-01-01T00:05:00Z" };
   const cloud = vi

@@ -44,7 +44,8 @@ export async function uploadFiles(
     action: "start",
     files: files.map((file) => ({
       name: file.name,
-      content_type: file.type,
+      // Browsers leave the type empty when they do not know it.
+      content_type: file.type || "application/octet-stream",
       size_bytes: file.size,
     })),
   });
@@ -65,7 +66,10 @@ export function useUpload(options: Options) {
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Uploads can overlap, so the first to end must not report the rest as done.
+  const active = useRef(0);
   async function startUpload(files: File[]) {
+    active.current += 1;
     setUploading(true);
     setError(null);
     setProgress(0);
@@ -85,7 +89,8 @@ export function useUpload(options: Options) {
       options.onError?.(problem);
       throw problem;
     } finally {
-      setUploading(false);
+      active.current -= 1;
+      if (active.current === 0) setUploading(false);
     }
   }
   return { progress, uploading, error, startUpload };

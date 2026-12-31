@@ -252,7 +252,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cloud_tools",
-            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them. If a KingsCode Cloud app needs uploads and cloud_tools lists list_storage, create or pick a store, connect it to the app and use @kingscode/storage. Keep KINGSCODE_STORAGE_KEY server-only. Never put it in browser code or ask for it in chat. Static sites cannot accept visitor uploads.",
+            description: "List what cloud_call can do on the user's KingsCode Cloud account: regions, apps, deployments, logs, databases and other services, backups, free kingscode.site addresses and custom domains. Pass `tool` to get the arguments of one of them. If a KingsCode Cloud app needs uploads and cloud_tools lists list_storage, create or pick a store, connect it to the app. In a Node.js 22+ app, use @kingscode/storage. In other runtimes, call the storage REST API at https://cloud.kingscode.dev/v1/storage from the server. Keep KINGSCODE_STORAGE_KEY server-only. Never put it in browser code or ask for it in chat. A static site needs a separate server to accept visitor uploads.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
