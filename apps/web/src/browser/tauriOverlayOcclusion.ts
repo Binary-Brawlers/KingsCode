@@ -181,6 +181,17 @@ function affectsOverlay(record: MutationRecord): boolean {
   return target.querySelector(OVERLAY_TREE_SELECTOR) !== null;
 }
 
+/** Properties whose transition moves, resizes or reveals an overlay. */
+const OVERLAY_MOTION_PROPERTY =
+  /^(transform|translate|scale|rotate|opacity|visibility|display|top|right|bottom|left|width|height|inset.*|margin.*)$/;
+
+function isTransitioning(element: Element): boolean {
+  return (
+    element.isConnected &&
+    element.getAnimations().some((animation) => animation instanceof CSSTransition)
+  );
+}
+
 /** The host evaluates its latest clipped rect synchronously, including on first open. */
 export function observePreviewOverlayOcclusion(evaluate: () => void): () => void {
   let frameId: number | null = null;
@@ -194,6 +205,33 @@ export function observePreviewOverlayOcclusion(evaluate: () => void): () => void
       });
     }
   };
+
+  // A transition moves an overlay without mutating it, so follow it until it settles.
+  const moving = new Set<Element>();
+  let motionFrameId: number | null = null;
+  const followMotion = () => {
+    motionFrameId = null;
+    evaluate();
+    for (const element of moving) {
+      if (!isTransitioning(element)) moving.delete(element);
+    }
+    if (moving.size > 0) motionFrameId = window.requestAnimationFrame(followMotion);
+  };
+  const onTransition = (event: TransitionEvent) => {
+    const target = event.target as Element | null;
+    if (target?.nodeType !== 1 || !OVERLAY_MOTION_PROPERTY.test(event.propertyName)) return;
+    // Only an overlay or something that carries one moves it, not the items inside.
+    if (!target.matches(OVERLAY_TREE_SELECTOR) && !target.querySelector(OVERLAY_TREE_SELECTOR)) {
+      return;
+    }
+    if (event.type !== "transitionrun") {
+      scheduleEvaluate();
+      return;
+    }
+    moving.add(target);
+    motionFrameId ??= window.requestAnimationFrame(followMotion);
+  };
+  const transitionEvents = ["transitionrun", "transitionend", "transitioncancel"] as const;
 
   const observer = new MutationObserver((records) => {
     if (records.some(affectsOverlay)) scheduleEvaluate();
@@ -221,11 +259,14 @@ export function observePreviewOverlayOcclusion(evaluate: () => void): () => void
   });
   window.addEventListener("resize", scheduleEvaluate);
   window.addEventListener("scroll", scheduleEvaluate, true);
+  for (const type of transitionEvents) window.addEventListener(type, onTransition, true);
 
   return () => {
     observer.disconnect();
     window.removeEventListener("resize", scheduleEvaluate);
     window.removeEventListener("scroll", scheduleEvaluate, true);
+    for (const type of transitionEvents) window.removeEventListener(type, onTransition, true);
+    if (motionFrameId !== null) window.cancelAnimationFrame(motionFrameId);
     if (frameId !== null) window.cancelAnimationFrame(frameId);
   };
 }

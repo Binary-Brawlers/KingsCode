@@ -40,7 +40,10 @@ import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 
 import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
-import { getNativeBrowserSurfaceSlot, observeBrowserSurfaceTransitions } from "./BrowserSurfaceSlot";
+import {
+  getNativeBrowserSurfaceSlot,
+  observeBrowserSurfaceTransitions,
+} from "./BrowserSurfaceSlot";
 import {
   browserViewportSettingKey,
   resolveBrowserLayoutZoomFactor,
@@ -125,6 +128,8 @@ export function TauriBrowserWebview(props: {
   const lastSentBoundsRef = useRef<TauriPreviewBounds | null>(null);
   const acknowledgedVisibleRef = useRef<boolean | null>(null);
   const pendingVisibilityRef = useRef<{ visible: boolean } | null>(null);
+  /** The last bounds update was refused, so an unchanged measurement must send it again. */
+  const boundsFailedRef = useRef(false);
   const initialUrlRef = useRef(initialUrl);
   const initialProfileIdRef = useRef(profileId);
 
@@ -215,7 +220,8 @@ export function TauriBrowserWebview(props: {
       : viewportLayout;
 
   const renderingActive = active && !panelResizeDragging;
-  const enabled = clientSettingsHydrated && renderingActive && !documentHidden && activeDrag === null;
+  const enabled =
+    clientSettingsHydrated && renderingActive && !documentHidden && activeDrag === null;
 
   const requestVisibility = useCallback(
     (visible: boolean, canShow?: () => boolean) => {
@@ -275,6 +281,7 @@ export function TauriBrowserWebview(props: {
     // A new request needs its own identity even when reopening at the same cached rect.
     const bounds = { ...measured.nativeBounds };
     lastSentBoundsRef.current = bounds;
+    boundsFailedRef.current = false;
     withLatestDesktopTabBounds(runtimeTabId, async () => {
       const isCurrent = () =>
         lastSentBoundsRef.current === bounds && !isPanelResizeDragging() && !document.hidden;
@@ -292,7 +299,9 @@ export function TauriBrowserWebview(props: {
         });
       } catch {
         // Leave the next sync free to retry. Never show after a failed bounds update.
-        if (lastSentBoundsRef.current === bounds) hideNative();
+        if (lastSentBoundsRef.current !== bounds) return;
+        boundsFailedRef.current = true;
+        hideNative();
       }
     });
   }, [hideNative, requestVisibility, runtimeTabId]);
@@ -310,7 +319,10 @@ export function TauriBrowserWebview(props: {
     );
     const previous = measuredRef.current;
     if (previous?.zoom === zoom && tauriPreviewBoundsEqual(previous.nativeBounds, nativeBounds)) {
-      if (lastSentBoundsRef.current === null && acknowledgedVisibleRef.current === null) {
+      if (
+        lastSentBoundsRef.current === null &&
+        (acknowledgedVisibleRef.current === null || boundsFailedRef.current)
+      ) {
         syncNative();
       }
       return;
@@ -366,6 +378,7 @@ export function TauriBrowserWebview(props: {
     lastSentBoundsRef.current = null;
     acknowledgedVisibleRef.current = null;
     pendingVisibilityRef.current = null;
+    boundsFailedRef.current = false;
     const init = {
       url: initialUrlRef.current,
       ...(initialProfileIdRef.current !== undefined

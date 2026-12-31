@@ -310,7 +310,14 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "board" | "thread" | "linked-thread"
+    | "file"
+    | "preview"
+    | "terminal"
+    | "pull-request"
+    | "issue"
+    | "board"
+    | "thread"
+    | "linked-thread"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -874,7 +881,9 @@ const rightPanelStorage: PersistStorage<RightPanelStoreData> = {
       lastPanelInput.threadPanelVisibilityByThreadKey === state.threadPanelVisibilityByThreadKey
     )
       return;
-    if (lastPanelText === undefined) lastPanelText = readPanelText(name);
+    // The text this edit replaces. An edit made after another window's write starts from that
+    // write, even while its storage event is still on the way.
+    lastPanelText = readPanelText(name);
     lastPanelInput = state;
     deferredPanelWrite.maybeExecute(name, value);
   },
@@ -892,7 +901,9 @@ export function flushRightPanelStorePersistence() {
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
     if (event.storageArea && event.storageArea !== baseStorage) return;
-    if (event.key === RIGHT_PANEL_STORAGE_KEY || event.key === null) invalidatePanelStorage();
+    if (event.key !== RIGHT_PANEL_STORAGE_KEY && event.key !== null) return;
+    // A pending edit already made on top of this change is the newer one.
+    if (readPanelText(RIGHT_PANEL_STORAGE_KEY) !== lastPanelText) invalidatePanelStorage();
   });
   window.addEventListener("pagehide", flushRightPanelStorePersistence);
   window.addEventListener("beforeunload", flushRightPanelStorePersistence);

@@ -103,6 +103,64 @@ describe("observePreviewOverlayOcclusion", () => {
     vi.unstubAllGlobals();
   });
 
+  it("follows an overlay's transition until it settles", () => {
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    class Transition {}
+    vi.stubGlobal("CSSTransition", Transition);
+    vi.stubGlobal("document", { body: {} });
+    const page = new EventTarget();
+    let frames: Array<() => void> = [];
+    vi.stubGlobal(
+      "window",
+      Object.assign(page, {
+        requestAnimationFrame: (callback: () => void) => frames.push(callback),
+        cancelAnimationFrame: vi.fn(),
+      }),
+    );
+    const nextFrame = () => {
+      const due = frames;
+      frames = [];
+      for (const callback of due) callback();
+    };
+    let animations: object[] = [new Transition()];
+    const toast = {
+      nodeType: 1,
+      isConnected: true,
+      matches: () => true,
+      getAnimations: () => animations,
+    };
+    const run = (propertyName: string) =>
+      page.dispatchEvent(
+        Object.defineProperty(
+          Object.assign(new Event("transitionrun"), { propertyName }),
+          "target",
+          { value: toast },
+        ),
+      );
+    const evaluate = vi.fn();
+    const stop = observePreviewOverlayOcclusion(evaluate);
+
+    run("background-color");
+    expect(frames).toHaveLength(0);
+    run("transform");
+    run("opacity");
+    nextFrame();
+    nextFrame();
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    // The frame that finds it at rest has checked its final place.
+    animations = [];
+    nextFrame();
+    expect(evaluate).toHaveBeenCalledTimes(3);
+    expect(frames).toHaveLength(0);
+    stop();
+  });
+
   it("ignores unrelated updates and immediately checks opening overlays with one follow-up frame", () => {
     let mutate!: (records: MutationRecord[]) => void;
     const disconnect = vi.fn();

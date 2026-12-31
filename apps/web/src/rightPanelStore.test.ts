@@ -127,6 +127,25 @@ it.each(["update", "remove", "clear"])(
   },
 );
 
+it("keeps an edit made after another window's write whose event arrives late", async () => {
+  const { actions, read, flushRightPanelStorePersistence } = await setup();
+  actions.open(ref, "files");
+  flushRightPanelStorePersistence();
+  const external = JSON.stringify({ state: { byThreadKey: {} }, version: 0 });
+  window.localStorage.setItem(storageKey, external);
+  actions.open(ref, "diff");
+  window.dispatchEvent(
+    Object.assign(new Event("storage"), {
+      key: storageKey,
+      newValue: external,
+      storageArea: window.localStorage,
+    }),
+  );
+  flushRightPanelStorePersistence();
+  const saved = Object.values(read().state.byThreadKey) as Array<{ activeSurfaceId: string }>;
+  expect(saved.map((thread) => thread.activeSurfaceId)).toEqual(["diff"]);
+});
+
 it("checks the storage baseline when flushing before an external event arrives", async () => {
   const { actions, write, read, flushRightPanelStorePersistence } = await setup();
   actions.open(ref, "diff");
