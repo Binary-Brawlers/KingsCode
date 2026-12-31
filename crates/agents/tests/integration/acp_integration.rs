@@ -1591,6 +1591,59 @@ async fn a_steer_during_the_pre_turn_checkpoint_waits_until_the_agent_has_the_fi
 }
 
 #[tokio::test]
+async fn a_queued_message_started_during_the_pre_turn_checkpoint_keeps_the_first_message() {
+    let (_data_dir, proj_dir, store, manager) = setup_manager().await;
+    let manager = manager.with_checkpoint_hook(std::sync::Arc::new(
+        crate::claude_integration::DelayedHook {
+            delay: Duration::from_secs(2),
+            calls: parking_lot::Mutex::new(Vec::new()),
+        },
+    ));
+    manager.set_interrupt_grace(Duration::from_millis(750));
+    let thread_id = create_thread_in(&store, &proj_dir).await;
+    let mut sub = ok_or_panic(store.subscribe_thread(&thread_id, 0).await, "subscribe");
+    ok_or_panic(
+        manager
+            .send_turn(
+                &thread_id,
+                "trigger_hang".to_string(),
+                Vec::new(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .await,
+        "first message",
+    );
+    ok_or_panic(
+        manager.queue_message(&thread_id, follow_up("second")).await,
+        "queue",
+    );
+    ok_or_panic(
+        manager.start_queued(&thread_id, None).await,
+        "start the queued message",
+    );
+    // The agent answers the first message, so it was given it before the second took over.
+    wait_for_event(
+        &mut sub.live_rx,
+        |ev| matches!(ev, DurableEvent::MessageCompleted { text, .. } if text.contains("hanging now")),
+    )
+    .await;
+    wait_for_event(&mut sub.live_rx, |ev| {
+        matches!(ev, DurableEvent::TurnInterrupted { .. })
+    })
+    .await;
+    wait_for_event(&mut sub.live_rx, |ev| is_user_message(ev, "second")).await;
+    wait_for_event(&mut sub.live_rx, |ev| {
+        matches!(ev, DurableEvent::TurnCompleted { .. })
+    })
+    .await;
+    manager.shutdown_all().await;
+}
+
+#[tokio::test]
 async fn queue_drains_on_completion_pauses_on_interrupt_and_steers() {
     let (_data_dir, proj_dir, store, manager) = setup_manager().await;
     // Long enough to edit the steer in step 5 before the hanging turn is stopped.

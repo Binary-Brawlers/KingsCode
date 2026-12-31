@@ -2092,18 +2092,11 @@ impl AgentManager {
         let live = self.sessions.lock().get(thread_id).cloned();
         // Until its checkpoint is over, the agent has not seen the turn's own message, and
         // interrupting it would lose that. Claude Code lines the new one up behind it instead.
-        let starting = self
-            .starting_checkpoints
-            .lock()
-            .get(thread_id)
-            .map(|(_, over)| over.clone());
-        if let Some(mut over) = starting
-            && !matches!(
-                self.configured_agent(&thread.provider_agent_id).await,
-                Ok((agent, _)) if agent.provider == ProviderKind::ClaudeCode
-            )
-        {
-            while over.changed().await.is_ok() {}
+        if !matches!(
+            self.configured_agent(&thread.provider_agent_id).await,
+            Ok((agent, _)) if agent.provider == ProviderKind::ClaudeCode
+        ) {
+            self.wait_for_starting_checkpoint(thread_id).await;
         }
         // A message for another agent can't go into this agent's turn: it interrupts the turn
         // and starts on the new agent once the interruption lands.
@@ -2653,8 +2646,33 @@ impl AgentManager {
         }
     }
 
+    /// Waits until the turn that is starting on `thread_id` has its checkpoint, if one is.
+    async fn wait_for_starting_checkpoint(&self, thread_id: &str) {
+        let starting = self
+            .starting_checkpoints
+            .lock()
+            .get(thread_id)
+            .map(|(_, over)| over.clone());
+        if let Some(mut over) = starting {
+            while over.changed().await.is_ok() {}
+        }
+    }
+
     /// Interrupts for a registered steer. A failed interrupt must not cancel a newer steer.
     async fn interrupt_to_start(&self, thread_id: &str, queued_message_id: &str) {
+        // The agent gets the running turn's message only after its checkpoint, and interrupting
+        // before that would lose the message.
+        self.wait_for_starting_checkpoint(thread_id).await;
+        let still_waits = self
+            .pending_steers
+            .lock()
+            .await
+            .get(thread_id)
+            .is_some_and(|steer| steer.message.id == queued_message_id);
+        if !still_waits {
+            // The turn ended meanwhile and took the steer along. Another one may run by now.
+            return;
+        }
         match self.interrupt_turn(thread_id).await {
             Ok(true) => {}
             // No live session to interrupt: the message stays queued for the user to resume.
