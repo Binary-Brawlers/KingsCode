@@ -10,9 +10,16 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@kingscode/contracts";
-import { WarningCircleIcon, CaretDownIcon, InfoIcon, SlidersHorizontalIcon } from "@phosphor-icons/react";
+import {
+  WarningCircleIcon,
+  CaretDownIcon,
+  DownloadSimpleIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "@phosphor-icons/react";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -31,6 +38,7 @@ import {
   type MergedUsage,
 } from "@kingscode/shared/usageMerge";
 
+import { saveTextFile } from "../../lib/saveTextFile";
 import { cn } from "../../lib/utils";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
@@ -68,6 +76,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -90,6 +99,7 @@ import {
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
+import { buildUsageCsv, usageCsvFilename } from "./usageExport";
 import {
   METRIC_OPTIONS,
   WINDOW_OPTIONS,
@@ -679,6 +689,21 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const exportCsv = () => {
+    void saveTextFile(
+      usageCsvFilename(shownWindow),
+      buildUsageCsv(merged.modelPeriods, shownWindow, m),
+      "text/csv;charset=utf-8",
+    ).catch((error: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not export usage"),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        }),
+      );
+    });
+  };
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -910,26 +935,38 @@ function UsageOverview({
           <h2 className="text-sm font-medium text-foreground">
             <T>Breakdown</T>
           </h2>
-          <ToggleGroup
-            aria-label={gt("Usage breakdown")}
-            variant="segmented"
-            value={[breakdown]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
-            }}
-          >
-            {(
-              [
-                { value: "model", label: gt("Model") },
-                { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
-              ] as const
-            ).map((option) => (
-              <Toggle key={option.value} value={option.value}>
-                {option.label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
+          <div className="flex items-center gap-2">
+            {/* A file saved while a source is still loading would silently miss usage. */}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={loadingPartial || merged.modelPeriods.length === 0}
+              onClick={exportCsv}
+            >
+              <DownloadSimpleIcon aria-hidden />
+              <T>Export CSV</T>
+            </Button>
+            <ToggleGroup
+              aria-label={gt("Usage breakdown")}
+              variant="segmented"
+              value={[breakdown]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "model" || value === "time") setBreakdown(value);
+              }}
+            >
+              {(
+                [
+                  { value: "model", label: gt("Model") },
+                  { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
+                ] as const
+              ).map((option) => (
+                <Toggle key={option.value} value={option.value}>
+                  {option.label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </div>
         </div>
 
         {breakdown === "model" ? (
