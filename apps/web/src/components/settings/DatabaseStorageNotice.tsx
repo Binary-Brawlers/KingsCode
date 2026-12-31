@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
+import { canShowDatabaseReclaim } from "./SettingsPanels.logic";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
@@ -61,8 +62,7 @@ export function DatabaseStorageNotice({
     .filter(
       ({ environmentId, status }) =>
         !dismissed.includes(environmentId) &&
-        status.canReclaim === true &&
-        permissions[environmentIds.indexOf(environmentId)] === true,
+        canShowDatabaseReclaim(environmentId, status, environmentIds, permissions),
     )
     .map((recommendation) => ({
       ...recommendation,
@@ -80,7 +80,7 @@ export function DatabaseStorageNotice({
       />
       {visible.map(({ environmentId, status, label }) => (
         <ReclaimRow
-          key={environmentId}
+          key={JSON.stringify([environmentId, status.reclaimFailureCount])}
           environmentId={environmentId}
           label={label}
           status={status}
@@ -113,14 +113,14 @@ function ReclaimRow({
   const gt = useGT();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
-  const [requested, setRequested] = useState(false);
-  // A failed rebuild reports back, which ends the wait. A finished one removes this row.
-  const reclaiming = requested && status.reclaimFailure === undefined;
+  // Success removes the row. A new failure changes its key, even if a retry fails
+  // with the same message before the next status poll.
+  const [reclaiming, setReclaiming] = useState(false);
   const minutes = databaseReclaimMinutes(status);
   const amount = formatGiB(status.reclaimableBytes);
   const start = async () => {
     setConfirming(false);
-    setRequested(true);
+    setReclaiming(true);
     const result = await reclaim({ environmentId, input: {} });
     if (result._tag === "Success") {
       toastManager.add({
@@ -130,7 +130,7 @@ function ReclaimRow({
       });
       return;
     }
-    setRequested(false);
+    setReclaiming(false);
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     toastManager.add({
@@ -146,7 +146,7 @@ function ReclaimRow({
     <SettingsRow
       title={gt("{amount} on {environment}", { amount, environment: label })}
       description={
-        status.reclaimFailure === undefined
+        reclaiming || status.reclaimFailure === undefined
           ? gt("Rebuilds the database there. Agents can't work for about {minutes} min.", {
               minutes,
             })
@@ -182,7 +182,7 @@ function ReclaimRow({
                 <AlertDialogClose render={<Button variant="outline" />}>
                   <T>Cancel</T>
                 </AlertDialogClose>
-                <Button onClick={() => void start()}>
+                <Button disabled={reclaiming} onClick={() => void start()}>
                   <T>Reclaim</T>
                 </Button>
               </AlertDialogFooter>

@@ -32,7 +32,7 @@ pub struct BlobRecord {
 }
 
 /// Uploads an unsent scheduled message still needs; deleting them would send it without them.
-const NOT_HELD_BY_SCHEDULED_MESSAGE: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_blobs h \
+pub(crate) const NOT_HELD_BY_SCHEDULED_MESSAGE: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_blobs h \
      JOIN scheduled_messages m ON m.id = h.scheduled_message_id WHERE h.blob_id = blobs.id \
      AND m.status IN ('pending', 'missed', 'needs_review', 'dispatching'))";
 

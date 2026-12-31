@@ -6,8 +6,8 @@ use std::fmt::Debug;
 use kingscode_core::db::DB_FILENAME;
 use kingscode_core::{CoreDb, CoreStore};
 use kingscode_protocol::{
-    ApprovalDecision, ApprovalStatus, DurableEvent, ProjectAddParams, Thread, ThreadCreateParams,
-    ToolOutputImageRef, TurnStatus,
+    ApprovalDecision, ApprovalStatus, AttachmentRef, DurableEvent, ProjectAddParams, Thread,
+    ThreadCreateParams, ToolOutputImageRef, TurnStatus,
 };
 use serde_json::{Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -237,6 +237,7 @@ async fn replay(store: &CoreStore, thread_id: &str) -> Vec<String> {
             DurableEvent::ToolCallFinished { call_id, .. } => format!("finished:{call_id}"),
             DurableEvent::PermissionRequested { .. } => "requested".to_string(),
             DurableEvent::PermissionResolved { status, .. } => format!("resolved:{status:?}"),
+            DurableEvent::UserMessage { text, .. } => format!("user:{text}"),
             DurableEvent::MessageCompleted { text, .. } => format!("message:{text}"),
             DurableEvent::ThinkingCompleted { .. } => "thinking".to_string(),
             _ => "other".to_string(),
@@ -321,6 +322,10 @@ async fn prunes_old_steps_and_keeps_everything_else() {
     message(store, t, &turn.id, "after").await;
     let last_seq = ok(store.get_thread(t).await, "thread").last_seq;
 
+    assert!(matches!(
+        store.db().rebuild().await,
+        Err(kingscode_core::CoreError::InvalidState(_))
+    ));
     // A running turn stays whole, however old its events are.
     let far = now_ms() + 100 * DAY_MS;
     let report = ok(
@@ -396,6 +401,83 @@ async fn prunes_old_steps_and_keeps_everything_else() {
         "prune again",
     );
     assert_eq!(again, Default::default());
+}
+
+#[tokio::test]
+async fn partial_cleanup_keeps_a_tool_image_reused_in_a_message() {
+    let fx = fixture().await;
+    let store = &fx.store;
+    let thread = thread(&fx, "main").await;
+    let t = &thread.id;
+    let turn = ok(store.create_turn(t, None).await, "create turn");
+    let blob = ok(
+        store
+            .store_blob(Some(t), "tool_output_image", "image/png", b"test")
+            .await,
+        "store image",
+    );
+    run_call(
+        store,
+        t,
+        &turn.id,
+        call("shot", "Screenshot", "read", "completed"),
+        "",
+        vec![ToolOutputImageRef {
+            blob_id: blob.id.clone(),
+            mime_type: "image/png".into(),
+            byte_size: 4,
+            label: None,
+            source_path: None,
+        }],
+    )
+    .await;
+    append(
+        store,
+        t,
+        &turn.id,
+        DurableEvent::UserMessage {
+            thread_id: t.clone(),
+            turn_id: turn.id.clone(),
+            message_id: "followup".into(),
+            text: "Use this image".into(),
+            context_json: None,
+            attachments: vec![AttachmentRef {
+                id: blob.id.clone(),
+                name: "shot.png".into(),
+                mime_type: "image/png".into(),
+                size_bytes: 4,
+                path: None,
+            }],
+        },
+    )
+    .await;
+    thinking(store, t, &turn.id).await;
+    finish(store, &turn.id).await;
+
+    // Force the second transaction to fail after the call deletion commits.
+    ok(
+        sqlx::query(
+            "CREATE TRIGGER fail_reasoning BEFORE DELETE ON thread_events \
+             WHEN OLD.kind = 'thinking_completed' BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+        )
+        .execute(store.db().writer())
+        .await,
+        "inject failure",
+    );
+    let Err((report, error)) = store
+        .prune_tool_history(now_ms() + 8 * DAY_MS, 7 * DAY_MS, &kept_tools())
+        .await
+    else {
+        panic!("expected the reasoning delete to fail")
+    };
+    assert!(error.to_string().contains("test failure"));
+    assert_eq!((report.tool_calls, report.reasoning), (1, 0));
+    assert!(report.bytes_freed > 0);
+    assert_eq!(replay(store, t).await, ["user:Use this image", "thinking"]);
+    assert_eq!(
+        ok(store.read_blob_bytes(&blob.id).await, "read attachment").1,
+        b"test"
+    );
 }
 
 #[tokio::test]

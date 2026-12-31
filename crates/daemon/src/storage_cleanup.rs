@@ -554,43 +554,44 @@ pub async fn run_cleanup(state: &Arc<DaemonState>, trigger: &str) -> Value {
     if let Some(days) = policy.tool_calls_after_days {
         let names = crate::mcp::tools::names();
         let kept_tools: HashSet<&str> = names.iter().copied().collect();
-        match state
+        let (pruned, failure) = match state
             .store
             .prune_tool_history(started, days.saturating_mul(DAY_MS), &kept_tools)
             .await
         {
-            Ok(pruned) if pruned == ToolHistoryPruneReport::default() => {}
-            Ok(pruned) => {
-                let deleted = pruned.tool_calls + pruned.reasoning + pruned.approvals;
-                removed += deleted;
-                bytes_freed += pruned.bytes_freed;
-                entries.push(entry(
-                    "tool-calls",
-                    "removed",
-                    &format!(
-                        "Tool calls: {}, reasoning steps: {}, approved requests: {}",
-                        pruned.tool_calls, pruned.reasoning, pruned.approvals
-                    ),
-                    None,
-                    None,
-                    None,
-                    Some(pruned.bytes_freed),
-                    None,
-                ));
-            }
-            Err(err) => {
-                failed += 1;
-                entries.push(entry(
-                    "tool-calls",
-                    "failed",
-                    &err.to_string(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                ));
-            }
+            Ok(pruned) => (pruned, None),
+            Err((pruned, err)) => (pruned, Some(err)),
+        };
+        if pruned != ToolHistoryPruneReport::default() {
+            let deleted = pruned.tool_calls + pruned.reasoning + pruned.approvals;
+            removed += deleted;
+            bytes_freed += pruned.bytes_freed;
+            entries.push(entry(
+                "tool-calls",
+                "removed",
+                &format!(
+                    "Tool calls: {}, reasoning steps: {}, approved requests: {}",
+                    pruned.tool_calls, pruned.reasoning, pruned.approvals
+                ),
+                None,
+                None,
+                None,
+                Some(pruned.bytes_freed),
+                None,
+            ));
+        }
+        if let Some(err) = failure {
+            failed += 1;
+            entries.push(entry(
+                "tool-calls",
+                "failed",
+                &err.to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ));
         }
         // Deleted rows only free pages inside the file. Giving them back can take minutes.
         crate::database_space::spawn_return_free_space(state);

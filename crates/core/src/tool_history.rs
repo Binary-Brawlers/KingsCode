@@ -10,7 +10,7 @@ use kingscode_protocol::DurableEvent;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
 use crate::CoreError;
-use crate::blobs::NOT_HELD_BY_BOARD;
+use crate::blobs::{NOT_HELD_BY_BOARD, NOT_HELD_BY_SCHEDULED_MESSAGE};
 use crate::store::{
     CoreStore, db_err, extract_spilled_json_blob_id, extract_spilled_text_blob_id,
     is_potential_native_subagent_call, row_to_event_record,
@@ -134,13 +134,14 @@ impl CoreStore {
     /// writes keep going; stopping early leaves a valid history.
     ///
     /// # Errors
-    /// `Database` when a read or delete fails. Everything deleted before it stays deleted.
+    /// Returns committed progress alongside the error if a later batch fails.
     pub async fn prune_tool_history(
         &self,
         now_ms: i64,
         retention_ms: i64,
         kept_tool_names: &HashSet<&str>,
-    ) -> Result<ToolHistoryPruneReport, CoreError> {
+    ) -> Result<ToolHistoryPruneReport, (ToolHistoryPruneReport, CoreError)> {
+        let mut report = ToolHistoryPruneReport::default();
         let cutoff_ms = now_ms.saturating_sub(retention_ms);
         let subagent_cutoff_ms =
             now_ms.saturating_sub(retention_ms.min(SUBAGENT_TOOL_HISTORY_RETENTION_MS));
@@ -159,28 +160,27 @@ impl CoreStore {
         .await
         {
             Ok(turns) => turns,
-            Err(err) => return Err(db_err("list turns with old tool history", err)),
+            Err(err) => return Err((report, db_err("list turns with old tool history", err))),
         };
 
-        let mut report = ToolHistoryPruneReport::default();
         for (turn_id, thread_id, last_seq, turn_cutoff_ms) in turns {
             let call_ids = match self
                 .prunable_call_ids(&thread_id, &turn_id, turn_cutoff_ms, kept_tool_names)
                 .await
             {
                 Ok(ids) => ids,
-                Err(err) => return Err(err),
+                Err(err) => return Err((report, err)),
             };
             for chunk in call_ids.chunks(CALLS_PER_TX) {
                 let calls = match self.read_pruned_calls(&thread_id, chunk).await {
                     Ok(calls) => calls,
-                    Err(err) => return Err(err),
+                    Err(err) => return Err((report, err)),
                 };
                 let started = Instant::now();
                 match self.delete_tool_calls(&thread_id, last_seq, &calls).await {
                     Ok(Some(blob_bytes)) => report.bytes_freed += blob_bytes,
                     Ok(None) => break,
-                    Err(err) => return Err(err),
+                    Err(err) => return Err((report, err)),
                 }
                 rest_after(started).await;
                 for call in &calls {
@@ -192,7 +192,7 @@ impl CoreStore {
                 .delete_reasoning_and_approvals(&thread_id, &turn_id, turn_cutoff_ms, &mut report)
                 .await
             {
-                return Err(err);
+                return Err((report, err));
             }
         }
         Ok(report)
@@ -328,26 +328,36 @@ impl CoreStore {
 
         let mut paths = Vec::new();
         let mut blob_bytes = 0;
-        for blob_id in calls.iter().flat_map(|call| &call.blob_ids) {
-            // The kind check keeps a blob that anything but a tool call owns.
+        let blob_ids: Vec<_> = calls.iter().flat_map(|call| &call.blob_ids).collect();
+        if !blob_ids.is_empty() {
+            // A tool image can later be attached to a prompt without changing its kind.
+            // Collect references once per batch, not once per candidate blob.
             let deleted = sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM blobs WHERE id = ? AND thread_id = ? \
+                "DELETE FROM blobs WHERE id IN (SELECT value FROM json_each(?1)) AND thread_id = ?2 \
                  AND kind IN ('tool_input', 'tool_output', 'tool_raw_output', 'tool_output_image') \
-                 AND {NOT_HELD_BY_BOARD} RETURNING storage_relpath, size_bytes"
+                 AND id NOT IN ( \
+                     SELECT json_extract(a.value, '$.id') FROM thread_events e, \
+                         json_each(e.payload_json, '$.attachments') a \
+                     WHERE e.thread_id = ?2 AND e.kind = 'user_message' \
+                     UNION ALL \
+                     SELECT json_extract(a.value, '$.id') FROM queued_messages q, \
+                         json_each(q.attachments_json) a WHERE q.thread_id = ?2 \
+                 ) AND {NOT_HELD_BY_SCHEDULED_MESSAGE} AND {NOT_HELD_BY_BOARD} \
+                 RETURNING storage_relpath, size_bytes"
             )))
-            .bind(blob_id)
+            .bind(sqlx::types::Json(blob_ids))
             .bind(thread_id)
-            .fetch_optional(&mut *tx)
+            .fetch_all(&mut *tx)
             .await;
-            match deleted {
-                Ok(Some((relpath, bytes))) => {
-                    blob_bytes += to_u64(bytes);
-                    if let Ok(path) = self.blob_relpath_to_abs(&relpath) {
-                        paths.push(path);
-                    }
+            let deleted = match deleted {
+                Ok(rows) => rows,
+                Err(err) => return Err(db_err("delete old tool blobs", err)),
+            };
+            for (relpath, bytes) in deleted {
+                blob_bytes += to_u64(bytes);
+                if let Ok(path) = self.blob_relpath_to_abs(&relpath) {
+                    paths.push(path);
                 }
-                Ok(None) => {}
-                Err(err) => return Err(db_err("delete old tool blob", err)),
             }
         }
         if let Err(err) = tx.commit().await {

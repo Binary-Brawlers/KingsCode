@@ -35,6 +35,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { supportsToolCallCleanup } from "./SettingsPanels.logic";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -937,10 +938,7 @@ export function StorageCleanupSections() {
           />
         </AnimatedHeight>
         {/* A machine from before this rule would save it and delete nothing. */}
-        {connectedEnvironments.every(
-          (environment) =>
-            environment.serverConfig?.environment.capabilities.toolCallCleanup === true,
-        ) && (
+        {supportsToolCallCleanup(connectedEnvironments) && (
           <AnimatedHeight>
             <SettingsRow
               title={gt("Delete old tool calls")}

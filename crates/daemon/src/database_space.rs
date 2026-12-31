@@ -26,8 +26,15 @@ const SPARE_DISK_BYTES: u64 = 512 * 1024 * 1024;
 
 /// One pass at a time: giving pages back during a rebuild would only wait for it.
 static WORKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Why the last rebuild the user asked for failed.
-static REBUILD_FAILURE: Mutex<Option<String>> = Mutex::new(None);
+/// Distinguish consecutive failures with the same message between status polls.
+struct RebuildFailures {
+    count: u32,
+    reason: Option<String>,
+}
+static REBUILD_FAILURES: Mutex<RebuildFailures> = Mutex::new(RebuildFailures {
+    count: 0,
+    reason: None,
+});
 
 /// The `DatabaseStorageStatus` shape of the UI's contracts.
 pub async fn status(state: &Arc<DaemonState>) -> Result<Value, String> {
@@ -35,16 +42,16 @@ pub async fn status(state: &Arc<DaemonState>) -> Result<Value, String> {
         Ok(space) => space,
         Err(err) => return Err(err.to_string()),
     };
+    let failures = REBUILD_FAILURES.lock();
     let mut status = json!({
+        "reclaimFailureCount": failures.count,
         "databaseBytes": space.total_bytes,
         "reclaimableBytes": space.free_bytes,
         "incrementalVacuumEnabled": space.incremental_vacuum,
         "compactCommand": "",
         "canReclaim": true,
     });
-    if let (Some(fields), Some(reason)) =
-        (status.as_object_mut(), REBUILD_FAILURE.lock().as_deref())
-    {
+    if let (Some(fields), Some(reason)) = (status.as_object_mut(), failures.reason.as_deref()) {
         fields.insert("reclaimFailure".to_string(), json!(reason));
     }
     Ok(status)
@@ -75,12 +82,14 @@ pub async fn start_rebuild(state: &Arc<DaemonState>) -> Result<(), String> {
         Ok(space) => space,
         Err(reason) => return Err(reason),
     };
-    *REBUILD_FAILURE.lock() = None;
+    REBUILD_FAILURES.lock().reason = None;
     let state = Arc::clone(state);
     tokio::spawn(async move {
         let _working = working;
         if let Err(reason) = rebuild(&state, space).await {
-            *REBUILD_FAILURE.lock() = Some(reason);
+            let mut failures = REBUILD_FAILURES.lock();
+            failures.count = failures.count.saturating_add(1);
+            failures.reason = Some(reason);
         }
     });
     Ok(())

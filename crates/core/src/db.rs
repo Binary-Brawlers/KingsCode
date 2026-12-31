@@ -313,7 +313,7 @@ impl CoreDb {
             tokio::time::sleep(rest.max(Duration::from_millis(2))).await;
         }
         match self.space().await {
-            Ok(after) => Ok(before.total_bytes.saturating_sub(after.total_bytes)),
+            Ok(after) => Ok(before.total_bytes.saturating_sub(after.total_bytes).max(0)),
             Err(err) => Err(err),
         }
     }
@@ -334,6 +334,22 @@ impl CoreDb {
             Ok(writer) => writer,
             Err(err) => return Err(CoreError::Database(format!("acquire writer: {err}"))),
         };
+        // A turn could have started since the daemon checked. Creation needs this same
+        // single writer, so no turn can start between this check and the checkpoint.
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM turns WHERE status = 'running')",
+        )
+        .fetch_one(&mut *writer)
+        .await
+        {
+            Ok(true) => {
+                return Err(CoreError::InvalidState(
+                    "An agent is still working. Try again when it finishes.".to_string(),
+                ));
+            }
+            Ok(false) => {}
+            Err(err) => return Err(CoreError::Database(format!("check running turns: {err}"))),
+        }
         // `VACUUM` copies the database into a temporary one, which must not end up in memory.
         let mut result = Ok(());
         for statement in [
@@ -354,12 +370,18 @@ impl CoreDb {
         {
             tracing::warn!("could not restore temp_store after a rebuild: {err}");
         }
-        if result.is_ok()
-            && let Err(err) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-                .execute(&mut *writer)
+        if result.is_ok() {
+            // A busy checkpoint returns a flag, even though the rebuild committed.
+            match sqlx::query_scalar::<_, bool>("PRAGMA wal_checkpoint(TRUNCATE)")
+                .fetch_one(&mut *writer)
                 .await
-        {
-            tracing::warn!("could not empty the WAL after a rebuild: {err}");
+            {
+                Ok(false) => {}
+                Ok(true) => {
+                    tracing::warn!("database rebuilt, WAL truncation deferred by a busy reader")
+                }
+                Err(err) => tracing::warn!("could not empty the WAL after a rebuild: {err}"),
+            }
         }
         result
     }
