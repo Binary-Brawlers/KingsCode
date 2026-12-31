@@ -463,7 +463,10 @@ describe("daemon-served browser mode", () => {
       await flushMicrotasks();
       expect(FakeWebSocket.instances).toHaveLength(1);
       const ws1 = FakeWebSocket.instances[0]!;
-      expect(ws1.url).toBe("wss://box.tailnet.ts.net/ws");
+      expect(new URL(ws1.url).origin + new URL(ws1.url).pathname).toBe(
+        "wss://box.tailnet.ts.net/ws",
+      );
+      expect(new URL(ws1.url).searchParams.get("frameParts")).toBe("1");
       ws1.emitOpen();
       expect(JSON.parse(String(ws1.sent[0]))).toEqual({ type: "auth", token: "ws-ticket-1" });
       ws1.emitMessage(JSON.stringify({ type: "auth_ok", protocolVersion: 1 }));

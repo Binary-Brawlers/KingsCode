@@ -22,6 +22,7 @@ import type {
 } from "@kingscode/protocol";
 
 import type { EnvironmentId } from "@kingscode/contracts";
+import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@kingscode/shared/socketFrameParts";
 
 import { getKingsCodeBrowserDaemonMode, getKingsCodeDaemonBootstrap } from "./daemonBootstrap.ts";
 import { DeltaBatcher } from "./deltaBatcher.ts";
@@ -40,6 +41,69 @@ const AUTH_TIMEOUT_MS = 5_000;
  */
 const PING_INTERVAL_MS = 5_000;
 const PING_TIMEOUT_MS = 15_000;
+const WS_FRAME_ENCODING_QUERY_PARAM = "frameEncoding";
+const WS_FRAME_PART_PREFIX = "\u001e";
+const WS_BINARY_PTY_TAG = 1;
+const WS_BINARY_GZIP_JSON_FINAL_TAG = 2;
+const WS_BINARY_GZIP_JSON_PART_TAG = 3;
+/** Safety ceiling on a single reassembled or decompressed inbound WebSocket frame. */
+const MAX_INBOUND_FRAME_BYTES = 64 * 1024 * 1024;
+
+function supportsGzipDecompression(): boolean {
+  return (
+    typeof globalThis.DecompressionStream === "function" &&
+    typeof globalThis.Blob === "function" &&
+    typeof globalThis.TextDecoder === "function"
+  );
+}
+
+/**
+ * Appends opt-in WebSocket framing parameters supported by this runtime.
+ * Older daemons ignore unknown query parameters and send plain unsplit text frames.
+ */
+function buildDaemonWebSocketUrl(rawWsUrl: string): string {
+  try {
+    const url = new URL(rawWsUrl);
+    url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    if (supportsGzipDecompression()) {
+      url.searchParams.set(WS_FRAME_ENCODING_QUERY_PARAM, "gzip");
+    }
+    return url.toString();
+  } catch {
+    return rawWsUrl;
+  }
+}
+
+async function decompressGzipJsonFrame(compressed: Uint8Array<ArrayBuffer>): Promise<string> {
+  const reader = new Blob([compressed])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"))
+    .getReader();
+  const chunks: Array<Uint8Array> = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_INBOUND_FRAME_BYTES) {
+        throw new Error("Decompressed daemon WebSocket frame exceeded size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
 
 export type DaemonConnectionState = "disconnected" | "connecting" | "connected";
 
@@ -615,9 +679,22 @@ export class KingsCodeDaemonClient {
     const epoch = this.connectionEpoch;
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(bootstrap.wsUrl);
+      const ws = new WebSocket(buildDaemonWebSocketUrl(bootstrap.wsUrl));
       this.connectingSocket = ws;
       ws.binaryType = "arraybuffer";
+      let pendingTextParts = "";
+      let pendingTextOverflow = false;
+      let pendingGzipChunks: Array<Uint8Array> = [];
+      let pendingGzipBytes = 0;
+      let pendingGzipOverflow = false;
+      let inboundQueue: Promise<void> = Promise.resolve();
+      let pendingInboundTasks = 0;
+
+      const isSocketCurrent = () =>
+        epoch === this.connectionEpoch &&
+        !this.disposed &&
+        (!settled ? this.connectingSocket === ws : this.socket === ws);
+
       const clearConnecting = () => {
         if (this.connectingSocket === ws) {
           this.connectingSocket = null;
@@ -656,48 +733,34 @@ export class KingsCodeDaemonClient {
         reject(err);
       };
 
-      ws.addEventListener("open", () => {
-        if (epoch !== this.connectionEpoch || this.disposed) {
-          failHandshake(new Error("KingsCode daemon connection reset"));
-          ws.close();
+      const dispatchPtyBinary = (buf: Uint8Array) => {
+        if (buf.byteLength < 2) {
           return;
         }
-        const authFrame: ClientFrame = { type: "auth", token: bootstrap.token };
-        ws.send(JSON.stringify(authFrame));
-      });
-
-      ws.addEventListener("message", (event) => {
-        this.inboundFrameCount += 1;
-        this.lastInboundAtMs = Date.now();
-        if (event.data instanceof ArrayBuffer) {
-          const buf = new Uint8Array(event.data);
-          if (buf.byteLength >= 2 && buf[0] === 1) {
-            const idLen = buf[1] ?? 0;
-            if (buf.byteLength >= 2 + idLen) {
-              const ptyId = new TextDecoder().decode(buf.subarray(2, 2 + idLen));
-              const payload = buf.subarray(2 + idLen);
-              const listeners = this.ptyBinaryListeners.get(ptyId);
-              if (listeners && listeners.size > 0) {
-                for (const listener of listeners) {
-                  listener(payload);
-                }
-              } else {
-                const queued = this.earlyPtyBuffers.get(ptyId) ?? [];
-                if (queued.length < 32) {
-                  queued.push(payload);
-                  this.earlyPtyBuffers.set(ptyId, queued);
-                }
-              }
-            }
+        const idLen = buf[1] ?? 0;
+        if (buf.byteLength < 2 + idLen) {
+          return;
+        }
+        const ptyId = new TextDecoder().decode(buf.subarray(2, 2 + idLen));
+        const payload = buf.subarray(2 + idLen);
+        const listeners = this.ptyBinaryListeners.get(ptyId);
+        if (listeners && listeners.size > 0) {
+          for (const listener of listeners) {
+            listener(payload);
           }
-          return;
+        } else {
+          const queued = this.earlyPtyBuffers.get(ptyId) ?? [];
+          if (queued.length < 32) {
+            queued.push(payload);
+            this.earlyPtyBuffers.set(ptyId, queued);
+          }
         }
-        if (typeof event.data !== "string") {
-          return;
-        }
+      };
+
+      const dispatchJsonText = (rawText: string) => {
         let frame: ServerFrame;
         try {
-          frame = JSON.parse(event.data) as ServerFrame;
+          frame = JSON.parse(rawText) as ServerFrame;
         } catch {
           return;
         }
@@ -738,6 +801,126 @@ export class KingsCodeDaemonClient {
         }
 
         this.handleServerFrame(frame);
+      };
+
+      // Keeps strict FIFO ordering whenever an async gzip decompression is in flight, while
+      // leaving normal uncompressed frames completely synchronous when the queue is empty.
+      const enqueueInboundTask = (task: () => void | Promise<void>) => {
+        pendingInboundTasks += 1;
+        inboundQueue = inboundQueue
+          .then(async () => {
+            if (!isSocketCurrent()) {
+              return;
+            }
+            await task();
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            pendingInboundTasks -= 1;
+          });
+      };
+
+      ws.addEventListener("open", () => {
+        if (epoch !== this.connectionEpoch || this.disposed) {
+          failHandshake(new Error("KingsCode daemon connection reset"));
+          ws.close();
+          return;
+        }
+        const authFrame: ClientFrame = { type: "auth", token: bootstrap.token };
+        ws.send(JSON.stringify(authFrame));
+      });
+
+      ws.addEventListener("message", (event) => {
+        this.inboundFrameCount += 1;
+        this.lastInboundAtMs = Date.now();
+        if (event.data instanceof ArrayBuffer) {
+          const buf = new Uint8Array(event.data);
+          if (buf.byteLength < 1) {
+            return;
+          }
+          const tag = buf[0];
+          if (tag === WS_BINARY_PTY_TAG) {
+            if (pendingInboundTasks === 0) {
+              dispatchPtyBinary(buf);
+            } else {
+              enqueueInboundTask(() => dispatchPtyBinary(buf));
+            }
+            return;
+          }
+          if (tag === WS_BINARY_GZIP_JSON_PART_TAG) {
+            const chunk = buf.subarray(1);
+            if (!pendingGzipOverflow) {
+              pendingGzipBytes += chunk.byteLength;
+              if (pendingGzipBytes > MAX_INBOUND_FRAME_BYTES) {
+                pendingGzipOverflow = true;
+                pendingGzipChunks = [];
+                pendingGzipBytes = 0;
+              } else {
+                pendingGzipChunks.push(chunk);
+              }
+            }
+            return;
+          }
+          if (tag === WS_BINARY_GZIP_JSON_FINAL_TAG) {
+            const chunk = buf.subarray(1);
+            const wasOverflow = pendingGzipOverflow;
+            const chunks = pendingGzipChunks;
+            const totalBytes = pendingGzipBytes + chunk.byteLength;
+            pendingGzipChunks = [];
+            pendingGzipBytes = 0;
+            pendingGzipOverflow = false;
+            if (wasOverflow || totalBytes > MAX_INBOUND_FRAME_BYTES) {
+              return;
+            }
+            const combined = new Uint8Array(totalBytes);
+            let offset = 0;
+            for (const part of chunks) {
+              combined.set(part, offset);
+              offset += part.byteLength;
+            }
+            combined.set(chunk, offset);
+            enqueueInboundTask(async () => {
+              const rawText = await decompressGzipJsonFrame(combined);
+              if (!isSocketCurrent()) {
+                return;
+              }
+              dispatchJsonText(rawText);
+            });
+          }
+          return;
+        }
+        if (typeof event.data !== "string") {
+          return;
+        }
+        if (event.data.startsWith(WS_FRAME_PART_PREFIX)) {
+          const piece = event.data.slice(WS_FRAME_PART_PREFIX.length);
+          if (!pendingTextOverflow) {
+            if (pendingTextParts.length + piece.length > MAX_INBOUND_FRAME_BYTES) {
+              pendingTextOverflow = true;
+              pendingTextParts = "";
+            } else {
+              pendingTextParts += piece;
+            }
+          }
+          return;
+        }
+        if (pendingTextOverflow) {
+          pendingTextOverflow = false;
+          pendingTextParts = "";
+          return;
+        }
+        if (pendingTextParts.length + event.data.length > MAX_INBOUND_FRAME_BYTES) {
+          pendingTextParts = "";
+          return;
+        }
+        const completeText =
+          pendingTextParts.length > 0 ? pendingTextParts + event.data : event.data;
+        pendingTextParts = "";
+        if (pendingInboundTasks === 0) {
+          dispatchJsonText(completeText);
+        } else {
+          enqueueInboundTask(() => dispatchJsonText(completeText));
+        }
       });
 
       ws.addEventListener("error", () => {

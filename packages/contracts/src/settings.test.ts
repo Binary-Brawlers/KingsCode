@@ -81,7 +81,15 @@ describe("storage cleanup settings", () => {
       worktreeKeepWhen: "uncommitted-changes",
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
+      toolCallsAfterDays: null,
     });
+  });
+
+  it("preserves tool retention changes and an explicit switch off", () => {
+    for (const toolCallsAfterDays of [7, null]) {
+      const patch = { storageCleanup: { toolCallsAfterDays } };
+      expect(decodeClientServerSettingsPatch(patch)).toEqual(patch);
+    }
   });
 
   it("accepts partial custom patches but requires complete stored project rules", () => {

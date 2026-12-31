@@ -92,7 +92,7 @@ fn append_vary_accept_encoding(headers: &mut HeaderMap) {
     headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
 }
 
-fn compress_gzip(input: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn compress_gzip(input: &[u8]) -> Option<Vec<u8>> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
     if encoder.write_all(input).is_err() {
         return None;

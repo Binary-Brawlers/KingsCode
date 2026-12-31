@@ -8360,12 +8360,11 @@
   "3e90738d0ff19a29": "Databas",
   "9e28cb72cb075933": "Återta frigjort databasutrymme",
   "881b21a84162fe36": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
-  "4c75e75471826566": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Kör kommandot på varje dator för att återta det. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
   "5b5c8fcf447e3aa7": "{amount} på {environment}",
   "449c116994815baf": "Återtar {amount} på {environment}",
-  "4b9b5a3009b27694": "KingsCode där startar om och är tillbaka om cirka {minutes} min.",
+  "2996949b86c6e387": "Agenter där kan starta igen om cirka {minutes} min.",
   "2f0da3b306994f11": "Kunde inte återta utrymme på {environment}",
-  "09be2705751b5900": "Startar om KingsCode där. Det är offline i cirka {minutes} min.",
+  "4bbc3cdab4547cda": "Bygger om databasen där. Agenter kan inte arbeta på cirka {minutes} min.",
   "184b96013883725b": "Senaste försöket misslyckades: {reason}",
   "974953ec2f4fd3e4": "Återta",
   "32441d85d8403ba4": "Kopiera kommando",
@@ -8384,22 +8383,22 @@
     },
     "?"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     "KingsCode på ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " stoppar, bygger om sin databas och startar igen. Det är offline i cirka ",
+    " bygger om sin databas. Under cirka ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " min. Agenter som körs stoppas vid omstarten."
+    " min går det inte att skicka meddelanden eller starta agenter."
   ],
-  "c56b618d212bf018": "Starta om och återta",
+  "122087af46a952ea": "Återta",
   "6b6ac43d7def4a04": "Kontrollerar miljöer…",
   "ec617524d49f21be": "{failed} av {total} misslyckades",
   "c3a1c907ccb50ecf": "Anslutningskontrollerna lyckades",
@@ -11211,6 +11210,7 @@
   "568556fb7ba81f65": "Öka {label}",
   "4889f7885396c26b": "Worktrees",
   "2d96fe39105aae8f": "Roterade loggar",
+  "728e440d3a450805": "Gamla verktygsanrop",
   "1214c77f4bf1ee81": "Webbläsarartefakter",
   "d9e33a2a8d404a96": "{omitted, plural, one {{environment}: {count} resultat till.} other {{environment}: {count} resultat till.}}",
   "c8192b219451a0d0": "{removed} borttagna, {kept} behållna, {failed} misslyckades",
@@ -11254,6 +11254,8 @@
   "4257cdcb9c317795": "Ta bort gamla webbläsarartefakter",
   "b0d0aebadc521ed1": "Ta bort sparade webbläsarfångster efter så här många dagar. Äldre länkar till fångster öppnas inte längre.",
   "fe4208562792c313": "Ta bort gamla roterade loggar",
+  "e4b79429a7216262": "Ta bort gamla verktygsanrop",
+  "a31ec7452e19d145": "Ta permanent bort verktygsanrop, deras utdata och resonemang från trådar efter så här många dagar, eller efter 2 dagar i inaktiva underagenter. Meddelanden, planer, misslyckade steg och kontrollpunkter behålls.",
   "8debac9c8e9cff47": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
@@ -11943,7 +11945,7 @@
   "2678550365a59e17": "Rensning av worktrees",
   "8deb2b0fd308fc26": "disk lagring automatisk ta bort borttagna arkiverade trådar gamla inaktiva mergade klara oförändrade worktrees kvarhållning dagar projekt ärv av anpassad",
   "c875f7fa9a48560a": "worktree plats mapp katalog sökväg enhet extern disk",
-  "c7254dc82b23d291": "disk lagring ta bort gamla webbläsarartefakter skärmbilder inspelningar roterade loggar rensning kvarhållning",
+  "ea3c8bca9dedef68": "disk lagring ta bort gamla webbläsarartefakter skärmbilder inspelningar kvarhållning roterade loggar verktygsanrop resonemang historik databasstorlek rensning lagringstid",
   "3af3a34e376082c7": "Projektstandarder och åsidosättningar",
   "d740ad2790bbe164": "modell arbetsyta miljöer projekt arv utcheckning checkout",
   "67cd0f5e8f1978a9": "Projektöversikt",
@@ -13107,5 +13109,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "Återtar…"
 }

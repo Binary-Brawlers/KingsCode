@@ -37,6 +37,8 @@ export const WIRED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   WS_METHODS.workspaceScanFolders,
   WS_METHODS.serverRunStorageCleanup,
   WS_METHODS.serverGetStorageCleanupReport,
+  WS_METHODS.serverGetDatabaseStorage,
+  WS_METHODS.serverReclaimDatabaseSpace,
   WS_METHODS.serverGetHostResources,
   WS_METHODS.serverGetComputerUseStatus,
   WS_METHODS.serverRequestComputerUsePermission,
@@ -213,7 +215,6 @@ export const EMPTY_RPC_VALUES: ReadonlyMap<string, unknown> = new Map<string, un
   [WS_METHODS.serverGetNpmRelease, null],
   // The daemon has no activity-based scheduling, so there is nothing to do with a report.
   [WS_METHODS.serverReportClientActivity, undefined],
-  [WS_METHODS.serverGetDatabaseStorage, null],
 
   // Linked environments and remote access
 
@@ -284,7 +285,6 @@ export const UNAVAILABLE_RPC_FEATURES: ReadonlyMap<string, string> = new Map<str
 
   // Server, settings and diagnostics
   [WS_METHODS.serverCommitDesktopUpdate, "Installing desktop updates"],
-  [WS_METHODS.serverReclaimDatabaseSpace, "Reclaiming database space"],
   [WS_METHODS.serverCheckSecretSource, "Checking secret sources"],
   [WS_METHODS.serverCheckOtlpEndpoint, "Telemetry export"],
   [WS_METHODS.serverPrepareTriage, "Triage"],

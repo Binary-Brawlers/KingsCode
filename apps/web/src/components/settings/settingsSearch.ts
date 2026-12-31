@@ -422,7 +422,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg(
-        "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
+        "disk storage delete old browser artifacts screenshots captures rotated logs tool calls reasoning history database size cleanup retention",
       ),
     ],
   },

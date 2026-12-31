@@ -1,4 +1,6 @@
 import type {
+  DatabaseStorageStatus,
+  EnvironmentId,
   BackgroundActivityProfile,
   BackgroundActivitySettings,
   ProviderInstanceConfig,
@@ -24,6 +26,30 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+
+export function canShowDatabaseReclaim(
+  environmentId: EnvironmentId,
+  status: Pick<DatabaseStorageStatus, "canReclaim">,
+  environmentIds: readonly EnvironmentId[],
+  permissions: readonly boolean[],
+): boolean {
+  return status.canReclaim === true && permissions[environmentIds.indexOf(environmentId)] === true;
+}
+
+export function supportsToolCallCleanup(
+  environments: ReadonlyArray<{
+    readonly serverConfig: {
+      readonly environment: { readonly capabilities: { readonly toolCallCleanup?: boolean } };
+    } | null;
+  }>,
+): boolean {
+  return (
+    environments.length > 0 &&
+    environments.every(
+      (environment) => environment.serverConfig?.environment.capabilities.toolCallCleanup === true,
+    )
+  );
+}
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
