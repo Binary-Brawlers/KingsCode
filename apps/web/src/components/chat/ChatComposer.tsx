@@ -2443,23 +2443,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
-  /** Replaces a summoned draft, unless it was edited since; it may no longer be the one shown. */
+  /**
+   * Replaces a summoned draft, unless it was edited since; it may no longer be the one shown.
+   * Returns whether it did.
+   */
   const settleSummonedDraft = (
     target: typeof composerDraftTarget,
     targetKey: string,
     submitted: string,
     remaining: string,
-  ) => {
+  ): boolean => {
     if (composerMountedRef.current && composerDraftTargetKey === targetKey) {
-      if (promptRef.current !== submitted) return;
+      if (promptRef.current !== submitted) return false;
       const replaced = applyPromptReplacement(0, submitted.length, remaining, {
         expectedText: submitted,
       });
       if (replaced) resetComposerTrigger(null);
-      return;
+      return replaced;
     }
     const drafts = useComposerDraftStore.getState();
-    if (drafts.getComposerDraft(target)?.prompt === submitted) drafts.setPrompt(target, remaining);
+    if (drafts.getComposerDraft(target)?.prompt !== submitted) return false;
+    drafts.setPrompt(target, remaining);
+    return true;
   };
   const settleSummonedDraftStable = useStableCallback(settleSummonedDraft);
   const submitComposerRef = useRef<
@@ -2747,7 +2752,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 failed.length === 0
                   ? ""
                   : `${failed.map(({ bot }) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
-              settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
+              const settled = settleSummonedDraftStable(
+                submittedTarget,
+                submittedTargetKey,
+                rawPrompt,
+                remaining,
+              );
               if (failed.length === 0) clearFiles();
               else {
                 setManualSummonOverrides(
@@ -2761,8 +2771,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   to: "/$environmentId/$threadId",
                   params: { environmentId, threadId: ThreadId.make(threadId) },
                 }).then(() => {
-                  if (failed.length > 0) return;
-                  useComposerDraftStore.getState().clearDraftThread(submittedTarget);
+                  // Text typed while the knights started, or since, keeps its draft.
+                  if (failed.length > 0 || !settled) return;
+                  const drafts = useComposerDraftStore.getState();
+                  if (drafts.getComposerDraft(submittedTarget)?.prompt) return;
+                  drafts.clearDraftThread(submittedTarget);
                 });
               }
             }

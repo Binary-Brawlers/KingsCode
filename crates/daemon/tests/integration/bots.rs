@@ -652,6 +652,65 @@ async fn project_work_is_a_project_thread_shown_where_it_was_asked() {
     let told = some_or_panic(told, "reports for my thread");
     assert_eq!(told.matches("Report from").count(), 2, "{told}");
 
+    // Once my thread moves to another worktree, the knight works there too, in a new chat.
+    let moved = ok_or_panic(tempfile::tempdir(), "worktree");
+    let moved_path = moved.path().to_string_lossy().into_owned();
+    call_ok(
+        &mut ws,
+        "thread.update_workspace",
+        json!({ "threadId": mine, "worktreePath": moved_path }),
+    )
+    .await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "projectId": project_id, "sourceThreadId": mine }),
+    )
+    .await;
+    let run_id = str_field(some_or_panic(started.get("run"), "run"), "id", "run").to_string();
+    let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+    let beside = str_field(&finished, "threadId", "run");
+    assert_ne!(beside, chat);
+    assert_eq!(
+        thread_by_id(&handle, beside).await.worktree_path.as_deref(),
+        Some(moved_path.as_str())
+    );
+
+    // A knight kept to other projects can't be asked from here, even without naming the project.
+    let other = ok_or_panic(tempfile::tempdir(), "other project folder");
+    let added = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": other.path().to_string_lossy(), "name": "Blog" }),
+    )
+    .await;
+    let blog = str_field(some_or_panic(added.get("project"), "project"), "id", "project");
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [blog] }),
+    )
+    .await;
+    match call(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "sourceThreadId": mine }),
+    )
+    .await
+    {
+        Ok(value) => panic!("work in a project the knight may not use, got {value}"),
+        Err((code, message)) => {
+            assert_eq!(code, "invalid_params");
+            assert!(message.contains("only works in the projects"), "{message}");
+        }
+    }
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [] }),
+    )
+    .await;
+
     // Deleting the thread keeps the work, now listed in the project.
     call_ok(&mut ws, "thread.delete", json!({ "threadId": mine })).await;
     let thread = thread_by_id(&handle, chat).await;

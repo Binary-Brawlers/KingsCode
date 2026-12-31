@@ -95,6 +95,25 @@ impl RunPlace {
     }
 }
 
+impl RunPlace {
+    /// Whether `thread` works here. The thread a knight is asked from can move to another
+    /// worktree, and the chat the knight has beside it does not move along.
+    fn holds(&self, state: &Arc<DaemonState>, thread: &Thread) -> bool {
+        let same_folder = match (self.folder.as_deref(), thread.worktree_path.as_deref()) {
+            (Some(folder), Some(path)) => {
+                dunce::simplified(std::path::Path::new(folder))
+                    == dunce::simplified(std::path::Path::new(path))
+            }
+            (None, Some(path)) => crate::bot_home::is_in_bots_root(
+                state.store.data_dir(),
+                std::path::Path::new(path),
+            ),
+            (_, None) => false,
+        };
+        same_folder && thread.project_id == self.project_id
+    }
+}
+
 /// How the turn part of a run ended, before the run row is finished.
 enum RunOutcome {
     /// The turn finished; this is the assistant's last message, empty when it had none.
@@ -771,7 +790,7 @@ async fn open_project_chat(
             .await
         {
             Ok(Some(id)) => match state.store.get_thread(&id).await {
-                Ok(thread) if thread.project_id == place.project_id => return Ok(thread),
+                Ok(thread) if place.holds(state, &thread) => return Ok(thread),
                 Ok(_) => {}
                 Err(err) => return Err(err.to_string()),
             },

@@ -1347,7 +1347,8 @@ impl ClaudeActor {
         };
         self.initialized = false;
         self.pending_frames.clear();
-        self.pending_pre_checkpoint = None;
+        // `pending_pre_checkpoint` stays: it belongs to the turn, which a restart for another
+        // model carries on. `end_turn` clears it.
         self.launched_settings = None;
         self.current_permission_mode = "default".to_string();
         // The CLI's background tasks end with it; a new process reports its own from scratch.

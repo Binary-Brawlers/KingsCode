@@ -1340,6 +1340,34 @@ async fn claude_delayed_pre_checkpoint_completes_before_turn_finishes_and_interr
 }
 
 #[tokio::test]
+async fn a_model_change_keeps_waiting_for_the_pre_turn_checkpoint() {
+    let hook = Arc::new(DelayedHook {
+        delay: Duration::from_secs(1),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fx = setup(Some(hook.clone())).await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+    fx.send("hello").await;
+    collect_until(&mut sub.live_rx, is_turn_end).await;
+
+    // Another model restarts the CLI while this turn's checkpoint still runs.
+    fx.report_args(&mut sub.live_rx, Some("sonnet"), Vec::new())
+        .await;
+    let turn_id = ok_or_panic(fx.store.get_thread(&fx.thread_id).await, "get_thread")
+        .latest_turn_id
+        .unwrap_or_default();
+    // The turn still knows its checkpoint, so its changed files can be told.
+    assert_eq!(
+        hook.calls.lock().last(),
+        Some(&format!("post:{turn_id}:true"))
+    );
+    fx.manager.shutdown_all().await;
+}
+
+#[tokio::test]
 async fn a_message_sent_during_the_pre_turn_checkpoint_joins_the_turn() {
     let hook = Arc::new(DelayedHook {
         delay: Duration::from_secs(1),

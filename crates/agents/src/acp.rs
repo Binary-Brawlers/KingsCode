@@ -1730,10 +1730,6 @@ impl AcpActor {
         }
     }
 
-    /// Applies the queued prompt's next changed setting, or sends `session/prompt`
-    /// once none are left. Does nothing until the session is ready. Each setting
-    /// request resumes here when the agent answers, because one change (such as the
-    /// model) can alter the other options.
     /// The pre-turn checkpoint is over, so the prompt it held back may go out.
     async fn finish_pre_checkpoint(&mut self, sha: Option<String>) {
         self.pending_pre_checkpoint = None;
@@ -1743,9 +1739,29 @@ impl AcpActor {
         if let Some(prompt) = self.queued_prompt.as_mut() {
             prompt.pre_commit_sha = sha;
         }
-        self.send_queued_prompt().await;
+        // The answer to an open setting request resumes the prompt itself. Going on before it
+        // would check the next setting against options that are about to change.
+        if !self.awaits_setting_response() {
+            self.send_queued_prompt().await;
+        }
     }
 
+    /// Whether the agent has yet to answer a setting or mode change of the queued prompt.
+    fn awaits_setting_response(&self) -> bool {
+        let Some(prompt) = self.queued_prompt.as_ref() else {
+            return false;
+        };
+        self.outgoing_requests.values().any(|kind| match kind {
+            OutgoingRpcKind::SetSessionSetting { turn_id, .. }
+            | OutgoingRpcKind::SetSessionMode { turn_id, .. } => *turn_id == prompt.turn_id,
+            _ => false,
+        })
+    }
+
+    /// Applies the queued prompt's next changed setting, or sends `session/prompt`
+    /// once none are left. Does nothing until the session is ready. Each setting
+    /// request resumes here when the agent answers, because one change (such as the
+    /// model) can alter the other options.
     async fn send_queued_prompt(&mut self) {
         let Some(session_id) = self.acp_session_id.clone() else {
             return;

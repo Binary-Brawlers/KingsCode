@@ -232,6 +232,22 @@ pub(crate) fn works_in(bot: &Bot, project_id: &str) -> bool {
     bot.project_ids.is_empty() || bot.project_ids.iter().any(|id| id == project_id)
 }
 
+/// Whether the owner lets `bot` work in a run's place. Scratch is no project of its own.
+async fn works_at(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    place: &crate::bot_runner::RunPlace,
+) -> bool {
+    works_in(bot, &place.project_id)
+        || state
+            .store
+            .get_project(&place.project_id)
+            .await
+            .is_ok_and(|project| {
+                crate::scratch::is_scratch_root(state.store.data_dir(), &project.root_path)
+            })
+}
+
 /// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md,
 /// MEMORY.md, guides in `skills/`, and references in `knowledge.json`. `folder` is where the chat
 /// works.
@@ -2498,20 +2514,19 @@ async fn team_thread(
 /// What the next knight gets from a finished run: the whole final message, which the run itself
 /// only keeps the start of, and the folder its writer works in.
 async fn report_for_next(state: &Arc<DaemonState>, run: &kingscode_protocol::BotRun) -> String {
-    // A quiet run has no summary, because it had nothing to say.
-    let mut report = match run.summary.clone() {
-        Some(summary) => summary,
+    // Read by run, not from the chat, which may have taken another question since. A quiet run has
+    // neither, because it had nothing to say.
+    let saved = match state.store.bot_run_report(&run.id).await {
+        Ok(saved) => saved,
+        Err(err) => {
+            tracing::warn!("Passing on a shortened Knight report: {err}");
+            None
+        }
+    };
+    let report = match saved.or_else(|| run.summary.clone()) {
+        Some(report) => report,
         None => String::new(),
     };
-    if !report.is_empty()
-        && let Some(thread_id) = run.thread_id.as_deref()
-    {
-        match state.store.latest_assistant_message_text(thread_id).await {
-            Ok(Some(text)) => report = text,
-            Ok(None) => {}
-            Err(err) => tracing::warn!("Passing on a shortened Knight report: {err}"),
-        }
-    }
     match get_bot(state, &run.bot_id).await {
         Ok(bot) => crate::bot_preamble::finished_report(&bot.name, &bot.home_path, &report),
         // Deleted since: its words still count, its folder is gone.
@@ -2645,17 +2660,22 @@ async fn start_manual(
         Some(prompt) if !prompt.trim().is_empty() => prompt,
         _ => DEFAULT_RUN_NOW_PROMPT.to_string(),
     };
-    if let Some(project_id) = input.project_id.as_ref() {
-        let bot = match get_bot(state, &input.id).await {
-            Ok(bot) => bot,
-            Err(err) => return Err(err),
-        };
-        if !works_in(&bot, project_id) {
-            return Err(invalid_params(format!(
-                "{} only works in the projects you chose for it. Add this project in its setup to use it here.",
-                bot.name
-            )));
-        }
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let outside_its_projects = || {
+        invalid_params(format!(
+            "{} only works in the projects you chose for it. Add this project in its setup to use it here.",
+            bot.name
+        ))
+    };
+    if input
+        .project_id
+        .as_ref()
+        .is_some_and(|project_id| !works_in(&bot, project_id))
+    {
+        return Err(outside_its_projects());
     }
     let project_context = match input.project_id.as_deref() {
         Some(project_id) => match state.store.get_project(project_id).await {
@@ -2686,6 +2706,12 @@ async fn start_manual(
         // A chat outside any project, such as a Scratch one, still shows the work asked for in it.
         _ => beside,
     };
+    // The thread it was asked from may name a project the request did not.
+    if let Some(place) = &place
+        && !works_at(state, &bot, place).await
+    {
+        return Err(outside_its_projects());
+    }
     let mut facts = Vec::new();
     if let Some(thread_id) = input.source_thread_id.as_deref() {
         facts.push(("source_thread".to_string(), thread_id.to_string()));
@@ -3132,7 +3158,11 @@ async fn resume_knight(state: &Arc<DaemonState>, run_id: &str) {
     } else {
         true
     };
-    if bot.paused || !project_ok || saved.request.bot_id != bot.id {
+    let place_ok = match &saved.request.place {
+        Some(place) => works_at(state, &bot, place).await,
+        None => true,
+    };
+    if bot.paused || !project_ok || !place_ok || saved.request.bot_id != bot.id {
         // The knight may not work now, but the owner still learns what may already have happened.
         if crate::bot_runner::ask_about_uncertain_actions(state, &bot, &run).await {
             return;

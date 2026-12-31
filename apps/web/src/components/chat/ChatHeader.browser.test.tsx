@@ -2,7 +2,11 @@ import { EnvironmentId, ThreadId } from "@kingscode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-const desktop = vi.hoisted(() => ({ showThreadPet: vi.fn(), petTarget: null as unknown }));
+const desktop = vi.hoisted(() => ({
+  bots: [],
+  showThreadPet: vi.fn(),
+  petTarget: null as unknown,
+}));
 vi.mock("../bots/BotDirectory", () => ({ useBotDirectory: () => desktop }));
 
 const persisted = vi.hoisted(() => ({ title: "" }));

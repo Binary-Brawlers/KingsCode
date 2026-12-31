@@ -1737,6 +1737,21 @@ impl CoreStore {
         }
     }
 
+    /// The whole final message of a finished run, when it had one.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn bot_run_report(&self, run_id: &str) -> Result<Option<String>, CoreError> {
+        match sqlx::query_scalar::<_, Option<String>>("SELECT report FROM bot_runs WHERE id = ?")
+            .bind(run_id)
+            .fetch_optional(self.db().reader())
+            .await
+        {
+            Ok(report) => Ok(report.flatten()),
+            Err(err) => Err(db_err("bot_run_report", err)),
+        }
+    }
+
     /// The newest work asked for in a thread, oldest first.
     ///
     /// # Errors

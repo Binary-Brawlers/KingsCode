@@ -1171,8 +1171,9 @@ mod tests {
         assert_eq!(updated.last_git_fetch_at_ms, Some(1_700_000_000_000));
     }
 
-    #[test]
-    fn sleep_inhibitor_toggles_holding_state_with_active_turns() {
+    // The inhibitor is a child process, which Tokio can start only inside a runtime.
+    #[tokio::test]
+    async fn sleep_inhibitor_toggles_holding_state_with_active_turns() {
         let inhibitor = SleepInhibitor::new();
         assert!(!inhibitor.is_holding());
         inhibitor.set_active_turns(1);

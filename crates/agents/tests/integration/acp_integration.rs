@@ -1506,6 +1506,42 @@ fn is_user_message(event: &DurableEvent, expected: &str) -> bool {
 }
 
 #[tokio::test]
+async fn a_checkpoint_that_ends_during_a_model_change_skips_no_setting() {
+    let (_data_dir, proj_dir, store, manager) = setup_manager().await;
+    let manager = manager.with_checkpoint_hook(std::sync::Arc::new(
+        crate::claude_integration::DelayedHook {
+            delay: Duration::from_millis(300),
+            calls: parking_lot::Mutex::new(Vec::new()),
+        },
+    ));
+    let fake_bin = ok_or_panic(fake_acp_agent_bin_path(), "build fake-acp-agent");
+    manager.set_agent_override(
+        "opencode",
+        fake_bin.to_string_lossy().into_owned(),
+        vec![
+            "--per-model-options".to_string(),
+            "--slow-config-option".to_string(),
+        ],
+    );
+    let thread_id = create_thread_in(&store, &proj_dir).await;
+    let mut sub = ok_or_panic(store.subscribe_thread(&thread_id, 0).await, "subscribe");
+    let rx = &mut sub.live_rx;
+    // The agent is up, so the next turn's model change starts at once and outlasts its checkpoint.
+    run_report_turn_without_model(&manager, rx, &thread_id).await;
+    let applied = run_report_turn(
+        &manager,
+        rx,
+        &thread_id,
+        "opus",
+        vec![config_value("effort", "high")],
+    )
+    .await;
+    // Only opus has an effort setting.
+    assert_eq!(applied, "applied: model=opus,effort=high");
+    manager.shutdown_all().await;
+}
+
+#[tokio::test]
 async fn a_steer_during_the_pre_turn_checkpoint_waits_until_the_agent_has_the_first_message() {
     let (_data_dir, proj_dir, store, manager) = setup_manager().await;
     let manager = manager.with_checkpoint_hook(std::sync::Arc::new(

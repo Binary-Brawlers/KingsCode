@@ -2037,3 +2037,119 @@ async fn a_declined_action_is_not_repeated_and_the_first_answer_counts() {
     );
     knight.db.close().await;
 }
+
+#[tokio::test]
+async fn older_runs_in_one_chat_each_keep_their_own_request_and_report() {
+    let data = ok_or_panic(tempfile::tempdir(), "data tempdir");
+    let root = ok_or_panic(tempfile::tempdir(), "bots tempdir");
+    let store = CoreStore::new(ok_or_panic(CoreDb::open(data.path()).await, "open"));
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: root.path().to_string_lossy().into_owned(),
+                name: None,
+                setup_script: None,
+            })
+            .await,
+        "add project",
+    );
+    let bot = ok_or_panic(store.create_bot(new_bot("Dara", root.path())).await, "bot");
+    let params: ThreadCreateParams = ok_or_panic(
+        serde_json::from_value(serde_json::json!({ "id": "home", "projectId": project.id })),
+        "thread params",
+    );
+    ok_or_panic(store.create_thread(params, "opencode").await, "thread");
+
+    // Put the database back to how it was before runs kept these.
+    let pool = store.db().writer();
+    for statement in [
+        "DROP INDEX knight_threads_by_parent",
+        "ALTER TABLE bot_runs DROP COLUMN asked",
+        "ALTER TABLE bot_runs DROP COLUMN report",
+    ] {
+        ok_or_panic(sqlx::query(statement).execute(pool).await, statement);
+    }
+    ok_or_panic(
+        sqlx::query("UPDATE threads SET bot_id = ? WHERE id = 'home'")
+            .bind(&bot.id)
+            .execute(pool)
+            .await,
+        "assign chat",
+    );
+    // The last two overlap, so nobody can tell whose message is whose.
+    for (id, started, finished) in [
+        ("first", 100, 200),
+        ("second", 300, 400),
+        ("third", 500, 700),
+        ("fourth", 600, 800),
+    ] {
+        ok_or_panic(
+            sqlx::query(
+                "INSERT INTO bot_runs (id, bot_id, thread_id, status, started_at_ms, finished_at_ms) \
+                 VALUES (?, ?, 'home', 'done', ?, ?)",
+            )
+            .bind(id)
+            .bind(&bot.id)
+            .bind(started)
+            .bind(finished)
+            .execute(pool)
+            .await,
+            "insert run",
+        );
+    }
+    let event = "\n<kingscode-event>\nsource: manual\n</kingscode-event>";
+    for (seq, (kind, text, at)) in (1001_i64..).zip([
+        ("user_message", format!("First task{event}"), 110),
+        ("message_completed", "First result".to_string(), 190),
+        ("message_completed", "Chat in between".to_string(), 250),
+        ("user_message", format!("Second task{event}"), 310),
+        ("message_completed", "Second result".to_string(), 390),
+        ("user_message", format!("Third task{event}"), 510),
+        ("user_message", format!("Fourth task{event}"), 610),
+        ("message_completed", "Whose result".to_string(), 690),
+    ]) {
+        ok_or_panic(
+            sqlx::query(
+                "INSERT INTO thread_events (thread_id, seq, kind, payload_json, created_at_ms) \
+                 VALUES ('home', ?, ?, ?, ?)",
+            )
+            .bind(seq)
+            .bind(kind)
+            .bind(serde_json::json!({ "text": text }).to_string())
+            .bind(at)
+            .execute(pool)
+            .await,
+            "insert event",
+        );
+    }
+    ok_or_panic(
+        sqlx::raw_sql(include_str!("../../migrations/0045_knight_threads.sql"))
+            .execute(pool)
+            .await,
+        "migrate",
+    );
+
+    let runs: Vec<(String, Option<String>, Option<String>)> = ok_or_panic(
+        sqlx::query_as("SELECT id, asked, report FROM bot_runs ORDER BY started_at_ms")
+            .fetch_all(store.db().reader())
+            .await,
+        "read runs",
+    );
+    let run = |id: &str, asked: Option<&str>, report: Option<&str>| {
+        (
+            id.to_string(),
+            asked.map(str::to_string),
+            report.map(str::to_string),
+        )
+    };
+    assert_eq!(
+        runs,
+        [
+            run("first", Some("First task"), Some("First result")),
+            run("second", Some("Second task"), Some("Second result")),
+            run("third", None, None),
+            run("fourth", None, None),
+        ]
+    );
+}

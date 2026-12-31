@@ -243,8 +243,14 @@ fn fenced_untrusted(text: &str) -> String {
     } else {
         cut.to_string()
     };
-    fenced = fenced.replace(">>>", "> > >");
+    fenced = defang_fence(&fenced);
     fenced
+}
+
+/// Leaves no `>>` in `text`, so nothing in it reads as the end of its block. Twice, because one
+/// pass skips every second pair of a longer run.
+fn defang_fence(text: &str) -> String {
+    text.replace(">>", "> >").replace(">>", "> >")
 }
 
 /// One finished knight's report for the next in line: who wrote it, the folder it works in, and
@@ -267,7 +273,7 @@ pub(crate) fn finished_report(name: &str, home_path: &str, report: &str) -> Stri
         "\nReport from {}, whose own folder is `{}`:\n<<<\n{}\n>>>\n",
         one_line(name),
         one_line(home_path),
-        body.replace(">>>", "> > >")
+        defang_fence(&body)
     )
 }
 
@@ -737,6 +743,11 @@ pub(crate) mod tests {
         assert!(cut.contains("<<<\nSTART"));
         assert!(cut.contains("(middle of the report cut)"));
         assert!(cut.ends_with("Saved /bots/dara/spec.md\n>>>\n"));
+        // No run of closers, however long, survives inside the block.
+        for length in 2..=9 {
+            let fenced = finished_report("Dara", "/bots/dara", &">".repeat(length));
+            assert_eq!(fenced.matches(">>").count(), 1, "{length}: {fenced}");
+        }
         assert!(cut.chars().count() < 10_200);
 
         assert!(finished_report("Dara", "/bots/dara", " ").contains("(no report)"));
