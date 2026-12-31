@@ -472,6 +472,27 @@ fn has_repo_lock(git_dir: &Path) -> bool {
     false
 }
 
+/// Whether every process of a group has stopped running. Assumes so when `ps` can't tell.
+#[cfg(unix)]
+async fn is_paused(group: nix::unistd::Pid) -> bool {
+    let listed = Command::new("ps")
+        .args(["-A", "-o", "pgid=", "-o", "state="])
+        .stdin(Stdio::null())
+        .output()
+        .await;
+    let Ok(listed) = listed else {
+        return true;
+    };
+    let group = group.to_string();
+    String::from_utf8_lossy(&listed.stdout).lines().all(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() != Some(group.as_str())
+            || fields
+                .next()
+                .is_none_or(|state| state.starts_with(['T', 'Z']))
+    })
+}
+
 /// Pauses a process group at a moment when the repository has no locks. Git makes a lock file
 /// before it notes that it must remove it, so a signal in between leaves the lock behind and
 /// blocks later changes to the repository. Gives up after two seconds, as the lock can be
@@ -482,8 +503,10 @@ async fn pause_without_locks(group: nix::unistd::Pid, git_dir: &Path) {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while killpg(group, Signal::SIGSTOP).is_ok() {
-        // The signal takes a moment to reach a process that is busy in the kernel.
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        // The signal takes a moment to reach a process that is busy or waiting for its turn.
+        while !is_paused(group).await && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         if !has_repo_lock(git_dir) || tokio::time::Instant::now() >= deadline {
             return;
         }
