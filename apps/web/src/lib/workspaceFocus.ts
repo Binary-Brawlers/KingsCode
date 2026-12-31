@@ -140,8 +140,52 @@ export function createWorkspaceFocusController(doc: Document) {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
     const previous = restore ? lastFocused.get(key) : undefined;
     const usable = (element: HTMLElement) =>
-      isWorkspaceElementVisible(element) && !element.matches(":disabled");
+      !element.matches(":disabled") && isWorkspaceElementVisible(element);
     const belongs = (element: HTMLElement) => workspaceArea(element) === area && usable(element);
+    const isConversation = area.dataset.workspaceArea === "conversation";
+    const attempted = new Set<HTMLElement>();
+    const tryFocus = (target: HTMLElement | undefined) => {
+      if (!target || attempted.has(target)) return false;
+      attempted.add(target);
+      target.focus({ preventScroll: true });
+      const root = target.getRootNode();
+      const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
+      if (active !== target && !target.contains(active)) return false;
+      if (target !== area && !isConversation) revealInScrollers(target);
+      // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
+      if (standsInFor(target, area)) markKeyboardArea(target);
+      return true;
+    };
+
+    // Never scroll a conversation back to a previous control, interrupting follow mode.
+    // A remembered area was itself a fallback, so try newly mounted controls first.
+    if (
+      previous &&
+      previous !== area &&
+      belongs(previous) &&
+      (!isConversation || isInScrollView(previous)) &&
+      tryFocus(previous)
+    )
+      return true;
+
+    // Only measure controls that could be the one from this surface's previous mount.
+    if (!isConversation && previous && !previous.isConnected) {
+      const label = previous.getAttribute("aria-label");
+      const text =
+        previous.matches("button") && previous.textContent?.trim() ? previous.textContent : null;
+      if (previous.id || label || text) {
+        const restored = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+          (element) =>
+            element.tagName === previous.tagName &&
+            ((previous.id && element.id === previous.id) ||
+              (label && element.getAttribute("aria-label") === label) ||
+              (text && element.textContent === text)) &&
+            belongs(element),
+        );
+        if (tryFocus(restored)) return true;
+      }
+    }
+
     // A side chat's message input sits in its own area inside the panel. Opening the
     // panel focuses it, but F6 visits that area on its own, so it moves past it here.
     // A nested timeline stands in only for its own area, never ahead of that input.
@@ -152,76 +196,34 @@ export function createWorkspaceFocusController(doc: Document) {
     ).find((element) =>
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
     );
-    const fallback = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-      (element) => element.tabIndex >= 0 && belongs(element),
-    );
-    // Panel surfaces may unmount when hidden. Recover the same named control when
-    // it mounts again, without sharing focus history between different surface tabs.
-    const restored =
-      previous && !previous.isConnected
-        ? Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-            (element) =>
-              belongs(element) &&
-              element.tagName === previous.tagName &&
-              ((previous.id && element.id === previous.id) ||
-                (previous.getAttribute("aria-label") &&
-                  element.getAttribute("aria-label") === previous.getAttribute("aria-label")) ||
-                (previous.matches("button") &&
-                  previous.textContent?.trim() &&
-                  element.textContent === previous.textContent)),
-          )
-        : undefined;
+    if (tryFocus(preferred)) return true;
+
+    const firstControl = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+        (element) => element.tabIndex >= 0 && belongs(element),
+      );
     const surface = area.querySelector<HTMLElement>("[data-right-panel-surface-content]");
-    const surfaceControl = surface
-      ? Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-          (element) => belongs(element) && element.tabIndex >= 0,
-        )
-      : undefined;
-    // Moving the timeline to an old control would also stop it following a running turn,
-    // so the conversation reuses a control only while it is still in view. A remembered
-    // area is only the fallback it was then, so controls mounted since take precedence.
-    const isConversation = area.dataset.workspaceArea === "conversation";
-    const targets = new Set([
-      previous &&
-      previous !== area &&
-      belongs(previous) &&
-      (!isConversation || isInScrollView(previous))
-        ? previous
-        : undefined,
-      isConversation ? undefined : restored,
-      preferred,
-      surfaceControl,
-      isConversation ? undefined : fallback,
-      area,
-    ]);
-    for (const target of targets) {
-      if (!target) continue;
-      target.focus({ preventScroll: true });
-      const root = target.getRootNode();
-      const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
-      if (active === target || (active && target.contains(active))) {
-        if (target !== area && !isConversation) revealInScrollers(target);
-        // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
-        if (standsInFor(target, area)) markKeyboardArea(target);
-        return true;
-      }
-    }
-    return false;
+    if (surface && tryFocus(firstControl(surface))) return true;
+    if (!isConversation && tryFocus(firstControl(area))) return true;
+    return tryFocus(area);
   };
   const focus = (name: string, restore = true, selector?: string) => {
-    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
-    );
+    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR));
+    const namedArea = (id: string) =>
+      areas.find(
+        (element) => element.dataset.workspaceArea === id && isWorkspaceElementVisible(element),
+      );
     const area =
       name === "content"
-        ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
+        ? (namedArea("composer") ??
           areas.find(
             (element) =>
-              element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
+              (element.dataset.workspaceArea === "pull-requests" || element.matches("main")) &&
+              isWorkspaceElementVisible(element),
           ) ??
-          areas.find((element) => element.dataset.workspaceArea === "conversation") ??
-          areas.find((element) => element.dataset.workspaceArea === "panel"))
-        : areas.find((element) => element.dataset.workspaceArea === name);
+          namedArea("conversation") ??
+          namedArea("panel"))
+        : namedArea(name);
     if (!area) return false;
     const surface = area.querySelector("[data-right-panel-surface-content]");
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
@@ -303,14 +305,17 @@ export function createWorkspaceFocusController(doc: Document) {
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
-      const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        (element) =>
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
-          isWorkspaceElementVisible(element) &&
-          !element.matches(":disabled"),
-      );
+      const remounted =
+        lost.id || label
+          ? Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+              (element) =>
+                element.tagName === lost.tagName &&
+                ((lost.id && element.id === lost.id) ||
+                  (label && element.getAttribute("aria-label") === label)) &&
+                !element.matches(":disabled") &&
+                isWorkspaceElementVisible(element),
+            )
+          : undefined;
       if (remounted) remounted.focus({ preventScroll: true });
       else if (!recoveryArea || !focus(recoveryArea)) focus("content");
     });

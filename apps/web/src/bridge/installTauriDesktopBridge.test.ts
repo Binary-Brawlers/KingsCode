@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  createWindowFullscreenTracker,
   installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
@@ -376,6 +377,47 @@ describe("isLocalPickFolderTarget", () => {
     expect(isLocalPickFolderTarget(localEnvId, localEnvId)).toBe(true);
     expect(isLocalPickFolderTarget(remoteEnvId, localEnvId)).toBe(false);
     expect(isLocalPickFolderTarget(remoteEnvId, null)).toBe(false);
+  });
+});
+
+describe("createWindowFullscreenTracker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("debounces resize bursts and preserves a trailing refresh behind slow IPC", async () => {
+    vi.useFakeTimers();
+    const initial = Promise.withResolvers<boolean>();
+    const isFullscreen = vi.fn(async () => false).mockReturnValueOnce(initial.promise);
+    const onResized = vi.fn().mockResolvedValue(() => {});
+    const tracker = createWindowFullscreenTracker({ isFullscreen, onResized });
+    const resize = onResized.mock.calls[0]![0] as () => void;
+    const listener = vi.fn();
+    tracker.subscribe(listener);
+
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(isFullscreen).toHaveBeenCalledTimes(1);
+    initial.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isFullscreen).toHaveBeenCalledTimes(2);
+    expect(listener.mock.calls).toEqual([[true], [false]]);
+    expect(tracker.get()).toBe(false);
+
+    isFullscreen.mockResolvedValue(true);
+    resize();
+    await vi.advanceTimersByTimeAsync(90);
+    resize();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(isFullscreen).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(isFullscreen).toHaveBeenCalledTimes(3);
+    expect(tracker.get()).toBe(true);
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(listener.mock.calls).toEqual([[true], [false], [true]]);
   });
 });
 

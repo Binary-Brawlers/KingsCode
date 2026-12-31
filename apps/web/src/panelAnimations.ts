@@ -9,8 +9,9 @@ const PanelAnimationSuppressionContext = createContext(false);
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
 export function usePanelNavigationSuppression(navigationKey: string): boolean {
+  const { active } = usePanelAnimationSettings();
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
-  const suppressed = paintedNavigationKey !== navigationKey;
+  const suppressed = active && paintedNavigationKey !== navigationKey;
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
   useEffect(() => {
@@ -45,25 +46,31 @@ export function usePanelPresence<T>(
   scopeKey: string | null,
   durationMs: PanelAnimationDurationMs,
 ): { present: boolean; value: T | null } {
-  const [present, setPresent] = useState(open);
+  const enabled = animated && durationMs > 0;
   const [retained, setRetained] = useState<{ scopeKey: string | null; value: T | null } | null>(
-    open ? { scopeKey, value } : null,
+    () => (enabled && open ? { scopeKey, value } : null),
   );
-  if (open && (retained?.scopeKey !== scopeKey || retained.value !== value)) {
-    setRetained({ scopeKey, value });
-  }
+  const exiting = enabled && !open && retained?.scopeKey === scopeKey;
 
-  if (open && !present) setPresent(true);
-  if (!open && !animated && present) setPresent(false);
-
-  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; cancel on reopen, navigation or disabled motion.
   useEffect(() => {
-    if (open || !animated) return;
-    const timeout = window.setTimeout(() => setPresent(false), durationMs);
+    if (!exiting) return;
+    const timeout = window.setTimeout(() => setRetained(null), durationMs);
     return () => window.clearTimeout(timeout);
-  }, [animated, durationMs, open]);
+  }, [exiting, durationMs]);
 
-  const retainedValue = retained?.scopeKey === scopeKey ? retained.value : null;
-  const visible = open || (animated && present && retained?.scopeKey === scopeKey);
-  return { present: visible, value: open ? value : visible ? retainedValue : null };
+  // Discard a previous animated panel once. While motion is off, even changing
+  // surfaces and scopes never populates retained state.
+  if (!enabled) {
+    if (retained !== null) setRetained(null);
+    return { present: open, value: open ? value : null };
+  }
+  if (open) {
+    if (retained?.scopeKey !== scopeKey || retained.value !== value) {
+      setRetained({ scopeKey, value });
+    }
+    return { present: true, value };
+  }
+  if (retained !== null && !exiting) setRetained(null);
+  return { present: exiting, value: exiting ? retained.value : null };
 }

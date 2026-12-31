@@ -1869,6 +1869,7 @@ pub fn run() {
                     }
                 }
                 tauri::WindowEvent::Resized(size) => {
+                    #[cfg(not(target_os = "macos"))]
                     if size.width > 0 && size.height > 0 {
                         window_bounds::sync_webview_bounds(&window_for_events);
                     }

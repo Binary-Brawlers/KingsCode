@@ -1,6 +1,7 @@
 import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { isPanelResizeDragging, subscribePanelResizeDrag } from "~/lib/panelResizeDragState";
 import { cn } from "~/lib/utils";
 
 export function MiddleTruncate({
@@ -20,14 +21,47 @@ export function MiddleTruncate({
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
+  const end = split?.tail;
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
-    // A new head can keep the same box size, so refit here, not only on resize.
+    // Fit new text before paint even during a drag, including tail-only changes.
     if (!element || head === undefined) return;
-    scheduleFit(element);
-    return observeResize(element, () => scheduleFit(element));
-  }, [head]);
+    trackHead(element);
+    let unsubscribe: (() => void) | undefined;
+    let lastHeight: number | undefined;
+    const stopResize = observeResize(element, ([entry]) => {
+      const height = entry?.contentRect.height;
+      const heightChanged = height !== lastHeight;
+      lastHeight = height;
+      if (!isPanelResizeDragging()) {
+        // Pointer-up may commit one final width before ResizeObserver delivers
+        // it. The settle microtask already fitted that box, including the ellipsis.
+        if (
+          !heightChanged &&
+          entry &&
+          fittedWidths.get(element) === Math.round(entry.contentRect.width)
+        ) {
+          return;
+        }
+        scheduleFit(element);
+        return;
+      }
+      // Subscribe only while dirty. All deferred heads join the same fit microtask.
+      if (unsubscribe) return;
+      unsubscribe = subscribePanelResizeDrag((dragging) => {
+        if (dragging) return;
+        unsubscribe?.();
+        unsubscribe = undefined;
+        scheduleFit(element);
+      });
+    });
+    return () => {
+      stopResize();
+      unsubscribe?.();
+      untrackHead(element);
+    };
+  }, [head, end]);
   return (
     <span
       {...(showTitle ? { title: value } : {})}
@@ -64,6 +98,50 @@ export function MiddleTruncate({
 // head's write. Heads queued in one commit or resize delivery fit together in a microtask,
 // still before paint: all reads, then all writes.
 const pendingFits = new Set<HTMLElement>();
+const fittedWidths = new WeakMap<HTMLElement, number>();
+const mountedHeads = new Set<HTMLElement>();
+let typographyObserver: MutationObserver | undefined;
+
+// Glyph boundaries can move even when the head's content box stays the same.
+function refitForTypography() {
+  for (const head of mountedHeads) {
+    fittedWidths.delete(head);
+    if (head.isConnected) scheduleFit(head);
+  }
+}
+
+function trackHead(head: HTMLElement) {
+  mountedHeads.add(head);
+  scheduleFit(head);
+  if (mountedHeads.size !== 1) return;
+  document.fonts?.addEventListener("loadingdone", refitForTypography);
+  if (typeof MutationObserver === "undefined") return;
+  typographyObserver = new MutationObserver((records) => {
+    if (
+      records.some(
+        ({ attributeName }) =>
+          attributeName === "class" ||
+          attributeName === "style" ||
+          attributeName === "data-theme-id" ||
+          attributeName?.startsWith("data-font-"),
+      )
+    ) {
+      refitForTypography();
+    }
+  });
+  // Only observe the root. MutationObserver's attributeFilter cannot match prefixes.
+  typographyObserver.observe(document.documentElement, { attributes: true });
+}
+
+function untrackHead(head: HTMLElement) {
+  pendingFits.delete(head);
+  fittedWidths.delete(head);
+  mountedHeads.delete(head);
+  if (mountedHeads.size !== 0) return;
+  typographyObserver?.disconnect();
+  typographyObserver = undefined;
+  document.fonts?.removeEventListener("loadingdone", refitForTypography);
+}
 
 function scheduleFit(head: HTMLElement) {
   if (pendingFits.size === 0) queueMicrotask(fitPendingHeads);
@@ -80,7 +158,11 @@ function fitPendingHeads() {
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
   heads.forEach((head, index) => head.toggleAttribute("data-overflow", overflowing[index]));
-  const slacks = heads.map((head, index) => (overflowing[index] ? measureSlack(head) : 0));
+  const slacks = heads.map((head, index) => {
+    if (overflowing[index]) return measureSlack(head);
+    fittedWidths.delete(head);
+    return 0;
+  });
   heads.forEach((head, index) => {
     const slack = slacks[index]!;
     head.style.clipPath = slack > 0 ? `inset(-0.25em ${slack}px -0.25em 0)` : "";
@@ -94,6 +176,7 @@ function measureSlack(head: HTMLElement) {
   const range = document.createRange();
   const left = head.getBoundingClientRect().left;
   const width = head.clientWidth;
+  fittedWidths.set(head, width);
   const widthTo = (end: number) => {
     range.setStart(text, 0);
     range.setEnd(text, end);

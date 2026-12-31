@@ -17,7 +17,7 @@ import {
 } from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { useResizeDrag } from "~/hooks/useResizeDrag";
+import { useResizeDrag, type ResizeBounds } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
@@ -52,7 +52,7 @@ type SidebarContextProps = {
 
 type SidebarResizableOptions = {
   collapseOnResize?: boolean;
-  maxWidth?: number;
+  maxWidth?: number | (() => number);
   minWidth?: number;
   onResize?: (width: number) => void;
   shouldAcceptWidth?: (context: {
@@ -62,23 +62,17 @@ type SidebarResizableOptions = {
     side: "left" | "right";
     sidebarRoot: HTMLElement;
     wrapper: HTMLElement;
+    wrapperWidth: number;
   }) => boolean;
   storageKey?: string;
 };
 
 type SidebarResolvedResizableOptions = {
   collapseOnResize: boolean;
-  maxWidth: number;
+  maxWidth: number | (() => number);
   minWidth: number;
   onResize?: (width: number) => void;
-  shouldAcceptWidth?: (context: {
-    currentWidth: number;
-    nextWidth: number;
-    rail: HTMLButtonElement;
-    side: "left" | "right";
-    sidebarRoot: HTMLElement;
-    wrapper: HTMLElement;
-  }) => boolean;
+  shouldAcceptWidth?: NonNullable<SidebarResizableOptions["shouldAcceptWidth"]>;
   storageKey: string | null;
 };
 
@@ -463,8 +457,25 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
   );
 }
 
-function clampSidebarWidth(width: number, options: SidebarResolvedResizableOptions): number {
-  return Math.max(options.minWidth, Math.min(width, options.maxWidth));
+function sidebarResizeBounds(options: SidebarResolvedResizableOptions) {
+  return {
+    min: options.minWidth,
+    max: typeof options.maxWidth === "function" ? options.maxWidth() : options.maxWidth,
+  };
+}
+
+function useRefreshSidebarBounds(
+  readBounds: React.RefObject<(() => ResizeBounds) | null>,
+  refresh: (bounds: ResizeBounds) => void,
+) {
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- refresh only an active pointer session when the viewport changes
+  React.useEffect(() => {
+    const onResize = () => {
+      if (readBounds.current) refresh(readBounds.current());
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [readBounds, refresh]);
 }
 
 function commitSidebarWidth(
@@ -488,6 +499,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const gt = useGT();
   const [near, setNear] = React.useState(false);
   const suppressClick = React.useRef(false);
+  const readBounds = React.useRef<(() => ResizeBounds) | null>(null);
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
@@ -495,12 +507,13 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
     if (!wrapper || !container || !gap) return null;
+    readBounds.current = () => ({ min: 0, max: sidebarResizeBounds(options).max });
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
     return {
       width: 0,
       edge: "right",
-      bounds: { min: 0, max: options.maxWidth },
+      bounds: readBounds.current(),
       cancelOnInterrupt: true,
       resize(nextWidth) {
         const shouldRestore = nextWidth >= 48;
@@ -508,7 +521,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
           restorePending = shouldRestore;
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
-        const width = clampSidebarWidth(nextWidth, options);
+        const width = Math.max(options.minWidth, nextWidth);
         container.style.left = restorePending ? "0px" : `${-width}px`;
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
@@ -524,6 +537,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
         }
       },
       cleanup() {
+        readBounds.current = null;
         delete wrapper.dataset.sidebarDragState;
         container.style.removeProperty("left");
         for (const element of [container, gap]) {
@@ -533,6 +547,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
     };
   });
+  useRefreshSidebarBounds(readBounds, resize.refresh);
   const { ref: handleRef, ...drag } = resize;
   return (
     <div
@@ -589,6 +604,7 @@ function SidebarRail({
   const canResize = resolvedResizable !== null && open;
   const railLabel = canResize ? gt("Resize Sidebar") : gt("Toggle Sidebar");
   const railTitle = canResize ? gt("Drag to resize sidebar") : gt("Toggle Sidebar");
+  const readBounds = React.useRef<(() => ResizeBounds) | null>(null);
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     const options = resolvedResizable;
     if (!options || !open) return null;
@@ -602,9 +618,20 @@ function SidebarRail({
 
     const side = sidebarInstance?.side ?? "left";
     const canCollapse = open && side === "left" && options.collapseOnResize;
+    // Both measurements are stable across pointer moves. Refresh the active session
+    // even when the displayed width is clamped and React skips the window resize.
+    const bounds = sidebarResizeBounds(options);
+    let wrapperWidth = wrapper.clientWidth;
+    readBounds.current = () => {
+      wrapperWidth = wrapper.clientWidth;
+      return sidebarResizeBounds(options);
+    };
+    let width = Math.max(
+      bounds.min,
+      Math.min(sidebarContainer.getBoundingClientRect().width, bounds.max),
+    );
     let collapsePending = false;
     if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
-    let width = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
     // Write width only to gap/container during drag; inherited --sidebar-width restyles the whole app, so
     // update it at commit.
     const widthTargets = [
@@ -629,7 +656,7 @@ function SidebarRail({
     return {
       width,
       edge: side === "left" ? "right" : "left",
-      bounds: { min: options.minWidth, max: options.maxWidth },
+      bounds,
       cancelOnInterrupt: canCollapse,
       resize(nextWidth, rawWidth) {
         const shouldCollapse =
@@ -646,6 +673,7 @@ function SidebarRail({
             side,
             sidebarRoot,
             wrapper,
+            wrapperWidth,
           }) ?? true;
         if (accepted) {
           width = nextWidth;
@@ -655,10 +683,12 @@ function SidebarRail({
       },
       finish(finalWidth, moved) {
         suppressClickRef.current = moved;
+        if (!moved) return;
         commitSidebarWidth(wrapper, options, finalWidth);
-        if (moved && collapsePending) setOpen(false);
+        if (collapsePending) setOpen(false);
       },
       cleanup() {
+        readBounds.current = null;
         if (canCollapse) {
           delete wrapper.dataset.sidebarDragState;
           sidebarContainer.style.removeProperty("left");
@@ -670,6 +700,7 @@ function SidebarRail({
       },
     };
   });
+  useRefreshSidebarBounds(readBounds, resize.refresh);
   // Collapsing mid-drag abandons the drag instead of committing a width to a hidden sidebar.
   // Created once: a new ref callback would run the old one's cleanup, which ends a live drag.
   const [railRef] = React.useState(() => {
@@ -873,7 +904,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left outline-hidden ring-ring transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground",
+  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left outline-hidden ring-ring group-data-[collapsible=icon]:transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground",
   {
     defaultVariants: {
       size: "default",

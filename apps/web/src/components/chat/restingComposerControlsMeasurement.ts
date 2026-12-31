@@ -1,53 +1,61 @@
 import type { RestingComposerControlsMeasurement } from "../composerFooterLayout";
 
+/** Root appearance settings and the sm breakpoint can change text, spacing
+ * and control sizes without changing the available inline size. */
+export function observeTypographyChanges(invalidate: () => void): () => void {
+  const appearance = new MutationObserver(invalidate);
+  appearance.observe(document.documentElement, {
+    attributeFilter: ["class", "style", "data-theme-id", "data-density"],
+  });
+  const desktop = window.matchMedia("(min-width: 40rem)");
+  desktop.addEventListener("change", invalidate);
+  document.fonts.addEventListener("loadingdone", invalidate);
+  return () => {
+    appearance.disconnect();
+    desktop.removeEventListener("change", invalidate);
+    document.fonts.removeEventListener("loadingdone", invalidate);
+  };
+}
+
 function elementOuterWidth(element: HTMLElement): number {
   const width = element.getBoundingClientRect().width;
   if (width === 0) return 0;
-  const style = getComputedStyle(element);
-  return (
-    width +
-    (Number.parseFloat(style.marginInlineStart) || 0) +
-    (Number.parseFloat(style.marginInlineEnd) || 0)
-  );
+  return width + inlineMarginWidth(getComputedStyle(element));
 }
 
-function elementInlineMarginWidth(element: HTMLElement): number {
-  const style = getComputedStyle(element);
+function inlineMarginWidth(style: CSSStyleDeclaration): number {
   return (
     (Number.parseFloat(style.marginInlineStart) || 0) +
     (Number.parseFloat(style.marginInlineEnd) || 0)
   );
 }
 
-function providerModelPickerNaturalWidth(picker: HTMLElement): number {
-  const renderedWidth = picker.getBoundingClientRect().width;
-  if (renderedWidth === 0) return 0;
+function providerModelPickerWidths(picker: HTMLElement) {
   const style = getComputedStyle(picker);
+  const margin = inlineMarginWidth(style);
+  const minimum = (Number.parseFloat(style.minWidth) || 0) + margin;
+  const renderedWidth = picker.getBoundingClientRect().width;
+  if (renderedWidth === 0) return { natural: 0, minimum };
   const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');
-  const labelIsCollapsed = label?.clientWidth === 0 && getComputedStyle(label).flexGrow === "0";
-  // A label with its own max width, such as a long model name, never grows past it.
-  const labelMaxWidth = label ? Number.parseFloat(getComputedStyle(label).maxWidth) : Number.NaN;
-  const hiddenLabelWidth =
-    label && !labelIsCollapsed
-      ? Math.max(
-          0,
-          Math.min(
-            label.scrollWidth,
-            Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
-          ) - label.clientWidth,
-        )
-      : 0;
+  let hiddenLabelWidth = 0;
+  if (label) {
+    const labelStyle = getComputedStyle(label);
+    const width = label.clientWidth;
+    if (width !== 0 || labelStyle.flexGrow !== "0") {
+      // Long model names never grow past the label's own max width.
+      const limit = Number.parseFloat(labelStyle.maxWidth);
+      const natural = Number.isFinite(limit)
+        ? Math.min(label.scrollWidth, limit)
+        : label.scrollWidth;
+      hiddenLabelWidth = Math.max(0, natural - width);
+    }
+  }
   const maxWidth = Number.parseFloat(style.maxWidth);
   const naturalWidth = Math.min(
     renderedWidth + hiddenLabelWidth,
     Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
   );
-  return naturalWidth + elementInlineMarginWidth(picker);
-}
-
-function providerModelPickerMinimumWidth(picker: HTMLElement): number {
-  const minWidth = Number.parseFloat(getComputedStyle(picker).minWidth) || 0;
-  return minWidth + elementInlineMarginWidth(picker);
+  return { natural: naturalWidth + margin, minimum };
 }
 
 function controlBlockWidths(block: HTMLElement): { natural: number; iconOnly: number } {
@@ -89,14 +97,12 @@ export function measureRestingComposerControls(
   const separatorAndGapWidth = separatorWidth > 0 ? separatorWidth + gap : 0;
   const blocks = Array.from(controls.querySelectorAll<HTMLElement>("[data-resting-block]"));
   const widths = blocks.map(controlBlockWidths);
+  const pickerWidths = picker ? providerModelPickerWidths(picker) : null;
+  const natural = pickerWidths?.natural ?? elementOuterWidth(leadingControl);
   return {
     gap,
-    naturalFixedWidth:
-      (picker ? providerModelPickerNaturalWidth(picker) : elementOuterWidth(leadingControl)) +
-      separatorAndGapWidth,
-    minimumFixedWidth:
-      (picker ? providerModelPickerMinimumWidth(picker) : elementOuterWidth(leadingControl)) +
-      separatorAndGapWidth,
+    naturalFixedWidth: natural + separatorAndGapWidth,
+    minimumFixedWidth: (pickerWidths?.minimum ?? natural) + separatorAndGapWidth,
     blockWidths: widths.map((width) => width.natural),
     iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
     overflowWidth: overflow ? elementOuterWidth(overflow) : 0,

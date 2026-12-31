@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import {
+  createCanvasModelSelector,
+  createChatCanvasStore,
+  resolveTimelineEndInset,
+} from "./canvasStore";
+import { settleListScroll, startTimelinePositionRestore } from "./useTimelinePositionRestore";
 import {
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapCurrentIndex,
@@ -418,5 +424,143 @@ describe("resolveTimelineMinimapCurrentIndex (binary search)", () => {
         }
       }
     }
+  });
+});
+
+describe("timeline canvas subscription", () => {
+  it("keeps the inset constant across width changes until a lower preview overlaps", () => {
+    const store = createChatCanvasStore();
+    const { measurements, setMeasurements } = store.getState();
+    const size = { ...measurements, height: 800, composerHeight: 80 };
+    const inputs = { rightPanelOpen: false, threadRef: null, detailsCardInlineOpen: false };
+    const preview = {
+      key: "player",
+      width: 320,
+      source: { width: 320, height: 180 },
+      position: null,
+    };
+    const select = createCanvasModelSelector({ ...inputs, preview });
+    for (const width of [1400, 1399, 1398]) {
+      setMeasurements({ ...size, width }, false);
+      const model = select(store.getState());
+      expect(select(store.getState())).toBe(model);
+      expect(model.container.width).toBe(width);
+      expect(resolveTimelineEndInset(80, model)).toBe(80);
+    }
+    setMeasurements({ ...size, width: 700 }, true);
+    // Switching panels selects the remembered width even before a fresh measurement.
+    expect(select(store.getState()).container.width).toBe(1398);
+    const narrow = { ...inputs, rightPanelOpen: true };
+    const lower = createCanvasModelSelector({ ...narrow, preview })(store.getState());
+    expect(resolveTimelineEndInset(80, lower)).toBe(80 + 180 + 12);
+    expect(resolveTimelineEndInset(300, lower)).toBe(300);
+    const upper = createCanvasModelSelector({
+      ...narrow,
+      preview: { ...preview, position: { x: 20, y: 20 } },
+    })(store.getState());
+    expect(upper.layout.overlapsChat).toBe(true);
+    expect(resolveTimelineEndInset(80, upper)).toBe(80);
+  });
+});
+
+describe("timeline position reconciliation", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubFrames() {
+    const request = vi.fn<(frame: FrameRequestCallback) => number>().mockReturnValue(1);
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", request);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    return { request, cancel };
+  }
+
+  function startRestore() {
+    const release = vi.fn();
+    const unsubscribe = vi.fn();
+    const cancelScroll = vi.fn();
+    const onPositioned = vi.fn();
+    type Options = Parameters<typeof startTimelinePositionRestore>[0];
+    const stop = startTimelinePositionRestore({
+      list: {
+        getState: () => ({ data: [] }),
+        scrollToEnd: () => Promise.resolve(),
+        getScrollableNode: () => ({ scrollTop: 200, scrollHeight: 800, clientHeight: 600 }),
+        cancelScroll,
+      } as unknown as Options["list"],
+      viewport: {
+        holdProgrammaticScroll: () => release,
+        subscribe: () => unsubscribe,
+      } as unknown as Options["viewport"],
+      listIdentityKey: "next",
+      listOpenedOn: null,
+      rememberedPosition: undefined,
+      citationPending: false,
+      releaseForFind: false,
+      onPositioned,
+    });
+    return { stop, release, unsubscribe, cancelScroll, onPositioned };
+  }
+
+  it("cancels a superseded restore's frame and releases its scroll hold once", async () => {
+    const { request, cancel } = stubFrames();
+    const { stop, release, unsubscribe, cancelScroll, onPositioned } = startRestore();
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(1);
+    stop();
+    stop();
+    await Promise.resolve();
+    expect(cancel).toHaveBeenCalledWith(1);
+    expect(cancelScroll).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(onPositioned).not.toHaveBeenCalled();
+  });
+
+  it("leaves live follow alone when cleaning up a completed restore", async () => {
+    const { request } = stubFrames();
+    const { stop, release, cancelScroll, onPositioned } = startRestore();
+    await Promise.resolve();
+    request.mock.calls[0]![0](0);
+    request.mock.calls[1]![0](16);
+    await Promise.resolve();
+    expect(onPositioned).toHaveBeenCalledWith("next");
+    stop();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(cancelScroll).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not queue a frame when an interrupted correction resolves late", async () => {
+    const { request } = stubFrames();
+    const controller = new AbortController();
+    const correction = Promise.withResolvers<void>();
+    const list = {
+      getScrollableNode: () => ({ scrollTop: 0 }) as HTMLElement,
+      scrollToOffset: vi.fn(() => correction.promise),
+    };
+    const settled = settleListScroll(list, () => 100, controller.signal);
+    request.mock.calls[0]![0](0);
+    expect(list.scrollToOffset).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await settled;
+    correction.resolve();
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops after two stable frames for live follow", async () => {
+    const { request } = stubFrames();
+    const list = {
+      getScrollableNode: () => ({ scrollTop: 99.5 }) as HTMLElement,
+      scrollToOffset: vi.fn(() => Promise.resolve()),
+    };
+    const settled = settleListScroll(list, () => 100, () => false);
+    request.mock.calls[0]![0](0);
+    request.mock.calls[1]![0](16);
+    await settled;
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(list.scrollToOffset).not.toHaveBeenCalled();
   });
 });
