@@ -158,6 +158,35 @@ describe("buildUpdaterManifest", () => {
   });
 });
 
+describe("release.mjs updater-config", () => {
+  const script = path.join(repoRoot, "scripts/release/release.mjs");
+
+  it("omits build overrides by default and clears beforeBuildCommand with --skip-before-build", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kingscode-updater-config-"));
+    try {
+      const defaultOut = path.join(dir, "default.json");
+      const skipOut = path.join(dir, "skip.json");
+      const env = {
+        ...process.env,
+        TAURI_UPDATER_PUBKEY: "",
+        TAURI_SIGNING_PRIVATE_KEY: "",
+        APPLE_SIGNING_IDENTITY: "Developer ID Application: Test",
+      };
+      execFileSync("node", [script, "updater-config", "--out", defaultOut], { env });
+      execFileSync("node", [script, "updater-config", "--skip-before-build", "--out", skipOut], {
+        env,
+      });
+      assert.deepEqual(JSON.parse(fs.readFileSync(defaultOut, "utf8")), { bundle: {} });
+      assert.deepEqual(JSON.parse(fs.readFileSync(skipOut, "utf8")), {
+        bundle: {},
+        build: { beforeBuildCommand: "" },
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("asset names and checksums", () => {
   it("names assets by version and target", () => {
     assert.equal(
