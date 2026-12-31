@@ -150,10 +150,14 @@ impl CoreDb {
         };
 
         if let Err(err) = sqlx::migrate!("./migrations").run(&writer).await {
+            // A rollback can restore the backup immediately after a rejected migration.
+            // Wait for SQLite to release the WAL file before Windows tries to remove it.
+            writer.close().await;
             return Err(CoreError::Database(format!("run migrations: {err}")));
         }
 
         if let Err(err) = ensure_file_0600(&db_path) {
+            writer.close().await;
             return Err(err);
         }
 
@@ -173,7 +177,10 @@ impl CoreDb {
             .await
         {
             Ok(pool) => pool,
-            Err(err) => return Err(CoreError::Database(format!("open reader pool: {err}"))),
+            Err(err) => {
+                writer.close().await;
+                return Err(CoreError::Database(format!("open reader pool: {err}")));
+            }
         };
 
         Ok(Self {
