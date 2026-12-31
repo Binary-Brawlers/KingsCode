@@ -1,9 +1,15 @@
 import type { ScopedThreadRef } from "@kingscode/contracts";
 import { createStore } from "zustand";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+
+/** The inline details card's measured full-density height at a card width. */
+export interface DetailsCardMeasurement {
+  readonly threadRef: ScopedThreadRef;
+  readonly width: number;
+  readonly fullContentHeight: number;
+}
 
 interface CanvasEdges {
   readonly left: number;
@@ -184,4 +190,43 @@ export function resolveChatCanvasModel({
     detailsCardPlacement,
     detailsCardMode,
   };
+}
+
+/**
+ * Share one geometry snapshot across the DOM writer and the React selectors.
+ * Bind inputs at render time so a thread switch uses its remembered panel width
+ * immediately, before the new canvas has been measured.
+ */
+export function createCanvasModelSelector({
+  rightPanelOpen,
+  ...inputs
+}: {
+  rightPanelOpen: boolean;
+  threadRef: ScopedThreadRef | null;
+  preview: ChatCanvasPreview | null;
+  detailsCardInlineOpen: boolean;
+}) {
+  let previous: ChatCanvasStoreState | undefined;
+  let model: ReturnType<typeof resolveChatCanvasModel>;
+  return (state: ChatCanvasStoreState) => {
+    if (previous !== state) {
+      model = resolveChatCanvasModel({
+        ...inputs,
+        measurements: selectCanvasMeasurements(state, rightPanelOpen),
+        detailsCardMeasurement: state.detailsCardMeasurement,
+      });
+      previous = state;
+    }
+    return model;
+  };
+}
+
+// Only a floating preview over the lower half can obscure the timeline's last rows.
+export function resolveTimelineEndInset(
+  composerInset: number,
+  { layout, container }: ReturnType<typeof resolveChatCanvasModel>,
+) {
+  const frame = layout.overlapsChat ? layout.frame : null;
+  if (!frame || frame.y + frame.height / 2 < container.height / 2) return composerInset;
+  return Math.max(composerInset, Math.ceil(container.height - frame.y));
 }

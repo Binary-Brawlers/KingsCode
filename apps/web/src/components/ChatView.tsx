@@ -315,7 +315,6 @@ import {
   useThreadStatus,
   useThreadHistory,
   useQuietThreadShell,
-  useThreadShells,
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -3469,18 +3468,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const boardsSupported = serverConfig?.environment.capabilities.boards === true;
-  const allThreadShells = useThreadShells();
-  const projectThreadsForBoard = activeProject
-    ? allThreadShells
-        .filter(
-          (t) =>
-            t.environmentId === activeProject.environmentId &&
-            t.projectId === activeProject.id &&
-            !t.archivedAt,
-        )
-        .slice(0, 20)
-        .map((t) => ({ id: t.id, title: t.title || gt("Untitled thread") }))
-    : [];
   const handleAttachSketchToComposer: SketchAttachHandler = (result, board) => {
     const draftStore = useComposerDraftStore.getState();
     // Sending a board's edits again before the message goes out replaces the earlier copy.
@@ -3875,9 +3862,10 @@ export default function ChatView(props: ChatViewProps) {
       board={
         boardsSupported
           ? {
-              projectId: activeProject?.id ?? null,
+              projectRef: activeProject
+                ? scopeProjectRef(activeProject.environmentId, activeProject.id)
+                : null,
               cwd: activeWorkspaceRoot,
-              projectThreads: projectThreadsForBoard,
               onAttachToComposer: handleAttachSketchToComposerStable,
               onStartThreadFromSelection: handleStartThreadFromBoardSelectionStable,
             }

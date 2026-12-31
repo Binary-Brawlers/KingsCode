@@ -20,6 +20,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   memo,
+  useCallback,
   useImperativeHandle,
   useRef,
   useState,
@@ -57,6 +58,7 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
+import { observeTypographyChanges } from "./chat/restingComposerControlsMeasurement";
 import { ComposerControl } from "./chat/ComposerControl";
 import {
   Menu,
@@ -502,11 +504,15 @@ function animateLabelWidths(
   animations.clear();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
+  // Read every destination before starting an animation that can resize its siblings.
+  const destinations = new Map<HTMLElement, number>();
   for (const [label, previousRect] of previousRects) {
     if (!label.isConnected) continue;
     const nextWidth = label.getBoundingClientRect().width;
-    if (Math.abs(previousRect.width - nextWidth) < 0.5) continue;
-
+    if (Math.abs(previousRect.width - nextWidth) >= 0.5) destinations.set(label, nextWidth);
+  }
+  for (const [label, nextWidth] of destinations) {
+    const previousRect = previousRects.get(label)!;
     const animation = label.animate(
       [
         { width: `${previousRect.width}px`, maxWidth: `${previousRect.width}px` },
@@ -529,68 +535,72 @@ function animateLabelWidths(
   }
 }
 
-/**
- * Whether the strip's labels must collapse to icons. The strip is measured when
- * it, a control group or a hosted control resizes, when its text or children
- * change, and when fonts load, which covers everything the widths depend on.
- */
+function measureContextStrip(current: HTMLDivElement) {
+  const stripStyle = getComputedStyle(current);
+  const padding =
+    (Number.parseFloat(stripStyle.paddingInlineStart) || 0) +
+    (Number.parseFloat(stripStyle.paddingInlineEnd) || 0);
+  const contentWidth = (parent: Element): number => {
+    const gap = Number.parseFloat(getComputedStyle(parent).columnGap) || 0;
+    let width = 0;
+    let counted = 0;
+    for (const child of parent.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const childWidth = child.offsetWidth;
+      if (childWidth === 0) continue;
+      const style = getComputedStyle(child);
+      const position = style.position;
+      if (position === "absolute" || position === "fixed") continue;
+      width +=
+        childWidth +
+        (Number.parseFloat(style.marginInlineStart) || 0) +
+        (Number.parseFloat(style.marginInlineEnd) || 0);
+      counted += 1;
+    }
+    return width + gap * Math.max(0, counted - 1);
+  };
+  const stripGap = Number.parseFloat(stripStyle.columnGap) || 0;
+  let needed = 0;
+  let groups = 0;
+  for (const child of current.children) {
+    if (!(child instanceof HTMLElement)) continue;
+    const width = contentWidth(child);
+    if (width <= 1) continue;
+    groups += 1;
+    needed += width;
+  }
+  needed += stripGap * Math.max(0, groups - 1);
+  const range = document.createRange();
+  for (const label of current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)) {
+    needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
+  }
+  return { needed, padding };
+}
+
 function useLabelsOverflow(): readonly [
   attach: (element: HTMLDivElement | null) => (() => void) | undefined,
   overflows: boolean,
 ] {
   const [overflows, setOverflows] = useState(false);
 
-  const attach = (current: HTMLDivElement | null) => {
+  const attach = useCallback((current: HTMLDivElement | null) => {
     if (!current) return;
     const labelAnimations = new Map<HTMLElement, Animation>();
 
+    let natural: ReturnType<typeof measureContextStrip> | undefined;
     const measure = () => {
       // The committed attribute, not render state, so a stale closure cannot misread it.
       const compact = current.hasAttribute("data-compact");
       const stripWidth = current.clientWidth;
-      if (stripWidth === 0) return;
-      const stripStyle = getComputedStyle(current);
-      const available =
-        stripWidth -
-        (Number.parseFloat(stripStyle.paddingInlineStart) || 0) -
-        (Number.parseFloat(stripStyle.paddingInlineEnd) || 0);
-      const contentWidth = (parent: Element): number => {
-        const gap = Number.parseFloat(getComputedStyle(parent).columnGap) || 0;
-        let width = 0;
-        let counted = 0;
-        for (const child of parent.children) {
-          if (!(child instanceof HTMLElement)) continue;
-          if (child.offsetWidth === 0) continue;
-          const style = getComputedStyle(child);
-          const position = style.position;
-          if (position === "absolute" || position === "fixed") continue;
-          width +=
-            child.offsetWidth +
-            (Number.parseFloat(style.marginInlineStart) || 0) +
-            (Number.parseFloat(style.marginInlineEnd) || 0);
-          counted += 1;
-        }
-        return width + gap * Math.max(0, counted - 1);
-      };
-      const stripGap = Number.parseFloat(stripStyle.columnGap) || 0;
-      let needed = 0;
-      let groups = 0;
-      for (const child of current.children) {
-        if (!(child instanceof HTMLElement)) continue;
-        const width = contentWidth(child);
-        if (width <= 1) continue;
-        groups += 1;
-        needed += width;
+      if (stripWidth === 0) {
+        natural = undefined;
+        return;
       }
-      needed += stripGap * Math.max(0, groups - 1);
-      const range = document.createRange();
-      for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
-        needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
-      }
+      if (!natural) natural = measureContextStrip(current);
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,
-        neededWidth: needed,
-        availableWidth: available,
+        neededWidth: natural.needed,
+        availableWidth: stripWidth - natural.padding,
       });
       if (nextOverflows === compact) return;
       const previousRects = new Map(
@@ -602,38 +612,45 @@ function useLabelsOverflow(): readonly [
       animateLabelWidths(previousRects, labelAnimations);
     };
 
-    let stopResize = () => {};
-    const observeSizes = () => {
-      stopResize();
-      stopResize = observeResize(
-        [
-          current,
-          ...Array.from(current.children),
-          ...Array.from(current.querySelectorAll(COMPOSER_CONTEXT_LABEL_SELECTOR)),
-        ],
-        measure,
-      );
+    const invalidate = () => {
+      natural = undefined;
+      measure();
     };
-    observeSizes();
-    // Text and control changes alter natural widths without resizing a hidden
-    // or squeezed label, so they re-measure too. Only added or removed elements
-    // can change the observed set; re-subscribing delivers a measure itself.
+    // The composer container query swaps the combined selector for separate
+    // controls. Its group changes height when shown/hidden. Ignore flex width
+    // changes and animated label sizes, which leave natural widths intact.
+    const heights = new WeakMap<Element, number>();
+    const onResize = (entries: readonly ResizeObserverEntry[]) => {
+      for (const { target, contentRect } of entries) {
+        const previous = heights.get(target);
+        heights.set(target, contentRect.height);
+        if (previous !== undefined && previous !== contentRect.height) natural = undefined;
+      }
+      measure();
+    };
+    const observeGroups = () => observeResize([current, ...current.children], onResize);
+    let stopResize = observeGroups();
     const mutations = new MutationObserver((records) => {
-      const elementsChanged = records.some((record) =>
-        [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element),
-      );
-      if (elementsChanged) observeSizes();
-      else measure();
+      if (records.some((record) => record.target === current && record.type === "childList")) {
+        stopResize();
+        stopResize = observeGroups();
+      }
+      invalidate();
     });
-    mutations.observe(current, { childList: true, characterData: true, subtree: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    mutations.observe(current, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributeFilter: ["class", "data-density"],
+    });
+    const stopTypography = observeTypographyChanges(invalidate);
     return () => {
       stopResize();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      stopTypography();
       for (const animation of labelAnimations.values()) animation.cancel();
     };
-  };
+  }, []);
 
   return [attach, overflows] as const;
 }

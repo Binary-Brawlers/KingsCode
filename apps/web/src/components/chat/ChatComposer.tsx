@@ -234,7 +234,7 @@ import { creationName, recruitTeam, startKnights, taskFiles } from "./knightTask
 import { prepareKnight } from "./knightCreation";
 import { NewBotDialog, type ChatKnightDraft } from "../bots/NewBotDialog";
 import { BotKnight } from "../knights/BotKnight";
-import { useBotDirectory } from "../bots/BotDirectory";
+import { useBotCatalog } from "../bots/BotDirectory";
 import { useBotModelChoices } from "../bots/BotModelPicker";
 import { taskModelSelection } from "../bots/botModel.logic";
 import { BotQuickModelButton } from "../bots/BotQuickModelButton";
@@ -1175,7 +1175,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const { bots: directoryBots, showCompanion, environmentId: botEnvironmentId } = useBotDirectory();
+  const { bots: directoryBots, showCompanion, environmentId: botEnvironmentId } = useBotCatalog();
   const { entries: botModelEntries } = useBotModelChoices();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
   const [manualSummonOverrides, setManualSummonOverrides] = useState<

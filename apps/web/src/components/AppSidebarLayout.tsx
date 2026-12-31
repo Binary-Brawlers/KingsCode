@@ -75,10 +75,6 @@ function subscribeToViewportWidth(onChange: () => void): () => void {
   return () => window.removeEventListener("resize", onChange);
 }
 
-function readViewportWidth(): number {
-  return window.innerWidth;
-}
-
 // Cache the synchronous fullscreen IPC read until subscription.
 let windowFullscreenSnapshot: boolean | null = null;
 
@@ -436,11 +432,14 @@ export function AppSidebarLayout({
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
-  // A clamped drag may not change width, so viewport changes need a separate subscription.
-  const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  // Keep the preference intact across window resizes. Only the displayed width is reactive.
+  const readSidebarMaximumWidth = () =>
+    resolveThreadSidebarMaximumWidth(window.innerWidth, sidebarMinimumWidth);
+  const displayedSidebarWidth = useSyncExternalStore(subscribeToViewportWidth, () =>
+    clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, readSidebarMaximumWidth()),
+  );
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -459,7 +458,7 @@ export function AppSidebarLayout({
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${displayedSidebarWidth}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -484,11 +483,11 @@ export function AppSidebarLayout({
               aria-label={gt("Threads")}
               resizable={{
                 collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
+                maxWidth: readSidebarMaximumWidth,
                 minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapperWidth }) =>
                   nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  wrapperWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}

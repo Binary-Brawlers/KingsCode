@@ -390,24 +390,46 @@ export function installWindowCloseShortcutGuard(
  * Mirrors the window's fullscreen state for the bridge's synchronous getter. macOS hides the
  * traffic lights in fullscreen, so the sidebar drops their reserved inset only when this flips.
  */
-function createWindowFullscreenTracker() {
+export function createWindowFullscreenTracker(
+  appWindow: Pick<
+    ReturnType<typeof getCurrentWindow>,
+    "isFullscreen" | "onResized"
+  > = getCurrentWindow(),
+) {
   let isFullscreen = false;
+  let refreshing = false;
+  let refreshPending = false;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<(fullscreen: boolean) => void>();
   const refresh = async () => {
+    if (refreshing) {
+      refreshPending = true;
+      return;
+    }
+    refreshing = true;
     try {
-      const next = await getCurrentWindow().isFullscreen();
+      const next = await appWindow.isFullscreen();
       if (next === isFullscreen) return;
       isFullscreen = next;
       for (const listener of listeners) listener(next);
     } catch {
       // Keep the last known state; the inset is cosmetic.
+    } finally {
+      refreshing = false;
+      if (refreshPending) {
+        refreshPending = false;
+        void refresh();
+      }
     }
   };
-  void refresh();
   // Entering or leaving fullscreen always resizes the window; Tauri has no dedicated event.
-  void getCurrentWindow()
-    .onResized(() => void refresh())
+  void appWindow
+    .onResized(() => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => void refresh(), 100);
+    })
     .catch(() => undefined);
+  void refresh();
   return {
     get: () => isFullscreen,
     subscribe: (listener: (fullscreen: boolean) => void) => {

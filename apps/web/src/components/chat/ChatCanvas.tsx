@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
-import { useStore } from "zustand";
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { isPanelResizeDragging } from "../../lib/panelResizeDragState";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import {
-  resolveChatCanvasModel,
+  createCanvasModelSelector,
+  type resolveChatCanvasModel,
   selectCanvasMeasurements,
   type ChatCanvasStore,
 } from "./canvasStore";
@@ -11,11 +12,37 @@ import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@kingscode/contracts";
 
-function panelWidthTransitions(element: HTMLElement) {
-  const panels = element
-    .closest("[data-panel-animations]")
-    ?.querySelectorAll('[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]');
-  return Array.from(panels ?? []).flatMap((panel) =>
+function setPixels(style: CSSStyleDeclaration, property: string, pixels: number | null) {
+  const value = pixels === null ? "" : `${pixels}px`;
+  if (style.getPropertyValue(property) === value) return;
+  if (pixels === null) style.removeProperty(property);
+  else style.setProperty(property, value);
+}
+
+function applyCanvasLayout(
+  element: HTMLElement,
+  { chat, htmlPreview, overlapsChat }: ReturnType<typeof resolveChatCanvasModel>["layout"],
+  gutter: number,
+) {
+  const { style } = element;
+  setPixels(style, "--chat-timeline-gutter", gutter);
+  setPixels(style, "--chat-lane-inset-start", chat.insetStart);
+  setPixels(style, "--chat-lane-inset-end", chat.insetEnd);
+  const wider = htmlPreview.width > chat.width;
+  setPixels(style, "--html-preview-lane-offset", wider ? htmlPreview.left - chat.left : null);
+  setPixels(style, "--html-preview-lane-width", wider ? htmlPreview.width : null);
+  if (overlapsChat) {
+    if (element.dataset.previewOverlapsChat !== "true") element.dataset.previewOverlapsChat = "true";
+  } else if (element.hasAttribute("data-preview-overlaps-chat")) {
+    element.removeAttribute("data-preview-overlaps-chat");
+  }
+}
+
+function panelWidthTransitions(root: Element) {
+  const panels = root.querySelectorAll(
+    '[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]',
+  );
+  return Array.from(panels).flatMap((panel) =>
     panel
       .getAnimations()
       .filter(
@@ -70,8 +97,41 @@ export function ChatCanvas({
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
-  const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
-  const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
+  const detailsCardInlineOpen = useRightPanelStore((state) =>
+    threadRef === null
+      ? false
+      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+  );
+  const context = useMemo(
+    () => ({
+      store,
+      registerTimeline,
+      measureDetailsCard: store.getState().measureDetailsCard,
+      previewKey: preview?.key ?? null,
+      selectModel: createCanvasModelSelector({
+        rightPanelOpen,
+        threadRef,
+        preview,
+        detailsCardInlineOpen,
+      }),
+    }),
+    [store, registerTimeline, rightPanelOpen, threadRef, preview, detailsCardInlineOpen],
+  );
+  // Apply remembered geometry first, then update synchronously on canvas or card measurements.
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- writes canvas CSS before paint without rendering its children
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (!element) return;
+    const apply = () => {
+      const state = store.getState();
+      const { layout } = context.selectModel(state);
+      const { timelineGutter } = selectCanvasMeasurements(state, rightPanelOpen);
+      applyCanvasLayout(element, layout, timelineGutter);
+    };
+    apply();
+    return store.subscribe(apply);
+  }, [store, context, rightPanelOpen]);
+
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -85,7 +145,9 @@ export function ChatCanvas({
     let transitionWidths: ReturnType<typeof measureTransitionWidths> = null;
     const measure = () => {
       const width = element.clientWidth;
-      const transitions = panelWidthTransitions(element);
+      const root = isPanelResizeDragging() ? null : element.closest("[data-panel-animations]");
+      const transitions =
+        root?.getAttribute("data-panel-animations") === "true" ? panelWidthTransitions(root) : [];
       if (
         transitions.length !== (transitionWidths?.transitions.length ?? 0) ||
         transitions.some((animation, index) => animation !== transitionWidths?.transitions[index])
@@ -108,19 +170,21 @@ export function ChatCanvas({
           );
         }
       }
-      const canvasBounds = element.getBoundingClientRect();
+      const canvasBounds = findBar ? element.getBoundingClientRect() : null;
       const findBarBounds = findBar?.getBoundingClientRect();
+      const findBarEdges =
+        findBarBounds && canvasBounds
+          ? {
+              left: findBarBounds.left - canvasBounds.left,
+              right: findBarBounds.right - canvasBounds.left,
+              bottom: findBarBounds.bottom - canvasBounds.top,
+            }
+          : null;
       const styles = getComputedStyle(probe);
       store.getState().setMeasurements(
         {
           findBar:
-            detailsCardTopInset > 0
-              ? {
-                  left: findBarBounds ? findBarBounds.left - canvasBounds.left : 0,
-                  right: findBarBounds ? findBarBounds.right - canvasBounds.left : 0,
-                  bottom: findBarBounds ? findBarBounds.bottom - canvasBounds.top : 0,
-                }
-              : null,
+            detailsCardTopInset > 0 ? (findBarEdges ?? { left: 0, right: 0, bottom: 0 }) : null,
           width,
           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
           height: element.clientHeight,
@@ -147,53 +211,13 @@ export function ChatCanvas({
       stopObserving();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
-  const detailsCardInlineOpen = useRightPanelStore((state) =>
-    threadRef === null
-      ? false
-      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
-  );
-  const model = resolveChatCanvasModel({
-    measurements,
-    detailsCardMeasurement,
-    threadRef,
-    preview,
-    detailsCardInlineOpen,
-  });
-  const context = {
-    container: model.container,
-    lane: model.lane,
-    layout: model.layout,
-    previewKey: preview?.key ?? null,
-    registerTimeline,
-    measureDetailsCard: store.getState().measureDetailsCard,
-    detailsCardTopInset: model.detailsCardTopInset,
-    preferredDetailsCard: model.preferredDetailsCard,
-    detailsCardPlacement: model.detailsCardPlacement,
-  };
-  const { layout } = context;
-  const htmlPreviewLane =
-    layout.htmlPreview.width > layout.chat.width
-      ? {
-          "--html-preview-lane-offset": `${layout.htmlPreview.left - layout.chat.left}px`,
-          "--html-preview-lane-width": `${layout.htmlPreview.width}px`,
-        }
-      : null;
   return (
     <ChatCanvasContext value={context}>
       <div
         {...props}
         ref={elementRef}
         data-chat-canvas
-        data-preview-overlaps-chat={layout.overlapsChat || undefined}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-        style={
-          {
-            "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
-            "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
-            ...htmlPreviewLane,
-          } as CSSProperties
-        }
       >
         <div
           ref={widthProbeRef}

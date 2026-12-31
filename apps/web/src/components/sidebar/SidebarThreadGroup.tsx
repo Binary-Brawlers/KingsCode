@@ -29,11 +29,12 @@ import {
   ArrowUUpLeftIcon,
   SubtractSquareIcon,
 } from "@phosphor-icons/react";
-import { useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "~/lib/observeResize";
+import { isPanelResizeDragging, subscribePanelResizeDrag } from "~/lib/panelResizeDragState";
 import { cn } from "~/lib/utils";
 import { projectIconTintClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
@@ -331,6 +332,30 @@ export function SidebarThreadGroup(props: {
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
   const [cutOffName, setCutOffName] = useState<string | null>(null);
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const checkName = useCallback(() => {
+    const name = nameRef.current;
+    if (name) setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null);
+  }, [group.name]);
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- track tooltip overflow when the name resizes or a panel drag settles
+  useLayoutEffect(() => {
+    const name = nameRef.current;
+    if (!name) return;
+    let deferred = false;
+    const stopResize = observeResize(name, () => {
+      deferred = isPanelResizeDragging();
+      if (!deferred) checkName();
+    });
+    const unsubscribe = subscribePanelResizeDrag((dragging) => {
+      if (dragging || !deferred) return;
+      deferred = false;
+      checkName();
+    });
+    return () => {
+      stopResize();
+      unsubscribe();
+    };
+  }, [checkName]);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
@@ -393,6 +418,8 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
+        onPointerEnter={checkName}
+        onFocus={checkName}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
@@ -407,12 +434,7 @@ export function SidebarThreadGroup(props: {
         <SharedTooltipTrigger
           render={
             <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
-                );
-              }}
+              ref={nameRef}
               className="min-w-0 flex-1 truncate"
               dir={textDirection(group.name)}
             />

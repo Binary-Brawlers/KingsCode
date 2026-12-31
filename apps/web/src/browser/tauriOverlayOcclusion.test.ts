@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasOverlappingOverlay, rectsOverlap, type RectLike } from "./tauriOverlayOcclusion";
+import {
+  hasOverlappingOverlay,
+  observePreviewOverlayOcclusion,
+  rectsOverlap,
+  type RectLike,
+} from "./tauriOverlayOcclusion";
 
 interface FakeElementOptions {
   readonly attrs?: Record<string, string>;
@@ -90,6 +95,138 @@ describe("rectsOverlap", () => {
     // Touching edge only: not overlapping.
     expect(rectsOverlap(preview, { x: 900, y: 80, width: 100, height: 100 })).toBe(false);
     expect(rectsOverlap(preview, { x: 550, y: 100, width: 0, height: 100 })).toBe(false);
+  });
+});
+
+describe("observePreviewOverlayOcclusion", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("follows an overlay's transition until it settles", () => {
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    class Transition {}
+    vi.stubGlobal("CSSTransition", Transition);
+    vi.stubGlobal("document", { body: {} });
+    const page = new EventTarget();
+    let frames: Array<() => void> = [];
+    vi.stubGlobal(
+      "window",
+      Object.assign(page, {
+        requestAnimationFrame: (callback: () => void) => frames.push(callback),
+        cancelAnimationFrame: vi.fn(),
+      }),
+    );
+    const nextFrame = () => {
+      const due = frames;
+      frames = [];
+      for (const callback of due) callback();
+    };
+    let animations: object[] = [new Transition()];
+    const toast = {
+      nodeType: 1,
+      isConnected: true,
+      matches: () => true,
+      getAnimations: () => animations,
+    };
+    const run = (propertyName: string) =>
+      page.dispatchEvent(
+        Object.defineProperty(
+          Object.assign(new Event("transitionrun"), { propertyName }),
+          "target",
+          { value: toast },
+        ),
+      );
+    const evaluate = vi.fn();
+    const stop = observePreviewOverlayOcclusion(evaluate);
+
+    run("background-color");
+    expect(frames).toHaveLength(0);
+    run("transform");
+    run("opacity");
+    nextFrame();
+    nextFrame();
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    // The frame that finds it at rest has checked its final place.
+    animations = [];
+    nextFrame();
+    expect(evaluate).toHaveBeenCalledTimes(3);
+    expect(frames).toHaveLength(0);
+    stop();
+  });
+
+  it("ignores unrelated updates and immediately checks opening overlays with one follow-up frame", () => {
+    let mutate!: (records: MutationRecord[]) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        constructor(callback: typeof mutate) {
+          mutate = callback;
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    const frames: FrameRequestCallback[] = [];
+    const cancelFrame = vi.fn();
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
+      cancelAnimationFrame: cancelFrame,
+    });
+    const rect = { x: 30, y: 40, width: 250, height: 180 };
+    const popup = new FakeElement({
+      attrs: { "data-slot": "tooltip-popup", "data-open": "" },
+      style: { opacity: "0" },
+      rect,
+    });
+    const plain = {
+      nodeType: 1,
+      closest: () => null,
+      matches: () => false,
+      querySelector: () => null,
+    };
+    const portal = { ...plain, querySelector: () => popup };
+    const body = { ...portal };
+    vi.stubGlobal("document", { body, ...fakeRoot([popup]) });
+    const evaluate = vi.fn(() => hasOverlappingOverlay(rect));
+    const stop = observePreviewOverlayOcclusion(evaluate);
+    const attribute = (target: object, attributeName: string, oldValue: string | null = null) =>
+      ({ type: "attributes", target, attributeName, oldValue }) as MutationRecord;
+    const children = (addedNodes: object[], removedNodes: object[] = []) =>
+      ({ type: "childList", target: body, addedNodes, removedNodes }) as unknown as MutationRecord;
+
+    mutate([
+      attribute(plain, "style"),
+      attribute(plain, "class"),
+      children([{ nodeType: 3 }, plain]),
+    ]);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(frames).toHaveLength(0);
+
+    mutate([children([portal])]);
+    expect(evaluate).toHaveReturnedWith(true);
+    mutate([attribute(portal, "style")]);
+    mutate([attribute({ ...plain, closest: () => popup }, "data-open")]);
+    expect(evaluate).toHaveBeenCalledTimes(3);
+    expect(frames).toHaveLength(1);
+    frames.shift()?.(0);
+    expect(evaluate).toHaveBeenCalledTimes(4);
+
+    mutate([children([], [portal])]);
+    mutate([attribute(plain, "role", "menu")]);
+    expect(evaluate).toHaveBeenCalledTimes(6);
+    stop();
+    expect(cancelFrame).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 });
 

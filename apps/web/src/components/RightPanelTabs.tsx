@@ -2,19 +2,19 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
-import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@kingscode/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@kingscode/client-runtime/state/shell";
 import {
-  useProjects,
+  useProject,
   useQuietThreadShell,
   useServerConfigs,
   useThreadShells,
 } from "~/state/entities";
 import {
-  threadPullRequestKeysEqual,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@kingscode/client-runtime/thread-pull-requests";
 import type {
@@ -26,6 +26,8 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { getTerminalLabel } from "@kingscode/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@kingscode/client-runtime/state/subagent-display";
@@ -62,12 +64,16 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
+  createContext,
+  use,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
+import { useShallow } from "zustand/react/shallow";
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
@@ -812,28 +818,55 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   );
 }
 
-export function resolvePullRequestTabLink(
+type TabLinks = ReadonlyMap<string, ThreadPullRequestLink>;
+const PullRequestTabLinks = createContext<TabLinks>(new Map());
+
+function tabLinkKey(environmentId: EnvironmentId, request: ThreadPullRequestKey) {
+  return JSON.stringify([environmentId, threadPullRequestKeyOf(request)]);
+}
+
+// A PR can be linked from multiple projects in the same environment.
+export function indexPullRequestTabLinks(
   threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "pullRequests">[],
+): TabLinks {
+  const links = new Map<string, ThreadPullRequestLink>();
+  for (const thread of threads) {
+    if (thread.pullRequests.length === 0) continue;
+    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
+      const key = tabLinkKey(thread.environmentId, link);
+      const newest = links.get(key);
+      if (!newest || (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")) {
+        links.set(key, link);
+      }
+    }
+  }
+  return links;
+}
+
+export function resolvePullRequestTabLink(
+  links: TabLinks,
   environmentId: EnvironmentId | null,
   host: string | null,
   reference: { repository: string; number: number },
 ) {
   if (environmentId === null || host === null) return undefined;
-  // Keys are cached per object, so one target normalizes once instead of once per link.
-  const target = { host, repository: reference.repository, number: reference.number };
-  let newest: EnvironmentThreadShell["pullRequests"][number] | undefined;
-  for (const thread of threads) {
-    if (thread.environmentId !== environmentId) continue;
-    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
-      if (!threadPullRequestKeysEqual(link, target)) continue;
-      if (
-        newest === undefined ||
-        (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")
-      )
-        newest = link;
-    }
-  }
-  return newest;
+  return links.get(
+    tabLinkKey(environmentId, { host, repository: reference.repository, number: reference.number }),
+  );
+}
+
+function PullRequestTabLinkProvider({
+  enabled,
+  children,
+}: {
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const threads = useThreadShells(enabled);
+  const links = useMemo(() => indexPullRequestTabLinks(threads), [threads]);
+  // Retain the context across shell updates unrelated to linked PRs.
+  const stableLinks = useShallow((value: TabLinks) => value)(links);
+  return <PullRequestTabLinks value={stableLinks}>{children}</PullRequestTabLinks>;
 }
 
 /** The issue's own state mark, from the detail its panel already reads; a plain dot until then. */
@@ -882,10 +915,11 @@ function PullRequestSurfaceIcon({
 }) {
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
-  const projects = useProjects();
-  const threads = useThreadShells();
-  const project = projects.find(
-    (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
+  const links = use(PullRequestTabLinks);
+  const project = useProject(
+    resolvedEnvironmentId === null
+      ? null
+      : scopeProjectRef(resolvedEnvironmentId, surface.projectId as ProjectId),
   );
   const identity = project?.repositoryIdentity;
   const host =
@@ -900,7 +934,7 @@ function PullRequestSurfaceIcon({
       : configs.get(resolvedEnvironmentId)?.environment.capabilities;
   const linkedSnapshot =
     capabilities !== undefined
-      ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
+      ? (resolvePullRequestTabLink(links, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
       : null;
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot !== null
@@ -956,7 +990,11 @@ function SortableTabList(props: {
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={surfaceIds} strategy={horizontalListSortingStrategy}>
-        {props.children}
+        <PullRequestTabLinkProvider
+          enabled={surfaces.some((surface) => surface.kind === "pull-request")}
+        >
+          {props.children}
+        </PullRequestTabLinkProvider>
       </SortableContext>
     </DndContext>
   );

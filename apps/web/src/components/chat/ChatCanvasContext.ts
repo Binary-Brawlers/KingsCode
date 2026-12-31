@@ -1,27 +1,45 @@
 import { createContext, useContext } from "react";
-import type { resolveChatCanvasLayout } from "./chatCanvasLayout";
-import type { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
-import type { ScopedThreadRef } from "@kingscode/contracts";
+import { useStore } from "zustand";
+import {
+  type ChatCanvasStore,
+  type createCanvasModelSelector,
+  type DetailsCardMeasurement,
+  createChatCanvasStore,
+  resolveTimelineEndInset,
+} from "./canvasStore";
 
-/** The inline details card's measured full-density height at a card width. */
-export interface DetailsCardMeasurement {
-  readonly threadRef: ScopedThreadRef;
-  readonly width: number;
-  readonly fullContentHeight: number;
-}
+export type { DetailsCardMeasurement };
 
 export const ChatCanvasContext = createContext<{
-  container: { width: number; height: number };
-  lane: { padding: number; minChatWidth: number };
-  layout: ReturnType<typeof resolveChatCanvasLayout>;
+  store: ChatCanvasStore;
+  selectModel: ReturnType<typeof createCanvasModelSelector>;
   previewKey: string | null;
   registerTimeline: (element: HTMLElement | null) => void;
   measureDetailsCard: (measurement: DetailsCardMeasurement) => void;
-  detailsCardTopInset: number;
-  /** Where an inline card sits when nothing overlaps it; null when the canvas is too narrow. */
-  preferredDetailsCard: ReturnType<typeof resolveThreadDetailsCardLayout>;
-  /** Where the inline card sits now; null when it shows as a popover. */
-  detailsCardPlacement: ReturnType<typeof resolveThreadDetailsCardLayout>;
 } | null>(null);
 
-export const useChatCanvas = () => useContext(ChatCanvasContext);
+// Timelines can also mount outside a canvas.
+const fallbackStore = createChatCanvasStore();
+
+export function useChatCanvas() {
+  const canvas = useContext(ChatCanvasContext);
+  const model = useStore(canvas?.store ?? fallbackStore, (state) => canvas?.selectModel(state));
+  if (!canvas || !model) return null;
+  return {
+    ...model,
+    previewKey: canvas.previewKey,
+    measureDetailsCard: canvas.measureDetailsCard,
+  };
+}
+
+export function useChatCanvasRegisterTimeline() {
+  return useContext(ChatCanvasContext)?.registerTimeline;
+}
+
+export function useChatCanvasTimelineEndInset(composerInset: number) {
+  const canvas = useContext(ChatCanvasContext);
+  const preview = canvas?.previewKey === null ? null : canvas;
+  return useStore(preview?.store ?? fallbackStore, (state) =>
+    preview ? resolveTimelineEndInset(composerInset, preview.selectModel(state)) : composerInset,
+  );
+}

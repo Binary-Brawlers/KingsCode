@@ -156,14 +156,14 @@ pub fn clamp_main_window_to_monitor(
     }
 }
 
-/// Syncs a window's webview child bounds to its current inner size.
+/// Syncs the main webview to the window's inner size after restore and clamping,
+/// after showing the window, and on scale changes on all platforms.
 ///
-/// `Cargo.toml` enables `tauri` feature `"unstable"` for preview child webviews,
-/// which causes `WebviewWindowBuilder` to host webviews as `WindowChild` without
-/// `wry`'s native Win32 `WM_SIZE` subclass. Calling `set_bounds` keeps the
-/// underlying `ICoreWebView2Controller` aligned with `window.inner_size()` across
-/// state restore, clamping, resizes, and DPI changes while preserving `auto_resize`
-/// (`tauri-runtime-wry` updates the stored proportional rates inside `SetBounds`).
+/// On macOS, `tauri-runtime-wry` already handles live resize proportionally
+/// with auto-resize bounds (0, 0, 1, 1). Windows and Linux also call this on
+/// resize. On Windows, Tauri's `unstable` feature hosts the webview as a
+/// `WindowChild` without wry's native `WM_SIZE` subclass, so we explicitly
+/// update the WebView2 controller bounds.
 pub fn sync_webview_bounds(window: &tauri::WebviewWindow) {
     let Ok(inner) = window.inner_size() else {
         return;

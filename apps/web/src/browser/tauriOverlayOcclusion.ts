@@ -5,7 +5,6 @@
  * Native WKWebView child views paint above the main window's DOM layer on macOS, so the preview
  * host hides the native child webview whenever an app overlay intersects its slot rect.
  */
-import { useEffect, useState } from "react";
 
 export interface RectLike {
   readonly x: number;
@@ -42,7 +41,7 @@ export function rectsOverlap(left: RectLike, right: RectLike): boolean {
   );
 }
 
-/** Returns true when an element is painted on screen (not hidden, collapsed, or fully transparent). */
+/** Includes opening overlays before the first visible frame of their entrance transition. */
 export function isElementVisibleForOcclusion(element: Element): boolean {
   if (element.hasAttribute("hidden") || element.getAttribute("aria-hidden") === "true") {
     return false;
@@ -53,7 +52,12 @@ export function isElementVisibleForOcclusion(element: Element): boolean {
   const view = element.ownerDocument.defaultView;
   if (view) {
     const style = view.getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+    // Base UI opens popups at opacity zero before starting the entrance transition.
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      (style.opacity === "0" && !element.hasAttribute("data-open"))
+    ) {
       return false;
     }
     // Inline listboxes inside forms/sidebars are layout content, not floating overlays.
@@ -132,78 +136,137 @@ export function hasOverlappingOverlay(
   return false;
 }
 
-/**
- * React hook that reports whether any floating overlay currently intersects the preview's rect.
- * Watches DOM mutations on `document.body` as well as viewport resize/scroll events.
- */
-export function usePreviewOverlayOccluded(
-  previewRect: RectLike | null,
-  enabled: boolean,
-  previewSlot: Element | null,
-): boolean {
-  const [occluded, setOccluded] = useState(false);
+const OVERLAY_TREE_SELECTOR = [
+  OVERLAY_CANDIDATE_SELECTOR,
+  "[data-base-ui-portal]",
+  '[data-slot$="-portal"]',
+  '[data-slot="toast-viewport"]',
+].join(",");
 
-  const rectX = previewRect?.x ?? 0;
-  const rectY = previewRect?.y ?? 0;
-  const rectWidth = previewRect?.width ?? 0;
-  const rectHeight = previewRect?.height ?? 0;
-  const hasRect = previewRect !== null && rectWidth > 0 && rectHeight > 0;
+function containsOverlay(nodes: NodeList): boolean {
+  for (const node of nodes) {
+    if (node.nodeType !== 1) continue;
+    const element = node as Element;
+    if (element.matches(OVERLAY_TREE_SELECTOR) || element.querySelector(OVERLAY_TREE_SELECTOR)) {
+      return true;
+    }
+  }
+  return false;
+}
 
-  useEffect(() => {
-    if (!enabled || !hasRect || typeof document === "undefined") {
-      setOccluded(false);
+function affectsOverlay(record: MutationRecord): boolean {
+  if (record.target.nodeType !== 1) return false;
+  const target = record.target as Element;
+  if (target.closest(OVERLAY_TREE_SELECTOR)) return true;
+  if (record.type === "childList") {
+    // Looking under the target (often body) would match unrelated, already mounted portals.
+    return containsOverlay(record.addedNodes) || containsOverlay(record.removedNodes);
+  }
+  // The target may have just stopped matching the selector.
+  const old = record.oldValue;
+  if (old !== null) {
+    switch (record.attributeName) {
+      case "role":
+        if (/^(dialog|alertdialog|menu|tooltip|listbox)$/.test(old)) return true;
+        break;
+      case "data-slot":
+        if (/-(popup|backdrop)$|^(menu-sub-content|toast-root|toast-viewport)$/.test(old))
+          return true;
+        break;
+      case "data-context-menu":
+      case "data-app-modal":
+        return true;
+    }
+  }
+  return target.querySelector(OVERLAY_TREE_SELECTOR) !== null;
+}
+
+/** Properties whose transition moves, resizes or reveals an overlay. */
+const OVERLAY_MOTION_PROPERTY =
+  /^(transform|translate|scale|rotate|opacity|visibility|display|top|right|bottom|left|width|height|inset.*|margin.*)$/;
+
+function isTransitioning(element: Element): boolean {
+  return (
+    element.isConnected &&
+    element.getAnimations().some((animation) => animation instanceof CSSTransition)
+  );
+}
+
+/** The host evaluates its latest clipped rect synchronously, including on first open. */
+export function observePreviewOverlayOcclusion(evaluate: () => void): () => void {
+  let frameId: number | null = null;
+  const scheduleEvaluate = () => {
+    evaluate();
+    // Portal positioners can finish layout after the opening mutation.
+    if (frameId === null) {
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        evaluate();
+      });
+    }
+  };
+
+  // A transition moves an overlay without mutating it, so follow it until it settles.
+  const moving = new Set<Element>();
+  let motionFrameId: number | null = null;
+  const followMotion = () => {
+    motionFrameId = null;
+    evaluate();
+    for (const element of moving) {
+      if (!isTransitioning(element)) moving.delete(element);
+    }
+    if (moving.size > 0) motionFrameId = window.requestAnimationFrame(followMotion);
+  };
+  const onTransition = (event: TransitionEvent) => {
+    const target = event.target as Element | null;
+    if (target?.nodeType !== 1 || !OVERLAY_MOTION_PROPERTY.test(event.propertyName)) return;
+    // Only an overlay or something that carries one moves it, not the items inside.
+    if (!target.matches(OVERLAY_TREE_SELECTOR) && !target.querySelector(OVERLAY_TREE_SELECTOR)) {
       return;
     }
+    if (event.type !== "transitionrun") {
+      scheduleEvaluate();
+      return;
+    }
+    moving.add(target);
+    motionFrameId ??= window.requestAnimationFrame(followMotion);
+  };
+  const transitionEvents = ["transitionrun", "transitionend", "transitioncancel"] as const;
 
-    const rect: RectLike = { x: rectX, y: rectY, width: rectWidth, height: rectHeight };
-    let frameId: number | null = null;
+  const observer = new MutationObserver((records) => {
+    if (records.some(affectsOverlay)) scheduleEvaluate();
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeOldValue: true,
+    attributeFilter: [
+      "style",
+      "class",
+      "hidden",
+      "aria-hidden",
+      "data-open",
+      "data-closed",
+      "data-starting-style",
+      "data-ending-style",
+      "data-slot",
+      "role",
+      "data-context-menu",
+      "data-app-modal",
+      "data-base-ui-portal",
+    ],
+  });
+  window.addEventListener("resize", scheduleEvaluate);
+  window.addEventListener("scroll", scheduleEvaluate, true);
+  for (const type of transitionEvents) window.addEventListener(type, onTransition, true);
 
-    const evaluate = () => {
-      frameId = null;
-      const next = hasOverlappingOverlay(rect, document, previewSlot);
-      setOccluded((previous) => (previous === next ? previous : next));
-    };
-
-    const scheduleEvaluate = () => {
-      // Check immediately so menus/dialogs hide the native view on the very first frame,
-      // and re-check on the next animation frame once popper/positioner lays out its final rect.
-      const immediate = hasOverlappingOverlay(rect, document, previewSlot);
-      setOccluded((previous) => (previous === immediate ? previous : immediate));
-      if (frameId === null) {
-        frameId = window.requestAnimationFrame(evaluate);
-      }
-    };
-
-    scheduleEvaluate();
-
-    const observer = new MutationObserver(scheduleEvaluate);
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: [
-        "style",
-        "class",
-        "hidden",
-        "aria-hidden",
-        "data-open",
-        "data-closed",
-        "data-slot",
-        "role",
-      ],
-    });
-    window.addEventListener("resize", scheduleEvaluate);
-    window.addEventListener("scroll", scheduleEvaluate, true);
-
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", scheduleEvaluate);
-      window.removeEventListener("scroll", scheduleEvaluate, true);
-      if (frameId !== null) {
-        window.cancelAnimationFrame(frameId);
-      }
-    };
-  }, [enabled, hasRect, previewSlot, rectHeight, rectWidth, rectX, rectY]);
-
-  return enabled && hasRect ? occluded : false;
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("resize", scheduleEvaluate);
+    window.removeEventListener("scroll", scheduleEvaluate, true);
+    for (const type of transitionEvents) window.removeEventListener(type, onTransition, true);
+    if (motionFrameId !== null) window.cancelAnimationFrame(motionFrameId);
+    if (frameId !== null) window.cancelAnimationFrame(frameId);
+  };
 }

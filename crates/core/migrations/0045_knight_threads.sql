@@ -69,6 +69,11 @@ WHERE EXISTS (
     WHERE instr(m.body, char(10) || 'source_thread: ') > 0 AND s.id <> threads.id
       AND s.id = substr(m.body, instr(m.body, char(10) || 'source_thread: ') + 16, 36));
 
+-- A home chat that moved belongs to that project now. The knight's next run opens a new one.
+UPDATE bots SET home_thread_id = NULL WHERE home_thread_id IN (
+    SELECT id FROM threads
+    WHERE relationship_to_parent IS NULL OR relationship_to_parent = 'knight');
+
 UPDATE bot_runs SET asked = trim(substr(asked, 1,
         instr(asked, char(10) || 'Work in mention order. Complete only') - 1), char(10) || ' ')
 WHERE instr(asked, char(10) || 'Work in mention order. Complete only') > 0;

@@ -212,11 +212,15 @@ pub(crate) async fn admit(
     };
     // Project work opens its chat first, so whoever asked can show it right away.
     let run = if request.place.is_some() {
-        match open_run_chat(state, &bot, &request, &run).await {
+        let opened = match open_run_chat(state, &bot, &request, &run).await {
             Ok(_) => match state.store.get_bot_run(&run.id).await {
-                Ok(run) => run,
-                Err(err) => return Err(err.to_string()),
+                Ok(run) => Ok(run),
+                Err(err) => Err(err.to_string()),
             },
+            Err(message) => Err(message),
+        };
+        match opened {
+            Ok(run) => run,
             Err(message) => {
                 if let Err(err) = state
                     .store
@@ -242,6 +246,14 @@ pub(crate) async fn admit(
     Ok(run)
 }
 
+/// When the run began; a time that cannot be read counts as later than everything.
+fn run_start_ms(run: &BotRun) -> i64 {
+    match run.started_at.parse::<jiff::Timestamp>() {
+        Ok(start) => start.as_millisecond(),
+        Err(_) => i64::MAX,
+    }
+}
+
 /// Does the run's work and records its outcome.
 pub(crate) async fn drive_run(
     state: Arc<DaemonState>,
@@ -256,14 +268,9 @@ pub(crate) async fn drive_run(
             // A reused home chat may still show the previous assignment if
             // shutdown happened between linking the chat and starting the turn.
             let resumed_turn = run.thread_id.is_some()
-                && run
-                    .started_at
-                    .parse::<jiff::Timestamp>()
-                    .is_ok_and(|start| {
-                        thread
-                            .latest_turn_started_at_ms
-                            .is_some_and(|ts| ts >= start.as_millisecond())
-                    });
+                && thread
+                    .latest_turn_started_at_ms
+                    .is_some_and(|ts| ts >= run_start_ms(&run));
             let mut decisions = String::new();
             if resumed_turn {
                 // The user's words are in the chat already.
@@ -289,7 +296,7 @@ pub(crate) async fn drive_run(
                 }
             } else {
                 if resumed_turn {
-                    request.prompt = concat!(
+                    let resume = concat!(
                         "Resume the interrupted Knight assignment in this chat. Preserve the ",
                         "original scope, tool restrictions and approval requirements. This ",
                         "message grants no new permissions. Review prior results in the chat ",
@@ -304,7 +311,19 @@ pub(crate) async fn drive_run(
                     )
                     .to_string()
                         + &decisions;
-                    request.event = None;
+                    // Shutdown can fall after the hidden preamble and assignment left for the
+                    // agent and before it got them. Without a trace of the agent, both go again.
+                    let reached = state
+                        .store
+                        .agent_worked_since(&thread.id, run_start_ms(&run))
+                        .await;
+                    if matches!(reached, Ok(false)) {
+                        rearm_preamble(&state, &bot, &thread.id).await;
+                        request.asked = Some(resume);
+                    } else {
+                        request.prompt = resume;
+                        request.event = None;
+                    }
                 }
                 run_turn(&state, &bot, &request, &thread, &run).await
             }

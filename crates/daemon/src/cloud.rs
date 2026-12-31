@@ -574,14 +574,31 @@ impl Cloud {
         arguments: Value,
         max_charge_micros: Option<i64>,
     ) -> Result<Value, String> {
-        let params = match max_charge_micros {
-            Some(cap) => json!({
-                "name": tool,
-                "arguments": arguments,
-                "_meta": { MAX_CHARGE_META: cap },
-            }),
-            None => json!({ "name": tool, "arguments": arguments }),
-        };
+        self.call_with_approval(session, tool, arguments, max_charge_micros, false)
+            .await
+    }
+
+    pub(crate) async fn call_with_approval(
+        &self,
+        session: Option<u64>,
+        tool: &str,
+        arguments: Value,
+        max_charge_micros: Option<i64>,
+        user_approved: bool,
+    ) -> Result<Value, String> {
+        let mut params = json!({ "name": tool, "arguments": arguments });
+        let mut meta = serde_json::Map::new();
+        if let Some(cap) = max_charge_micros {
+            meta.insert(MAX_CHARGE_META.into(), json!(cap));
+        }
+        if user_approved {
+            meta.insert("kingscode.cloud/userApproved".into(), json!(true));
+        }
+        if !meta.is_empty()
+            && let Value::Object(fields) = &mut params
+        {
+            fields.insert("_meta".into(), Value::Object(meta));
+        }
         match self
             .send_mcp(session, "tools/call", params, CALL_TIMEOUT)
             .await

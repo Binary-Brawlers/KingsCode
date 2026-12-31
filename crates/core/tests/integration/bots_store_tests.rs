@@ -2077,6 +2077,22 @@ async fn older_runs_in_one_chat_each_keep_their_own_request_and_report() {
             .await,
         "assign chat",
     );
+    // This home chat was asked from the project, so it moves there and stops being the home chat.
+    let params: ThreadCreateParams = ok_or_panic(
+        serde_json::from_value(serde_json::json!({ "id": "asked", "projectId": project.id })),
+        "thread params",
+    );
+    ok_or_panic(store.create_thread(params, "opencode").await, "thread");
+    for statement in [
+        "UPDATE threads SET bot_id = (SELECT id FROM bots) WHERE id = 'asked'",
+        "UPDATE bots SET home_thread_id = 'asked'",
+        "INSERT INTO thread_events (thread_id, seq, kind, payload_json, created_at_ms) \
+         SELECT 'asked', 2001, 'user_message', json_object('text', \
+             'Work' || char(10) || 'workspace: ' || root_path || char(10)), 50 FROM projects \
+         WHERE id = (SELECT project_id FROM threads WHERE id = 'asked')",
+    ] {
+        ok_or_panic(sqlx::query(statement).execute(pool).await, statement);
+    }
     // The last two overlap, so nobody can tell whose message is whose.
     for (id, started, finished) in [
         ("first", 100, 200),
@@ -2130,6 +2146,13 @@ async fn older_runs_in_one_chat_each_keep_their_own_request_and_report() {
         "migrate",
     );
 
+    let home: Option<String> = ok_or_panic(
+        sqlx::query_scalar("SELECT home_thread_id FROM bots")
+            .fetch_one(store.db().reader())
+            .await,
+        "read home chat",
+    );
+    assert_eq!(home, None);
     let runs: Vec<(String, Option<String>, Option<String>)> = ok_or_panic(
         sqlx::query_as("SELECT id, asked, report FROM bot_runs ORDER BY started_at_ms")
             .fetch_all(store.db().reader())

@@ -231,6 +231,50 @@ describe("buildSidebarVirtualSegments", () => {
     expect(renderedTopPx).toBe(layout.totalHeightPx);
   });
 
+  it("keeps measured spacers and offscreen pins aligned after a group moves", () => {
+    const items = makeCardItems(80);
+    const group = [
+      { id: "group:active:work", estimatedHeightPx: 36, focusable: true },
+      {
+        id: "member",
+        estimatedHeightPx: 48,
+        navigationParentId: "group:active:work",
+        focusable: true,
+      },
+    ];
+    const measured = new Map([
+      ["member", 52],
+      ["thread-5", 90],
+    ]);
+    for (const index of [10, 65]) {
+      const rows = items.toSpliced(index, 0, ...group);
+      const layout = computeSidebarVirtualLayout(rows, measured);
+      const pinnedIndices = resolveSidebarPinnedIndices({
+        items: rows,
+        pinnedItemIds: new Set(["thread-3", "thread-70"]),
+        focusedRowId: "member",
+      });
+      const segments = buildSidebarVirtualSegments({
+        layout,
+        range: { startIndex: 30, endIndex: 35 },
+        pinnedIndices,
+      });
+      const mounted = segments.flatMap((part) =>
+        part.kind === "item" ? [rows[part.index]!.id] : [],
+      );
+      expect(mounted).toEqual(
+        expect.arrayContaining(["group:active:work", "member", "thread-3", "thread-70"]),
+      );
+      expect(layout.heightsPx[index + 1]).toBe(52);
+      // The first spacer after thread-3 includes the taller thread-5.
+      const end = Math.min(index, 30);
+      const spacerHeight = layout.offsetsPx[end]! - layout.offsetsPx[4]! - SIDEBAR_LIST_GAP_PX;
+      expect(
+        segments.find((part) => part.kind === "spacer" && part.startIndex === 4),
+      ).toMatchObject({ heightPx: spacerHeight });
+    }
+  });
+
   it("omits zero-height spacers", () => {
     const items: SidebarVirtualLayoutItem[] = [
       { id: "marker:a", estimatedHeightPx: 0 },

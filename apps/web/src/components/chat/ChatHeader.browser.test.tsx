@@ -7,7 +7,10 @@ const desktop = vi.hoisted(() => ({
   showThreadPet: vi.fn(),
   petTarget: null as unknown,
 }));
-vi.mock("../bots/BotDirectory", () => ({ useBotDirectory: () => desktop }));
+vi.mock("../bots/BotDirectory", () => ({
+  useBotCatalog: () => desktop,
+  useBotPetControls: () => desktop,
+}));
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());

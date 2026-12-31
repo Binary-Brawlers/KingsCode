@@ -12,7 +12,14 @@ import type {
   ScopedThreadRef,
 } from "@kingscode/contracts";
 import { useShallow } from "zustand/react/shallow";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   primeTauriPreviewTabInit,
@@ -27,25 +34,39 @@ import {
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
-import { useViewportSize } from "~/hooks/useViewportSize";
 import { observeResize } from "~/lib/observeResize";
+import { isPanelResizeDragging, subscribePanelResizeDrag } from "~/lib/panelResizeDragState";
 import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 
 import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import {
+  getNativeBrowserSurfaceSlot,
+  observeBrowserSurfaceTransitions,
+} from "./BrowserSurfaceSlot";
+import {
   browserViewportSettingKey,
+  resolveBrowserLayoutZoomFactor,
   resolveBrowserViewportLayout,
   resolveFittedBrowserViewport,
   resolveHiddenBrowserViewportSize,
 } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
-import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
+import {
+  acquireDesktopTab,
+  type AcquiredDesktopTab,
+  withDesktopTab,
+  withDesktopTabVisibility,
+  withLatestDesktopTabBounds,
+} from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
-import { usePreviewOverlayOccluded, type RectLike } from "./tauriOverlayOcclusion";
+import {
+  hasOverlappingOverlay,
+  observePreviewOverlayOcclusion,
+  type RectLike,
+} from "./tauriOverlayOcclusion";
 import { computeNativePreviewBounds, tauriPreviewBoundsEqual } from "./tauriPreviewBounds";
-import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
 
 function readWindowZoomFactor(): number {
@@ -53,10 +74,18 @@ function readWindowZoomFactor(): number {
   return typeof factor === "number" && Number.isFinite(factor) && factor > 0 ? factor : 1;
 }
 
-function isPanelResizeHandleTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return target.closest('[role="separator"], [data-slot="sidebar-rail"]') !== null;
-}
+const skipSubscription = () => () => {};
+const subscribeVisibility = (notify: () => void) => {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+};
+const subscribeWindowSize = (notify: () => void) => {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+};
+
+const LAYOUT_TARGETS =
+  '[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-preview-panel-mode="inline"]';
 
 export function TauriBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
@@ -89,22 +118,20 @@ export function TauriBrowserWebview(props: {
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const slotRef = useRef<HTMLDivElement | null>(null);
-  const [slotElement, setSlotElement] = useState<HTMLDivElement | null>(null);
   const [aspectRatioLocked, setAspectRatioLocked] = useState(false);
-  const [documentHidden, setDocumentHidden] = useState(
-    () => typeof document !== "undefined" && document.hidden,
-  );
-  const [panelResizeDragging, setPanelResizeDragging] = useState(false);
-  const [measuredRects, setMeasuredRects] = useState<{
-    readonly cssRect: RectLike | null;
-    readonly nativeBounds: TauriPreviewBounds | null;
-  }>({ cssRect: null, nativeBounds: null });
-
+  const [shouldShowNative, setShouldShowNative] = useState(false);
+  const measuredRef = useRef<{
+    cssRect: RectLike;
+    nativeBounds: TauriPreviewBounds;
+    zoom: number;
+  } | null>(null);
   const lastSentBoundsRef = useRef<TauriPreviewBounds | null>(null);
-  const lastSentVisibleRef = useRef<boolean | null>(null);
+  const acknowledgedVisibleRef = useRef<boolean | null>(null);
+  const pendingVisibilityRef = useRef<{ visible: boolean } | null>(null);
+  /** The last bounds update was refused, so an unchanged measurement must send it again. */
+  const boundsFailedRef = useRef(false);
   const initialUrlRef = useRef(initialUrl);
   const initialProfileIdRef = useRef(profileId);
-  const measuredBoundsRef = useRef<TauriPreviewBounds | null>(null);
 
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
@@ -127,14 +154,21 @@ export function TauriBrowserWebview(props: {
 
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
 
-  const setSlotNode = useCallback((node: HTMLDivElement | null) => {
-    slotRef.current = node;
-    setSlotElement(node);
-  }, []);
-
   const active = presentation.visible && presentation.rect !== null;
+  const documentHidden = useSyncExternalStore(
+    active ? subscribeVisibility : skipSubscription,
+    () => document.hidden,
+  );
+  const panelResizeDragging = useSyncExternalStore(
+    active ? subscribePanelResizeDrag : skipSubscription,
+    isPanelResizeDragging,
+  );
   const lastRect = presentation.rect;
-  const layoutZoomFactor = useBrowserLayoutZoomFactor(zoomFactor);
+  const windowZoom = useSyncExternalStore(
+    active || viewport._tag !== "fill" ? subscribeWindowSize : skipSubscription,
+    readWindowZoomFactor,
+  );
+  const layoutZoomFactor = resolveBrowserLayoutZoomFactor(zoomFactor, windowZoom);
   const viewportWidth = viewport._tag === "fill" ? null : viewport.width;
   const viewportHeight = viewport._tag === "fill" ? null : viewport.height;
   const viewportAspectRatio =
@@ -144,7 +178,13 @@ export function TauriBrowserWebview(props: {
   const handleAspectRatioChange = (aspectRatio: number | null) => {
     setAspectRatioLocked(aspectRatio !== null);
   };
-  const windowSize = useViewportSize();
+  // Only hidden fixed-size viewports clamp their dimensions to the window.
+  const subscribeSize =
+    !active && viewport._tag !== "fill" ? subscribeWindowSize : skipSubscription;
+  const windowSize = {
+    width: useSyncExternalStore(subscribeSize, () => window.innerWidth),
+    height: useSyncExternalStore(subscribeSize, () => window.innerHeight),
+  };
   const { width: hiddenWidth, height: hiddenHeight } = resolveHiddenBrowserViewportSize({
     setting: viewport,
     zoomFactor: layoutZoomFactor,
@@ -179,90 +219,198 @@ export function TauriBrowserWebview(props: {
       ? resolveBrowserViewportLayout(lastRect, fittedSourceViewport, layoutZoomFactor)
       : viewportLayout;
 
-  // Measure the exact visible screen rect of the preview slot clipped by its wrapper and viewport.
+  const renderingActive = active && !panelResizeDragging;
+  const enabled =
+    clientSettingsHydrated && renderingActive && !documentHidden && activeDrag === null;
+
+  const requestVisibility = useCallback(
+    (visible: boolean, canShow?: () => boolean) => {
+      const request = { visible };
+      const bounds = lastSentBoundsRef.current;
+      pendingVisibilityRef.current = request;
+      if (!visible) setShouldShowNative(false);
+      withDesktopTabVisibility(runtimeTabId, visible, async () => {
+        try {
+          if (canShow && !canShow()) return;
+          await setTauriPreviewVisible(runtimeTabId, visible);
+          if (pendingVisibilityRef.current !== request) return;
+          acknowledgedVisibleRef.current = visible;
+          setShouldShowNative(visible);
+        } catch {
+          if (pendingVisibilityRef.current !== request) return;
+          // Newer bounds still need to retry this visibility change. Keep their queue entry.
+          acknowledgedVisibleRef.current = null;
+          if (lastSentBoundsRef.current === bounds) lastSentBoundsRef.current = null;
+          setShouldShowNative(false);
+        } finally {
+          if (pendingVisibilityRef.current === request) pendingVisibilityRef.current = null;
+        }
+      });
+    },
+    [runtimeTabId],
+  );
+
+  const hideNative = useCallback(() => {
+    // Even an already hidden tab may have a new bounds/show batch waiting in the queue.
+    if (
+      lastSentBoundsRef.current === null &&
+      (pendingVisibilityRef.current?.visible ?? acknowledgedVisibleRef.current) === false
+    ) {
+      return;
+    }
+    lastSentBoundsRef.current = null;
+    requestVisibility(false);
+  }, [requestVisibility]);
+
+  // Measurements and overlay mutations share the latest clipped rect without waiting for React.
+  const syncNative = useCallback(() => {
+    if (!tabLeaseRef.current) return;
+    const measured = measuredRef.current;
+    const occluded = (rect: RectLike) =>
+      hasOverlappingOverlay(
+        rect,
+        document,
+        getNativeBrowserSurfaceSlot(runtimeTabId) ?? slotRef.current,
+      );
+    if (!measured || isPanelResizeDragging() || document.hidden || occluded(measured.cssRect)) {
+      hideNative();
+      return;
+    }
+
+    if (tauriPreviewBoundsEqual(lastSentBoundsRef.current, measured.nativeBounds)) return;
+    // A new request needs its own identity even when reopening at the same cached rect.
+    const bounds = { ...measured.nativeBounds };
+    lastSentBoundsRef.current = bounds;
+    boundsFailedRef.current = false;
+    withLatestDesktopTabBounds(runtimeTabId, async () => {
+      const isCurrent = () =>
+        lastSentBoundsRef.current === bounds && !isPanelResizeDragging() && !document.hidden;
+      if (!isCurrent()) return;
+      try {
+        await setTauriPreviewBounds(runtimeTabId, bounds);
+        if (!isCurrent() || acknowledgedVisibleRef.current === true) return;
+        requestVisibility(true, () => {
+          if (!isCurrent()) return false;
+          // A portal can finish positioning while the native child is being resized.
+          const latest = measuredRef.current;
+          if (latest && !occluded(latest.cssRect)) return true;
+          hideNative();
+          return false;
+        });
+      } catch {
+        // Leave the next sync free to retry. Never show after a failed bounds update.
+        if (lastSentBoundsRef.current !== bounds) return;
+        boundsFailedRef.current = true;
+        hideNative();
+      }
+    });
+  }, [hideNative, requestVisibility, runtimeTabId]);
+
   const measureSlot = useCallback(() => {
     const slot = slotRef.current;
     const wrapper = wrapperRef.current;
-    if (!active || !slot) {
-      measuredBoundsRef.current = null;
-      setMeasuredRects((previous) =>
-        previous.nativeBounds === null && previous.cssRect === null
-          ? previous
-          : { cssRect: null, nativeBounds: null },
-      );
+    if (!enabled || !slot || !wrapper || isPanelResizeDragging() || document.hidden) return;
+    const zoom = readWindowZoomFactor();
+    const nativeBounds = computeNativePreviewBounds(
+      slot.getBoundingClientRect(),
+      wrapper.getBoundingClientRect(),
+      { width: window.innerWidth, height: window.innerHeight },
+      zoom,
+    );
+    const previous = measuredRef.current;
+    if (previous?.zoom === zoom && tauriPreviewBoundsEqual(previous.nativeBounds, nativeBounds)) {
+      if (
+        lastSentBoundsRef.current === null &&
+        (acknowledgedVisibleRef.current === null || boundsFailedRef.current)
+      ) {
+        syncNative();
+      }
       return;
     }
-    const rawSlot = slot.getBoundingClientRect();
-    const cssRect: RectLike = {
-      x: rawSlot.left,
-      y: rawSlot.top,
-      width: rawSlot.width,
-      height: rawSlot.height,
+    // Hit-test the actual clipped native footprint in DOM coordinates.
+    measuredRef.current = nativeBounds && {
+      zoom,
+      nativeBounds,
+      cssRect: {
+        x: nativeBounds.x / zoom,
+        y: nativeBounds.y / zoom,
+        width: nativeBounds.width / zoom,
+        height: nativeBounds.height / zoom,
+      },
     };
-    const rawClip = wrapper?.getBoundingClientRect() ?? null;
-    const clipRect: RectLike | null = rawClip
-      ? {
-          x: rawClip.left,
-          y: rawClip.top,
-          width: rawClip.width,
-          height: rawClip.height,
-        }
-      : null;
-    const nativeBounds = computeNativePreviewBounds(
-      cssRect,
-      clipRect,
-      { width: window.innerWidth, height: window.innerHeight },
-      readWindowZoomFactor(),
-    );
-    measuredBoundsRef.current = nativeBounds;
-    setMeasuredRects((previous) => {
-      const sameCss =
-        previous.cssRect !== null &&
-        Math.round(previous.cssRect.x) === Math.round(cssRect.x) &&
-        Math.round(previous.cssRect.y) === Math.round(cssRect.y) &&
-        Math.round(previous.cssRect.width) === Math.round(cssRect.width) &&
-        Math.round(previous.cssRect.height) === Math.round(cssRect.height);
-      if (sameCss && tauriPreviewBoundsEqual(previous.nativeBounds, nativeBounds)) {
-        return previous;
-      }
-      return { cssRect, nativeBounds };
-    });
-  }, [active]);
+    syncNative();
+  }, [enabled, syncNative]);
+
+  // Measure before priming a new tab and before showing a resumed one. Never reuse a
+  // previous drag's geometry, even if the surface store reports an unchanged panel rect.
+  useLayoutEffect(() => {
+    if (enabled) {
+      measureSlot();
+    } else {
+      measuredRef.current = null;
+      syncNative();
+    }
+  }, [
+    enabled,
+    lastRect?.x,
+    lastRect?.y,
+    lastRect?.width,
+    lastRect?.height,
+    layout.viewportX,
+    layout.viewportY,
+    layout.viewportWidth,
+    layout.viewportHeight,
+    measureSlot,
+    syncNative,
+  ]);
 
   // Latch the initial URL and profile only until the native tab lease starts. Declared before the
   // lease effect so it runs first in the same commit.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (tabLeaseRef.current !== null) return;
     initialUrlRef.current = initialUrl;
     initialProfileIdRef.current = profileId;
   }, [initialUrl, profileId]);
 
   // Create and release the native Tauri child webview on tab lifetime.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!clientSettingsHydrated) return;
     lastSentBoundsRef.current = null;
-    lastSentVisibleRef.current = null;
-    primeTauriPreviewTabInit(runtimeTabId, {
+    acknowledgedVisibleRef.current = null;
+    pendingVisibilityRef.current = null;
+    boundsFailedRef.current = false;
+    const init = {
       url: initialUrlRef.current,
       ...(initialProfileIdRef.current !== undefined
         ? { profileId: initialProfileIdRef.current }
         : {}),
-      bounds: measuredBoundsRef.current,
+      bounds: measuredRef.current?.nativeBounds ?? null,
       visible: false,
-    });
+    };
     const lease = acquireDesktopTab(
       runtimeTabId,
       serverDriven ? { threadId: threadRef.threadId, tabId } : undefined,
+      () => primeTauriPreviewTabInit(runtimeTabId, init),
     );
     tabLeaseRef.current = lease;
+    syncNative();
     return () => {
-      if (tabLeaseRef.current === lease) tabLeaseRef.current = null;
-      lastSentBoundsRef.current = null;
-      lastSentVisibleRef.current = false;
-      withDesktopTab(runtimeTabId, () => setTauriPreviewVisible(runtimeTabId, false));
+      if (tabLeaseRef.current === lease) {
+        hideNative();
+        tabLeaseRef.current = null;
+        pendingVisibilityRef.current = null;
+      }
       lease.release();
     };
-  }, [clientSettingsHydrated, runtimeTabId, serverDriven, tabId, threadRef.threadId]);
+  }, [
+    clientSettingsHydrated,
+    hideNative,
+    runtimeTabId,
+    serverDriven,
+    syncNative,
+    tabId,
+    threadRef.threadId,
+  ]);
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -277,79 +425,26 @@ export function TauriBrowserWebview(props: {
     withDesktopTab(runtimeTabId, () => bridge.setZoomFactor(runtimeTabId, serverZoomFactor));
   }, [runtimeTabId, serverZoomFactor]);
 
-  // Keep document visibility and panel-divider resize drags tracked so native views never steal drag events.
-  useEffect(() => {
-    const onVisibilityChange = () => setDocumentHidden(document.hidden);
-    const onPointerDown = (event: PointerEvent) => {
-      if (isPanelResizeHandleTarget(event.target)) {
-        setPanelResizeDragging(true);
-      }
-    };
-    const endDrag = () => setPanelResizeDragging(false);
-
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("pointerup", endDrag, true);
-    window.addEventListener("pointercancel", endDrag, true);
-    window.addEventListener("blur", endDrag);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("pointerup", endDrag, true);
-      window.removeEventListener("pointercancel", endDrag, true);
-      window.removeEventListener("blur", endDrag);
-    };
-  }, []);
-
-  // Re-measure whenever layout, presentation rect, scroll, resize, DPR, or CSS transitions change.
   useLayoutEffect(() => {
-    measureSlot();
-  }, [
-    active,
-    lastRect?.x,
-    lastRect?.y,
-    lastRect?.width,
-    lastRect?.height,
-    layout.viewportX,
-    layout.viewportY,
-    layout.viewportWidth,
-    layout.viewportHeight,
-    measureSlot,
-  ]);
-
-  useEffect(() => {
-    if (!active) return;
+    if (!enabled) return;
     const observed: Element[] = [];
     if (slotRef.current) observed.push(slotRef.current);
     if (wrapperRef.current) observed.push(wrapperRef.current);
-    observed.push(
-      ...document.querySelectorAll('[data-preview-panel-mode="inline"], [data-slot="sidebar-gap"]'),
-    );
+    observed.push(...document.querySelectorAll(LAYOUT_TARGETS));
     const stopResize = observed.length > 0 ? observeResize(observed, measureSlot) : () => {};
 
-    // Sync continuously during CSS transitions (e.g. sidebar collapse or inline sheet slide).
-    let transitionFramesRemaining = 0;
-    let transitionRafId: number | null = null;
-    const pumpTransitionSync = () => {
-      measureSlot();
-      transitionFramesRemaining -= 1;
-      if (transitionFramesRemaining > 0) {
-        transitionRafId = window.requestAnimationFrame(pumpTransitionSync);
-      } else {
-        transitionRafId = null;
-      }
-    };
-    const startTransitionSync = () => {
-      transitionFramesRemaining = 24;
-      if (transitionRafId === null) {
-        transitionRafId = window.requestAnimationFrame(pumpTransitionSync);
-      }
-    };
+    const stopTransitions = observeBrowserSurfaceTransitions(
+      document,
+      (target) =>
+        target.matches(LAYOUT_TARGETS) ||
+        target.contains(slotRef.current) ||
+        target.contains(wrapperRef.current),
+      measureSlot,
+    );
 
     window.addEventListener("resize", measureSlot);
     window.addEventListener("scroll", measureSlot, true);
-    document.addEventListener("transitionrun", startTransitionSync, true);
-    document.addEventListener("transitionend", measureSlot, true);
+    const stopOcclusion = observePreviewOverlayOcclusion(syncNative);
     window.visualViewport?.addEventListener("resize", measureSlot);
     window.visualViewport?.addEventListener("scroll", measureSlot);
 
@@ -367,19 +462,19 @@ export function TauriBrowserWebview(props: {
     bindDprListener();
 
     return () => {
+      stopOcclusion();
       stopResize();
       window.removeEventListener("resize", measureSlot);
       window.removeEventListener("scroll", measureSlot, true);
-      document.removeEventListener("transitionrun", startTransitionSync, true);
-      document.removeEventListener("transitionend", measureSlot, true);
       window.visualViewport?.removeEventListener("resize", measureSlot);
       window.visualViewport?.removeEventListener("scroll", measureSlot);
       dprQuery?.removeEventListener("change", onDprChange);
-      if (transitionRafId !== null) window.cancelAnimationFrame(transitionRafId);
+      stopTransitions();
     };
-  }, [active, measureSlot]);
+  }, [enabled, measureSlot, syncNative]);
 
   const syncContentPresentation = () => {
+    if (!enabled || isPanelResizeDragging()) return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     useBrowserSurfaceStore.getState().presentContent(runtimeTabId, {
@@ -395,9 +490,11 @@ export function TauriBrowserWebview(props: {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     const frameId = window.requestAnimationFrame(syncContentPresentation);
     return () => window.cancelAnimationFrame(frameId);
   }, [
+    enabled,
     layout.viewportHeight,
     layout.viewportScale,
     layout.viewportWidth,
@@ -412,35 +509,6 @@ export function TauriBrowserWebview(props: {
     wrapper.scrollTo({ left: 0, top: 0 });
   }, [runtimeTabId, viewport._tag, viewportHeight, viewportWidth]);
 
-  const occluded = usePreviewOverlayOccluded(
-    measuredRects.cssRect,
-    active && !documentHidden,
-    slotElement,
-  );
-
-  const shouldShowNative =
-    clientSettingsHydrated &&
-    active &&
-    !documentHidden &&
-    !occluded &&
-    activeDrag === null &&
-    !panelResizeDragging &&
-    measuredRects.nativeBounds !== null;
-
-  // Push bounds and visibility changes to the native Tauri child webview (deduped).
-  useEffect(() => {
-    if (!clientSettingsHydrated) return;
-    const nextBounds = measuredRects.nativeBounds;
-    if (nextBounds !== null && !tauriPreviewBoundsEqual(lastSentBoundsRef.current, nextBounds)) {
-      lastSentBoundsRef.current = nextBounds;
-      withDesktopTab(runtimeTabId, () => setTauriPreviewBounds(runtimeTabId, nextBounds));
-    }
-    if (lastSentVisibleRef.current !== shouldShowNative) {
-      lastSentVisibleRef.current = shouldShowNative;
-      withDesktopTab(runtimeTabId, () => setTauriPreviewVisible(runtimeTabId, shouldShowNative));
-    }
-  }, [clientSettingsHydrated, measuredRects.nativeBounds, runtimeTabId, shouldShowNative]);
-
   if (!clientSettingsHydrated) return null;
 
   const navigateThumb = (direction: "back" | "forward") => {
@@ -449,8 +517,8 @@ export function TauriBrowserWebview(props: {
   };
 
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
-    active,
-    renderingActive: active,
+    active: renderingActive,
+    renderingActive,
     keepPaintableWhenInactive: false,
     cornerRadius: presentation.cornerRadius,
     zIndex: presentation.zIndex,
@@ -471,7 +539,7 @@ export function TauriBrowserWebview(props: {
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
-      data-preview-rendering={active ? "active" : "suspended"}
+      data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
       data-tauri-preview-host="true"
     >
@@ -486,13 +554,13 @@ export function TauriBrowserWebview(props: {
           />
         ) : null}
         <div
-          ref={setSlotNode}
+          ref={slotRef}
           data-preview-tab={runtimeTabId}
           data-preview-server-tab={tabId}
           data-preview-viewport-mode={effectiveViewport._tag}
           data-preview-viewport-key={browserViewportSettingKey(effectiveViewport)}
           data-preview-native-visible={shouldShowNative ? "true" : "false"}
-          aria-hidden={active ? undefined : true}
+          aria-hidden={renderingActive ? undefined : true}
           className={cn(
             "absolute flex items-center justify-center overflow-hidden bg-background/95",
             active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
