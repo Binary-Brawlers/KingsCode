@@ -403,13 +403,13 @@ async fn a_call_id_used_again_keeps_the_newer_call() {
     let fx = fixture().await;
     let store = &fx.store;
     let thread = thread(&fx, "main").await;
-    for output in ["old", "new"] {
+    for (title, output) in [("ls", "old"), ("MCP Tool send_to_user", "new")] {
         let turn = ok(store.create_turn(&thread.id, None).await, "create turn");
         run_call(
             store,
             &thread.id,
             &turn.id,
-            call("call_1", "ls", "execute", "completed"),
+            call("call_1", title, "execute", "completed"),
             output,
             vec![],
         )
@@ -432,6 +432,16 @@ async fn a_call_id_used_again_keeps_the_newer_call() {
             .prune_tool_history(now_ms(), 7 * DAY_MS, &kept_tools())
             .await,
         "prune",
+    );
+    assert_eq!(report.tool_calls, 0);
+
+    // Even when both turns are old, deleting the first by id would also delete the
+    // protected KingsCode call in the second.
+    let report = ok(
+        store
+            .prune_tool_history(now_ms() + 8 * DAY_MS, 7 * DAY_MS, &kept_tools())
+            .await,
+        "prune after both calls age out",
     );
     assert_eq!(report.tool_calls, 0);
     let output = ok(
@@ -567,6 +577,11 @@ async fn a_new_database_gives_freed_space_back() {
     // Some is left for new writes to use.
     assert!(after.free_bytes <= 16 * MIB as i64, "{after:?}");
     assert!(after.free_bytes > 14 * MIB as i64, "{after:?}");
+
+    // The file must shrink at checkpoint even with the reader pool still open.
+    ok(db.passive_checkpoint_and_optimize().await, "checkpoint");
+    let on_disk = ok(std::fs::metadata(db.db_path()), "metadata").len();
+    assert_eq!(i64::try_from(on_disk).ok(), Some(after.total_bytes));
 }
 
 #[tokio::test]

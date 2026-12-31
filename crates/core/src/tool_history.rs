@@ -144,8 +144,8 @@ impl CoreStore {
         let cutoff_ms = now_ms.saturating_sub(retention_ms);
         let subagent_cutoff_ms =
             now_ms.saturating_sub(retention_ms.min(SUBAGENT_TOOL_HISTORY_RETENTION_MS));
-        let turns = match sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT tu.id, tu.thread_id, \
+        let turns = match sqlx::query_as::<_, (String, String, i64, i64)>(
+            "SELECT tu.id, tu.thread_id, t.last_seq, \
                  CASE WHEN t.relationship_to_parent = 'subagent' AND t.updated_at_ms <= ?2 \
                       THEN ?2 ELSE ?1 END AS cutoff_ms \
              FROM turns tu JOIN threads t ON t.id = tu.thread_id \
@@ -163,7 +163,7 @@ impl CoreStore {
         };
 
         let mut report = ToolHistoryPruneReport::default();
-        for (turn_id, thread_id, turn_cutoff_ms) in turns {
+        for (turn_id, thread_id, last_seq, turn_cutoff_ms) in turns {
             let call_ids = match self
                 .prunable_call_ids(&thread_id, &turn_id, turn_cutoff_ms, kept_tool_names)
                 .await
@@ -177,8 +177,9 @@ impl CoreStore {
                     Err(err) => return Err(err),
                 };
                 let started = Instant::now();
-                match self.delete_tool_calls(&thread_id, &calls).await {
-                    Ok(blob_bytes) => report.bytes_freed += blob_bytes,
+                match self.delete_tool_calls(&thread_id, last_seq, &calls).await {
+                    Ok(Some(blob_bytes)) => report.bytes_freed += blob_bytes,
+                    Ok(None) => break,
                     Err(err) => return Err(err),
                 }
                 rest_after(started).await;
@@ -204,8 +205,8 @@ impl CoreStore {
         cutoff_ms: i64,
         kept_tool_names: &HashSet<&str>,
     ) -> Result<Vec<String>, CoreError> {
-        // A background command can finish long after the turn that started it, and an agent can use
-        // a call id again, so every event with the id has to be old and none may be a failure.
+        // Background commands can finish late. Keep the whole call if any event is recent,
+        // failed, or belongs to a different call that reused the same id.
         let rows = match sqlx::query(
             "SELECT s.thread_id, s.seq, s.turn_id, s.payload_json, s.created_at_ms \
              FROM thread_events s \
@@ -216,6 +217,7 @@ impl CoreStore {
                AND NOT EXISTS (SELECT 1 FROM thread_events f \
                    WHERE f.thread_id = s.thread_id AND f.call_id = s.call_id \
                      AND f.call_id IS NOT NULL AND (f.created_at_ms > ?3 \
+                       OR (f.kind = 'tool_call_started' AND f.seq != s.seq) \
                        OR (f.kind = 'tool_call_finished' \
                          AND COALESCE(lower(json_extract(f.payload_json, '$.status')), '') \
                              NOT IN ('completed', 'done', 'success'))))",
@@ -293,11 +295,13 @@ impl CoreStore {
     }
 
     /// Deletes every event of `calls` with their blobs, and returns the bytes of those blobs.
+    /// Returns None if the batch is stale, so its blobs are left alone too.
     async fn delete_tool_calls(
         &self,
         thread_id: &str,
+        last_seq: i64,
         calls: &[PrunedCall],
-    ) -> Result<u64, CoreError> {
+    ) -> Result<Option<u64>, CoreError> {
         let mut tx = match self.db().writer().begin().await {
             Ok(tx) => tx,
             Err(err) => return Err(db_err("begin prune tool calls tx", err)),
@@ -310,9 +314,16 @@ impl CoreStore {
         for call in calls {
             ids.push_bind(&call.call_id);
         }
-        delete.push(")");
-        if let Err(err) = delete.build().execute(&mut *tx).await {
-            return Err(db_err("delete old tool calls", err));
+        // An agent may have appended a new event with one of these ids since the scan.
+        // Check the thread sequence in the write itself and retry on the next cleanup.
+        delete.push(") AND (SELECT last_seq FROM threads WHERE id = ");
+        delete.push_bind(thread_id);
+        delete.push(") = ");
+        delete.push_bind(last_seq);
+        match delete.build().execute(&mut *tx).await {
+            Ok(done) if done.rows_affected() == 0 => return Ok(None),
+            Ok(_) => {}
+            Err(err) => return Err(db_err("delete old tool calls", err)),
         }
 
         let mut paths = Vec::new();
@@ -347,7 +358,7 @@ impl CoreStore {
         for path in paths {
             let _ = fs::remove_file(path);
         }
-        Ok(blob_bytes)
+        Ok(Some(blob_bytes))
     }
 
     async fn delete_reasoning_and_approvals(

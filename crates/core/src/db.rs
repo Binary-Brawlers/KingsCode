@@ -27,8 +27,10 @@ const SQLITE_WRITER_CACHE_SIZE_PRAGMA: &str = "-16000";
 const SQLITE_READER_CACHE_SIZE_PRAGMA: &str = "-4000";
 /// Store SQLite temporary tables and sort buffers in memory.
 const SQLITE_TEMP_STORE_PRAGMA: &str = "MEMORY";
-/// Memory-mapped I/O window per connection (64 MiB).
-const SQLITE_MMAP_SIZE_PRAGMA: &str = "67108864";
+/// On Windows, a mapping held by another connection prevents the WAL checkpoint from
+/// shrinking the file. SQLite ignores ERROR_USER_MAPPED_FILE and reports the smaller
+/// page count even though the space is still allocated on disk.
+const SQLITE_MMAP_SIZE_PRAGMA: &str = if cfg!(windows) { "0" } else { "67108864" };
 /// `PRAGMA auto_vacuum` value of a database that can give freed pages back without a rebuild.
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 /// Freed space left in the file, since new writes soon use it again.
@@ -128,6 +130,9 @@ impl CoreDb {
             // Only a new database takes this on; an existing one needs `rebuild`.
             .auto_vacuum(SqliteAutoVacuum::Incremental)
             .journal_mode(SqliteJournalMode::Wal)
+            // SQLite normally keeps the WAL at its peak size for reuse. Trim it on reset so
+            // one large write cannot leave incremental vacuum paused until shutdown.
+            .pragma("journal_size_limit", MAX_WAL_BYTES.to_string())
             .synchronous(SqliteSynchronous::Normal)
             .pragma("cache_size", SQLITE_WRITER_CACHE_SIZE_PRAGMA)
             .pragma("temp_store", SQLITE_TEMP_STORE_PRAGMA)
