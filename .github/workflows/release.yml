@@ -126,10 +126,60 @@ jobs:
             ${{ runner.temp }}/notes.md
             ${{ runner.temp }}/highlights.md
 
+  # Built once on Linux (reusing CI's existing pnpm cache) and shared with every desktop and
+  # headless job, instead of installing all 35 workspace projects and running Vite six times
+  # (which also consumed ~1.9 GB of macOS/Windows pnpm caches against GitHub's 10 GB repo cap).
+  build-web:
+    name: Build web app
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile --filter @kingscode/web...
+
+      - name: Set release version
+        run: node scripts/release/release.mjs set-version "${{ needs.prepare.outputs.version }}"
+
+      - name: Build web app
+        env:
+          # Prevent pnpm's pre-run check from reinstalling the unfiltered workspace.
+          pnpm_config_verify_deps_before_run: "false"
+        run: pnpm build:web
+
+      - name: Upload web app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.label }}
-    needs: prepare
+    needs: [prepare, build-web]
     environment: release
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     strategy:
       fail-fast: false
       matrix:
@@ -168,7 +218,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: pnpm
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -183,14 +232,30 @@ jobs:
       - name: Install Linux Tauri system dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential curl wget file patchelf xdg-utils \
+          apt_opts=(
+            -o Acquire::Languages=none
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            -o Acquire::http::Timeout=30
+            -o Acquire::https::Timeout=30
+            -o Acquire::Retries=3
+          )
+          sudo apt-get update "${apt_opts[@]}" \
+            || { sleep 5 && sudo apt-get update "${apt_opts[@]}"; } \
+            || { sleep 10 && sudo apt-get update "${apt_opts[@]}"; }
+          sudo apt-get install -y "${apt_opts[@]}" \
+            build-essential clang lld curl wget file patchelf xdg-utils \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
             libwebkit2gtk-4.1-dev
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download web app bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+
+      - name: Install Tauri CLI
+        run: pnpm install --frozen-lockfile --filter kingscode
 
       - name: Set release version
         run: node scripts/release/release.mjs set-version "${{ needs.prepare.outputs.version }}"
@@ -275,7 +340,7 @@ jobs:
       - name: Write release build config
         env:
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-        run: node scripts/release/release.mjs updater-config --out "$RUNNER_TEMP/release.conf.json"
+        run: node scripts/release/release.mjs updater-config --skip-before-build --out "$RUNNER_TEMP/release.conf.json"
 
       - name: Build app
         env:
@@ -283,7 +348,7 @@ jobs:
           KINGSCODE_POSTHOG_HOST: ${{ secrets.KINGSCODE_POSTHOG_HOST }}
           KINGSCODE_POSTHOG_API_KEY: ${{ secrets.KINGSCODE_POSTHOG_API_KEY }}
         run: |
-          pnpm tauri:build \
+          node scripts/prepare-pocket-tts.mjs build \
             --target "${{ matrix.rust_target }}" \
             --bundles "${{ matrix.bundles }}" \
             --config "$RUNNER_TEMP/release.conf.json"
@@ -345,8 +410,13 @@ jobs:
   # Linux only: the macOS CLI is built by the desktop jobs above.
   build-headless:
     name: Build headless ${{ matrix.label }}
-    needs: prepare
+    needs: [prepare, build-web]
     environment: release
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     strategy:
       fail-fast: false
       matrix:
@@ -368,14 +438,10 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: pnpm
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -389,17 +455,27 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential curl wget file
+          apt_opts=(
+            -o Acquire::Languages=none
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            -o Acquire::http::Timeout=30
+            -o Acquire::https::Timeout=30
+            -o Acquire::Retries=3
+          )
+          sudo apt-get update "${apt_opts[@]}" \
+            || { sleep 5 && sudo apt-get update "${apt_opts[@]}"; } \
+            || { sleep 10 && sudo apt-get update "${apt_opts[@]}"; }
+          sudo apt-get install -y "${apt_opts[@]}" build-essential clang lld curl wget file
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download web app bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
 
       - name: Set release version
         run: node scripts/release/release.mjs set-version "${{ needs.prepare.outputs.version }}"
-
-      - name: Build web app
-        run: pnpm build:web
 
       - name: Build headless binary
         env:
