@@ -546,13 +546,15 @@ export const COMPUTER_USE_OPEN_THREAD_EVENT = "kingscode://computer-use-open-thr
 
 /**
  * Listens for return-to-KingsCode handoffs from the desktop shell when a computer-use turn asks
- * a question, requests approval, or finishes, and navigates straight to that thread.
+ * a question, requests approval, or finishes, and navigates straight to that thread. The shell
+ * keeps the thread until it is taken, so one sent while this page was loading still opens.
  */
 export function installComputerUseThreadNavigation(): void {
-  void listen<unknown>(COMPUTER_USE_OPEN_THREAD_EVENT, (event) => {
-    if (!isNotificationClickPayload(event.payload)) return;
+  const openWaitingThread = async () => {
+    const waiting = await invoke<unknown>("take_computer_use_open_thread");
+    if (!isNotificationClickPayload(waiting)) return;
     const payload = rewriteLegacyNotificationClickPayload(
-      event.payload,
+      waiting,
       getKingsCodeLocalEnvironmentId(),
     );
     const environmentId = payload.environmentId;
@@ -562,7 +564,9 @@ export function installComputerUseThreadNavigation(): void {
     if (currentBase !== targetHash) {
       window.location.hash = targetHash;
     }
-  }).catch(() => undefined);
+  };
+  const open = () => void openWaitingThread().catch(() => undefined);
+  void listen(COMPUTER_USE_OPEN_THREAD_EVENT, open).then(open, () => undefined);
 }
 
 /**

@@ -601,20 +601,30 @@ impl ComputerUse {
         self.attention.borrow().clone()
     }
 
-    /// Clears a handoff request once the desktop shell has focused KingsCode or dismissed it.
+    /// Clears a handoff request once the desktop shell has focused KingsCode or dismissed it. The
+    /// user is back, so the turn needs no other handoff unless it drives an app again.
     pub fn clear_attention(&self, seq: u64) {
+        let mut inner = self.inner.lock();
+        let mut acknowledged = None;
         self.attention.send_if_modified(|current| {
             if current.as_ref().is_some_and(|attn| attn.seq == seq) {
-                *current = None;
+                acknowledged = current.take();
                 true
             } else {
                 false
             }
         });
+        if let Some(attn) = acknowledged
+            && let Some(thread) = inner.threads.get_mut(&attn.thread_id)
+            && (attn.turn_id.is_none() || attn.turn_id == thread.needs_return_turn_id)
+        {
+            thread.needs_return_turn_id = None;
+        }
     }
 
     /// Clears a pending handoff prompt when its underlying question or approval request resolves
     /// (for example, answered from a paired device while a Wayland fallback bar was showing).
+    /// Nobody came back to KingsCode, so the end of the turn still asks for them.
     pub fn clear_attention_for_request(&self, thread_id: &str, request_id: &str) {
         self.attention.send_if_modified(|current| {
             if current.as_ref().is_some_and(|attn| {
@@ -929,10 +939,6 @@ impl ComputerUse {
                 stop
             }
         };
-        if let Some(thread) = inner.threads.get_mut(&activity.thread_id) {
-            thread.needs_return_turn_id = Some(turn_id.to_string());
-            thread.last_agent_name = Some(activity.agent_name.clone());
-        }
         self.attention
             .send_if_modified(|current| current.take().is_some());
         self.activity.send_if_modified(|current| {
@@ -944,6 +950,27 @@ impl ComputerUse {
             is_new
         });
         Ok(ComputerUseLease { call, stop })
+    }
+
+    /// Notes that `turn_id` now drives another app, so the user is brought back when it needs
+    /// them or ends. Called once the Stop bar is up: a start that failed leaves nothing to return
+    /// from. Returns false when the call was stopped in the meantime.
+    pub fn mark_operating(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        agent_name: &str,
+        lease: &ComputerUseLease,
+    ) -> bool {
+        let mut inner = self.inner.lock();
+        if lease.stop().load(Ordering::SeqCst) {
+            return false;
+        }
+        if let Some(thread) = inner.threads.get_mut(thread_id) {
+            thread.needs_return_turn_id = Some(turn_id.to_string());
+            thread.last_agent_name = Some(agent_name.to_string());
+        }
+        true
     }
 
     /// Pauses active computer use (hiding the Stop bar and cursor overlay without revoking the
@@ -964,42 +991,39 @@ impl ComputerUse {
                     _ => true,
                 }
         });
-        let (operated_matches, effective_turn_id, agent_name) =
-            match inner.threads.get_mut(thread_id) {
-                Some(thread) => {
-                    let operated_matches = match turn_id {
-                        Some(tid) => {
-                            thread.needs_return_turn_id.as_deref() == Some(tid)
-                                && thread.stopped_turn_id.as_deref() != Some(tid)
-                        }
-                        None => match thread.needs_return_turn_id.as_deref() {
-                            Some(op_tid) => {
-                                thread.authorized_turn.as_deref() == Some(op_tid)
-                                    && thread.stopped_turn_id.as_deref() != Some(op_tid)
-                            }
-                            None => false,
-                        },
-                    };
-                    if !operated_matches && !existing_attention_matches {
-                        return false;
+        let (effective_turn_id, agent_name) = match inner.threads.get(thread_id) {
+            Some(thread) => {
+                let operated_matches = match turn_id {
+                    Some(tid) => {
+                        thread.needs_return_turn_id.as_deref() == Some(tid)
+                            && thread.stopped_turn_id.as_deref() != Some(tid)
                     }
-                    let effective_turn_id = match turn_id {
-                        Some(tid) => Some(tid.to_string()),
-                        None => thread
-                            .needs_return_turn_id
-                            .clone()
-                            .or_else(|| thread.authorized_turn.clone()),
-                    };
-                    let agent_name = match &thread.last_agent_name {
-                        Some(name) => name.clone(),
-                        None => "The agent".to_string(),
-                    };
-                    thread.needs_return_turn_id = None;
-                    (operated_matches, effective_turn_id, agent_name)
+                    None => match thread.needs_return_turn_id.as_deref() {
+                        Some(op_tid) => {
+                            thread.authorized_turn.as_deref() == Some(op_tid)
+                                && thread.stopped_turn_id.as_deref() != Some(op_tid)
+                        }
+                        None => false,
+                    },
+                };
+                if !operated_matches && !existing_attention_matches {
+                    return false;
                 }
-                None => return false,
-            };
-        let _ = operated_matches;
+                let effective_turn_id = match turn_id {
+                    Some(tid) => Some(tid.to_string()),
+                    None => thread
+                        .needs_return_turn_id
+                        .clone()
+                        .or_else(|| thread.authorized_turn.clone()),
+                };
+                let agent_name = match &thread.last_agent_name {
+                    Some(name) => name.clone(),
+                    None => "The agent".to_string(),
+                };
+                (effective_turn_id, agent_name)
+            }
+            None => return false,
+        };
         self.stop_if_active(&mut inner, thread_id);
         self.publish_attention(
             thread_id,
@@ -1301,8 +1325,15 @@ mod tests {
     fn begin(computer: &ComputerUse, thread_id: &str) -> ComputerUseLease {
         computer.authorize_turn(thread_id, "turn");
         computer.approve(thread_id, "turn", "notes", "Notes", ApprovalLength::Thread);
+        operate(computer, thread_id)
+    }
+
+    fn operate(computer: &ComputerUse, thread_id: &str) -> ComputerUseLease {
         match computer.begin("turn", "notes", activity(thread_id)) {
-            Ok(lease) => lease,
+            Ok(lease) => {
+                assert!(computer.mark_operating(thread_id, "turn", "Codex", &lease));
+                lease
+            }
             Err(message) => panic!("{thread_id} must get the computer: {message}"),
         }
     }
@@ -1709,10 +1740,7 @@ mod tests {
         assert_eq!(computer.attention(), None);
 
         // Agent resumes computer use in the same turn, then idle-releases before finishing.
-        let resumed = match computer.begin("turn", "notes", activity("a")) {
-            Ok(lease) => lease,
-            Err(message) => panic!("must resume computer use after pause: {message}"),
-        };
+        let resumed = operate(&computer, "a");
         let _ = lease;
         computer.release_after(resumed.call());
         assert_eq!(computer.activity(), None);
@@ -1729,6 +1757,31 @@ mod tests {
         };
         assert_eq!(final_attn.kind, ComputerUseAttentionKind::TurnCompleted);
         assert!(final_attn.seq > first_seq);
+    }
+
+    #[test]
+    fn a_start_that_never_operated_an_app_asks_for_nobody() {
+        let completed = Some(ComputerUseAttentionKind::TurnCompleted);
+        let computer = ComputerUse::default();
+        computer.authorize_turn("a", "turn");
+        computer.approve("a", "turn", "notes", "Notes", ApprovalLength::Thread);
+        let fail_start = |computer: &ComputerUse| {
+            let lease = match computer.begin("turn", "notes", activity("a")) {
+                Ok(lease) => lease,
+                Err(message) => panic!("must begin: {message}"),
+            };
+            computer.revoke("a", "notes");
+            assert!(!computer.mark_operating("a", "turn", "Codex", &lease));
+        };
+        fail_start(&computer);
+        computer.end_turn_with_attention("a", "turn", completed);
+        assert_eq!(computer.attention(), None);
+
+        // An earlier action in the turn still brings the user back.
+        let _lease = begin(&computer, "a");
+        fail_start(&computer);
+        computer.end_turn_with_attention("a", "turn", completed);
+        assert!(computer.attention().is_some());
     }
 
     #[test]
@@ -1774,12 +1827,20 @@ mod tests {
         assert!(computer.attention().is_some());
         computer.clear_attention_for_request("a", "req-42");
         assert_eq!(computer.attention(), None);
+        // Answered elsewhere: the user is still in the other app when the turn ends.
+        computer.end_turn_with_attention(
+            "a",
+            "turn",
+            Some(ComputerUseAttentionKind::TurnCompleted),
+        );
+        assert_eq!(
+            computer.attention().map(|attn| attn.kind),
+            Some(ComputerUseAttentionKind::TurnCompleted)
+        );
+        let _lease = begin(&computer, "a");
 
         // An unacknowledged mid-turn prompt updates to TurnFailed, or clears on TurnInterrupted.
-        let _lease = match computer.begin("turn", "notes", activity("a")) {
-            Ok(lease) => lease,
-            Err(message) => panic!("must resume: {message}"),
-        };
+        let _lease = operate(&computer, "a");
         assert!(computer.pause_for_attention(
             "a",
             Some("turn"),

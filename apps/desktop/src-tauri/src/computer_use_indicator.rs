@@ -15,7 +15,7 @@ use tauri::{Emitter, Manager, UserAttentionType, WebviewUrl, WebviewWindowBuilde
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub(crate) const WINDOW_LABEL: &str = "computer-use-stop";
-/// Event emitted to the main webview so it opens the computer-use thread that needs attention.
+/// Tells the main webview to take the computer-use thread that needs attention and open it.
 pub(crate) const OPEN_THREAD_EVENT: &str = "kingscode://computer-use-open-thread";
 /// How long to wait for the previous Stop bar to close before showing the next.
 const DISMISS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -30,7 +30,7 @@ const DEFAULT_SHORTCUT: &str = if cfg!(target_os = "macos") {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct OpenThreadPayload {
+pub(crate) struct OpenThreadPayload {
     thread_id: String,
     environment_id: String,
 }
@@ -42,6 +42,23 @@ struct BarPresentation {
     secondary: String,
     action_label: &'static str,
     action_href: &'static str,
+}
+
+/// The thread the main webview still has to open. An event sent while that webview reloads is
+/// lost, so the thread waits here until the webview takes it.
+#[derive(Default)]
+pub(crate) struct PendingOpenThread(parking_lot::Mutex<Option<OpenThreadPayload>>);
+
+/// Hands the main webview the thread to open, once.
+#[tauri::command]
+pub(crate) fn take_computer_use_open_thread(
+    webview: tauri::Webview,
+    pending: tauri::State<'_, PendingOpenThread>,
+) -> Option<OpenThreadPayload> {
+    if webview.label() != crate::preview::MAIN_WEBVIEW_LABEL {
+        return None;
+    }
+    pending.0.lock().take()
 }
 
 /// Reserve the shortcut and passive double-Escape monitor only while the agent is using the
@@ -124,6 +141,7 @@ pub(crate) async fn start(
                                 &app,
                                 state,
                                 &presentation,
+                                Some(current),
                                 Arc::clone(&page_loaded),
                             ) {
                                 tracing::error!(error = %err, "could not show computer use Stop bar");
@@ -344,13 +362,17 @@ fn apply_presentation_script(presentation: &BarPresentation) -> String {
 }
 
 fn emit_open_thread(app: &tauri::AppHandle, environment_id: &str, thread_id: &str) {
+    let Some(pending) = app.try_state::<PendingOpenThread>() else {
+        return;
+    };
+    *pending.0.lock() = Some(OpenThreadPayload {
+        thread_id: thread_id.to_string(),
+        environment_id: environment_id.to_string(),
+    });
     let _ = app.emit_to(
         tauri::EventTarget::webview(crate::preview::MAIN_WEBVIEW_LABEL),
         OPEN_THREAD_EVENT,
-        OpenThreadPayload {
-            thread_id: thread_id.to_string(),
-            environment_id: environment_id.to_string(),
-        },
+        (),
     );
 }
 
@@ -407,7 +429,7 @@ async fn present_attention_bar(
     }
     dismiss_bar(app).await;
     page_loaded.store(false, Ordering::SeqCst);
-    if let Err(err) = show_bar(app, state, &presentation, Arc::clone(page_loaded)) {
+    if let Err(err) = show_bar(app, state, &presentation, None, Arc::clone(page_loaded)) {
         tracing::error!(error = %err, "could not show computer use handoff bar");
     }
 }
@@ -531,10 +553,12 @@ fn register_shortcut(
     }
 }
 
+/// Builds the bar. `stops` is the activity its Stop button is shown for; a handoff prompt has none.
 fn show_bar(
     app: &tauri::AppHandle,
     state: &Arc<DaemonState>,
     presentation: &BarPresentation,
+    stops: Option<ComputerUseActivity>,
     page_loaded: Arc<AtomicBool>,
 ) -> tauri::Result<()> {
     let state = Arc::clone(state);
@@ -569,7 +593,13 @@ fn show_bar(
             Some("kingscode-open.invalid") => open_kingscode_from_bar(&app_for_nav, &state),
             Some("kingscode-ready.invalid") => {
                 page_loaded.store(true, Ordering::SeqCst);
-                if state.computer_use.activity().is_some() {
+                let activity = state.computer_use.activity();
+                if activity.is_some() {
+                    // A page made for a handoff prompt or another activity shows no Stop control
+                    // for this one. The main loop follows the change and puts it up first.
+                    if activity != stops {
+                        return false;
+                    }
                     state.computer_use.set_indicator_ready(true);
                     // Re-apply the latest step label in case it changed before DOMContentLoaded.
                     let latest_step = state.computer_use.step_label();
@@ -580,8 +610,12 @@ fn show_bar(
                 } else if let Some(attn) = state.computer_use.attention() {
                     let presentation = attention_presentation(&attn);
                     let app_handle = app_for_nav.clone();
+                    let state = Arc::clone(&state);
                     tauri::async_runtime::spawn(async move {
-                        let _ = reuse_bar(&app_handle, &presentation);
+                        // Never replace the Stop control of an activity that began meanwhile.
+                        if state.computer_use.activity().is_none() {
+                            let _ = reuse_bar(&app_handle, &presentation);
+                        }
                     });
                 }
             }

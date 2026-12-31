@@ -641,11 +641,84 @@ fn spawn_computer_turn_end_watcher(state: Arc<DaemonState>) {
                                 .end_turn_with_attention(&thread_id, &turn_id, kind);
                         }
                     }
+                    catch_up_on_computer_requests(&state).await;
                 }
                 Err(RecvError::Closed) => break,
             }
         }
     });
+}
+
+/// The questions and approvals of a thread that still wait for the user, oldest first.
+async fn waiting_requests(
+    state: &DaemonState,
+    thread_id: &str,
+) -> Result<
+    Vec<(
+        String,
+        Option<String>,
+        crate::computer_use::ComputerUseAttentionKind,
+    )>,
+    kingscode_core::CoreError,
+> {
+    use crate::computer_use::ComputerUseAttentionKind::{ApprovalNeeded, InputNeeded};
+    let inputs = match state.store.list_pending_user_inputs(Some(thread_id)).await {
+        Ok(inputs) => inputs,
+        Err(err) => return Err(err),
+    };
+    let approvals = match state.store.list_pending_approvals(Some(thread_id)).await {
+        Ok(approvals) => approvals,
+        Err(err) => return Err(err),
+    };
+    let mut requests: Vec<_> = inputs
+        .into_iter()
+        .map(|input| (input.created_at_ms, input.id, input.turn_id, InputNeeded))
+        .chain(approvals.into_iter().map(|approval| {
+            (
+                approval.created_at_ms,
+                approval.id,
+                approval.turn_id,
+                ApprovalNeeded,
+            )
+        }))
+        .collect();
+    requests.sort_by_key(|(created_at_ms, ..)| *created_at_ms);
+    Ok(requests
+        .into_iter()
+        .map(|(_, id, turn_id, kind)| (id, turn_id, kind))
+        .collect())
+}
+
+/// Brings return-to-KingsCode handoffs up to date after missed events: a prompt whose request was
+/// answered goes away, and a request nobody was told about asks for the user.
+async fn catch_up_on_computer_requests(state: &DaemonState) {
+    let computer = &state.computer_use;
+    if let Some(attention) = computer.attention()
+        && let Some(request_id) = &attention.request_id
+        && let Ok(waiting) = waiting_requests(state, &attention.thread_id).await
+        && !waiting.iter().any(|(id, ..)| id == request_id)
+    {
+        computer.clear_attention_for_request(&attention.thread_id, request_id);
+    }
+    for (thread_id, turn_id) in computer.tracked_turns() {
+        if computer
+            .attention()
+            .is_some_and(|attention| attention.thread_id == thread_id)
+        {
+            continue;
+        }
+        let Ok(waiting) = waiting_requests(state, &thread_id).await else {
+            continue;
+        };
+        let missed = waiting.into_iter().find(|(_, request_turn, _)| {
+            request_turn
+                .as_ref()
+                .is_none_or(|request_turn| *request_turn == turn_id)
+        });
+        if let Some((request_id, _, kind)) = missed {
+            computer.pause_for_attention(&thread_id, Some(&turn_id), Some(&request_id), kind);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -769,6 +842,88 @@ mod peer_cancellation_tests {
     }
 
     #[tokio::test]
+    async fn missed_events_still_signal_and_settle_computer_use_requests() {
+        use crate::computer_use::{ApprovalLength, ComputerUseAttentionKind};
+
+        let dir = ok(tempfile::tempdir(), "create temporary data directory");
+        let listener = ok(
+            tokio::net::TcpListener::bind("127.0.0.1:0").await,
+            "bind daemon listener",
+        );
+        let config = crate::DaemonConfig::new(dir.path().to_path_buf(), "0.1.0-test");
+        let daemon = ok(
+            crate::DaemonHandle::start(listener, config).await,
+            "start daemon",
+        );
+        let state = daemon.state();
+        let project_dir = ok(tempfile::tempdir(), "create project directory");
+        let project = ok(
+            state
+                .store
+                .add_project(kingscode_protocol::ProjectAddParams {
+                    id: None,
+                    root_path: project_dir.path().to_string_lossy().into_owned(),
+                    name: None,
+                    setup_script: None,
+                })
+                .await,
+            "add project",
+        );
+        let params = ok(
+            serde_json::from_value(json!({ "projectId": project.id })),
+            "thread params",
+        );
+        let thread = ok(
+            state.store.create_thread(params, "codex").await,
+            "create thread",
+        );
+        let computer = &state.computer_use;
+        computer.authorize_turn(&thread.id, "turn");
+        computer.approve(&thread.id, "turn", "safari", "Safari", ApprovalLength::Turn);
+        let activity = kingscode_protocol::ComputerUseActivity {
+            thread_id: thread.id.clone(),
+            agent_name: "Codex".to_string(),
+            app_name: "Safari".to_string(),
+        };
+        let lease = ok(
+            computer.begin("turn", "safari", activity),
+            "begin computer use",
+        );
+        assert!(computer.mark_operating(&thread.id, "turn", "Codex", &lease));
+
+        let input = ok(
+            state
+                .store
+                .insert_pending_user_input(&thread.id, None, "Which account?", json!({}))
+                .await,
+            "ask a question",
+        );
+        catch_up_on_computer_requests(state).await;
+        let attention = computer.attention();
+        assert_eq!(
+            attention
+                .as_ref()
+                .map(|attention| (attention.request_id.clone(), attention.kind)),
+            Some((
+                Some(input.id.clone()),
+                ComputerUseAttentionKind::InputNeeded
+            ))
+        );
+        assert_eq!(computer.activity(), None);
+        // Still waiting: the same prompt stays instead of asking again.
+        catch_up_on_computer_requests(state).await;
+        assert_eq!(computer.attention(), attention);
+
+        ok(
+            state.store.cancel_pending_user_input(&input.id).await,
+            "settle the question",
+        );
+        catch_up_on_computer_requests(state).await;
+        assert_eq!(computer.attention(), None);
+        daemon.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn computer_use_lifecycle_watcher_pauses_and_signals_attention() {
         use crate::computer_use::{Access, ApprovalLength, ComputerUseAttentionKind};
         use kingscode_protocol::{
@@ -814,9 +969,14 @@ mod peer_cancellation_tests {
             "Safari",
             ApprovalLength::Thread,
         );
-        let _lease = ok(
+        let lease = ok(
             state.computer_use.begin(turn_id, "safari", activity()),
             "begin computer use",
+        );
+        assert!(
+            state
+                .computer_use
+                .mark_operating(thread_id, turn_id, "Codex", &lease)
         );
         let mut attention_rx = state.computer_use.subscribe_attention();
         let _ = attention_rx.borrow_and_update();
@@ -892,9 +1052,14 @@ mod peer_cancellation_tests {
         assert_eq!(attention_rx.borrow_and_update().clone(), None);
 
         // Resuming computer use and finishing the turn fires TurnCompleted attention.
-        let _resumed = ok(
+        let resumed = ok(
             state.computer_use.begin(turn_id, "safari", activity()),
             "resume computer use",
+        );
+        assert!(
+            state
+                .computer_use
+                .mark_operating(thread_id, turn_id, "Codex", &resumed)
         );
         publish(
             4,

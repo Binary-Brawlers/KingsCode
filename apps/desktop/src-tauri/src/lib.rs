@@ -1430,6 +1430,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         open_external_url,
         open_remote_editor,
         set_web_links_ready,
+        computer_use_indicator::take_computer_use_open_thread,
         ssh::discover_ssh_hosts,
         ssh::resolve_ssh_host,
         ssh::ensure_ssh_environment,
@@ -1770,6 +1771,7 @@ pub fn run() {
             app.manage(preview_tunnel::PreviewTunnelProxies::default());
             app.manage(ssh::SshState::new(app.handle()));
             app.manage(WebLinkQueue::default());
+            app.manage(computer_use_indicator::PendingOpenThread::default());
             app.manage(discord_presence::DiscordPresence::default());
             for arg in std::env::args_os().skip(1) {
                 if let Some(url) = arg.to_str() {
