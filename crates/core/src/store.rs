@@ -2672,6 +2672,30 @@ impl CoreStore {
         Ok(records)
     }
 
+    /// Whether an agent wrote, thought or used a tool in the thread at or after `since_ms`.
+    ///
+    /// # Errors
+    /// `Database` when the events cannot be read.
+    pub async fn agent_worked_since(
+        &self,
+        thread_id: &str,
+        since_ms: i64,
+    ) -> Result<bool, CoreError> {
+        match sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM thread_events \
+             WHERE thread_id = ? AND created_at_ms >= ? \
+               AND kind IN ('message_completed', 'thinking_completed', 'tool_call_started'))",
+        )
+        .bind(thread_id)
+        .bind(since_ms)
+        .fetch_one(self.db.reader())
+        .await
+        {
+            Ok(worked) => Ok(worked),
+            Err(err) => Err(db_err("agent_worked_since", err)),
+        }
+    }
+
     /// The adapter configured for `provider_agent_id` in settings: native Claude Code for the
     /// bundled `claude-code` agent or any agent configured with that provider, else ACP.
     async fn provider_for_agent(&self, provider_agent_id: &str) -> Result<ProviderKind, CoreError> {

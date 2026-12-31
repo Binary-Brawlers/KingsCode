@@ -2993,6 +2993,80 @@ async fn answer_question(
 }
 
 #[tokio::test]
+async fn a_restart_hands_over_an_assignment_the_agent_never_got() {
+    let (data_dir, handle) = start_daemon().await;
+    // Saved, since the restarted daemon goes on with the run before a test could override it.
+    let mut settings = ok_or_panic(handle.state().store.get_settings().await, "settings");
+    let fake_bin = ok_or_panic(fake_claude_cli_bin_path(), "fake-claude-cli");
+    let agent = some_or_panic(
+        settings
+            .acp_agents
+            .iter_mut()
+            .find(|agent| agent.id == "claude-code"),
+        "claude-code agent",
+    );
+    agent.command = fake_bin.to_string_lossy().into_owned();
+    agent.args = Vec::new();
+    ok_or_panic(
+        handle.state().store.set_settings(&settings).await,
+        "save settings",
+    );
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "prompt": "trigger_slow", "runsIn": "new_chat" }),
+    )
+    .await;
+    let run_id = str_field(some_or_panic(started.get("run"), "run"), "id", "run").to_string();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let run = ok_or_panic(handle.state().store.get_bot_run(&run_id).await, "run");
+        if let Some(thread_id) = &run.thread_id
+            && ok_or_panic(
+                handle.state().store.agent_worked_since(thread_id, 0).await,
+                "agent events",
+            )
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "agent not reached");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(ws);
+    handle.shutdown().await;
+    drop(handle);
+
+    // As if KingsCode had closed while the turn's checkpoint still held the prompt back.
+    let db = ok_or_panic(
+        kingscode_core::CoreDb::open(data_dir.path()).await,
+        "open database",
+    );
+    ok_or_panic(
+        sqlx::query(
+            "DELETE FROM thread_events WHERE kind IN \
+             ('message_completed', 'thinking_completed', 'tool_call_started')",
+        )
+        .execute(db.writer())
+        .await,
+        "forget the agent's work",
+    );
+    drop(db);
+
+    let handle = start_daemon_at(data_dir.path()).await;
+    let mut ws = connect(&handle).await;
+    let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+    // Only the assignment itself makes the agent answer this.
+    assert_eq!(
+        finished.get("summary").and_then(Value::as_str),
+        Some("slow_done"),
+        "{finished:?}"
+    );
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_uncertain_outside_action_waits_for_the_owner_across_restarts() {
     let (data_dir, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
