@@ -35,7 +35,7 @@ Parallel threads shine when tasks touch separate parts of the codebase:
 - **Good split:** Thread A builds a new API endpoint; Thread B writes an unrelated UI component; Thread C audits docs or tests.
 - **Bad split:** Two threads refactoring the same shared types file at the same time.
 
-When one task naturally breaks into independent pieces, you can also let an agent [delegate subtasks](/docs/threads/delegation) or summon a [specialist agent](/docs/automate/bots) with `@name`.
+When one task naturally breaks into independent pieces, you can also let an agent [delegate subtasks](/docs/threads/delegation) or call a [knight](/docs/automate/bots) with `@name`.
 
 ## 4. Compare models on hard problems
 
@@ -50,7 +50,7 @@ When you aren't sure which model or design will produce the cleanest result, [co
 
 When three agents are working, the bottleneck is noticing when one pauses to ask a question:
 
-- Open **Companion** from **Bots** to keep up to six active agents on the [Desktop Companion](/docs/automate/companion) stage while you work in another window. You can reply and approve requests directly from the floating stage.
+- If you use knights, [keep them on your desktop](/docs/automate/companion) while you work in another window. You can reply and approve requests right there.
 - Turn on **Thread notifications** in **Settings → General** for desktop alerts or sounds.
 - Set a **Fallback model** in **Settings → Threads** and turn on **Snooze until limits reset** in [Usage and limits](/docs/threads/usage-limits) so rate limits don't stall your queue.
 

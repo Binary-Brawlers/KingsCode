@@ -6,6 +6,14 @@ icon: Globe
 
 Press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> to open the browser. Local servers started by the thread appear in it, so you can usually select yours instead of typing its address.
 
+## Stop a local server
+
+On macOS and Linux, a thread's details list the servers that its terminals and agent started, under **Servers**. New ones usually appear within a few seconds. Point at one and choose **Stop server**.
+
+This ends the server and the command that started it, such as `npm run dev`. KingsCode refuses when stopping it would also end an agent or a terminal. Stop it in the terminal instead.
+
+If the server runs on another computer, that computer needs KingsCode 0.4.7 or later.
+
 ## Show the agent what you mean
 
 Choose **Annotate preview**, then select an element, mark an area or draw on the page. Your note goes into the composer with a screenshot and details about the element.

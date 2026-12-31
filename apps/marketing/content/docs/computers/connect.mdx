@@ -11,12 +11,12 @@ KingsCode Connect finds your computers and links them, directly when it can and 
 <Steps>
 <Step>
 
-Open **Settings → Environments** and choose **Connect with KingsCode Cloud**. Sign in with GitHub or email.
+Open **Settings → Environments**. Under KingsCode Connect, sign in with GitHub or email.
 
 </Step>
 <Step>
 
-Turn on Connect for this computer and give it a name you'll recognize.
+Connect turns on for this computer when you've signed in. If you were signed in already, choose **Turn on KingsCode Connect**.
 
 </Step>
 </Steps>
@@ -41,17 +41,49 @@ Approve it on the first computer, then confirm on the new one.
 </Step>
 </Steps>
 
-If the codes differ, decline. For a server without a screen, use [the terminal](/docs/computers/headless-server#connect-it).
+If the codes differ, decline. Once connected, the computers can start work on each other straight away.
+
+For a server without a screen, use [the terminal](/docs/computers/headless-server#connect-it).
 
 <Callout type="warn" title="Computers on one account trust each other">
   Agents on each computer can use all projects on the others. Add only computers that you control.
 </Callout>
 
-## Remove a computer or device
+To use your other computers from this one without sharing it, open **Connect without sharing this computer** instead.
 
-To cut off a lost or sold device, find it in **Settings → Environments** and choose **Remove**. It loses access to every computer on your account. This needs the Connect service.
+## Remove a phone or other device
 
-**Revoke** only stops it from using the computer you're on, so other computers still let it in. It also works when the Connect service can't be reached. To cut off only agents, choose **Forget** on the link instead.
+Find it in **Settings → Environments** and choose **Remove**. It loses access to every computer on your account. This needs the Connect service.
+
+**Revoke** only stops it from using the computer you're on, so other computers still let it in. It also works when the Connect service can't be reached.
+
+## Stop using Connect on a computer
+
+On that computer, open **Settings → Environments** and choose **Turn off**. To keep two computers connected but stop their agents from working on each other, choose **Forget** on their link. Do this on both computers, because each one only ends its own agents' access to the other.
+
+## If you lose a computer
+
+Every computer on your account holds the key to the whole account, so removing a lost one from a list doesn't cut it off. Start a new account from a computer you still have:
+
+<Steps>
+<Step>
+
+In **Settings → Environments**, choose **Turn off**, then turn Connect on again.
+
+</Step>
+<Step>
+
+When it asks you to approve this computer on another one, choose **Start a new account instead**. On a server, run `kingscode connect disable`, then `kingscode connect sign-in --replace`.
+
+</Step>
+<Step>
+
+Connect your other computers and phones again. Decline any request you don't recognize, because the lost computer may still be signed in.
+
+</Step>
+</Steps>
+
+This disconnects everything on the old account, including the lost computer. Also change any passwords, tokens and SSH keys that were stored on it.
 
 ## Use your own relay
 
