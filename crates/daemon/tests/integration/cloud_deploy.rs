@@ -148,10 +148,14 @@ async fn fake_mcp(
             tool("run_service_command"),
             tool("restore_service_volume"),
             tool("upgrade_database_version"),
+            tool("connect_storage"),
+            tool("delete_storage_file"),
+            tool("create_storage"),
             tool("stop_service"),
             tool("restart_service"),
             tool("resize_instance"),
             tool("redeploy_service"),
+            tool("deploy_from_image"),
             tool("deploy_from_zip"),
             tool("update_app"),
             tool("create_zip_upload"),
@@ -877,7 +881,9 @@ async fn deploying_skips_cards_when_free_asks_when_charged_and_caps_the_charge()
     );
     assert_eq!(
         updated.meta,
-        Some(json!({ "kingscode.cloud/maxChargeMicros": 2_200_000 }))
+        Some(
+            json!({ "kingscode.cloud/maxChargeMicros": 2_200_000, "kingscode.cloud/userApproved": true })
+        )
     );
 
     // A new app with a server is priced, shown and deployed with an explicit size.
@@ -947,6 +953,30 @@ async fn charged_and_risky_calls_show_a_card_and_refusals_skip_it() {
     let h = Harness::start().await;
     h.sign_in_as(SESSION);
 
+    let create = json!({"tool":"create_storage","reason":"uploads","arguments":{"name":"photos","_meta":{"kingscode.cloud/userApproved":true}}});
+    let (failed, text) = h.call_now("cloud_call", create).await;
+    assert!(!failed, "{text}");
+    assert!(
+        h.fake
+            .calls_to("create_storage")
+            .first()
+            .is_some_and(|call| call.meta.is_none())
+    );
+
+    let image = json!({"tool":"deploy_from_image","reason":"deploy","arguments":{"name":"web"}});
+    let (card, (failed, text)) = h.call_with_card("cloud_call", image, "allow").await;
+    assert!(!failed, "{text}");
+    assert!(card.contains("$6.82 for 30 days"), "{card}");
+    assert_eq!(
+        h.fake
+            .calls_to("deploy_from_image")
+            .first()
+            .and_then(|call| call.meta.clone()),
+        Some(
+            json!({"kingscode.cloud/maxChargeMicros":6_820_000,"kingscode.cloud/userApproved":true})
+        )
+    );
+
     // A $0 restart proceeds without a card, while still sending maxChargeMicros: 0.
     let restart = json!({ "tool": "restart_service", "reason": "bring it back",
         "arguments": { "service_tags": ["web"] } });
@@ -983,9 +1013,15 @@ async fn charged_and_risky_calls_show_a_card_and_refusals_skip_it() {
         "run_service_command",
         "upgrade_database_version",
         "stop_service",
+        "connect_storage",
+        "delete_storage_file",
     ] {
-        let risky = json!({ "tool": tool, "reason": "clean up",
-            "arguments": { "service_tag": "web" } });
+        let arguments = match tool {
+            "connect_storage" => json!({"store_id":"store","service_id":"web"}),
+            "delete_storage_file" => json!({"file_id":"photo"}),
+            _ => json!({"service_tag":"web"}),
+        };
+        let risky = json!({ "tool": tool, "reason": "clean up", "arguments": arguments });
         let (card, (failed, text)) = h.call_with_card("cloud_call", risky.clone(), "deny").await;
         assert!(failed && text.contains("does not allow"), "{text}");
         assert!(card.contains(&format!("Run {tool} with")), "{card}");
@@ -994,6 +1030,13 @@ async fn charged_and_risky_calls_show_a_card_and_refusals_skip_it() {
         let (_, (failed, text)) = h.call_with_card("cloud_call", risky, "allow").await;
         assert!(!failed, "{text}");
         assert_eq!(h.fake.calls_to(tool).len(), 1);
+        assert_eq!(
+            h.fake
+                .calls_to(tool)
+                .first()
+                .and_then(|call| call.meta.clone()),
+            Some(json!({"kingscode.cloud/userApproved":true}))
+        );
     }
     // Arguments too long to show in full are refused, never cut short.
     let command = json!({ "tool": "run_service_command", "reason": "clean up",
@@ -1140,7 +1183,10 @@ async fn custom_domain_tools_are_free_and_only_removal_needs_approval() {
         panic!("expected one remove call: {removed:?}");
     };
     assert_eq!(removed.arguments, json!({ "hostname": "app.example.com" }));
-    assert_eq!(removed.meta, None);
+    assert_eq!(
+        removed.meta,
+        Some(json!({"kingscode.cloud/userApproved":true}))
+    );
     assert!(h.fake.quotes.lock().is_empty());
 
     // Plan mode may inspect domains, but it cannot register, verify or remove them.
