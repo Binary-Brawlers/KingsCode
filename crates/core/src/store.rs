@@ -4050,6 +4050,16 @@ impl CoreStore {
                 raw_output,
                 images,
             } => {
+                // Drop `raw_output` when it is a verbatim string copy of `output` so the same
+                // tool payload is not stored, spilled, and replayed twice.
+                let raw_output = match raw_output {
+                    Some(serde_json::Value::String(ref raw_text))
+                        if output.as_deref() == Some(raw_text.as_str()) =>
+                    {
+                        None
+                    }
+                    other => other,
+                };
                 let output = match output {
                     Some(text) => {
                         match self.spill_text_string(thread_id, "tool_output", text).await {
@@ -4091,6 +4101,16 @@ impl CoreStore {
                 raw_output,
                 images,
             } => {
+                // Drop `raw_output` when it is a verbatim string copy of `output` so the same
+                // tool payload is not stored, spilled, and replayed twice.
+                let raw_output = match raw_output {
+                    Some(serde_json::Value::String(ref raw_text))
+                        if output.as_deref() == Some(raw_text.as_str()) =>
+                    {
+                        None
+                    }
+                    other => other,
+                };
                 let output = match output {
                     Some(text) => {
                         match self.spill_text_string(thread_id, "tool_output", text).await {
