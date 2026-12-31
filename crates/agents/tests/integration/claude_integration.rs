@@ -1356,9 +1356,10 @@ async fn a_model_change_keeps_waiting_for_the_pre_turn_checkpoint() {
     // Another model restarts the CLI while this turn's checkpoint still runs.
     fx.report_args(&mut sub.live_rx, Some("sonnet"), Vec::new())
         .await;
-    let turn_id = ok_or_panic(fx.store.get_thread(&fx.thread_id).await, "get_thread")
-        .latest_turn_id
-        .unwrap_or_default();
+    let thread = ok_or_panic(fx.store.get_thread(&fx.thread_id).await, "get_thread");
+    let Some(turn_id) = thread.latest_turn_id else {
+        panic!("the thread has no turn");
+    };
     // The turn still knows its checkpoint, so its changed files can be told.
     assert_eq!(
         hook.calls.lock().last(),
