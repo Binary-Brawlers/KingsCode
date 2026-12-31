@@ -200,6 +200,13 @@ pub fn release() {
     backend::release();
 }
 
+/// Best-effort OS-level activation to bring this process (KingsCode) back to the front after
+/// driving another app. On platforms that forbid programmatic focus stealing (such as Wayland),
+/// this is a no-op and callers fall back to taskbar attention / a clickable prompt.
+pub fn activate_current_app() {
+    backend::activate_current_app();
+}
+
 fn sort_apps(apps: &mut [RunningApp]) {
     apps.sort_by(|left, right| {
         right

@@ -1430,6 +1430,7 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         open_external_url,
         open_remote_editor,
         set_web_links_ready,
+        computer_use_indicator::take_computer_use_open_thread,
         ssh::discover_ssh_hosts,
         ssh::resolve_ssh_host,
         ssh::ensure_ssh_environment,
@@ -1715,6 +1716,7 @@ pub fn run() {
                 shutdown_started: AtomicBool::new(false),
                 shutdown_done: AtomicBool::new(false),
             });
+            let (main_focused_tx, main_focused_rx) = tokio::sync::watch::channel(true);
             setup_runtime.spawn(async move {
                 match wait_for_daemon(indicator_daemon_rx).await {
                     Ok(daemon) => {
@@ -1723,7 +1725,7 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             computer_use_cursor::start(cursor_app, cursor_daemon).await;
                         });
-                        computer_use_indicator::start(indicator_app, daemon).await;
+                        computer_use_indicator::start(indicator_app, daemon, main_focused_rx).await;
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "computer use indicator could not start")
@@ -1769,6 +1771,7 @@ pub fn run() {
             app.manage(preview_tunnel::PreviewTunnelProxies::default());
             app.manage(ssh::SshState::new(app.handle()));
             app.manage(WebLinkQueue::default());
+            app.manage(computer_use_indicator::PendingOpenThread::default());
             app.manage(discord_presence::DiscordPresence::default());
             for arg in std::env::args_os().skip(1) {
                 if let Some(url) = arg.to_str() {
@@ -1886,8 +1889,11 @@ pub fn run() {
                         });
                     }
                 }
-                tauri::WindowEvent::Focused(false) => {
-                    bot_pet::keep_pet_on_top(window_for_events.app_handle());
+                tauri::WindowEvent::Focused(focused) => {
+                    let _ = main_focused_tx.send(*focused);
+                    if !focused {
+                        bot_pet::keep_pet_on_top(window_for_events.app_handle());
+                    }
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
                     window_bounds::sync_webview_bounds(&window_for_events);

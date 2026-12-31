@@ -446,6 +446,27 @@ impl Display {
         self.active_app().as_deref() == Some(app_id)
     }
 
+    /// Brings a normal (non-skip-taskbar) window belonging to `pid` to the front via EWMH.
+    pub fn activate_pid(&self, pid: u32) -> Result<(), String> {
+        let skip_taskbar = self.atom("_NET_WM_STATE_SKIP_TASKBAR");
+        let state = self.atom("_NET_WM_STATE");
+        let Some(window) = self.client_windows().into_iter().rev().find(|window| {
+            self.process_id(*window) == Some(pid)
+                && !self.numbers(*window, state).contains(&skip_taskbar)
+        }) else {
+            return Err("No window open for process.".to_string());
+        };
+        let message =
+            ClientMessageEvent::new(32, window, self.atom("_NET_ACTIVE_WINDOW"), [2, 0, 0, 0, 0]);
+        let sent = self.connection.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            message,
+        );
+        check(sent)
+    }
+
     /// Brings the app to the front and waits until it has the keyboard.
     pub fn activate(&self, app_id: &str) -> Result<(), String> {
         if self.has_focus(app_id) {

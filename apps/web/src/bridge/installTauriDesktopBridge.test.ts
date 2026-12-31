@@ -17,8 +17,10 @@ import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  COMPUTER_USE_OPEN_THREAD_EVENT,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  installComputerUseThreadNavigation,
   installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
@@ -605,4 +607,52 @@ describe("installNotificationApiAdapter", () => {
       expect(invokeMock).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("computer-use thread navigation", () => {
+  afterEach(() => {
+    listenMock.mockReset();
+    invokeMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the thread the shell kept, on load and on each handoff", async () => {
+    let handler: EventCallback<unknown> | undefined;
+    listenMock.mockImplementation((_event: string, cb: EventCallback<unknown>) => {
+      handler = cb;
+      return Promise.resolve(() => {});
+    });
+    let waiting: unknown = { environmentId: "env-1", threadId: "thr-0" };
+    invokeMock.mockImplementation(async () => {
+      const taken = waiting;
+      waiting = null;
+      return taken;
+    });
+    const handOff = async (thread: unknown) => {
+      waiting = thread;
+      handler?.({ event: COMPUTER_USE_OPEN_THREAD_EVENT, id: 1, payload: null });
+      await vi.waitFor(() => expect(waiting).toBeNull());
+      await Promise.resolve();
+    };
+    const location = { hash: "#/env-1/other-thread" };
+    vi.stubGlobal("window", { location });
+
+    // Sent while the page was still loading: no event reached it.
+    installComputerUseThreadNavigation();
+    expect(listenMock).toHaveBeenCalledWith(COMPUTER_USE_OPEN_THREAD_EVENT, expect.any(Function));
+    await vi.waitFor(() => expect(location.hash).toBe("#/env-1/thr-0"));
+    expect(invokeMock).toHaveBeenCalledWith("take_computer_use_open_thread");
+
+    await handOff({ environmentId: "env-1", threadId: "thr-1" });
+    expect(location.hash).toBe("#/env-1/thr-1");
+
+    // Already on that thread with a query string: do not reset the route.
+    location.hash = "#/env-1/thr-1?panel=diff";
+    await handOff({ environmentId: "env-1", threadId: "thr-1" });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+
+    // Malformed payloads without an environmentId are ignored.
+    await handOff({ threadId: "thr-2" });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+  });
 });
