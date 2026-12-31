@@ -25,7 +25,7 @@ export function prepareKnightWindow(show: ((id: string) => void) | undefined) {
     try {
       if (desktop) await invoke("open_bot_companion", { monitorIndex: null });
       else if (!popup || popup.closed)
-        throw new Error("Allow popups to float Knights, then choose Open window.");
+        throw new Error("Allow popups to see the knights in their own window.");
       else popup.focus();
       if (ticket === latest) show?.("team:" + JSON.stringify(members));
     } catch (error) {

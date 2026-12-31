@@ -261,7 +261,7 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "bots.messages.subscribe" => AuthScope::OrchestrationRead,
         "bots.chats.list" => AuthScope::OrchestrationRead,
         "bots.schedules.list" => AuthScope::OrchestrationRead,
-        "bots.runs.list" => AuthScope::OrchestrationRead,
+        "bots.runs.list" | "bots.runs.forThread" => AuthScope::OrchestrationRead,
         "bots.items.list" => AuthScope::OrchestrationRead,
         "bots.items.show" => AuthScope::OrchestrationRead,
         "bots.eventTriggers.list" => AuthScope::OrchestrationRead,

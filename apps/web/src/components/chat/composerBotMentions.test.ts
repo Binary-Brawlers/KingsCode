@@ -256,12 +256,11 @@ describe("chat assignments", () => {
     expect(creationName("I want to create a knight called Atlas")).toBe("Atlas");
     expect(creationName("Explain how to create a knight")).toBeNull();
   });
-  it("keeps each role and its original assignment intact", () => {
-    const raw = "@ui-designer draw it and @senior-product-designer review it";
-    expect(teamBrief(raw, "draw it", designer, [designer])).toBe("draw it");
-    const leadBrief = teamBrief(raw, "", lead, [lead, designer]);
-    const memberBrief = teamBrief(raw, "", designer, [lead, designer]);
-    expect(leadBrief).toContain(raw);
+  it("tells each knight of a team its role, and one knight alone nothing", () => {
+    expect(teamBrief(designer, [designer])).toBe("");
+    const leadBrief = teamBrief(lead, [lead, designer]);
+    const memberBrief = teamBrief(designer, [lead, designer]);
+    expect(leadBrief).toContain("Coordinate dependencies");
     expect(memberBrief).toContain("wake=false");
     expect(memberBrief).not.toEqual(leadBrief);
   });

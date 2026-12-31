@@ -5,7 +5,7 @@ use std::fmt::Debug;
 use kingscode_core::bots::bot_slug_from_name;
 use kingscode_core::rules::RuleVerdict;
 use kingscode_core::{
-    BotItemPatch, BotPatch, CoreDb, CoreError, CoreStore, NewBot, NewBotItem, NewBotMessage,
+    BotChatShown, BotItemPatch, BotPatch, CoreDb, CoreError, CoreStore, NewBot, NewBotItem, NewBotMessage,
     NewNotification, UncertainAction, UncertainStatus, reconcile_on_startup,
 };
 use kingscode_protocol::{
@@ -354,14 +354,19 @@ async fn bot_threads_and_preamble() {
 
     let assigned = ok_or_panic(
         store
-            .assign_thread_to_bot(&first.id, &bot.id, Some("You are the reviewer."))
+            .assign_thread_to_bot(
+                &first.id,
+                &bot.id,
+                Some("You are the reviewer."),
+                BotChatShown::BotPage,
+            )
             .await,
         "assign first thread",
     );
     assert_eq!(assigned.bot_id.as_deref(), Some(bot.id.as_str()));
 
     ok_or_panic(
-        store.assign_thread_to_bot(&second.id, &bot.id, None).await,
+        store.assign_thread_to_bot(&second.id, &bot.id, None, BotChatShown::Project).await,
         "assign second thread",
     );
 
@@ -776,6 +781,7 @@ async fn checkpoint_survives_restart_and_advances_once() {
             0,
             Some(r#"{"remaining":[{}]}"#),
             parent,
+            None,
         )
     };
     let first = ok_or_panic(save(None).await, "first");
@@ -1829,7 +1835,7 @@ impl Interrupted {
         let (_, thread) = add_project_and_thread(&store).await;
         let run = ok_or_panic(
             store
-                .begin_checkpointed_run(&bot.id, None, None, None, 0, Some("{}"), None)
+                .begin_checkpointed_run(&bot.id, None, None, None, 0, Some("{}"), None, None)
                 .await,
             "run",
         );

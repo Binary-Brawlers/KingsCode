@@ -1,4 +1,4 @@
-/** The hall with the app's own agents in it, kept in step with their runs, questions and messages. */
+/** The knights at work, kept in step with their runs, questions and messages. */
 import type { Bot } from "@kingscode/protocol";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -7,6 +7,8 @@ import { useBotDirectory } from "../bots/BotDirectory";
 import { botStatusLine, EMPTY_BOT_SUMMARY } from "../bots/botStatus.logic";
 import { useKingsBotMotion } from "../bots/kingsBotSettings";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { cn } from "../../lib/utils";
+import { KnightScene as SoloKnight } from "./KnightScene";
 import { KnightsHallStage, type StageKnight } from "./KnightsHallStage";
 import { knightLook } from "./knightLook.logic";
 import { type KnightScene, newScenes } from "./knightScenes.logic";
@@ -17,19 +19,41 @@ const NO_SCENES: ReadonlyArray<KnightScene> = [];
 /** Kept while the hall is closed, so coming back to it does not act out the same message again. */
 const ACTED_OUT = new Set<string>();
 
+/** One team at work: two or more at the round table, or one knight in a scene of its own. */
 export function KnightsHall({
+  team,
   onOpen,
   fallback,
   className,
 }: {
+  readonly team: ReadonlyArray<string>;
   readonly onOpen: (botId: string) => void;
   readonly fallback?: ReactNode;
   readonly className?: string;
 }) {
   return (
-    <KnightsTable>
-      {(table, scenes) =>
-        table ? (
+    <KnightsTable roster={team} only={team.length === 1 ? (team[0] ?? null) : null}>
+      {(table, scenes) => {
+        const alone = team.length === 1 ? table?.seats.find((seat) => seat !== null) : undefined;
+        if (alone) {
+          return (
+            <button
+              type="button"
+              aria-label={`${alone.name}, ${alone.status}`}
+              className={cn(
+                "relative block overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                className,
+              )}
+              onClick={() => onOpen(alone.id)}
+            >
+              <SoloKnight look={alone.look} state={alone.state} className="size-full" />
+              <span className="absolute bottom-3 left-3 max-w-[70%] truncate rounded-full bg-slate-950/80 px-3 py-1 text-xs font-medium text-amber-50">
+                {alone.name}: {alone.status}
+              </span>
+            </button>
+          );
+        }
+        return table && team.length > 1 ? (
           <KnightsHallStage
             {...table}
             scenes={scenes}
@@ -39,8 +63,8 @@ export function KnightsHall({
           />
         ) : (
           fallback
-        )
-      }
+        );
+      }}
     </KnightsTable>
   );
 }

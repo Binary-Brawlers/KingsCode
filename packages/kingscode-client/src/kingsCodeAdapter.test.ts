@@ -81,6 +81,7 @@ import {
   agentIdForInstanceId,
   applyProviderInstanceMutationToAgents,
   buildThreadProjection,
+  providerHealthDelayMs,
   createIncrementalThreadProjection,
   continuationDispatchText,
   createKingsCodeRpcSessionLayer,
@@ -1509,6 +1510,68 @@ describe("kingsCodeAdapter", () => {
     expect(result.folderCheckProbes).toBe(0);
     // A full refresh probes every configured agent once.
     expect(result.refreshProbes).toBe(sampleAppSettings().acpAgents.length);
+  });
+
+  it("skips env_health and agent probes for cwd-only refreshes and records empty workspace snapshots", async () => {
+    const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: async <T>(method: string, params?: unknown): Promise<T> => {
+        calls.push({ method, params });
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") return sampleEnvHealth() as T;
+        if (method === "system.settings_get") {
+          return { settings: sampleAppSettings() } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return {
+            settings: { enableProviderUpdateChecks: false },
+          } as unknown as SystemUiSettingsGetResult as T;
+        }
+        if (method === "system.keybindings_get") return { rules: [] } as T;
+        if (method === "agent.list_skills") return { agents: [] } as T;
+        if (method === "agent.probe") {
+          const { agentId } = params as { readonly agentId: string };
+          return { probe: sampleClaudeProbe({ agentId }) } as T;
+        }
+        throw new Error(`Unexpected mock RPC method: ${method}`);
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          yield* Effect.sleep("20 millis");
+          const before = calls.length;
+          const cwdResult = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: "/tmp/empty-repo",
+          });
+          const cwdCalls = calls.slice(before);
+          const beforeSingle = calls.length;
+          yield* session.client[WS_METHODS.serverRefreshProviders]({
+            instanceId: ProviderInstanceId.make("codex-acp"),
+          });
+          const singleCalls = calls.slice(beforeSingle);
+          return { cwdResult, cwdCalls, singleCalls };
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+
+    expect(result.cwdCalls.map((call) => call.method)).toEqual(["agent.list_skills"]);
+    expect(result.cwdCalls[0]?.params).toMatchObject({ cwd: "/tmp/empty-repo" });
+    expect(result.cwdResult.providers.length).toBeGreaterThan(0);
+    for (const provider of result.cwdResult.providers) {
+      expect(provider.workspaceSnapshots).toEqual(
+        expect.arrayContaining([expect.objectContaining({ cwd: "/tmp/empty-repo", skills: [] })]),
+      );
+    }
+    expect(
+      result.singleCalls
+        .filter((call) => call.method === "agent.probe")
+        .map((call) => (call.params as { readonly agentId: string }).agentId),
+    ).toEqual(["codex-acp"]);
   });
 
   it("opens a pull request through git.run_stacked_action and resolves pull request references", async () => {
@@ -7367,6 +7430,28 @@ describe("usage mapping", () => {
       rootThreadId: "thread-bot",
       botId: "bot-1",
     });
+
+    const lineageOf = (thread: Thread) =>
+      buildThreadProjection({
+        thread,
+        turns: [],
+        events: [],
+        inFlight: { messages: [], pendingApprovals: [] },
+      }).thread.lineage;
+    expect(lineageOf({ ...botThread, botChat: { kind: "bot_page" } }).botPage).toBe(true);
+    // Asked from a thread, it works under that thread.
+    expect(lineageOf({ ...botThread, botChat: { kind: "thread", threadId: "mine" } })).toEqual({
+      parentThreadId: "mine",
+      relationshipToParent: "subagent",
+      rootThreadId: "mine",
+      botId: "bot-1",
+    });
+  });
+
+  it("spaces provider checks out where they take long", () => {
+    expect(providerHealthDelayMs(300_000, 2_000)).toBe(300_000);
+    expect(providerHealthDelayMs(300_000, 45_000)).toBe(900_000);
+    expect(providerHealthDelayMs(0, 0)).toBe(60_000);
   });
 
   it("maps daemon thread runtimeMode into shell and thread projections and forwards runtime mode commands", async () => {

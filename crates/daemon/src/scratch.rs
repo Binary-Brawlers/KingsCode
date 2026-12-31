@@ -66,6 +66,16 @@ fn internal_error(message: String) -> RpcError {
     }
 }
 
+/// Whether a project's saved root is the scratch folder, which is stored in canonical form.
+pub(crate) fn is_scratch_root(data_dir: &Path, root_path: &str) -> bool {
+    let scratch = scratch_root(data_dir);
+    let scratch = match dunce::canonicalize(&scratch) {
+        Ok(canonical) => canonical,
+        Err(_) => scratch,
+    };
+    dunce::simplified(Path::new(root_path)) == dunce::simplified(&scratch)
+}
+
 /// For a thread created in the scratch project without a folder of its own, creates a fresh
 /// folder named from its first message (or title) and points the thread at it. Other threads
 /// are left unchanged.

@@ -2,12 +2,14 @@
  * One bot's runs: each row shows what woke it, how it went, and how long it took, with a way back
  * to the chat it wrote to.
  */
+import { ThreadId } from "@kingscode/contracts";
 import type { Bot, BotRun, BotRunStatus } from "@kingscode/protocol";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { formatRelativeTime } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -89,6 +91,7 @@ export function BotActivityTab({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const environmentId = usePrimaryEnvironmentId();
   const search = useSearch({ from: "/_chat/bots" });
   const [runs, setRuns] = useState<ReadonlyArray<BotRun> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +112,15 @@ export function BotActivityTab({
     };
   }, [bot.id, bots, limit]);
 
-  const openChat = (threadId: string) => {
+  const openChat = ({ projectId }: BotRun, threadId: string) => {
+    // Project work is a thread of its project; only the knight's own chats open here.
+    if (projectId && environmentId !== null) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: ThreadId.make(threadId) },
+      });
+      return;
+    }
     void navigate({ to: "/bots", search: { ...search, bot: bot.id, tab: "chat", chat: threadId } });
   };
 
@@ -188,7 +199,7 @@ export function BotActivityTab({
                     size="xs"
                     variant="link"
                     className="ml-auto"
-                    onClick={() => openChat(threadId)}
+                    onClick={() => openChat(run, threadId)}
                   >
                     {waits !== undefined ? gt("Review request") : gt("Open chat")}
                   </Button>

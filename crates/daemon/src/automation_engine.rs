@@ -680,6 +680,8 @@ impl AutomationEngine {
                     summoned_by_bot_id: None,
                     collab_depth: 0,
                     project_context: None,
+                    place: None,
+                    asked: None,
                     model_override: None,
                 };
                 // The run is recorded before this returns, so the bot's turn never holds up

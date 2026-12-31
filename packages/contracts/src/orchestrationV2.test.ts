@@ -760,7 +760,7 @@ describe("withMessageSenderNote", () => {
 });
 
 describe("isListedThreadLineage", () => {
-  it("keeps a bot's chats out of thread lists", () => {
+  it("lists a bot's project chats and keeps the ones on its own page out", () => {
     const rootThreadId = ThreadId.make("thread-1");
     expect(
       isListedThreadLineage({ parentThreadId: null, relationshipToParent: null, rootThreadId }),
@@ -771,6 +771,15 @@ describe("isListedThreadLineage", () => {
         relationshipToParent: null,
         rootThreadId,
         botId: "bot-1",
+      }),
+    ).toBe(true);
+    expect(
+      isListedThreadLineage({
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId,
+        botId: "bot-1",
+        botPage: true,
       }),
     ).toBe(false);
   });

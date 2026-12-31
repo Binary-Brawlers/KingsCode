@@ -3541,6 +3541,16 @@ function mapThreadForkLineage(
       ...(thread.botId ? { botId: thread.botId } : {}),
     };
   }
+  const askedFrom = thread.botChat?.kind === "thread" ? thread.botChat.threadId.trim() : "";
+  if (askedFrom) {
+    // A knight asked from a thread works under it, so its approvals show there too.
+    return {
+      parentThreadId: ThreadId.make(askedFrom),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make(askedFrom),
+      ...(thread.botId ? { botId: thread.botId } : {}),
+    };
+  }
   const parent = thread.forkedFromThreadId?.trim();
   return parent
     ? {
@@ -3556,6 +3566,7 @@ function mapThreadForkLineage(
         relationshipToParent: null,
         rootThreadId: threadId,
         ...(thread.botId ? { botId: thread.botId } : {}),
+        ...(thread.botId && thread.botChat?.kind === "bot_page" ? { botPage: true } : {}),
       };
 }
 
@@ -7081,6 +7092,15 @@ export function providerHealthIntervalMs(
   );
 }
 
+/**
+ * How long to wait before the next provider check. A check starts every agent program, which can
+ * keep a slow computer busy for most of a minute, so checks never take more than a twentieth of
+ * the time.
+ */
+export function providerHealthDelayMs(intervalMs: number, lastCheckMs: number): number {
+  return Math.max(intervalMs, 60_000, lastCheckMs * 20);
+}
+
 /** ACP config values are strings, so boolean selections have no counterpart to send. */
 function configValuesFromSelections(
   selections: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -8570,20 +8590,22 @@ export function createKingsCodeRpcSessionLayer(
           >(),
         };
         /** Reads skills for the enabled agents, globally or for a project folder. */
-        const refreshSkills = (cwd?: string) =>
-          runDaemonRpc<AgentListSkillsResult>("agent.list_skills", {
-            agentIds: selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
-              .filter((agent) => agent.enabled)
-              .map((agent) => agent.id),
+        const refreshSkills = (cwd?: string) => {
+          const requestedIds = selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
+            .filter((agent) => agent.enabled)
+            .map((agent) => agent.id);
+          return runDaemonRpc<AgentListSkillsResult>("agent.list_skills", {
+            agentIds: requestedIds,
             ...(cwd ? { cwd } : {}),
           }).pipe(
             Effect.map(({ agents }) => {
               const byAgent = new Map(agents.map((entry) => [entry.agentId, entry.skills]));
               const hasSkills = agents.some((entry) => entry.skills.length > 0);
               if (cwd) {
-                const had = skillCatalog.workspaces.has(cwd);
+                for (const agentId of requestedIds) {
+                  if (!byAgent.has(agentId)) byAgent.set(agentId, []);
+                }
                 skillCatalog.workspaces.delete(cwd);
-                if (!hasSkills) return had;
                 skillCatalog.workspaces.set(cwd, { checkedAt: Date.now(), byAgent });
                 // Keep the newest few folders.
                 while (skillCatalog.workspaces.size > 16) {
@@ -8604,6 +8626,7 @@ export function createKingsCodeRpcSessionLayer(
               ),
             ),
           );
+        };
         /** Every known skill's file, by name, for the agent the message goes to. */
         const skillPathsFor = (agentId: string | null): ReadonlyMap<string, string> => {
           const paths = new Map<string, string>();
@@ -8988,18 +9011,23 @@ export function createKingsCodeRpcSessionLayer(
           // enabled agents every interval, unless the daemon reports a power policy pause.
           yield* Effect.forkIn(
             Effect.gen(function* () {
+              let lastCheckMs = 0;
               while (true) {
                 const intervalMs = providerHealthIntervalMs(cachedServerSettings);
-                yield* Effect.sleep(Duration.millis(Math.max(intervalMs, 60_000)));
+                yield* Effect.sleep(
+                  Duration.millis(providerHealthDelayMs(intervalMs, lastCheckMs)),
+                );
                 if (intervalMs <= 0) continue;
                 const status = yield* runDaemonRpc<SystemBackgroundStatus>(
                   "system.background_status",
                 ).pipe(Effect.orElseSucceed(() => null));
-                if (status?.paused) continue;
+                if (status?.paused || status?.agentsWorking) continue;
+                const startedAt = Date.now();
                 const stored = yield* Effect.forEach(enabledAgentIds(), (agentId) =>
                   probeAgent(agentId, true),
                 );
                 yield* refreshManagedVersions(false);
+                lastCheckMs = Date.now() - startedAt;
                 if (stored.some(Boolean)) publishServerConfig();
               }
             }),
@@ -12666,7 +12694,38 @@ export function createKingsCodeRpcSessionLayer(
                 Effect.map(() => ({ serverTime: isoFromMs(Date.now()) })),
               );
             case WS_METHODS.serverRefreshProviders: {
-              const { cwd } = (payload ?? {}) as { readonly cwd?: string };
+              const { cwd, instanceId, modelCatalogOnly } = (payload ?? {}) as {
+                readonly cwd?: string;
+                readonly instanceId?: string;
+                readonly modelCatalogOnly?: boolean;
+              };
+              const targetAgentIds = () => {
+                const enabled = enabledAgentIds();
+                if (instanceId === undefined) return enabled;
+                const requested = agentIdForInstanceId(instanceId);
+                return enabled.includes(requested) ? [requested] : enabled;
+              };
+              // Per-folder (`cwd`) checks only rescan workspace skills; they must not re-run
+              // `system.env_health` or spawn every provider binary.
+              if (cwd !== undefined) {
+                return refreshSkills(cwd).pipe(
+                  Effect.map(() => {
+                    publishServerConfig();
+                    return { providers: latestServerConfig.providers };
+                  }),
+                );
+              }
+              if (modelCatalogOnly === true) {
+                return Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
+                  concurrency: "unbounded",
+                  discard: true,
+                }).pipe(
+                  Effect.map(() => {
+                    publishServerConfig();
+                    return { providers: latestServerConfig.providers };
+                  }),
+                );
+              }
               return Effect.all([
                 refreshEnvHealth,
                 runDaemonRpc<SystemSettingsGetResult>("system.settings_get").pipe(
@@ -12676,19 +12735,15 @@ export function createKingsCodeRpcSessionLayer(
                   settingsLock.withPermits(1),
                 ),
               ]).pipe(
-                Effect.tap(() => {
-                  // The composer repeats its per-folder (`cwd`) check on its own, and each
-                  // forced probe starts every agent, so only other refreshes force one.
-                  return cwd === undefined
-                    ? Effect.forEach(enabledAgentIds(), (agentId) => probeAgent(agentId, true), {
-                        concurrency: "unbounded",
-                        discard: true,
-                      }).pipe(
-                        Effect.andThen(refreshManagedVersions(true)),
-                        Effect.andThen(() => refreshSkills()),
-                      )
-                    : refreshSkills(cwd);
-                }),
+                Effect.tap(() =>
+                  Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
+                    concurrency: "unbounded",
+                    discard: true,
+                  }).pipe(
+                    Effect.andThen(refreshManagedVersions(true)),
+                    Effect.andThen(() => refreshSkills()),
+                  ),
+                ),
                 Effect.map(() => {
                   publishServerConfig();
                   return { providers: latestServerConfig.providers };
