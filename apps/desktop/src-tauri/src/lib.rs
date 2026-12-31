@@ -5,6 +5,8 @@ mod computer_use_cursor;
 mod computer_use_indicator;
 mod dev_data;
 mod discord_presence;
+#[cfg(target_os = "linux")]
+mod downloads;
 mod editor;
 mod file_log;
 mod graphics;
@@ -1831,7 +1833,13 @@ pub fn run() {
             .prevent_overflow()
             .inner_size(DEFAULT_MAIN_INNER_SIZE.0, DEFAULT_MAIN_INNER_SIZE.1)
             .min_inner_size(MIN_MAIN_INNER_SIZE.0, MIN_MAIN_INNER_SIZE.1)
-            .on_navigation(|url| navigation::is_allowed_navigation_url(url, cfg!(debug_assertions)))
+            .on_navigation(|url| {
+                #[cfg(target_os = "linux")]
+                if downloads::may_be_download(url) {
+                    return true;
+                }
+                navigation::is_allowed_navigation_url(url, cfg!(debug_assertions))
+            })
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             // Tauri's native drag-drop handler swallows HTML5 drag events on every platform.
             // KingsCode relies on them (composer mentions, theme drops, sidebar folder drops);
@@ -1843,6 +1851,9 @@ pub fn run() {
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true);
 
+            #[cfg(target_os = "linux")]
+            let window_builder = downloads::save_from_page(window_builder);
+
             #[cfg(target_os = "windows")]
             let window_builder = window_builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
 
@@ -1852,6 +1863,9 @@ pub fn run() {
                 Ok(window) => window,
                 Err(err) => return Err(Box::new(err)),
             };
+
+            #[cfg(target_os = "linux")]
+            downloads::refuse_blob_pages(&window);
 
             let _ = tauri_plugin_window_state::WindowExt::restore_state(
                 &window,
