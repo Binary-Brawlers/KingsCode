@@ -4,7 +4,7 @@
 //
 //   plan --channel stable|beta [--version X.Y.Z]      decide version/tag/previous tag
 //   set-version <version>                             write the version into every manifest
-//   updater-config --out <file>                       Tauri config override for release builds
+//   updater-config --out <file> [--skip-before-build] Tauri config override for release builds
 //   collect --label <target> --version <v> --out <dir> --fragments <dir> --base-url <url>
 //   package-headless --binary <path> --web-dir <dir> --version <v> --label <target> --out <dir>
 //   fragment --label <target> --file <tarball> --fragments <dir>
@@ -119,12 +119,21 @@ function setVersion(args) {
  * ad-hoc signed so they launch on Apple Silicon. The release workflow imports the certificate
  * itself and only exports APPLE_SIGNING_IDENTITY, so that is the variable checked here. */
 function updaterConfig(args) {
-  const { values } = parseArgs({ args, options: { out: { type: "string" } } });
+  const { values } = parseArgs({
+    args,
+    options: {
+      out: { type: "string" },
+      "skip-before-build": { type: "boolean", default: false },
+    },
+  });
   if (!values.out) fail("--out is required.");
   const pubkey = process.env.TAURI_UPDATER_PUBKEY?.trim() ?? "";
   const hasSigningKey = (process.env.TAURI_SIGNING_PRIVATE_KEY?.trim() ?? "") !== "";
   const stableFeed = process.env.KINGSCODE_UPDATE_ENDPOINT_STABLE?.trim() ?? "";
   const config = { bundle: {} };
+  if (values["skip-before-build"]) {
+    config.build = { beforeBuildCommand: "" };
+  }
   if (pubkey !== "" && hasSigningKey && stableFeed !== "") {
     config.bundle.createUpdaterArtifacts = true;
     config.plugins = { updater: { pubkey, endpoints: [stableFeed] } };
