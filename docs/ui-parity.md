@@ -113,8 +113,8 @@ This table is per method, so it doesn't show these:
 | `server.removeKeybinding`            | mutation | **wired**       | Removing a keyboard shortcut (`system.keybindings_set`)                    |
 | `server.runStorageCleanup`           | mutation | **unavailable** | Storage settings: run cleanup. Fails as "Storage cleanup"                  |
 | `server.getStorageCleanupReport`     | stream   | **empty**       | Storage settings: last cleanup report                                      |
-| `server.getDatabaseStorage`          | stream   | **empty**       | Database size notice                                                       |
-| `server.reclaimDatabaseSpace`        | mutation | **unavailable** | Compacting the database. Fails as "Reclaiming database space"              |
+| `server.getDatabaseStorage`          | stream   | **wired**       | Database size notice, from `storage.database_status`                       |
+| `server.reclaimDatabaseSpace`        | mutation | **wired**       | Rebuilding the database, through `storage.database_reclaim`                |
 | `server.checkSecretSource`           | query    | **unavailable** | Testing a secret reference. Fails as "Checking secret sources"             |
 | `server.checkOtlpEndpoint`           | query    | **unavailable** | Testing a telemetry endpoint. Fails as "Telemetry export"                  |
 | `server.prepareTriage`               | mutation | **unavailable** | Starting a triage thread. Fails as "Triage"                                |

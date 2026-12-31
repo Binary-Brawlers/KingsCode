@@ -57,8 +57,17 @@ async fn sqlite_pragmas_and_passive_checkpoint_apply_to_both_pools() {
                 .await,
             &format!("{label} mmap_size"),
         );
-        assert_eq!(mmap_size, 67_108_864, "{label} mmap_size");
+        let expected_mmap_size = if cfg!(windows) { 0 } else { 67_108_864 };
+        assert_eq!(mmap_size, expected_mmap_size, "{label} mmap_size");
     }
+
+    let wal_limit: i64 = ok_or_panic(
+        sqlx::query_scalar("PRAGMA journal_size_limit")
+            .fetch_one(db.writer())
+            .await,
+        "writer journal_size_limit",
+    );
+    assert_eq!(wal_limit, 128 * 1024 * 1024);
 
     ok_or_panic(
         db.passive_checkpoint_and_optimize().await,

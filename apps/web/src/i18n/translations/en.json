@@ -8383,12 +8383,11 @@
   "3e90738d0ff19a29": "Database",
   "9e28cb72cb075933": "Reclaim freed database space",
   "881b21a84162fe36": "These databases still hold space freed by history cleanup.",
-  "4c75e75471826566": "These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
   "5b5c8fcf447e3aa7": "{amount} on {environment}",
   "449c116994815baf": "Reclaiming {amount} on {environment}",
-  "4b9b5a3009b27694": "KingsCode there restarts and is back in about {minutes} min.",
+  "2996949b86c6e387": "Agents there can start again in about {minutes} min.",
   "2f0da3b306994f11": "Could not reclaim space on {environment}",
-  "09be2705751b5900": "Restarts KingsCode there. It will be offline for about {minutes} min.",
+  "4bbc3cdab4547cda": "Rebuilds the database there. Agents can't work for about {minutes} min.",
   "184b96013883725b": "The last attempt failed: {reason}",
   "974953ec2f4fd3e4": "Reclaim",
   "32441d85d8403ba4": "Copy command",
@@ -8407,22 +8406,23 @@
     },
     "?"
   ],
-  "fc7bb66272138721": [
+  "bcc31f0050730d6d": [
     "KingsCode on ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " stops, rebuilds its database, and starts again. It will be offline for about ",
+    " rebuilds its database. For about",
+    " ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " min. Running agents stop when it restarts."
+    " min, messages can't be sent and agents can't start."
   ],
-  "c56b618d212bf018": "Restart and reclaim",
+  "122087af46a952ea": "Reclaim",
   "6b6ac43d7def4a04": "Checking environments…",
   "ec617524d49f21be": "{failed} of {total} failed",
   "c3a1c907ccb50ecf": "Connection checks passed",
@@ -11234,6 +11234,7 @@
   "568556fb7ba81f65": "Increase {label}",
   "4889f7885396c26b": "Worktrees",
   "2d96fe39105aae8f": "Rotated logs",
+  "728e440d3a450805": "Old tool calls",
   "1214c77f4bf1ee81": "Browser artifacts",
   "d9e33a2a8d404a96": "{omitted, plural, one {{environment}: {count} more result.} other {{environment}: {count} more results.}}",
   "c8192b219451a0d0": "{removed} removed, {kept} kept, {failed} failed",
@@ -11277,6 +11278,8 @@
   "4257cdcb9c317795": "Delete old browser artifacts",
   "b0d0aebadc521ed1": "Delete saved browser captures after this many days. Older capture links will no longer open.",
   "fe4208562792c313": "Delete old rotated logs",
+  "e4b79429a7216262": "Delete old tool calls",
+  "a31ec7452e19d145": "Permanently delete tool calls, their output and reasoning from threads after this many days, or after 2 days in idle subagents. Messages, plans, failed steps and checkpoints are kept.",
   "8debac9c8e9cff47": "Delete inactive rotated log files after this many days. Current logs are kept.",
   "80d58a3fd4e4212a": "Project",
   "de770505be25f1ff": "Folder",
@@ -11966,7 +11969,7 @@
   "2678550365a59e17": "Worktree cleanup",
   "8deb2b0fd308fc26": "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
   "c875f7fa9a48560a": "worktree location folder directory path drive external disk",
-  "c7254dc82b23d291": "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
+  "ea3c8bca9dedef68": "disk storage delete old browser artifacts screenshots captures rotated logs tool calls reasoning history database size cleanup retention",
   "3af3a34e376082c7": "Project defaults and overrides",
   "d740ad2790bbe164": "model workspace environments projects inheritance checkout",
   "67cd0f5e8f1978a9": "Project overview",
@@ -13130,5 +13133,6 @@
   "b69504f9f05bc93a": "Let it start coding agents. They work in separate worktrees and ask for your approval.",
   "614b9062f7b4aed7": "Paste this on the KingsCode page your assistant opened. It works once, for 5 minutes. Never paste it into a chat.",
   "c296f4e86206e0db": "KingsCode isn't in your assistant's store?",
-  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address."
+  "443ffd1e85ddbabc": "Add a custom connector (remote MCP server) with OAuth sign-in and this address.",
+  "7def3365da065af1": "Reclaiming…"
 }

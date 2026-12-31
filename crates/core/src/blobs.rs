@@ -32,12 +32,12 @@ pub struct BlobRecord {
 }
 
 /// Uploads an unsent scheduled message still needs; deleting them would send it without them.
-const NOT_HELD_BY_SCHEDULED_MESSAGE: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_blobs h \
+pub(crate) const NOT_HELD_BY_SCHEDULED_MESSAGE: &str = "NOT EXISTS (SELECT 1 FROM scheduled_message_blobs h \
      JOIN scheduled_messages m ON m.id = h.scheduled_message_id WHERE h.blob_id = blobs.id \
      AND m.status IN ('pending', 'missed', 'needs_review', 'dispatching'))";
 
 /// Blobs referenced by any persistent board must never be swept by unbound-blob GC or explicit upload deletion.
-const NOT_HELD_BY_BOARD: &str = "NOT EXISTS (SELECT 1 FROM boards b \
+pub(crate) const NOT_HELD_BY_BOARD: &str = "NOT EXISTS (SELECT 1 FROM boards b \
      WHERE b.scene_blob_id = blobs.id \
         OR b.agent_baseline_blob_id = blobs.id \
         OR b.preview_blob_id = blobs.id)";

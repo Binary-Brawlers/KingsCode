@@ -1684,6 +1684,14 @@ async fn dispatch_rpc_inner(
         "storage.cleanup_report" => {
             serialize_result(crate::storage_cleanup::last_report(state).await)
         }
+        "storage.database_status" => match crate::database_space::status(state).await {
+            Ok(status) => serialize_result(status),
+            Err(message) => Err(rpc_error("internal_error", message)),
+        },
+        "storage.database_reclaim" => match crate::database_space::start_rebuild(state).await {
+            Ok(()) => serialize_result(serde_json::json!({})),
+            Err(message) => Err(rpc_error("invalid_state", message)),
+        },
         "system.background_status" => {
             let policy = crate::background::UiSettingsView::load(&state.store)
                 .await
