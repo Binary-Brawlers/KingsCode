@@ -478,6 +478,7 @@ async fn is_paused(group: nix::unistd::Pid) -> bool {
     let listed = Command::new("ps")
         .args(["-A", "-o", "pgid=", "-o", "state="])
         .stdin(Stdio::null())
+        .kill_on_drop(true)
         .output()
         .await;
     let Ok(listed) = listed else {
@@ -504,9 +505,12 @@ async fn pause_without_locks(group: nix::unistd::Pid, git_dir: &Path) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while killpg(group, Signal::SIGSTOP).is_ok() {
         // The signal takes a moment to reach a process that is busy or waiting for its turn.
-        while !is_paused(group).await && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let paused = async {
+            while !is_paused(group).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let _ = tokio::time::timeout_at(deadline, paused).await;
         if !has_repo_lock(git_dir) || tokio::time::Instant::now() >= deadline {
             return;
         }
