@@ -2,7 +2,8 @@
 //! models, config options and sign-in state, signing out, and caching probes.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kingscode_core::CoreStore;
@@ -13,9 +14,11 @@ use kingscode_protocol::{
 };
 use kingscode_usage::{codex_sessions_dir, read_codex_usage_limits, read_opencode_go_usage_limits};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::acp::{
     RunningProcess, eager_auth_method, extract_chunk_text, initialize_params, spawn_acp_process,
@@ -810,6 +813,10 @@ pub(crate) async fn probe_until_cancelled(
     cwd: &Path,
     cancel: watch::Receiver<bool>,
 ) -> AgentProbe {
+    let command_exists = kingscode_env::shell::resolve_command_in_env(&agent.command, env).is_some();
+    if !command_exists {
+        return probe_session(agent, env, store, cwd, cancel).await;
+    }
     let (mut probe, antigravity_limits, opencode_limits) = tokio::join!(
         probe_session(agent, env, store, cwd, cancel.clone()),
         antigravity_usage_limits(agent, env, cwd, now_epoch_ms(), cancel.clone()),
@@ -1165,25 +1172,155 @@ pub(crate) async fn logout_until_cancelled(
     outcome
 }
 
+const PROBE_CACHE_FILENAME: &str = "probe-cache.json";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedProbeEntry {
+    fingerprint: String,
+    probe: AgentProbe,
+}
+
 #[derive(Default)]
 struct CacheSlot {
     generation: u64,
+    fingerprint: Option<String>,
     probe: Option<AgentProbe>,
 }
 
-/// In-memory probes per agent id. The generation stops a probe that was already
-/// running during an invalidation from caching stale results.
-#[derive(Default)]
+/// Computes a SHA-256 launch fingerprint over an agent's provider, command, args, and sorted
+/// env vars so cached probes invalidate whenever launch config changes without writing secret
+/// env values to disk.
+pub(crate) fn agent_launch_fingerprint(agent: &AcpAgentConfig) -> String {
+    let mut env_pairs: Vec<(&str, &str)> = agent
+        .env
+        .iter()
+        .map(|var| (var.name.as_str(), var.value.as_str()))
+        .collect();
+    env_pairs.sort_unstable();
+    let payload = json!({
+        "provider": agent.provider,
+        "command": agent.command,
+        "args": agent.args,
+        "env": env_pairs,
+    });
+    let mut hasher = Sha256::new();
+    hasher.update(payload.to_string().as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn load_persisted_probes(path: &Path) -> HashMap<String, CacheSlot> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(entries) = serde_json::from_str::<HashMap<String, PersistedProbeEntry>>(&raw) else {
+        return HashMap::new();
+    };
+    let mut slots = HashMap::with_capacity(entries.len());
+    for (agent_id, entry) in entries {
+        if entry.probe.error.is_none() && entry.probe.agent_id == agent_id {
+            slots.insert(
+                agent_id,
+                CacheSlot {
+                    generation: 0,
+                    fingerprint: Some(entry.fingerprint),
+                    probe: Some(entry.probe),
+                },
+            );
+        }
+    }
+    slots
+}
+
+fn write_persisted_probes(path: &Path, entries: &BTreeMap<String, PersistedProbeEntry>) {
+    let serialized = match serde_json::to_string(entries) {
+        Ok(text) => text,
+        Err(err) => {
+            warn!(error = %err, "failed to serialize probe cache");
+            return;
+        }
+    };
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        warn!(error = %err, "failed to create probe cache directory");
+        return;
+    }
+    let tmp_path = path.with_file_name(format!("{PROBE_CACHE_FILENAME}.{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(err) = std::fs::write(&tmp_path, serialized) {
+        warn!(error = %err, "failed to write probe cache temp file");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
+        {
+            let _ = std::fs::remove_file(&tmp_path);
+            warn!(error = %err, "failed to chmod probe cache temp file");
+            return;
+        }
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        warn!(error = %err, "failed to commit probe cache file");
+    }
+}
+
+/// In-memory (and optionally disk-backed) probes per agent id. The generation stops a probe
+/// that was already running during an invalidation from caching stale results.
 pub(crate) struct ProbeCache {
     slots: Mutex<HashMap<String, CacheSlot>>,
+    cache_path: Option<PathBuf>,
+    persist_lock: Arc<Mutex<()>>,
+}
+
+impl Default for ProbeCache {
+    fn default() -> Self {
+        Self {
+            slots: Mutex::new(HashMap::new()),
+            cache_path: None,
+            persist_lock: Arc::new(Mutex::new(())),
+        }
+    }
 }
 
 impl ProbeCache {
+    /// Creates a probe cache backed by `<data_dir>/probe-cache.json`, loading any saved
+    /// successful probes synchronously on startup.
+    pub(crate) fn with_disk_cache(data_dir: &Path) -> Self {
+        let path = data_dir.join(PROBE_CACHE_FILENAME);
+        let slots = load_persisted_probes(&path);
+        Self {
+            slots: Mutex::new(slots),
+            cache_path: Some(path),
+            persist_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
     pub(crate) fn get(&self, agent_id: &str) -> Option<AgentProbe> {
         self.slots
             .lock()
             .get(agent_id)
             .and_then(|slot| slot.probe.clone())
+    }
+
+    pub(crate) fn get_matching(&self, agent_id: &str, fingerprint: &str) -> Option<AgentProbe> {
+        let slots = self.slots.lock();
+        let Some(slot) = slots.get(agent_id) else {
+            return None;
+        };
+        match slot.fingerprint.as_deref() {
+            None => slot.probe.clone(),
+            Some(stored) if stored == fingerprint => slot.probe.clone(),
+            Some(_) => None,
+        }
     }
 
     pub(crate) fn generation(&self, agent_id: &str) -> u64 {
@@ -1194,19 +1331,79 @@ impl ProbeCache {
             .generation
     }
 
-    pub(crate) fn store_if_current(&self, generation: u64, probe: &AgentProbe) {
-        if let Some(slot) = self.slots.lock().get_mut(&probe.agent_id)
-            && slot.generation == generation
-        {
-            slot.probe = Some(probe.clone());
+    pub(crate) fn store_if_current_with_fingerprint(
+        &self,
+        generation: u64,
+        fingerprint: Option<String>,
+        probe: &AgentProbe,
+    ) {
+        let snapshot = {
+            let mut slots = self.slots.lock();
+            if let Some(slot) = slots.get_mut(&probe.agent_id)
+                && slot.generation == generation
+            {
+                slot.fingerprint = fingerprint;
+                slot.probe = Some(probe.clone());
+                self.snapshot_for_disk(&slots)
+            } else {
+                None
+            }
+        };
+        if let Some((path, entries)) = snapshot {
+            self.persist_snapshot(path, entries);
         }
     }
 
     pub(crate) fn invalidate(&self, agent_id: &str) {
-        let mut slots = self.slots.lock();
-        let slot = slots.entry(agent_id.to_string()).or_default();
-        slot.generation += 1;
-        slot.probe = None;
+        let snapshot = {
+            let mut slots = self.slots.lock();
+            let slot = slots.entry(agent_id.to_string()).or_default();
+            slot.generation += 1;
+            slot.fingerprint = None;
+            slot.probe = None;
+            self.snapshot_for_disk(&slots)
+        };
+        if let Some((path, entries)) = snapshot {
+            self.persist_snapshot(path, entries);
+        }
+    }
+
+    fn snapshot_for_disk(
+        &self,
+        slots: &HashMap<String, CacheSlot>,
+    ) -> Option<(PathBuf, BTreeMap<String, PersistedProbeEntry>)> {
+        let Some(path) = self.cache_path.as_ref().cloned() else {
+            return None;
+        };
+        let mut entries = BTreeMap::new();
+        for (agent_id, slot) in slots {
+            if let (Some(fingerprint), Some(probe)) = (&slot.fingerprint, &slot.probe)
+                && probe.error.is_none()
+            {
+                entries.insert(
+                    agent_id.clone(),
+                    PersistedProbeEntry {
+                        fingerprint: fingerprint.clone(),
+                        probe: probe.clone(),
+                    },
+                );
+            }
+        }
+        Some((path, entries))
+    }
+
+    fn persist_snapshot(&self, path: PathBuf, entries: BTreeMap<String, PersistedProbeEntry>) {
+        let lock = Arc::clone(&self.persist_lock);
+        let save = move || {
+            let _guard = lock.lock();
+            write_persisted_probes(&path, &entries);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn_blocking(save);
+            }
+            Err(_) => save(),
+        }
     }
 }
 
@@ -1373,5 +1570,80 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn probe_cache_persists_matches_fingerprint_skips_errors_and_invalidates() {
+        use super::{ProbeCache, agent_launch_fingerprint};
+        use kingscode_protocol::{AcpAgentEnvVar, AgentAuthState, AgentProbe};
+        use std::collections::BTreeMap;
+
+        let temp = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let mut agent = sample_agent("codex", &[]);
+        agent.env.push(AcpAgentEnvVar {
+            name: "SECRET_TOKEN".to_string(),
+            value: "super-secret-value".to_string(),
+        });
+        let fp = agent_launch_fingerprint(&agent);
+
+        let make_probe = |error: Option<String>| AgentProbe {
+            agent_id: agent.id.clone(),
+            probed_at_ms: 1234,
+            agent_name: Some("Codex".to_string()),
+            agent_version: Some("0.174.0".to_string()),
+            config_options: Vec::new(),
+            model_config_options: BTreeMap::new(),
+            slash_commands: Vec::new(),
+            auth_state: AgentAuthState::Authenticated,
+            account: None,
+            auth_methods: Vec::new(),
+            can_logout: true,
+            error,
+            usage_limits: None,
+        };
+
+        let cache = ProbeCache::with_disk_cache(temp.path());
+        let generation = cache.generation(&agent.id);
+        cache.store_if_current_with_fingerprint(generation, Some(fp.clone()), &make_probe(None));
+
+        // Secret env value must never appear on disk.
+        let disk_text = match std::fs::read_to_string(temp.path().join(super::PROBE_CACHE_FILENAME))
+        {
+            Ok(text) => text,
+            Err(err) => panic!("read cache: {err}"),
+        };
+        assert!(!disk_text.contains("super-secret-value"));
+
+        // Reloading from disk hits on matching fingerprint and misses on changed config.
+        let reloaded = ProbeCache::with_disk_cache(temp.path());
+        assert!(reloaded.get_matching(&agent.id, &fp).is_some());
+        let mut changed = agent.clone();
+        changed.args.push("--extra".to_string());
+        assert!(
+            reloaded
+                .get_matching(&agent.id, &agent_launch_fingerprint(&changed))
+                .is_none()
+        );
+
+        // Error probes are not persisted and drop any prior persisted entry for that agent.
+        let err_gen = reloaded.generation(&agent.id);
+        reloaded.store_if_current_with_fingerprint(
+            err_gen,
+            Some(fp.clone()),
+            &make_probe(Some("boom".to_string())),
+        );
+        let reloaded_after_err = ProbeCache::with_disk_cache(temp.path());
+        assert!(reloaded_after_err.get_matching(&agent.id, &fp).is_none());
+
+        // Invalidation clears both memory and disk.
+        let cache2 = ProbeCache::with_disk_cache(temp.path());
+        let gen2 = cache2.generation(&agent.id);
+        cache2.store_if_current_with_fingerprint(gen2, Some(fp.clone()), &make_probe(None));
+        cache2.invalidate(&agent.id);
+        let reloaded_after_inv = ProbeCache::with_disk_cache(temp.path());
+        assert!(reloaded_after_inv.get_matching(&agent.id, &fp).is_none());
     }
 }

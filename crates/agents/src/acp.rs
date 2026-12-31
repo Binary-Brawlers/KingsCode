@@ -62,6 +62,21 @@ pub(crate) const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 const MAX_PLAN_FILE_BYTES: u64 = 1024 * 1024;
 const PLAN_MODE_FALLBACK_INSTRUCTION: &str = "Plan mode is active. Analyze the task, inspect relevant files read-only, and present a step-by-step plan without editing files or running destructive or mutating commands.";
 
+/// Pre-turn checkpoint SHA: already captured, or still running alongside agent startup.
+pub enum PreCheckpoint {
+    Ready(Option<String>),
+    Pending(oneshot::Receiver<Option<String>>),
+}
+
+impl PreCheckpoint {
+    pub(crate) fn split(self) -> (Option<String>, Option<oneshot::Receiver<Option<String>>>) {
+        match self {
+            Self::Ready(sha) => (sha, None),
+            Self::Pending(rx) => (None, Some(rx)),
+        }
+    }
+}
+
 /// Commands dispatched to a thread's single Session Actor (ACP or native Claude Code).
 pub enum SessionCommand {
     SendPrompt {
@@ -72,7 +87,7 @@ pub enum SessionCommand {
         config_values: Vec<AgentConfigValue>,
         interaction_mode: InteractionMode,
         /// Pre-turn checkpoint commit, passed back to the post-turn checkpoint hook.
-        pre_commit_sha: Option<String>,
+        pre_checkpoint: PreCheckpoint,
     },
     /// Extra user input for the running turn. Only actors that report mid-turn input support
     /// (native Claude Code) act on it; ACP actors reject it. `reply` gets `true` only once the
@@ -1028,6 +1043,7 @@ pub fn spawn_acp_session_actor(
             pending_user_inputs: HashMap::new(),
             active_turn: None,
             queued_prompt: None,
+            pending_pre_checkpoint: None,
             pending_retry: None,
             interrupt_deadline: None,
             desired_model,
@@ -1082,6 +1098,7 @@ struct AcpActor {
     pending_user_inputs: HashMap<String, PendingUserInputEntry>,
     active_turn: Option<ActiveTurnState>,
     queued_prompt: Option<QueuedPrompt>,
+    pending_pre_checkpoint: Option<oneshot::Receiver<Option<String>>>,
     pending_retry: Option<PendingAcpRetry>,
     interrupt_deadline: Option<Instant>,
     /// The thread's chosen model, kept across process respawns so a fresh ACP process
@@ -1510,6 +1527,7 @@ impl AcpActor {
     ) {
         self.pending_retry = None;
         self.queued_prompt = None;
+        self.pending_pre_checkpoint = None;
         if let Some(mut turn) = self.active_turn.take() {
             turn.pending_inline_network_error = None;
             self.resolve_active_retry(&mut turn, ProviderRetryStatus::Failed)
@@ -1557,6 +1575,7 @@ impl AcpActor {
     async fn interrupt_active_turn(&mut self, reason: &str) {
         self.pending_retry = None;
         self.queued_prompt = None;
+        self.pending_pre_checkpoint = None;
         if let Some(mut turn) = self.active_turn.take() {
             self.flush_pending_inline_warning_as_text(&mut turn).await;
             self.resolve_active_retry(&mut turn, ProviderRetryStatus::Interrupted)
@@ -1715,6 +1734,18 @@ impl AcpActor {
     /// once none are left. Does nothing until the session is ready. Each setting
     /// request resumes here when the agent answers, because one change (such as the
     /// model) can alter the other options.
+    /// The pre-turn checkpoint is over, so the prompt it held back may go out.
+    async fn finish_pre_checkpoint(&mut self, sha: Option<String>) {
+        self.pending_pre_checkpoint = None;
+        if let Some(turn) = self.active_turn.as_mut() {
+            turn.pre_commit_sha.clone_from(&sha);
+        }
+        if let Some(prompt) = self.queued_prompt.as_mut() {
+            prompt.pre_commit_sha = sha;
+        }
+        self.send_queued_prompt().await;
+    }
+
     async fn send_queued_prompt(&mut self) {
         let Some(session_id) = self.acp_session_id.clone() else {
             return;
@@ -1925,6 +1956,14 @@ impl AcpActor {
                     }
                 }
             }
+        }
+
+        if self.pending_pre_checkpoint.is_some() {
+            // Wait until the pre-turn checkpoint completes before sending the prompt, so
+            // file edits never race ahead of the snapshot. Handshake and setting changes above
+            // already ran in parallel with it.
+            self.queued_prompt = Some(prompt);
+            return;
         }
 
         let mut path_only_attachments = Vec::with_capacity(prompt.attachments.len());
@@ -3383,7 +3422,7 @@ impl AcpActor {
                 model,
                 config_values,
                 interaction_mode,
-                pre_commit_sha,
+                pre_checkpoint,
             } => {
                 // Turns only name a model when it changes, so every prompt that spawns a fresh
                 // process (initial start, resume after eviction, or crash respawn) carries the
@@ -3402,6 +3441,8 @@ impl AcpActor {
                     .map(RequestedSetting::Model)
                     .chain(config_values.iter().cloned().map(RequestedSetting::Config))
                     .collect();
+                let (pre_commit_sha, pending_pre_checkpoint) = pre_checkpoint.split();
+                self.pending_pre_checkpoint = pending_pre_checkpoint;
                 self.start_or_send_prompt(QueuedPrompt {
                     turn_id,
                     pre_commit_sha,
@@ -3526,10 +3567,21 @@ impl AcpActor {
                 None
             }
             SessionCommand::Interrupt => {
+                // A checkpoint that just ended has released the prompt, which the agent must get
+                // before its cancellation: a steering message counts on it having been read.
+                if let Some(rx) = self.pending_pre_checkpoint.as_mut()
+                    && let Ok(sha) = rx.try_recv()
+                {
+                    self.finish_pre_checkpoint(sha).await;
+                }
                 self.cancel_all_pending_permissions().await;
                 self.cancel_all_pending_user_inputs().await;
                 let was_waiting_retry = self.pending_retry.take().is_some();
-                if !was_waiting_retry && let Some(ref session_id) = self.acp_session_id {
+                let was_waiting_checkpoint = self.pending_pre_checkpoint.take().is_some();
+                if !was_waiting_retry
+                    && !was_waiting_checkpoint
+                    && let Some(ref session_id) = self.acp_session_id
+                {
                     let _ = self
                         .send_json(&json!({
                             "jsonrpc": "2.0",
@@ -3539,10 +3591,11 @@ impl AcpActor {
                         .await;
                 }
                 if was_waiting_retry
+                    || was_waiting_checkpoint
                     || (self.acp_session_id.is_some() && self.queued_prompt.is_some())
                 {
-                    // Either waiting on a network retry timer or on a setting change, so no
-                    // prompt is running on the agent to answer `session/cancel`.
+                    // Waiting on a network retry timer, pre-turn checkpoint, or setting change,
+                    // so no prompt is running on the agent to answer `session/cancel`.
                     self.interrupt_active_turn("cancelled").await;
                 } else if self.active_turn.is_some() {
                     self.interrupt_deadline = Some(Instant::now() + self.config.interrupt_grace);
@@ -3596,6 +3649,7 @@ impl AcpActor {
     async fn shutdown_process(&mut self, cancel_running: bool) {
         if cancel_running {
             self.pending_retry = None;
+            self.pending_pre_checkpoint = None;
             self.cancel_all_pending_permissions().await;
             self.cancel_all_pending_user_inputs().await;
             if let Some(ref session_id) = self.acp_session_id {
@@ -3645,6 +3699,7 @@ impl AcpActor {
         loop {
             let sleep_until = self.interrupt_deadline;
             let pending_retry_deadline = self.pending_retry.as_ref().map(|retry| retry.deadline);
+            let has_pending_pre_checkpoint = self.pending_pre_checkpoint.is_some();
             let has_process = self.process.is_some();
             let held_tool_updates_due_at = self
                 .active_turn
@@ -3741,6 +3796,14 @@ impl AcpActor {
                     }
                 }, if pending_retry_deadline.is_some() => {
                     self.execute_pending_retry().await;
+                }
+                pre_res = async {
+                    match self.pending_pre_checkpoint.as_mut() {
+                        Some(rx) => rx.await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_pending_pre_checkpoint => {
+                    self.finish_pre_checkpoint(pre_res.ok().flatten()).await;
                 }
                 _ = async {
                     match held_tool_updates_due_at {

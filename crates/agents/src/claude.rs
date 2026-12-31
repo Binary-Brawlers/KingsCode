@@ -36,8 +36,8 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::acp::{
-    RunningProcess, SessionCommand, TurnEndedHook, TurnOutcome, format_prompt_with_attachments,
-    now_epoch_ms, spawn_acp_process,
+    PreCheckpoint, RunningProcess, SessionCommand, TurnEndedHook, TurnOutcome,
+    format_prompt_with_attachments, now_epoch_ms, spawn_acp_process,
 };
 use crate::mcp_access::{McpSessionProvider, lease_for_claude, push_claude_mcp_args};
 use crate::network_retry::{
@@ -484,7 +484,7 @@ struct ClaudePromptRequest {
     model: Option<String>,
     config_values: Vec<AgentConfigValue>,
     interaction_mode: InteractionMode,
-    pre_commit_sha: Option<String>,
+    pre_checkpoint: PreCheckpoint,
 }
 
 struct ClaudeRetryState {
@@ -967,6 +967,7 @@ pub fn spawn_claude_session_actor(
             current_permission_mode: "default".to_string(),
             initialized: false,
             pending_frames: Vec::new(),
+            pending_pre_checkpoint: None,
             next_request_seq: 0,
             active_turn: None,
             pending_approvals: HashMap::new(),
@@ -1009,6 +1010,7 @@ struct ClaudeActor {
     /// True once the CLI answered `initialize`; user frames wait until then.
     initialized: bool,
     pending_frames: Vec<Value>,
+    pending_pre_checkpoint: Option<oneshot::Receiver<Option<String>>>,
     next_request_seq: u64,
     active_turn: Option<ClaudeTurn>,
     pending_approvals: HashMap<String, PendingClaudeApproval>,
@@ -1123,13 +1125,42 @@ impl ClaudeActor {
         }
     }
 
-    /// Writes a user frame now, or once the CLI has answered `initialize`.
+    fn can_send_frames(&self) -> bool {
+        self.initialized && self.pending_pre_checkpoint.is_none()
+    }
+
+    /// Writes a user frame now, or once the CLI has answered `initialize` and the pre-turn
+    /// checkpoint has finished.
     async fn send_user_frame(&mut self, frame: Value) -> Result<(), String> {
-        if self.initialized {
+        if self.can_send_frames() {
             self.send_json(&frame).await
         } else {
             self.pending_frames.push(frame);
             Ok(())
+        }
+    }
+
+    /// Flushes queued frames once both `initialize` and the pre-turn checkpoint are done.
+    async fn flush_pending_frames_if_ready(&mut self) {
+        if !self.can_send_frames() {
+            return;
+        }
+        let frames = std::mem::take(&mut self.pending_frames);
+        for pending in frames {
+            if let Err(err) = self.send_json(&pending).await {
+                self.end_turn(TurnEnd::Failed {
+                    message: err,
+                    auth_required: false,
+                })
+                .await;
+                return;
+            }
+            if pending.pointer("/request/subtype").and_then(Value::as_str)
+                == Some("set_permission_mode")
+                && let Some(mode) = pending.pointer("/request/mode").and_then(Value::as_str)
+            {
+                self.current_permission_mode = mode.to_string();
+            }
         }
     }
 
@@ -1316,6 +1347,7 @@ impl ClaudeActor {
         };
         self.initialized = false;
         self.pending_frames.clear();
+        self.pending_pre_checkpoint = None;
         self.launched_settings = None;
         self.current_permission_mode = "default".to_string();
         // The CLI's background tasks end with it; a new process reports its own from scratch.
@@ -1512,24 +1544,26 @@ impl ClaudeActor {
                     "mode": desired_permission_mode,
                 },
             });
-            if !self.initialized {
+            if !self.can_send_frames() {
                 self.pending_frames.push(mode_frame);
-            } else if let Err(err) = self.send_json(&mode_frame).await {
-                self.stop_process(false, true).await;
-                if is_transient_network_error(&err)
-                    && self.schedule_network_retry(err.clone()).await
-                {
+            } else {
+                if let Err(err) = self.send_json(&mode_frame).await {
+                    self.stop_process(false, true).await;
+                    if is_transient_network_error(&err)
+                        && self.schedule_network_retry(err.clone()).await
+                    {
+                        return;
+                    }
+                    let auth_required = is_auth_error(&err);
+                    self.end_turn(TurnEnd::Failed {
+                        message: err,
+                        auth_required,
+                    })
+                    .await;
                     return;
                 }
-                let auth_required = is_auth_error(&err);
-                self.end_turn(TurnEnd::Failed {
-                    message: err,
-                    auth_required,
-                })
-                .await;
-                return;
+                self.current_permission_mode = desired_permission_mode.to_string();
             }
-            self.current_permission_mode = desired_permission_mode.to_string();
         }
         if let Err(err) = self.send_user_frame(frame).await {
             self.stop_process(false, true).await;
@@ -1590,6 +1624,7 @@ impl ClaudeActor {
         let end =
             with_anthropic_base_url_hint(end, &self.config.env, default_home_dir().as_deref());
         self.pending_retry = None;
+        self.pending_pre_checkpoint = None;
         self.interrupt_stage = None;
         self.cancel_all_pending_approvals(false).await;
         self.cancel_all_pending_user_inputs(false).await;
@@ -1945,7 +1980,7 @@ impl ClaudeActor {
             model,
             config_values,
             interaction_mode,
-            pre_commit_sha,
+            pre_checkpoint,
         } = req;
         if self.active_turn.is_some() {
             warn!(thread_id = %self.config.thread_id, "Claude Code turn already active; rejecting new prompt");
@@ -1982,7 +2017,9 @@ impl ClaudeActor {
             }
         }
 
+        let (pre_commit_sha, pending_pre_checkpoint) = pre_checkpoint.split();
         self.pending_retry = None;
+        self.pending_pre_checkpoint = pending_pre_checkpoint;
         self.increment_active_turns();
         self.active_turn = Some(ClaudeTurn::new(
             turn_id,
@@ -2024,17 +2061,19 @@ impl ClaudeActor {
                     "mode": desired_permission_mode,
                 },
             });
-            if !self.initialized {
+            if !self.can_send_frames() {
                 self.pending_frames.push(mode_frame);
-            } else if let Err(err) = self.send_json(&mode_frame).await {
-                self.end_turn(TurnEnd::Failed {
-                    message: err,
-                    auth_required: false,
-                })
-                .await;
-                return;
+            } else {
+                if let Err(err) = self.send_json(&mode_frame).await {
+                    self.end_turn(TurnEnd::Failed {
+                        message: err,
+                        auth_required: false,
+                    })
+                    .await;
+                    return;
+                }
+                self.current_permission_mode = desired_permission_mode.to_string();
             }
-            self.current_permission_mode = desired_permission_mode.to_string();
         }
         if let Err(err) = self.send_user_frame(frame).await {
             self.end_turn(TurnEnd::Failed {
@@ -2054,7 +2093,7 @@ impl ClaudeActor {
                 model,
                 config_values,
                 interaction_mode,
-                pre_commit_sha,
+                pre_checkpoint,
             } => {
                 self.start_turn(ClaudePromptRequest {
                     turn_id,
@@ -2063,7 +2102,7 @@ impl ClaudeActor {
                     model,
                     config_values,
                     interaction_mode,
-                    pre_commit_sha,
+                    pre_checkpoint,
                 })
                 .await;
                 None
@@ -2080,6 +2119,7 @@ impl ClaudeActor {
                 if reply.is_closed() {
                     return None;
                 }
+                // Before the turn's first prompt is out, `send_user_frame` lines this up behind it.
                 let active_turn_id = match (&self.active_turn, &self.process, &self.pending_retry) {
                     (Some(turn), Some(_), None) => Some(turn.turn_id.clone()),
                     _ => None,
@@ -2284,12 +2324,21 @@ impl ClaudeActor {
 
     async fn interrupt(&mut self) {
         let was_waiting_retry = self.pending_retry.take().is_some();
+        let was_waiting_checkpoint = self.pending_pre_checkpoint.take().is_some();
         self.cancel_all_pending_approvals(true).await;
         self.cancel_all_pending_user_inputs(true).await;
         let Some(turn) = self.active_turn.as_mut() else {
             return;
         };
         turn.is_interrupting = true;
+        if was_waiting_checkpoint {
+            self.pending_frames.clear();
+            self.end_turn(TurnEnd::Interrupted {
+                reason: "cancelled".to_string(),
+            })
+            .await;
+            return;
+        }
         if was_waiting_retry || self.process.is_none() {
             self.end_turn(TurnEnd::Interrupted {
                 reason: "cancelled".to_string(),
@@ -2479,17 +2528,7 @@ impl ClaudeActor {
             self.initialized = true;
             // Asked ahead of the first prompt, so the first turn's usage can already split.
             self.request_context_split().await;
-            let frames = std::mem::take(&mut self.pending_frames);
-            for pending in frames {
-                if let Err(err) = self.send_json(&pending).await {
-                    self.end_turn(TurnEnd::Failed {
-                        message: err,
-                        auth_required: false,
-                    })
-                    .await;
-                    return;
-                }
-            }
+            self.flush_pending_frames_if_ready().await;
         }
     }
 
@@ -3509,6 +3548,7 @@ impl ClaudeActor {
         loop {
             let timer = self.interrupt_stage;
             let pending_retry_deadline = self.pending_retry.as_ref().map(|retry| retry.deadline);
+            let has_pending_pre_checkpoint = self.pending_pre_checkpoint.is_some();
             let has_process = self.process.is_some();
             tokio::select! {
                 cmd_opt = cmd_rx.recv() => {
@@ -3554,6 +3594,20 @@ impl ClaudeActor {
                     }
                 }, if pending_retry_deadline.is_some() => {
                     self.execute_pending_retry().await;
+                }
+                pre_res = async {
+                    match self.pending_pre_checkpoint.as_mut() {
+                        Some(rx) => rx.await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_pending_pre_checkpoint => {
+                    self.pending_pre_checkpoint = None;
+                    if let Ok(sha) = pre_res
+                        && let Some(turn) = self.active_turn.as_mut()
+                    {
+                        turn.pre_commit_sha = sha;
+                    }
+                    self.flush_pending_frames_if_ready().await;
                 }
             }
         }
