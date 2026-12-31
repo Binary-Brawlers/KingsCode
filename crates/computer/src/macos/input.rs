@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSApplicationActivationOptions, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGPoint};
 use objc2_core_graphics::{
@@ -27,6 +27,26 @@ const ACTIVATION_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const ANY_INPUT_EVENT: CGEventType = CGEventType(u32::MAX);
 /// Most UTF-16 units macOS takes in one keyboard event.
 const MAX_UNITS_PER_EVENT: usize = 20;
+
+/// Brings KingsCode itself back to the front after driving another app.
+pub(crate) fn activate_current_app() {
+    autoreleasepool(|_| {
+        let current = NSRunningApplication::currentApplication();
+        current.unhide();
+        current.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+        // On macOS 14+, background activation can be ignored unless the Accessibility privilege
+        // insists on making this process frontmost.
+        let pid = current.processIdentifier();
+        if pid > 0 {
+            // SAFETY: `pid` is this process's own PID.
+            let ax_app = unsafe { AXUIElement::new_application(pid) };
+            // SAFETY: sets boolean attribute `AXFrontmost` to true.
+            unsafe {
+                ax_app.set_attribute_value(&CFString::from_str("AXFrontmost"), CFBoolean::new(true))
+            };
+        }
+    });
+}
 
 /// Brings the app to the front and waits until it has the keyboard.
 pub(crate) fn prepare_input(app_id: &str) -> Result<(), String> {

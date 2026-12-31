@@ -78,6 +78,15 @@ pub fn release() {
     }
 }
 
+pub fn activate_current_app() {
+    if is_wayland() {
+        return;
+    }
+    if let Ok(display) = Display::open() {
+        let _ = display.activate_pid(std::process::id());
+    }
+}
+
 /// Passive hardware double-Escape monitoring is not available on Linux/Wayland.
 pub(crate) struct DoubleEscHandle;
 

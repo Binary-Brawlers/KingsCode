@@ -31,6 +31,27 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(2);
 /// One notch of a mouse wheel.
 const WHEEL_NOTCH: i32 = 120;
 
+/// Brings KingsCode itself back to the front after driving another app.
+pub(crate) fn activate_current_app() {
+    // Windows only lets the process that sent the last input change the foreground window.
+    // Send a zero-delta mouse event even if our main window is currently on another virtual
+    // desktop so Tauri's subsequent `set_focus()` is allowed to take the foreground.
+    let _ = send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]);
+    let pid = std::process::id();
+    if let Some(window) = switchable_windows()
+        .into_iter()
+        .find(|window| window_process(*window) == Some(pid))
+    {
+        // SAFETY: calls with our own top-level HWND; Windows validates foreground changes.
+        unsafe {
+            if is_hidden(window) {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(window);
+        }
+    }
+}
+
 /// Brings the app to the front and waits until it has the keyboard.
 pub(crate) fn prepare_input(app_id: &str) -> Result<(), String> {
     let Some(window) = switchable_windows()
