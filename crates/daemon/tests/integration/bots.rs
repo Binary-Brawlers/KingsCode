@@ -414,6 +414,80 @@ async fn bot_run_now_finishes_done() {
     assert!(contents.contains("done:"), "{contents}");
 }
 
+/// The words a knight's newest finished run was given; the fake Claude answers by repeating them.
+async fn told(handle: &DaemonHandle, ws: &mut WsStream, bot_id: &str) -> String {
+    let run = wait_for_latest_run_end(ws, bot_id).await;
+    assert_eq!(str_field(&run, "status", "run"), "done");
+    let reply = handle
+        .state()
+        .store
+        .latest_assistant_message_text(str_field(&run, "threadId", "run"))
+        .await;
+    some_or_panic(ok_or_panic(reply, "read reply"), "reply")
+}
+
+#[tokio::test]
+async fn knights_in_order_pass_on_the_whole_report_and_where_the_work_is() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let mut ids = Vec::new();
+    for name in ["Dara", "Priya", "Quinn"] {
+        let created = call_ok(
+            &mut ws,
+            "bots.create",
+            json!({ "name": name, "modelSelection": { "agentId": "claude-code" } }),
+        )
+        .await;
+        ids.push(str_field(some_or_panic(created.get("bot"), "bot"), "id", "bot").to_string());
+    }
+    let [dara, priya, quinn] = ids.as_slice() else {
+        panic!("three knights");
+    };
+    // Longer than the 300 characters a run keeps, with the part that matters at the end.
+    let design = format!(
+        "Design it. {} Saved as wireframe-7.md",
+        "detail ".repeat(100)
+    );
+    call_ok(
+        &mut ws,
+        "bots.runOrder",
+        json!([
+            { "id": dara, "prompt": design },
+            { "id": priya },
+            { "id": quinn, "prompt": "Check it." },
+        ]),
+    )
+    .await;
+
+    let last = told(&handle, &mut ws, quinn).await;
+    let second = told(&handle, &mut ws, priya).await;
+    let first = told(&handle, &mut ws, dara).await;
+
+    let ask = "Another Knight continues from your work.";
+    let home = |slug: &str| {
+        data_dir
+            .path()
+            .join("bots")
+            .join(slug)
+            .display()
+            .to_string()
+    };
+    assert!(first.contains(ask), "{first}");
+    assert!(!first.contains("Report from"), "{first}");
+    assert!(second.contains("Report from Dara"), "{second}");
+    assert!(second.contains("Saved as wireframe-7.md"), "{second}");
+    assert!(second.contains(&home("dara")), "{second}");
+    // A step without words of its own still gets the usual request.
+    assert!(second.contains("Do what your SOUL.md says"), "{second}");
+    // The last knight hears from everyone before it, and has nobody to hand over to: the request
+    // appears only inside the reports, which repeat the first two knights' words.
+    assert!(last.contains("Report from Priya"), "{last}");
+    assert!(last.contains(&home("priya")), "{last}");
+    let own_words = some_or_panic(last.split("Reports from the Knights").next(), "own words");
+    assert!(own_words.contains("Check it."), "{own_words}");
+    assert!(!own_words.contains(ask), "{own_words}");
+}
+
 #[tokio::test]
 async fn a_bot_works_in_every_project_unless_limited_to_some() {
     let (_data_dir, handle) = start_daemon().await;
@@ -476,6 +550,236 @@ async fn a_bot_works_in_every_project_unless_limited_to_some() {
         json!({ "id": bot_id, "projectId": shop }),
     )
     .await;
+}
+
+async fn thread_by_id(handle: &DaemonHandle, id: &str) -> kingscode_protocol::Thread {
+    ok_or_panic(handle.state().store.get_thread(id).await, "thread")
+}
+
+#[tokio::test]
+async fn project_work_is_a_project_thread_shown_where_it_was_asked() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot_id = create_claude_bot(&mut ws).await;
+    let root = ok_or_panic(tempfile::tempdir(), "project folder");
+    let added = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": root.path().to_string_lossy(), "name": "Shop" }),
+    )
+    .await;
+    let project = some_or_panic(added.get("project"), "added project");
+    let project_id = str_field(project, "id", "project").to_string();
+    let folder = str_field(project, "rootPath", "project").to_string();
+    let created = call_ok(
+        &mut ws,
+        "thread.create",
+        json!({ "projectId": project_id, "title": "Mine" }),
+    )
+    .await;
+    let mine = str_field(
+        some_or_panic(created.get("thread"), "my thread"),
+        "id",
+        "thread",
+    )
+    .to_string();
+
+    let mut chats = Vec::new();
+    for asked in ["Check the docs", "And the tests?"] {
+        let started = call_ok(
+            &mut ws,
+            "bots.runNow",
+            json!({
+                "id": bot_id,
+                "asked": asked,
+                "prompt": format!("Hidden brief. {asked}"),
+                "projectId": project_id,
+                "sourceThreadId": mine,
+            }),
+        )
+        .await;
+        let run = some_or_panic(started.get("run"), "started run");
+        // The chat is known at once, so the app can open it.
+        chats.push(str_field(run, "threadId", "run").to_string());
+        let run_id = str_field(run, "id", "run").to_string();
+        let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+        assert_eq!(str_field(&finished, "status", "run"), "done", "{finished}");
+    }
+    let [chat, again] = chats.as_slice() else {
+        panic!("two chats");
+    };
+    assert_eq!(chat, again, "asking again carries on the same chat");
+    let thread = thread_by_id(&handle, chat).await;
+    assert_eq!(thread.project_id, project_id);
+    assert_eq!(thread.worktree_path.as_deref(), Some(folder.as_str()));
+    assert_eq!(thread.asked_from_thread_id(), Some(mine.as_str()));
+    assert!(!thread.is_on_bot_page());
+
+    let shown = call_ok(&mut ws, "bots.runs.forThread", json!({ "threadId": mine })).await;
+    let work = some_or_panic(shown.get("work").and_then(Value::as_array), "work");
+    let asked: Vec<&str> = work
+        .iter()
+        .map(|entry| str_field(entry, "asked", "work"))
+        .collect();
+    assert_eq!(asked, ["Check the docs", "And the tests?"]);
+    let first = some_or_panic(work.first(), "first work");
+    // The fake Claude repeats what it was told: the hidden part reached it, the chat has only
+    // the user's words.
+    let report = str_field(first, "report", "work");
+    assert!(report.contains("Hidden brief."), "{report}");
+    let plain = dunce::simplified(std::path::Path::new(&folder)).to_string_lossy();
+    assert!(report.contains(&*plain), "{report}");
+    let messages = ok_or_panic(
+        handle
+            .state()
+            .store
+            .recent_thread_messages(chat, None, 20)
+            .await,
+        "chat messages",
+    );
+    let mine_in_chat: Vec<&str> = messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .map(|message| message.text.as_str())
+        .collect();
+    assert_eq!(mine_in_chat, ["Check the docs", "And the tests?"]);
+
+    // My thread's agent hears the reports with my next message.
+    let told = ok_or_panic(
+        handle.state().store.take_thread_pending_preamble(&mine).await,
+        "my thread's hidden text",
+    );
+    let told = some_or_panic(told, "reports for my thread");
+    assert_eq!(told.matches("Report from").count(), 2, "{told}");
+
+    // Once my thread moves to another worktree, the knight works there too, in a new chat.
+    let moved = ok_or_panic(tempfile::tempdir(), "worktree");
+    let moved_path = moved.path().to_string_lossy().into_owned();
+    call_ok(
+        &mut ws,
+        "thread.update_workspace",
+        json!({ "threadId": mine, "worktreePath": moved_path }),
+    )
+    .await;
+    let started = call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "projectId": project_id, "sourceThreadId": mine }),
+    )
+    .await;
+    let run_id = str_field(some_or_panic(started.get("run"), "run"), "id", "run").to_string();
+    let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+    let beside = str_field(&finished, "threadId", "run");
+    assert_ne!(beside, chat);
+    assert_eq!(
+        thread_by_id(&handle, beside).await.worktree_path.as_deref(),
+        Some(moved_path.as_str())
+    );
+
+    // A knight kept to other projects can't be asked from here, even without naming the project.
+    let other = ok_or_panic(tempfile::tempdir(), "other project folder");
+    let added = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": other.path().to_string_lossy(), "name": "Blog" }),
+    )
+    .await;
+    let blog = str_field(some_or_panic(added.get("project"), "project"), "id", "project");
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [blog] }),
+    )
+    .await;
+    match call(
+        &mut ws,
+        "bots.runNow",
+        json!({ "id": bot_id, "sourceThreadId": mine }),
+    )
+    .await
+    {
+        Ok(value) => panic!("work in a project the knight may not use, got {value}"),
+        Err((code, message)) => {
+            assert_eq!(code, "invalid_params");
+            assert!(message.contains("only works in the projects"), "{message}");
+        }
+    }
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": bot_id, "projectIds": [] }),
+    )
+    .await;
+
+    // Deleting the thread keeps the work, now listed in the project.
+    call_ok(&mut ws, "thread.delete", json!({ "threadId": mine })).await;
+    let thread = thread_by_id(&handle, chat).await;
+    assert_eq!(thread.asked_from_thread_id(), None);
+    assert_eq!(thread.project_id, project_id);
+
+    // Without a project the chat stays on the knight's own page, in its home.
+    let started = call_ok(&mut ws, "bots.runNow", json!({ "id": bot_id })).await;
+    let run_id = str_field(some_or_panic(started.get("run"), "run"), "id", "run").to_string();
+    let finished = wait_for_run_end(&mut ws, &bot_id, &run_id).await;
+    let own = thread_by_id(&handle, str_field(&finished, "threadId", "run")).await;
+    assert!(own.is_on_bot_page());
+    assert!(
+        own.worktree_path
+            .is_some_and(|path| path.contains(&*data_dir.path().join("bots").to_string_lossy()))
+    );
+}
+
+#[tokio::test]
+async fn a_team_started_in_a_new_chat_works_in_the_first_knights_thread() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let root = ok_or_panic(tempfile::tempdir(), "project folder");
+    let added = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": root.path().to_string_lossy(), "name": "Shop" }),
+    )
+    .await;
+    let project_id = str_field(
+        some_or_panic(added.get("project"), "project"),
+        "id",
+        "project",
+    )
+    .to_string();
+    let mut ids = Vec::new();
+    for name in ["Dara", "Priya", "Quinn"] {
+        let created = call_ok(
+            &mut ws,
+            "bots.create",
+            json!({ "name": name, "modelSelection": { "agentId": "claude-code" } }),
+        )
+        .await;
+        ids.push(str_field(some_or_panic(created.get("bot"), "bot"), "id", "bot").to_string());
+    }
+    let steps: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "id": id, "asked": "Plan it", "projectId": project_id }))
+        .collect();
+    let started = call_ok(&mut ws, "bots.runOrder", json!(steps)).await;
+    let first = str_field(
+        some_or_panic(started.get("run"), "run"),
+        "threadId",
+        "run",
+    )
+    .to_string();
+    let last = some_or_panic(ids.last(), "last knight");
+    wait_for_latest_run_end(&mut ws, last).await;
+
+    let host = thread_by_id(&handle, &first).await;
+    assert_eq!(host.asked_from_thread_id(), None);
+    assert_eq!(host.project_id, project_id);
+    let shown = call_ok(&mut ws, "bots.runs.forThread", json!({ "threadId": first })).await;
+    let work = some_or_panic(shown.get("work").and_then(Value::as_array), "work");
+    let who: Vec<&str> = work
+        .iter()
+        .filter_map(|entry| entry.pointer("/run/botId").and_then(Value::as_str))
+        .collect();
+    assert_eq!(who, ids.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use kingscode_protocol::{
     AcpAgentConfig, AgentConfigValue, AppSettings, ApprovalDecision, ApprovalRuleCandidate,
     ApprovalRuleDecision, ApprovalRuleRecord, ApprovalRulesUpsertParams, ApprovalStatus,
-    CheckpointFileSummary, ContextBreakdown, DurableEvent, EphemeralDelta, InteractionMode,
+    BotChatPlace, CheckpointFileSummary, ContextBreakdown, DurableEvent, EphemeralDelta, InteractionMode,
     PendingApproval, PendingRequestKind, PendingUserInput, Project, ProjectAddParams,
     ProjectTrackedFolder, ProjectUpdateParams, ProviderKind, RuntimeMode, Thread,
     ThreadCreateParams, ThreadEventRecord, ThreadHistoryPageResult, ThreadSearchMatch,
@@ -518,6 +518,17 @@ fn sanitize_project_env_vars(raw: BTreeMap<String, String>) -> BTreeMap<String, 
     cleaned
 }
 
+/// Where a bot's chat shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotChatShown<'a> {
+    /// On the bot's own page: the chat belongs to no project.
+    BotPage,
+    /// In its project's thread list.
+    Project,
+    /// In the thread it was asked from, by id.
+    AskedFrom(&'a str),
+}
+
 /// A `SELECT` of every column `row_to_thread` reads, joined to each thread's newest turn
 /// via its maintained `latest_turn_id` summary column. `tail` continues the statement and
 /// refers to the thread as `t`.
@@ -700,6 +711,10 @@ fn row_to_thread(row: &SqliteRow) -> Result<Thread, CoreError> {
             Ok(v) => v,
             Err(e) => return Err(e),
         },
+        bot_chat: match row_to_bot_chat_place(row) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        },
         can_manage_bots: match row_opt_i64(row, "can_manage_bots") {
             Ok(v) => v.map(|v| v != 0),
             Err(e) => return Err(e),
@@ -721,6 +736,23 @@ fn row_to_thread(row: &SqliteRow) -> Result<Thread, CoreError> {
             Err(e) => return Err(e),
         },
     })
+}
+
+fn row_to_bot_chat_place(row: &SqliteRow) -> Result<Option<Box<BotChatPlace>>, CoreError> {
+    let relationship = match row_opt_str(row, "relationship_to_parent") {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    match relationship.as_deref() {
+        Some("bot_page") => Ok(Some(Box::new(BotChatPlace::BotPage))),
+        Some("knight") => match row_opt_str(row, "parent_thread_id") {
+            Ok(thread_id) => {
+                Ok(thread_id.map(|thread_id| Box::new(BotChatPlace::Thread { thread_id })))
+            }
+            Err(e) => Err(e),
+        },
+        _ => Ok(None),
+    }
 }
 
 fn row_to_thread_subagent(row: &SqliteRow) -> Result<Option<Box<ThreadSubagentMeta>>, CoreError> {
@@ -2390,6 +2422,7 @@ impl CoreStore {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
+            bot_chat: None,
             can_manage_bots,
             organization: initial_organization,
             links: None,
@@ -2726,12 +2759,21 @@ impl CoreStore {
         thread_id: &str,
         bot_id: &str,
         preamble: Option<&str>,
+        shown: BotChatShown<'_>,
     ) -> Result<Thread, CoreError> {
+        let (relationship, asked_from) = match shown {
+            BotChatShown::BotPage => (Some("bot_page"), None),
+            BotChatShown::Project => (None, None),
+            BotChatShown::AskedFrom(thread_id) => (Some("knight"), Some(thread_id)),
+        };
         let res = match sqlx::query(
-            "UPDATE threads SET bot_id = ?, pending_preamble = ?, updated_at_ms = ? WHERE id = ?",
+            "UPDATE threads SET bot_id = ?, pending_preamble = ?, parent_thread_id = ?, \
+             relationship_to_parent = ?, updated_at_ms = ? WHERE id = ?",
         )
         .bind(bot_id)
         .bind(preamble)
+        .bind(asked_from)
+        .bind(relationship)
         .bind(now_epoch_ms())
         .bind(thread_id)
         .execute(self.db.writer())
@@ -3111,6 +3153,19 @@ impl CoreStore {
             Err(err) => return Err(err),
         };
 
+        // Bot chats asked from here outlive it, listed in the project like any other thread.
+        let released = match sqlx::query_scalar::<_, String>(
+            "UPDATE threads SET parent_thread_id = NULL, relationship_to_parent = NULL \
+             WHERE parent_thread_id = ? AND relationship_to_parent = 'knight' RETURNING id",
+        )
+        .bind(thread_id)
+        .fetch_all(&mut *tx)
+        .await
+        {
+            Ok(ids) => ids,
+            Err(err) => return Err(db_err("release a deleted thread's bot chats", err)),
+        };
+
         let res = match sqlx::query("DELETE FROM threads WHERE id = ?")
             .bind(thread_id)
             .execute(&mut *tx)
@@ -3131,6 +3186,11 @@ impl CoreStore {
             self.bus.publish_global(DurableEvent::ThreadDeleted {
                 thread_id: thread_id.to_string(),
             });
+        }
+        for id in released {
+            if let Ok(thread) = self.get_thread(&id).await {
+                self.bus.publish_global(DurableEvent::ThreadUpdated { thread });
+            }
         }
         Ok(deleted)
     }

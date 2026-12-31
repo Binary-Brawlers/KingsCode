@@ -5,7 +5,23 @@ import type { TaskModelSelection } from "./TaskModelSelection";
 /**
  * `bots.runNow`: start a run at once, optionally with the prompt and context to use.
  */
-export type BotRunNowInput = { id: string, prompt?: string, projectId?: string, sourceThreadId?: string, subject?: string, runsIn?: BotRunsIn, 
+export type BotRunNowInput = { id: string, 
+/**
+ * What the agent is told.
+ */
+prompt?: string, 
+/**
+ * The user's own words. When given, the chat shows these and `prompt` only reaches the agent.
+ */
+asked?: string, 
+/**
+ * The project to work in. The chat is one of its threads and starts in its folder.
+ */
+projectId?: string, 
+/**
+ * The thread it was asked from, which then shows the work and shares its folder.
+ */
+sourceThreadId?: string, subject?: string, runsIn?: BotRunsIn, 
 /**
  * Optional provider/model override used for this single run without altering the bot's saved default.
  */

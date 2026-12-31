@@ -348,8 +348,15 @@ impl NativeActor {
                 model,
                 config_values,
                 interaction_mode,
-                pre_commit_sha,
+                pre_checkpoint,
             } => {
+                let pre_commit_sha = match pre_checkpoint {
+                    crate::acp::PreCheckpoint::Ready(sha) => sha,
+                    crate::acp::PreCheckpoint::Pending(rx) => match rx.await {
+                        Ok(sha) => sha,
+                        Err(_) => None,
+                    },
+                };
                 self.start_turn(TurnRequest {
                     turn_id,
                     text,

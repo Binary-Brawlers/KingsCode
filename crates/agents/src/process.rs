@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use kingscode_core::CoreStore;
+#[cfg(any(not(windows), test))]
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::process::Child;
 #[cfg(unix)]
@@ -10,6 +11,7 @@ use tracing::debug;
 use tracing::warn;
 
 /// Captures the OS process start time for `leader_pid` to guard against PID reuse.
+#[cfg(not(windows))]
 pub fn capture_leader_start_time(leader_pid: u32) -> i64 {
     let mut sys = System::new();
     let pid = Pid::from_u32(leader_pid);
@@ -23,12 +25,89 @@ pub fn capture_leader_start_time(leader_pid: u32) -> i64 {
     }
 }
 
-/// [`capture_leader_start_time`] on the blocking pool, for async callers: reading the process
-/// table is a blocking system call.
-pub async fn capture_leader_start_time_async(leader_pid: u32) -> i64 {
-    match tokio::task::spawn_blocking(move || capture_leader_start_time(leader_pid)).await {
-        Ok(start_time) => start_time,
+#[cfg(windows)]
+#[repr(C)]
+struct FileTime {
+    dw_low_date_time: u32,
+    dw_high_date_time: u32,
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn OpenProcess(
+        dw_desired_access: u32,
+        b_inherit_handle: i32,
+        dw_process_id: u32,
+    ) -> *mut core::ffi::c_void;
+    fn GetProcessTimes(
+        h_process: *mut core::ffi::c_void,
+        lp_creation_time: *mut FileTime,
+        lp_exit_time: *mut FileTime,
+        lp_kernel_time: *mut FileTime,
+        lp_user_time: *mut FileTime,
+    ) -> i32;
+    fn CloseHandle(h_object: *mut core::ffi::c_void) -> i32;
+}
+
+/// Captures the OS process start time for `leader_pid` via `GetProcessTimes` on Windows
+/// (a single syscall instead of enumerating the whole OS process table).
+#[cfg(windows)]
+pub fn capture_leader_start_time(leader_pid: u32) -> i64 {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+    const WINDOWS_TO_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+
+    if leader_pid == 0 {
+        return 0;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, leader_pid) };
+    if handle.is_null() {
+        return 0;
+    }
+    let mut creation = FileTime {
+        dw_low_date_time: 0,
+        dw_high_date_time: 0,
+    };
+    let mut exit = FileTime {
+        dw_low_date_time: 0,
+        dw_high_date_time: 0,
+    };
+    let mut kernel = FileTime {
+        dw_low_date_time: 0,
+        dw_high_date_time: 0,
+    };
+    let mut user = FileTime {
+        dw_low_date_time: 0,
+        dw_high_date_time: 0,
+    };
+    let ok = unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    if ok == 0 {
+        return 0;
+    }
+    let ticks = (u64::from(creation.dw_high_date_time) << 32) | u64::from(creation.dw_low_date_time);
+    let unix_secs = (ticks / TICKS_PER_SECOND).saturating_sub(WINDOWS_TO_UNIX_EPOCH_SECS);
+    match i64::try_from(unix_secs) {
+        Ok(ts) => ts,
         Err(_) => 0,
+    }
+}
+
+/// [`capture_leader_start_time`] on the blocking pool, for async callers: reading the process
+/// table is a blocking system call. On Windows `GetProcessTimes` is a single fast syscall.
+pub async fn capture_leader_start_time_async(leader_pid: u32) -> i64 {
+    #[cfg(windows)]
+    {
+        capture_leader_start_time(leader_pid)
+    }
+    #[cfg(not(windows))]
+    {
+        match tokio::task::spawn_blocking(move || capture_leader_start_time(leader_pid)).await {
+            Ok(start_time) => start_time,
+            Err(_) => 0,
+        }
     }
 }
 
@@ -316,6 +395,25 @@ mod windows_tests {
         let sys_pid = Pid::from(pid);
         sys.refresh_processes(ProcessesToUpdate::Some(&[sys_pid]), true);
         sys.process(sys_pid).is_some()
+    }
+
+    #[test]
+    fn capture_leader_start_time_matches_sysinfo_for_current_process() {
+        let my_pid = std::process::id();
+        let fast = capture_leader_start_time(my_pid);
+        let mut sys = System::new();
+        let sys_pid = Pid::from_u32(my_pid);
+        sys.refresh_processes(ProcessesToUpdate::Some(&[sys_pid]), true);
+        let expected = match sys.process(sys_pid) {
+            Some(proc_info) => match i64::try_from(proc_info.start_time()) {
+                Ok(ts) => ts,
+                Err(_) => panic!("start_time overflow"),
+            },
+            None => panic!("current process missing from sysinfo"),
+        };
+        assert!(fast > 0, "expected positive Unix start time, got {fast}");
+        assert_eq!(fast, expected);
+        assert_eq!(capture_leader_start_time(0), 0);
     }
 
     /// Dropping the job (as happens when KingsCode dies and Windows closes its handles) stops

@@ -13,7 +13,10 @@ use kingscode_core::CoreStore;
 use kingscode_protocol::{SystemBackgroundStatus, ThreadStatus, TurnStatus};
 use parking_lot::Mutex;
 use serde_json::Value;
+#[cfg(not(windows))]
 use tokio::process::{Child, Command};
+#[cfg(windows)]
+use tokio::process::Command;
 use tracing::{info, warn};
 
 use crate::DaemonState;
@@ -345,12 +348,59 @@ pub fn pause_reasons(policy: &BackgroundPolicy, power: &PowerState) -> Vec<Strin
 }
 
 /// Holds an OS sleep inhibitor while any agent turn runs and "Keep awake while agents work" is
-/// on: `caffeinate` on macOS, `systemd-inhibit` on Linux, and `SetThreadExecutionState` through
-/// PowerShell on Windows. Each helper also exits when the daemon process does.
+/// on: `caffeinate` on macOS, `systemd-inhibit` on Linux, and direct `SetThreadExecutionState`
+/// on a dedicated OS thread on Windows. Each helper also exits when the daemon process does.
 pub struct SleepInhibitor {
     enabled: AtomicBool,
     active_turns: Mutex<usize>,
+    #[cfg(windows)]
+    guard: Mutex<Option<WindowsSleepInhibitor>>,
+    #[cfg(not(windows))]
     child: Mutex<Option<Child>>,
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn SetThreadExecutionState(es_flags: u32) -> u32;
+}
+
+#[cfg(windows)]
+struct WindowsSleepInhibitor {
+    stop_tx: std::sync::mpsc::SyncSender<()>,
+}
+
+#[cfg(windows)]
+impl Drop for WindowsSleepInhibitor {
+    fn drop(&mut self) {
+        let _ = self.stop_tx.try_send(());
+    }
+}
+
+#[cfg(windows)]
+fn spawn_windows_inhibitor() -> Option<WindowsSleepInhibitor> {
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+
+    let (stop_tx, stop_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let spawned = std::thread::Builder::new()
+        .name("kingscode-sleep-inhibitor".to_string())
+        .spawn(move || {
+            // `SetThreadExecutionState` is per-thread, so keep this thread alive until stopped.
+            unsafe {
+                let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+            }
+            let _ = stop_rx.recv();
+            unsafe {
+                let _ = SetThreadExecutionState(ES_CONTINUOUS);
+            }
+        });
+    match spawned {
+        Ok(_handle) => Some(WindowsSleepInhibitor { stop_tx }),
+        Err(err) => {
+            warn!(error = %err, "could not start the sleep inhibitor thread");
+            None
+        }
+    }
 }
 
 impl Default for SleepInhibitor {
@@ -364,6 +414,9 @@ impl SleepInhibitor {
         Self {
             enabled: AtomicBool::new(true),
             active_turns: Mutex::new(0),
+            #[cfg(windows)]
+            guard: Mutex::new(None),
+            #[cfg(not(windows))]
             child: Mutex::new(None),
         }
     }
@@ -378,21 +431,45 @@ impl SleepInhibitor {
         self.update();
     }
 
+    pub fn agents_working(&self) -> bool {
+        *self.active_turns.lock() > 0
+    }
+
     pub fn is_holding(&self) -> bool {
-        self.child.lock().is_some()
+        #[cfg(windows)]
+        {
+            self.guard.lock().is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            self.child.lock().is_some()
+        }
     }
 
     fn update(&self) {
         let want = self.enabled.load(Ordering::SeqCst) && *self.active_turns.lock() > 0;
-        let mut child = self.child.lock();
-        if want && child.is_none() {
-            *child = spawn_inhibitor();
-        } else if !want && let Some(mut running) = child.take() {
-            let _ = running.start_kill();
+        #[cfg(windows)]
+        {
+            let mut guard = self.guard.lock();
+            if want && guard.is_none() {
+                *guard = spawn_windows_inhibitor();
+            } else if !want {
+                let _ = guard.take();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let mut child = self.child.lock();
+            if want && child.is_none() {
+                *child = spawn_inhibitor();
+            } else if !want && let Some(mut running) = child.take() {
+                let _ = running.start_kill();
+            }
         }
     }
 }
 
+#[cfg(not(windows))]
 fn spawn_inhibitor() -> Option<Child> {
     let pid = std::process::id().to_string();
     let mut command = if cfg!(target_os = "macos") {
@@ -410,22 +487,6 @@ fn spawn_inhibitor() -> Option<Child> {
             &format!("--pid={pid}"),
             "-f",
             "/dev/null",
-        ]);
-        cmd
-    } else if cfg!(target_os = "windows") {
-        let script = format!(
-            "$s='[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; \
-             $t=Add-Type -MemberDefinition $s -Name P -Namespace KingsCode -PassThru; \
-             $null=$t::SetThreadExecutionState(0x80000001); Wait-Process -Id {pid}"
-        );
-        let mut cmd = Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
         ]);
         cmd
     } else {
@@ -568,6 +629,7 @@ impl BackgroundState {
             low_power: power.low_power,
             locked: power.locked,
             keeping_awake: inhibitor.is_holding(),
+            agents_working: inhibitor.agents_working(),
             git_fetch_interval_ms: duration_ms(policy.git_fetch_interval),
             provider_health_interval_ms: duration_ms(policy.provider_health_interval),
             last_git_fetch_at_ms,
@@ -1107,6 +1169,20 @@ mod tests {
         assert!(updated.low_power);
         assert!(!updated.locked);
         assert_eq!(updated.last_git_fetch_at_ms, Some(1_700_000_000_000));
+    }
+
+    // The inhibitor is a child process, which Tokio can start only inside a runtime.
+    #[tokio::test]
+    async fn sleep_inhibitor_toggles_holding_state_with_active_turns() {
+        let inhibitor = SleepInhibitor::new();
+        assert!(!inhibitor.is_holding());
+        inhibitor.set_active_turns(1);
+        assert!(inhibitor.is_holding());
+        inhibitor.set_active_turns(0);
+        assert!(!inhibitor.is_holding());
+        inhibitor.set_enabled(false);
+        inhibitor.set_active_turns(2);
+        assert!(!inhibitor.is_holding());
     }
 
     #[tokio::test]

@@ -50,6 +50,68 @@ pub(crate) struct BotRunRequest {
     pub project_context: Option<(String, String)>,
     /// Optional provider/model override for this single run (leaves saved default unchanged).
     pub model_override: Option<TaskModelSelection>,
+    /// The project the work belongs to; its chat is one of that project's threads. Without one
+    /// the chat stays on the knight's own page.
+    #[serde(default)]
+    pub place: Option<RunPlace>,
+    /// The user's own words. The chat shows these, and the rest of the prompt stays hidden.
+    #[serde(default)]
+    pub asked: Option<String>,
+}
+
+/// Where a run's chat lives.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunPlace {
+    pub project_id: String,
+    /// The folder the knight works in: the project's, or that of the thread it was asked from.
+    /// `None` is the knight's own home, for a chat outside any project folder.
+    pub folder: Option<String>,
+    /// The thread that shows the work, when it was asked for in one.
+    pub asked_from: Option<String>,
+}
+
+impl RunPlace {
+    /// The place `thread` works in, for work asked for from there. `None` for a chat on a knight's
+    /// own page, which belongs to no project.
+    pub(crate) async fn beside(state: &Arc<DaemonState>, thread: &Thread) -> Option<Self> {
+        if thread.is_on_bot_page() {
+            return None;
+        }
+        let project = match state.store.get_project(&thread.project_id).await {
+            Ok(project) => project,
+            Err(_) => return None,
+        };
+        let folder = match thread.worktree_path.as_deref() {
+            Some(path) if !path.trim().is_empty() => path.to_string(),
+            _ => project.root_path,
+        };
+        let in_a_home =
+            crate::bot_home::is_in_bots_root(state.store.data_dir(), std::path::Path::new(&folder));
+        Some(Self {
+            project_id: thread.project_id.clone(),
+            folder: (!in_a_home).then_some(folder),
+            asked_from: Some(thread.id.clone()),
+        })
+    }
+}
+
+impl RunPlace {
+    /// Whether `thread` works here. The thread a knight is asked from can move to another
+    /// worktree, and the chat the knight has beside it does not move along.
+    fn holds(&self, state: &Arc<DaemonState>, thread: &Thread) -> bool {
+        let same_folder = match (self.folder.as_deref(), thread.worktree_path.as_deref()) {
+            (Some(folder), Some(path)) => {
+                dunce::simplified(std::path::Path::new(folder))
+                    == dunce::simplified(std::path::Path::new(path))
+            }
+            (None, Some(path)) => crate::bot_home::is_in_bots_root(
+                state.store.data_dir(),
+                std::path::Path::new(path),
+            ),
+            (_, None) => false,
+        };
+        same_folder && thread.project_id == self.project_id
+    }
 }
 
 /// How the turn part of a run ended, before the run row is finished.
@@ -141,11 +203,34 @@ pub(crate) async fn admit(
             request.collab_depth,
             Some(&checkpoint),
             predecessor,
+            request.asked.as_deref(),
         )
         .await
     {
         Ok(run) => run,
         Err(err) => return Err(err.to_string()),
+    };
+    // Project work opens its chat first, so whoever asked can show it right away.
+    let run = if request.place.is_some() {
+        match open_run_chat(state, &bot, &request, &run).await {
+            Ok(_) => match state.store.get_bot_run(&run.id).await {
+                Ok(run) => run,
+                Err(err) => return Err(err.to_string()),
+            },
+            Err(message) => {
+                if let Err(err) = state
+                    .store
+                    .finish_bot_run(&run.id, BotRunStatus::Failed, None, Some(&message))
+                    .await
+                {
+                    tracing::warn!(error = %err, run_id = %run.id, "could not finish a bot run");
+                }
+                state.automation_hub.publish(HubEvent::BotsChanged);
+                return Err(message);
+            }
+        }
+    } else {
+        run
     };
     state.automation_hub.publish(HubEvent::BotsChanged);
 
@@ -181,6 +266,8 @@ pub(crate) async fn drive_run(
                     });
             let mut decisions = String::new();
             if resumed_turn {
+                // The user's words are in the chat already.
+                request.asked = None;
                 match settle_uncertain_actions(&state, &bot, &mut request, &thread, &run).await {
                     Settled::Go(notes) => decisions = notes,
                     // The run stays open, with its checkpoint, until the owner decides.
@@ -296,6 +383,36 @@ pub(crate) async fn drive_run(
         tracing::warn!(error = %err, bot_id = %bot.id, "could not append to a bot's journal");
     }
 
+    if let RunOutcome::Replied(text) = &outcome
+        && status == BotRunStatus::Done
+        && let Err(err) = state
+            .store
+            .set_bot_run_report(&run.id, text.trim())
+            .await
+    {
+        tracing::warn!(error = %err, run_id = %run.id, "could not keep a bot run's report");
+    }
+    if let RunOutcome::Replied(text) = &outcome
+        && status == BotRunStatus::Done
+        && let Some(asked_from) = request
+            .place
+            .as_ref()
+            .and_then(|place| place.asked_from.as_deref())
+    {
+        // The agent of the thread it was asked from reads the report with the user's next message.
+        let report = format!(
+            "{}{}",
+            crate::bot_preamble::THREAD_REPORT_INTRO,
+            crate::bot_preamble::finished_report(&bot.name, &bot.home_path, text)
+        );
+        if let Err(err) = state
+            .store
+            .add_to_thread_pending_preamble(asked_from, report.trim())
+            .await
+        {
+            tracing::warn!(error = %err, run_id = %run.id, "could not pass a report to its thread");
+        }
+    }
     if let Err(err) = state
         .store
         .finish_bot_run(&run.id, status, summary.as_deref(), error.as_deref())
@@ -620,13 +737,26 @@ async fn open_run_chat(
             _ => Err("Knight chat no longer available".into()),
         };
     }
+    if let Some(place) = &request.place {
+        let thread = match open_project_chat(state, bot, place, run).await {
+            Ok(thread) => thread,
+            Err(message) => return Err(message),
+        };
+        if let Err(err) = state.store.set_bot_run_thread(&run.id, &thread.id).await {
+            return Err(err.to_string());
+        }
+        if request.summoned_by_bot_id.is_some() {
+            state.automation_hub.publish(HubEvent::BotMessagesChanged);
+        }
+        return Ok(thread);
+    }
     let home = usable_home_thread(state, bot).await;
     let bot_had_home = home.is_some();
     let thread = match (request.runs_in, home) {
         (BotRunsIn::HomeChat, Some(thread)) => thread,
         _ => {
             let title = run_title(run);
-            match crate::bot_rpc::open_bot_chat(state, bot, Some(title)).await {
+            match crate::bot_rpc::open_bot_chat(state, bot, Some(title), None).await {
                 Ok(thread) => thread,
                 Err(err) => return Err(err.message),
             }
@@ -643,6 +773,39 @@ async fn open_run_chat(
         return Err(err.to_string());
     }
     Ok(thread)
+}
+
+/// The project thread a run works in. Asking a knight again from the same thread carries on the
+/// chat it already has there, so it remembers what was said.
+async fn open_project_chat(
+    state: &Arc<DaemonState>,
+    bot: &Bot,
+    place: &RunPlace,
+    run: &BotRun,
+) -> Result<Thread, String> {
+    if let Some(asked_from) = place.asked_from.as_deref() {
+        match state
+            .store
+            .free_bot_chat_asked_from(&bot.id, asked_from)
+            .await
+        {
+            Ok(Some(id)) => match state.store.get_thread(&id).await {
+                Ok(thread) if place.holds(state, &thread) => return Ok(thread),
+                Ok(_) => {}
+                Err(err) => return Err(err.to_string()),
+            },
+            Ok(None) => {}
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    let title = match run.subject.as_deref() {
+        Some(subject) if !subject.trim().is_empty() => one_line(subject),
+        _ => bot.name.clone(),
+    };
+    match crate::bot_rpc::open_bot_chat(state, bot, Some(title), Some(place)).await {
+        Ok(thread) => Ok(thread),
+        Err(err) => Err(err.message),
+    }
 }
 
 /// The bot's home chat, when it still exists and was not archived.
@@ -800,15 +963,31 @@ async fn run_turn(
     if chain.is_empty() {
         return RunOutcome::Failed("The knight has no model to run on.".to_string());
     }
-    let mut prompt = build_run_prompt(&request.prompt, request.event.as_ref());
-    if let Some((project_name, workspace_path)) = &request.project_context {
-        prompt.push_str(&format!(
+    let mut full_prompt = match request.asked.as_deref() {
+        // The user's words follow as the message itself, so the hidden part leaves them out.
+        Some(asked) if asked.trim() == request.prompt.trim() => {
+            build_run_prompt("", request.event.as_ref())
+        }
+        _ => build_run_prompt(&request.prompt, request.event.as_ref()),
+    };
+    let workspace = match (&request.project_context, &request.place) {
+        (Some((name, _)), Some(place)) => place.folder.as_ref().map(|folder| (name, folder)),
+        (Some((name, path)), None) => Some((name, path)),
+        (None, _) => None,
+    };
+    if let Some((project_name, workspace_path)) = workspace {
+        full_prompt.push_str(&format!(
             "\n\n<kingscode-context>\nproject: {}\nworkspace: {}\nYou were summoned from this project. You may read or create artifacts in `{}` when relevant to the task, while keeping your own notes and guides in your home folder.\n</kingscode-context>",
-            project_name.replace(['\n', '\r'], " "),
-            workspace_path.replace(['\n', '\r'], " "),
-            workspace_path.replace(['\n', '\r'], " "),
+            one_line(project_name),
+            plain_path(workspace_path),
+            plain_path(workspace_path),
         ));
     }
+    let (mut prompt, mut hidden) = match request.asked.as_deref() {
+        Some(asked) => (asked.trim().to_string(), Some(full_prompt)),
+        None => (full_prompt, None),
+    };
+    let assignment = hidden.clone();
     let mut current_agent = thread.provider_agent_id.clone();
     let mut waited = false;
     loop {
@@ -823,6 +1002,15 @@ async fn run_turn(
                 // The hidden preamble is not part of the conversation a new agent is handed, so
                 // the bot's instructions go with it again.
                 rearm_preamble(state, bot, &thread.id).await;
+                hidden.clone_from(&assignment);
+            }
+            if let Some(text) = hidden.take()
+                && let Err(err) = state
+                    .store
+                    .add_to_thread_pending_preamble(&thread.id, text.trim())
+                    .await
+            {
+                return RunOutcome::Failed(format!("The assignment could not be saved: {err}"));
             }
             if let Err(err) = state
                 .store
@@ -1015,7 +1203,12 @@ pub(crate) async fn collab_depth_of_thread(
 /// Primes the chat's next turn with the bot's preamble again, logging when it cannot.
 pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_id: &str) {
     let home = std::path::Path::new(&bot.home_path);
-    let preamble = match crate::bot_rpc::bot_preamble_text(state, bot, home).await {
+    let folder = match state.store.get_thread(thread_id).await {
+        Ok(thread) => thread.worktree_path,
+        Err(_) => None,
+    };
+    let preamble = match crate::bot_rpc::bot_preamble_text(state, bot, home, folder.as_deref()).await
+    {
         Ok(preamble) => preamble,
         Err(err) => {
             tracing::warn!(error = %err, bot_id = %bot.id, "could not read a bot's preamble");
@@ -1112,6 +1305,11 @@ fn status_word(status: BotRunStatus) -> &'static str {
 /// `text` cut to at most `max_chars` characters, never splitting one.
 fn first_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+/// A folder as people write it, on one line: Windows also has a long form, `\\?\C:\dir`.
+fn plain_path(path: &str) -> String {
+    one_line(&dunce::simplified(std::path::Path::new(path)).to_string_lossy())
 }
 
 /// `text` on one line, so a multi-line prompt cannot break a journal entry.

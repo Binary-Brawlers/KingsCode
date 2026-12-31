@@ -3,11 +3,12 @@ import { useBotDirectory } from "./BotDirectory";
 import { taskRoster } from "../chat/knightTasks";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { KnightsTable, type KnightsTableState } from "../knights/KnightsHall";
 import type { KnightScene } from "../knights/knightScenes.logic";
+import { knightTeams } from "../knights/knightTeams.logic";
 import {
   COMPANION_CHANNEL,
   COMPANION_CLOSED_EVENT,
@@ -16,22 +17,30 @@ import {
 } from "./companion";
 import { showMainWindow } from "./PetVoice";
 
+const NOBODY: ReadonlyArray<string> = [];
+
 export function CompanionPublisher({
   botId,
   onClosed,
 }: {
-  /** The one agent to show, or `null` for everybody. */
+  /** The one knight to show, a team's work, or `null` for whoever works together now. */
   readonly botId: string | null;
   readonly onClosed: () => void;
 }) {
-  const { summaries, botMessages } = useBotDirectory();
+  const { bots, summaries, botMessages } = useBotDirectory();
   const team = botId?.startsWith("team:")
     ? taskRoster({ id: botId, members: JSON.parse(botId.slice(5)) }, summaries, botMessages)
     : undefined;
+  const teams = useMemo(() => knightTeams(bots, summaries), [bots, summaries]);
+  const atWork = teams[0];
+  // Knights sit together only while they work together, so a team that is done leaves the table.
+  const teamAtWork = team && teams.some((ids) => ids.some((id) => team.has(id)));
+  const roster = team ? (teamAtWork ? Array.from(team.keys()) : NOBODY) : (atWork ?? NOBODY);
+  const alone = roster.length === 1 ? (roster[0] ?? null) : null;
   return (
     <KnightsTable
-      only={team ? null : botId}
-      roster={team ? Array.from(team.keys()) : undefined}
+      only={team || botId === null ? alone : botId}
+      roster={team || botId === null ? roster : undefined}
       runs={team}
     >
       {(table, scenes) => <Publish table={table} scenes={scenes} onClosed={onClosed} />}

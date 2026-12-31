@@ -15,4 +15,8 @@ pauseReasons: Array<string>, onBattery: boolean, lowPower: boolean, locked: bool
 /**
  * A sleep inhibitor is held because agents are working.
  */
-keepingAwake: boolean, gitFetchIntervalMs: number, providerHealthIntervalMs: number, lastGitFetchAtMs: number | null, };
+keepingAwake: boolean, 
+/**
+ * An agent turn is running, so work that would slow it down should wait.
+ */
+agentsWorking: boolean, gitFetchIntervalMs: number, providerHealthIntervalMs: number, lastGitFetchAtMs: number | null, };

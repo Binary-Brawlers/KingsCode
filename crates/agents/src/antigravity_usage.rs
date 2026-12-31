@@ -21,7 +21,7 @@ use tracing::debug;
 
 use crate::probe::wait_for_cancel;
 
-const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const USAGE_TIMEOUT: Duration = Duration::from_secs(12);
 /// `agy -p` exits with this code when the slash command has nothing to show, such as `/usage`
 /// for a Gemini API key.
 const UNSUPPORTED_EXIT_CODE: i32 = 2;
@@ -73,7 +73,7 @@ fn auto_update_override(
 pub(crate) async fn antigravity_usage_limits(
     agent: &AcpAgentConfig,
     env: &BTreeMap<String, String>,
-    cwd: &Path,
+    _cwd: &Path,
     checked_at_ms: i64,
     cancel: watch::Receiver<bool>,
 ) -> Option<AgentUsageLimits> {
@@ -82,7 +82,8 @@ pub(crate) async fn antigravity_usage_limits(
     }
     let mut cmd = resolved_tokio_command(&agent.command, env);
     cmd.args(["-p", "/usage", "--output-format", "json"])
-        .current_dir(cwd)
+        // Account quota does not depend on cwd; avoid holding the probe's ScratchDir open on Windows.
+        .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(env)
         .stdin(Stdio::null())
@@ -90,8 +91,20 @@ pub(crate) async fn antigravity_usage_limits(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     disable_background_auto_update(&mut cmd, &agent.command, env);
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            debug!(agent_id = %agent.id, "failed to run agy /usage: {err}");
+            return Some(unavailable(
+                checked_at_ms,
+                AgentUsageLimitsUnavailableReason::ProbeFailed,
+            ));
+        }
+    };
+    #[cfg(windows)]
+    let _job = crate::process::assign_kill_on_close_job(&child);
     let output = tokio::select! {
-        output = tokio::time::timeout(USAGE_TIMEOUT, cmd.output()) => output,
+        output = tokio::time::timeout(USAGE_TIMEOUT, child.wait_with_output()) => output,
         _ = wait_for_cancel(cancel) => return None,
     };
     let limits = match output {

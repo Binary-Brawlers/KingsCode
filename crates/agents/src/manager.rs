@@ -2,7 +2,7 @@
 //! across active Session Actors, plus agent probing and sign-in.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::acp::{
-    AcpLaunchConfig, SessionCommand, SessionIdleState, TurnEndedHook, TurnOutcome,
+    AcpLaunchConfig, PreCheckpoint, SessionCommand, SessionIdleState, TurnEndedHook, TurnOutcome,
     spawn_acp_session_actor,
 };
 use crate::async_questions;
@@ -191,6 +191,9 @@ pub struct AgentManager {
     turn_ended_tx: mpsc::UnboundedSender<(String, String, TurnOutcome)>,
     /// Per thread, the queued message a steer interrupted the active turn to start.
     pending_steers: tokio::sync::Mutex<HashMap<String, PendingSteer>>,
+    /// Threads whose turn has started while its pre-turn checkpoint still runs, by turn id. The
+    /// agent has not been given the message yet; the sender is dropped once it may be.
+    starting_checkpoints: StartingCheckpoints,
     /// Per queued message, the hook of an answer waiting there (see [`Self::deliver_answer`]).
     /// Like a steer's, it is not persisted.
     queued_answer_hooks: Mutex<HashMap<String, Arc<TurnCreatedHook>>>,
@@ -224,6 +227,9 @@ impl Drop for RollbackGuard {
         self.rolling_back_threads.lock().remove(&self.thread_id);
     }
 }
+
+/// The turn whose pre-turn checkpoint runs in each thread, and a channel that closes at its end.
+type StartingCheckpoints = Arc<Mutex<HashMap<String, (String, watch::Receiver<()>)>>>;
 
 /// A steer may need to interrupt first. Its hook applies only to its own message, also after an
 /// edit, and is not persisted; without it the message starts like any other queued one.
@@ -273,7 +279,29 @@ impl Drop for ScratchDir {
     fn drop(&mut self) {
         let path = std::mem::take(&mut self.0);
         let remove = move || {
-            if let Err(err) = std::fs::remove_dir_all(&path) {
+            #[cfg(windows)]
+            {
+                let mut last_err = None;
+                for attempt in 0..5 {
+                    match std::fs::remove_dir_all(&path) {
+                        Ok(()) => return,
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+                        Err(err) => {
+                            last_err = Some(err);
+                            if attempt < 4 {
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                        }
+                    }
+                }
+                if let Some(err) = last_err {
+                    warn!(error = %err, "failed to remove probe directory");
+                }
+            }
+            #[cfg(not(windows))]
+            if let Err(err) = std::fs::remove_dir_all(&path)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
                 warn!(error = %err, "failed to remove probe directory");
             }
         };
@@ -294,6 +322,7 @@ impl AgentManager {
         active_turns_hook: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     ) -> Arc<Self> {
         let (turn_ended_tx, mut turn_ended_rx) = mpsc::unbounded_channel();
+        let probe_cache = Arc::new(ProbeCache::with_disk_cache(env_resolver.data_dir()));
         let manager = Arc::new(Self {
             store,
             env_resolver,
@@ -302,13 +331,14 @@ impl AgentManager {
             shutting_down: AtomicBool::new(false),
             active_turns: Arc::new(AtomicUsize::new(0)),
             active_turns_hook,
-            probe_cache: Arc::new(ProbeCache::default()),
+            probe_cache,
             logins: LoginManager::default(),
             installs: InstallManager::default(),
             cancel_short_sessions: watch::Sender::new(false),
             short_sessions: RwLock::new(()),
             turn_ended_tx,
             pending_steers: tokio::sync::Mutex::new(HashMap::new()),
+            starting_checkpoints: Arc::default(),
             queued_answer_hooks: Mutex::new(HashMap::new()),
             checkpoint_hook: OnceLock::new(),
             mcp_provider: OnceLock::new(),
@@ -616,9 +646,10 @@ impl AgentManager {
         // The daemon already caches Cloud's models and drops them when the account changes. A second
         // copy here would outlive a sign-out.
         let is_cached = agent.provider != ProviderKind::KingscodeCloud;
+        let fingerprint = crate::probe::agent_launch_fingerprint(&agent);
         if is_cached
             && !refresh
-            && let Some(cached) = self.probe_cache.get(agent_id)
+            && let Some(cached) = self.probe_cache.get_matching(agent_id, &fingerprint)
         {
             return Ok(cached);
         }
@@ -627,7 +658,7 @@ impl AgentManager {
         let _probe_guard = probe_lock.lock().await;
         if is_cached
             && !refresh
-            && let Some(cached) = self.probe_cache.get(agent_id)
+            && let Some(cached) = self.probe_cache.get_matching(agent_id, &fingerprint)
         {
             return Ok(cached);
         }
@@ -667,7 +698,11 @@ impl AgentManager {
             },
         };
         if is_cached && probe.error.is_none() {
-            self.probe_cache.store_if_current(generation, &probe);
+            self.probe_cache.store_if_current_with_fingerprint(
+                generation,
+                Some(fingerprint),
+                &probe,
+            );
         }
         Ok(probe)
     }
@@ -1451,12 +1486,14 @@ impl AgentManager {
             )));
         }
         // Other threads may work in this folder at the same time. Held until the turn is
-        // running and its session launched, so a checkpoint restore into the folder neither
-        // overlaps this start nor misses it when checking for running threads.
-        let _turn_start = self
-            .workspace_reservations
-            .reserve(&cwd, ReservationKind::TurnStart)
-            .await;
+        // running and its session launched (and its pre-turn checkpoint finished), so a
+        // checkpoint restore into the folder neither overlaps this start nor misses it when
+        // checking for running threads.
+        let turn_start = Arc::new(
+            self.workspace_reservations
+                .reserve(&cwd, ReservationKind::TurnStart)
+                .await,
+        );
 
         let resolved_attachments = match self.resolve_attachments(thread_id, attachments).await {
             Ok(list) => list,
@@ -1628,14 +1665,43 @@ impl AgentManager {
             self.evict_session(thread_id).await;
         }
 
-        let pre_commit_sha = record_pre_checkpoint(
-            &self.store,
-            self.checkpoint_hook.get(),
-            thread_id,
-            &turn.id,
-            cwd.clone(),
-        )
-        .await;
+        let pre_checkpoint = if native.is_none()
+            && let Some(hook) = self.checkpoint_hook.get().cloned()
+        {
+            let (tx, rx) = oneshot::channel();
+            let store = self.store.clone();
+            let tid = thread_id.to_string();
+            let turn_id = turn.id.clone();
+            let cwd_clone = cwd.clone();
+            let hold = Arc::clone(&turn_start);
+            let (running, over) = watch::channel(());
+            self.starting_checkpoints
+                .lock()
+                .insert(tid.clone(), (turn_id.clone(), over));
+            let starting = Arc::clone(&self.starting_checkpoints);
+            tokio::spawn(async move {
+                let _hold = hold;
+                let sha = record_pre_checkpoint(&store, Some(&hook), &tid, &turn_id, cwd_clone)
+                    .await;
+                let _ = tx.send(sha);
+                drop(running);
+                let mut starting = starting.lock();
+                if starting.get(&tid).is_some_and(|(id, _)| *id == turn_id) {
+                    starting.remove(&tid);
+                }
+            });
+            PreCheckpoint::Pending(rx)
+        } else {
+            let sha = record_pre_checkpoint(
+                &self.store,
+                self.checkpoint_hook.get(),
+                thread_id,
+                &turn.id,
+                cwd.clone(),
+            )
+            .await;
+            PreCheckpoint::Ready(sha)
+        };
 
         // Marked active in the same lock an idle sweep removes it under, so a sweep that already
         // looked at the session leaves it running (see `evict_idle_session`).
@@ -1660,7 +1726,7 @@ impl AgentManager {
             model,
             config_values,
             interaction_mode: thread.interaction_mode,
-            pre_commit_sha,
+            pre_checkpoint,
         });
 
         if let Some(handle) = existing
@@ -1684,6 +1750,21 @@ impl AgentManager {
             let _ = turn_ended_tx.send((ended_thread_id, turn_id, outcome));
         });
         let checkpoint_hook = self.checkpoint_hook.get().cloned();
+        let mut extra_folders: Vec<String> = project
+            .tracked_folders
+            .iter()
+            .map(|folder| folder.path.clone())
+            .collect();
+        // A bot working in a project still reaches the notes and guides in its own home.
+        if let Some(bot_id) = thread.bot_id.as_deref()
+            && let Ok(bot) = self
+                .store
+                .get_bot(bot_id, &self.env_resolver.data_dir().join("bots"))
+                .await
+            && cwd != Path::new(&bot.home_path)
+        {
+            extra_folders.push(bot.home_path);
+        }
         let env = self.agent_env_with_project(&agent, &project.env_vars);
         let retry_policy = *self.network_retry_policy.lock();
         let interrupt_grace = *self.interrupt_grace.lock();
@@ -1719,11 +1800,7 @@ impl AgentManager {
                         existing_session_id: thread.provider_session_id,
                         cwd,
                         // A project's tracked folders are readable like its own folder.
-                        extra_roots: project
-                            .tracked_folders
-                            .iter()
-                            .map(|folder| PathBuf::from(&folder.path))
-                            .collect(),
+                        extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
                         env,
                         sessions_dir: self
                             .env_resolver
@@ -1763,8 +1840,8 @@ impl AgentManager {
                             extra_args: agent
                                 .args
                                 .into_iter()
-                                .chain(project.tracked_folders.iter().flat_map(|folder| {
-                                    ["--add-dir".to_string(), folder.path.clone()]
+                                .chain(extra_folders.iter().flat_map(|folder| {
+                                    ["--add-dir".to_string(), folder.clone()]
                                 }))
                                 .collect(),
                             env,
@@ -1797,11 +1874,7 @@ impl AgentManager {
                         args: agent.args,
                         env,
                         // A project's tracked folders are writable like its own folder.
-                        extra_roots: project
-                            .tracked_folders
-                            .iter()
-                            .map(|folder| PathBuf::from(&folder.path))
-                            .collect(),
+                        extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
                         interrupt_grace: match interrupt_grace {
                             Some(grace) => grace,
                             None => crate::codex::INTERRUPT_GRACE,
@@ -2017,6 +2090,21 @@ impl AgentManager {
             return self.start_message_now(thread_id, message, on_created).await;
         }
         let live = self.sessions.lock().get(thread_id).cloned();
+        // Until its checkpoint is over, the agent has not seen the turn's own message, and
+        // interrupting it would lose that. Claude Code lines the new one up behind it instead.
+        let starting = self
+            .starting_checkpoints
+            .lock()
+            .get(thread_id)
+            .map(|(_, over)| over.clone());
+        if let Some(mut over) = starting
+            && !matches!(
+                self.configured_agent(&thread.provider_agent_id).await,
+                Ok((agent, _)) if agent.provider == ProviderKind::ClaudeCode
+            )
+        {
+            while over.changed().await.is_ok() {}
+        }
         // A message for another agent can't go into this agent's turn: it interrupts the turn
         // and starts on the new agent once the interruption lands.
         let switches_agent =
@@ -2145,7 +2233,8 @@ impl AgentManager {
         queued_message_id: Option<&str>,
     ) -> Result<TurnFollowUpResult, AgentError> {
         // The queue moves on by itself here, so only the message's author counts.
-        self.start_next(thread_id, queued_message_id, None).await
+        self.start_next(thread_id, queued_message_id, None, false)
+            .await
     }
 
     /// Starts a queued message without anyone asking for it. A scheduled one that may no longer go
@@ -2155,10 +2244,19 @@ impl AgentManager {
         thread_id: &str,
         queued_message_id: Option<&str>,
         steer: Option<&PendingSteer>,
+        after_turn: bool,
     ) -> Result<TurnFollowUpResult, AgentError> {
         loop {
             let result = self
-                .start_queued_inner(thread_id, queued_message_id, None, true, steer, false)
+                .start_queued_inner(
+                    thread_id,
+                    queued_message_id,
+                    None,
+                    true,
+                    steer,
+                    false,
+                    after_turn,
+                )
                 .await;
             let left_queue = match &result {
                 Ok(started) => started
@@ -2200,10 +2298,12 @@ impl AgentManager {
             starter_can_operate_computer,
             None,
             true,
+            false,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start_queued_inner(
         &self,
         thread_id: &str,
@@ -2213,6 +2313,8 @@ impl AgentManager {
         steer: Option<&PendingSteer>,
         // The user picked this message to go now, and sees the thread it goes to.
         chosen: bool,
+        // Called because a turn ended, not because somebody wants this message to go now.
+        after_turn: bool,
     ) -> Result<TurnFollowUpResult, AgentError> {
         if self.is_rolling_back(thread_id) {
             return Err(AgentError::ThreadBusy);
@@ -2287,6 +2389,14 @@ impl AgentManager {
             }
         }
 
+        if after_turn && is_thread_busy(&thread) {
+            // A newer turn started since the check in `on_turn_ended`. The message waits for the
+            // end of that one; going on here would interrupt it.
+            return Ok(TurnFollowUpResult {
+                turn: None,
+                queued: Some(queued),
+            });
+        }
         if is_thread_busy(&thread) {
             let first_id = match self.store.get_queued_message(thread_id, None).await {
                 Ok(first) => first.map(|item| item.id),
@@ -2304,13 +2414,22 @@ impl AgentManager {
             if let Some(signal) = start_signal.as_ref() {
                 let _ = signal.send(TurnStartSignal::Queued(queued.clone())).await;
             }
-            self.pending_steers.lock().await.insert(
-                thread_id.to_string(),
-                PendingSteer {
-                    message: queued.clone(),
-                    on_created: None,
-                },
-            );
+            {
+                let mut pending = self.pending_steers.lock().await;
+                // The turn before may end late and come here for a message that already steers.
+                // Its hook, which checks for untrusted input, still counts.
+                let on_created = pending
+                    .remove(thread_id)
+                    .filter(|steer| steer.message.id == queued.id)
+                    .and_then(|steer| steer.on_created);
+                pending.insert(
+                    thread_id.to_string(),
+                    PendingSteer {
+                        message: queued.clone(),
+                        on_created,
+                    },
+                );
+            }
             self.interrupt_to_start(thread_id, &queued.id).await;
             return Ok(TurnFollowUpResult {
                 turn: None,
@@ -2469,7 +2588,9 @@ impl AgentManager {
                 return;
             }
         }
-        if let Err(err) = self.start_next(&thread_id, next_id, steer.as_ref()).await {
+        if let Err(err) = self
+            .start_next(&thread_id, next_id, steer.as_ref(), true)
+            .await {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
         }
     }

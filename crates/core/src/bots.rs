@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use kingscode_protocol::{
     Bot, BotAvatar, BotFallback, BotItem, BotItemEvent, BotItemLink, BotItemQuestion,
     BotItemStatus, BotLimits, BotMessage, BotMessageKind, BotNotificationPolicy,
-    BotNotificationTone, BotRun, BotRunStatus, BotTools, Notification, NotificationAction,
+    BotNotificationTone, BotRun, BotRunStatus, BotThreadWork, BotTools, Notification, NotificationAction,
     NotificationLevel, NotificationSourceKind, RuntimeMode, TaskModelSelection, Thread,
 };
 use serde::Serialize;
@@ -32,7 +32,12 @@ const NOTIFICATION_COLUMNS: &str = "id, source_kind, source_id, level, title, bo
 
 /// Columns `row_to_bot_run` reads, in `SELECT` order.
 const BOT_RUN_COLUMNS: &str = "id, bot_id, automation_id, thread_id, subject, status, summary, \
-    error, agent_id, model, used_backup, summoned_by_bot_id, collab_depth, started_at_ms, finished_at_ms";
+    error, agent_id, model, used_backup, summoned_by_bot_id, collab_depth, started_at_ms, finished_at_ms, \
+    (SELECT project_id FROM threads WHERE threads.id = bot_runs.thread_id \
+     AND COALESCE(relationship_to_parent, '') <> 'bot_page') AS project_id";
+
+/// The most of a run's final message that is kept for the thread it was asked from.
+const MAX_RUN_REPORT_CHARS: usize = 40_000;
 
 /// How many inter-agent messages are kept before the oldest are pruned.
 const BOT_MESSAGE_KEEP: i64 = 500;
@@ -813,11 +818,16 @@ fn row_to_bot_run(row: &SqliteRow) -> Result<BotRun, CoreError> {
         Ok(value) => value,
         Err(err) => return Err(err),
     };
+    let project_id = match row_opt_str(row, "project_id") {
+        Ok(value) => value,
+        Err(err) => return Err(err),
+    };
     Ok(BotRun {
         id,
         bot_id,
         automation_id,
         thread_id,
+        project_id,
         subject,
         status: parse_bot_run_status(&status_raw),
         summary,
@@ -1363,6 +1373,33 @@ impl CoreStore {
         }
     }
 
+    /// Adds hidden text after whatever already waits for the thread's next turn.
+    ///
+    /// # Errors
+    /// `NotFound` when no thread has `thread_id`.
+    pub async fn add_to_thread_pending_preamble(
+        &self,
+        thread_id: &str,
+        text: &str,
+    ) -> Result<(), CoreError> {
+        match sqlx::query(
+            "UPDATE threads SET pending_preamble = \
+             CASE WHEN COALESCE(pending_preamble, '') = '' THEN ?1 \
+                  ELSE pending_preamble || char(10) || char(10) || ?1 END WHERE id = ?2",
+        )
+        .bind(text)
+        .bind(thread_id)
+        .execute(self.db().writer())
+        .await
+        {
+            Ok(done) if done.rows_affected() == 0 => {
+                Err(CoreError::NotFound(format!("thread '{thread_id}'")))
+            }
+            Ok(_) => Ok(()),
+            Err(err) => Err(db_err("add_to_thread_pending_preamble", err)),
+        }
+    }
+
     /// Reads and clears the thread's pending preamble in one transaction, so only one turn
     /// ever consumes it. Blank text reads as `None`.
     ///
@@ -1472,6 +1509,7 @@ impl CoreStore {
             collab_depth,
             None,
             None,
+            None,
         )
         .await
     }
@@ -1507,12 +1545,13 @@ impl CoreStore {
         collab_depth: i64,
         checkpoint: Option<&str>,
         predecessor: Option<&str>,
+        asked: Option<&str>,
     ) -> Result<BotRun, CoreError> {
         let id = Uuid::new_v4().to_string();
         if let Err(err) = sqlx::query(
             "INSERT INTO bot_runs \
-             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms, checkpoint, predecessor) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms, checkpoint, predecessor, asked) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(bot_id)
@@ -1524,6 +1563,7 @@ impl CoreStore {
         .bind(now_epoch_ms())
         .bind(checkpoint)
         .bind(predecessor)
+        .bind(asked)
         .execute(self.db().writer())
         .await
         {
@@ -1679,6 +1719,105 @@ impl CoreStore {
             Err(err) => return Err(db_err("finish_bot_run", err)),
         }
         self.get_bot_run(run_id).await
+    }
+
+    /// Keeps a run's whole final message for the thread it was asked from.
+    ///
+    /// # Errors
+    /// `Database` when it cannot be saved.
+    pub async fn set_bot_run_report(&self, run_id: &str, report: &str) -> Result<(), CoreError> {
+        match sqlx::query("UPDATE bot_runs SET report = ? WHERE id = ?")
+            .bind(truncate_chars(report, MAX_RUN_REPORT_CHARS))
+            .bind(run_id)
+            .execute(self.db().writer())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(err) => Err(db_err("set_bot_run_report", err)),
+        }
+    }
+
+    /// The whole final message of a finished run, when it had one.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn bot_run_report(&self, run_id: &str) -> Result<Option<String>, CoreError> {
+        match sqlx::query_scalar::<_, Option<String>>("SELECT report FROM bot_runs WHERE id = ?")
+            .bind(run_id)
+            .fetch_optional(self.db().reader())
+            .await
+        {
+            Ok(report) => Ok(report.flatten()),
+            Err(err) => Err(db_err("bot_run_report", err)),
+        }
+    }
+
+    /// The newest work asked for in a thread, oldest first.
+    ///
+    /// # Errors
+    /// `Database` when the rows cannot be read.
+    pub async fn list_thread_bot_work(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<BotThreadWork>, CoreError> {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_RUN_COLUMNS}, asked, report FROM bot_runs WHERE thread_id IN \
+             (SELECT id FROM threads WHERE parent_thread_id = ? \
+              AND relationship_to_parent = 'knight') \
+             ORDER BY started_at_ms DESC, rowid DESC LIMIT 200"
+        )))
+        .bind(thread_id)
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_thread_bot_work", err)),
+        };
+        let mut work = Vec::with_capacity(rows.len());
+        for row in rows.iter().rev() {
+            let run = match row_to_bot_run(row) {
+                Ok(run) => run,
+                Err(err) => return Err(err),
+            };
+            let asked = match row_opt_str(row, "asked") {
+                Ok(asked) => asked,
+                Err(err) => return Err(err),
+            };
+            let report = match row_opt_str(row, "report") {
+                Ok(report) => report,
+                Err(err) => return Err(err),
+            };
+            work.push(BotThreadWork { run, asked, report });
+        }
+        Ok(work)
+    }
+
+    /// The bot's newest chat asked from `asked_from` that can take another question: not
+    /// archived, and nothing running in it.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn free_bot_chat_asked_from(
+        &self,
+        bot_id: &str,
+        asked_from: &str,
+    ) -> Result<Option<String>, CoreError> {
+        match sqlx::query_scalar::<_, String>(
+            "SELECT id FROM threads WHERE bot_id = ? AND parent_thread_id = ? \
+             AND relationship_to_parent = 'knight' AND archived = 0 \
+             AND status IN ('idle', 'error') \
+             AND NOT EXISTS (SELECT 1 FROM bot_runs WHERE thread_id = threads.id \
+                             AND status IN ('queued', 'running')) \
+             ORDER BY created_at_ms DESC LIMIT 1",
+        )
+        .bind(bot_id)
+        .bind(asked_from)
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(id) => Ok(id),
+            Err(err) => Err(db_err("free_bot_chat_asked_from", err)),
+        }
     }
 
     /// Reads one run.

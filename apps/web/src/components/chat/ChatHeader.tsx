@@ -13,6 +13,8 @@ import {
 } from "@kingscode/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { useBotDirectory } from "../bots/BotDirectory";
+import { BotKnight } from "../knights/BotKnight";
+import { useQuietThreadShell } from "../../state/entities";
 import { CaretDownIcon, PawPrintIcon } from "@phosphor-icons/react";
 import {
   memo,
@@ -91,6 +93,9 @@ export const ChatHeader = memo(function ChatHeader({
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const knightId = useQuietThreadShell(
+    isServerThread ? scopeThreadRef(activeThreadEnvironmentId, activeThreadId) : null,
+  )?.lineage.botId;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -203,7 +208,8 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { petTarget, showThreadPet } = useBotDirectory();
+  const { bots, petTarget, showThreadPet } = useBotDirectory();
+  const knight = bots.find(({ id }) => id === knightId);
   const watching =
     petTarget?.kind === "thread" &&
     petTarget.environmentId === activeThreadEnvironmentId &&
@@ -348,6 +354,14 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          {knight === undefined ? null : (
+            <SharedTooltipTrigger
+              render={<span className="mr-1.5 inline-flex shrink-0" />}
+              label={gt("{name} works in this thread", { name: knight.name })}
+            >
+              <BotKnight bot={knight} className="size-6" />
+            </SharedTooltipTrigger>
+          )}
           {renamingTitle !== null ? (
             <input
               autoFocus

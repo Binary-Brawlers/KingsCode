@@ -372,11 +372,93 @@ fn os_str_bytes(value: &OsStr) -> Vec<u8> {
     value.to_string_lossy().into_owned().into_bytes()
 }
 
+/// Parses `git rev-parse --is-inside-work-tree --show-toplevel --absolute-git-dir --git-path index`
+/// stdout into `(toplevel, git_dir, index_rel)`. Returns `None` if output is not exactly 4 lines
+/// (for example a path containing an embedded newline) so the caller can fall back.
+fn parse_combined_repo_context(stdout: &[u8]) -> Option<Option<(PathBuf, PathBuf, PathBuf)>> {
+    let trimmed = match stdout.strip_suffix(b"\n") {
+        Some(rest) => rest,
+        None => stdout,
+    };
+    let trimmed = match trimmed.strip_suffix(b"\r") {
+        Some(rest) => rest,
+        None => trimmed,
+    };
+    let mut lines = trimmed.split(|b| *b == b'\n').map(|line| match line.strip_suffix(b"\r") {
+        Some(rest) => rest,
+        None => line,
+    });
+    let (Some(first), Some(second), Some(third), Some(fourth)) =
+        (lines.next(), lines.next(), lines.next(), lines.next())
+    else {
+        return None;
+    };
+    if lines.next().is_some() {
+        return None;
+    }
+    if first == b"false" {
+        return Some(None);
+    }
+    if first != b"true" || second.is_empty() || third.is_empty() || fourth.is_empty() {
+        return None;
+    }
+    Some(Some((
+        path_from_bytes(second),
+        path_from_bytes(third),
+        path_from_bytes(fourth),
+    )))
+}
+
 /// Resolves worktree root, git dir and index path; `Ok(None)` when not inside a worktree.
 pub(crate) async fn resolve_repo_context(
     runner: &GitRunner,
     repo_path: &Path,
 ) -> Result<Option<RepoContext>, GitError> {
+    let combined = match git_raw(
+        runner,
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-path",
+            "index",
+        ],
+        None,
+        &[],
+        true,
+    )
+    .await
+    {
+        Ok(out) => out,
+        Err(err) => return Err(err),
+    };
+    if !combined.success() {
+        return Ok(None);
+    }
+    if let Some(parsed) = parse_combined_repo_context(&combined.stdout) {
+        let Some((toplevel, git_dir, index_rel)) = parsed else {
+            return Ok(None);
+        };
+        let work_root = match dunce::canonicalize(&toplevel) {
+            Ok(p) => p,
+            Err(_) => toplevel,
+        };
+        // `--git-path` is relative to `cwd` (`repo_path`), not `work_root`.
+        let index_path = if index_rel.is_absolute() {
+            index_rel
+        } else {
+            repo_path.join(index_rel)
+        };
+        return Ok(Some(RepoContext {
+            work_root,
+            git_dir,
+            index_path,
+        }));
+    }
+
     let inside = match git_raw(
         runner,
         repo_path,
@@ -532,7 +614,11 @@ async fn capture_locked(
         "--exclude-standard",
         "-z",
     ];
-    let ls_out = match git_raw(runner, root, &ls_args, None, &[], true).await {
+    let (ls_res, head_res) = tokio::join!(
+        git_raw(runner, root, &ls_args, None, &[], true),
+        current_head(runner, ctx),
+    );
+    let ls_out = match ls_res {
         Ok(out) => out,
         Err(err) => return Err(err),
     };
@@ -576,7 +662,7 @@ async fn capture_locked(
         )
     });
 
-    let head_sha = match current_head(runner, ctx).await {
+    let head_sha = match head_res {
         Ok(head) => head,
         Err(err) => return Err(err),
     };
@@ -2746,6 +2832,59 @@ mod tests {
         assert!(!can_batch_stdin_path(b"\"quoted.txt"));
         assert!(!can_batch_stdin_path(b"line\nbreak.txt"));
         assert!(!can_batch_stdin_path(b"line\rbreak.txt"));
+    }
+
+    #[tokio::test]
+    async fn resolve_repo_context_handles_root_subdir_git_dir_and_non_git_dir() {
+        let repo_dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("create repo tempdir: {err}"),
+        };
+        let non_git_dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("create non-git tempdir: {err}"),
+        };
+        let root = repo_dir.path();
+        let nested = root.join("sub").join("nested");
+        if let Err(err) = fs::create_dir_all(&nested) {
+            panic!("mkdir nested: {err}");
+        }
+        let runner = GitRunner::new();
+        if let Err(err) = git_ok(&runner, root, &["init", "-q"], None, &[], false).await {
+            panic!("git init: {err:?}");
+        }
+        if let Err(err) = fs::write(root.join("file.txt"), b"hi\n") {
+            panic!("write file: {err}");
+        }
+        if let Err(err) = git_ok(&runner, root, &["add", "file.txt"], None, &[], false).await {
+            panic!("git add: {err:?}");
+        }
+
+        let root_ctx = match resolve_repo_context(&runner, root).await {
+            Ok(Some(ctx)) => ctx,
+            Ok(None) => panic!("expected Some for repo root"),
+            Err(err) => panic!("resolve root failed: {err:?}"),
+        };
+        let nested_ctx = match resolve_repo_context(&runner, &nested).await {
+            Ok(Some(ctx)) => ctx,
+            Ok(None) => panic!("expected Some for nested dir"),
+            Err(err) => panic!("resolve nested failed: {err:?}"),
+        };
+        assert_eq!(nested_ctx.work_root, root_ctx.work_root);
+        assert_eq!(nested_ctx.git_dir, root_ctx.git_dir);
+        assert!(root_ctx.index_path.exists());
+        assert!(nested_ctx.index_path.exists());
+
+        match resolve_repo_context(&runner, &root.join(".git")).await {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!("expected Ok(None) inside .git, got Ok(Some)"),
+            Err(err) => panic!("expected Ok(None) inside .git, got Err({err:?})"),
+        }
+        match resolve_repo_context(&runner, non_git_dir.path()).await {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!("expected Ok(None) outside git repo, got Ok(Some)"),
+            Err(err) => panic!("expected Ok(None) outside git repo, got Err({err:?})"),
+        }
     }
 
     #[tokio::test]

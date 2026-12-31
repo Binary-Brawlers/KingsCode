@@ -57,7 +57,7 @@ pub use retention::{
     DEFAULT_HISTORY_KEEP_LATEST_PER_PARENT, DEFAULT_HISTORY_RETENTION_MS, HistoryPruneReport,
 };
 pub use store::{
-    ApprovalResolution, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
+    ApprovalResolution, BotChatShown, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
 };
 pub use thread_groups::{
     can_share_group, new_group_for, same_thread_group, same_thread_group_membership,
