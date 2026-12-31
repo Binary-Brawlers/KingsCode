@@ -514,6 +514,11 @@ export function installNotificationApiAdapter(platform: "darwin" | "win32" | "li
     static get permission(): NotificationPermission {
       return Shim.permission;
     }
+    static set permission(value: NotificationPermission) {
+      // Tauri publishes permission updates through window.Notification. Its setter guards
+      // against writes from outside the plugin, so delegate to it even after wrapping the shim.
+      Reflect.set(Shim, "permission", value);
+    }
     static requestPermission(): Promise<NotificationPermission> {
       return Shim.requestPermission();
     }
