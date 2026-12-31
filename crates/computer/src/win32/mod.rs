@@ -27,8 +27,8 @@ use crate::{InstalledApp, RunningApp};
 pub(crate) use double_esc::{DoubleEscHandle, start_double_esc_monitor};
 pub(crate) use elements::{focus_element, locate_element, press_element};
 pub(crate) use input::{
-    drag_pointer, has_focus, last_input_at, move_pointer, owns_point, pointer_button,
-    prepare_input, press_key, scroll, type_text,
+    activate_current_app, drag_pointer, has_focus, last_input_at, move_pointer, owns_point,
+    pointer_button, prepare_input, press_key, scroll, type_text,
 };
 use windows_list::{
     app_windows, capture_window, foreground_app, is_hidden, switchable_windows, window_app,

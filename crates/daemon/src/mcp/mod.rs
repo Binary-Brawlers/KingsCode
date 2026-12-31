@@ -537,41 +537,108 @@ pub fn spawn_turn_end_watcher(state: Arc<DaemonState>) {
     });
 }
 
-/// Ends computer use tied to a turn when that exact turn ends. A thread's status says nothing
-/// about which turn stopped, and its Idle can arrive after the next turn was authorized. When
-/// events were missed, the store tells which of the tracked turns ended.
+/// Keeps computer-use ownership and return-to-KingsCode handoffs in sync with live turn
+/// lifecycle events (`UserInputRequested`, `PermissionRequested`, `TurnCompleted`, `TurnFailed`,
+/// `TurnInterrupted`) in a single ordered stream so turn cleanup never races ahead of handoff
+/// notifications. When events were missed, the store tells which of the tracked turns ended.
 fn spawn_computer_turn_end_watcher(state: Arc<DaemonState>) {
-    let mut turn_ends = state.store.subscribe_turn_ends();
+    let mut events = state.store.bus().subscribe_notification_events();
     tokio::spawn(async move {
         loop {
-            match turn_ends.recv().await {
+            match events.recv().await {
                 Ok(record) => match &record.event {
+                    kingscode_protocol::DurableEvent::UserInputRequested {
+                        thread_id,
+                        turn_id,
+                        request_id,
+                        ..
+                    } => {
+                        state.computer_use.pause_for_attention(
+                            thread_id,
+                            turn_id.as_deref(),
+                            Some(request_id),
+                            crate::computer_use::ComputerUseAttentionKind::InputNeeded,
+                        );
+                    }
+                    kingscode_protocol::DurableEvent::PermissionRequested {
+                        thread_id,
+                        turn_id,
+                        approval_id,
+                        auto_resolved,
+                        ..
+                    } if *auto_resolved != Some(true) => {
+                        state.computer_use.pause_for_attention(
+                            thread_id,
+                            turn_id.as_deref(),
+                            Some(approval_id),
+                            crate::computer_use::ComputerUseAttentionKind::ApprovalNeeded,
+                        );
+                    }
+                    kingscode_protocol::DurableEvent::UserInputResolved {
+                        thread_id,
+                        request_id,
+                        ..
+                    } => {
+                        state
+                            .computer_use
+                            .clear_attention_for_request(thread_id, request_id);
+                    }
+                    kingscode_protocol::DurableEvent::PermissionResolved {
+                        thread_id,
+                        approval_id,
+                        ..
+                    } => {
+                        state
+                            .computer_use
+                            .clear_attention_for_request(thread_id, approval_id);
+                    }
                     kingscode_protocol::DurableEvent::TurnCompleted {
                         thread_id, turn_id, ..
+                    } => {
+                        state.computer_use.end_turn_with_attention(
+                            thread_id,
+                            turn_id,
+                            Some(crate::computer_use::ComputerUseAttentionKind::TurnCompleted),
+                        );
                     }
-                    | kingscode_protocol::DurableEvent::TurnInterrupted {
+                    kingscode_protocol::DurableEvent::TurnFailed {
+                        thread_id, turn_id, ..
+                    } => {
+                        state.computer_use.end_turn_with_attention(
+                            thread_id,
+                            turn_id,
+                            Some(crate::computer_use::ComputerUseAttentionKind::TurnFailed),
+                        );
+                    }
+                    kingscode_protocol::DurableEvent::TurnInterrupted {
                         thread_id,
                         turn_id,
                         ..
-                    }
-                    | kingscode_protocol::DurableEvent::TurnFailed {
-                        thread_id, turn_id, ..
                     } => state.computer_use.end_turn(thread_id, turn_id),
                     _ => {}
                 },
                 Err(RecvError::Lagged(skipped)) => {
-                    debug!(skipped, "computer use turn-end watcher lagged");
+                    debug!(skipped, "computer use lifecycle watcher lagged");
                     for (thread_id, turn_id) in state.computer_use.tracked_turns() {
-                        let has_ended = match state.store.get_turn(&turn_id).await {
-                            Ok(Some(turn)) => {
-                                turn.status != kingscode_protocol::TurnStatus::Running
-                            }
+                        let outcome = match state.store.get_turn(&turn_id).await {
+                            Ok(Some(turn)) => match turn.status {
+                                kingscode_protocol::TurnStatus::Running => None,
+                                kingscode_protocol::TurnStatus::Completed => Some(Some(
+                                    crate::computer_use::ComputerUseAttentionKind::TurnCompleted,
+                                )),
+                                kingscode_protocol::TurnStatus::Failed => Some(Some(
+                                    crate::computer_use::ComputerUseAttentionKind::TurnFailed,
+                                )),
+                                _ => Some(None),
+                            },
                             // The thread was deleted with its turns.
-                            Ok(None) => true,
-                            Err(_) => false,
+                            Ok(None) => Some(None),
+                            Err(_) => None,
                         };
-                        if has_ended {
-                            state.computer_use.end_turn(&thread_id, &turn_id);
+                        if let Some(kind) = outcome {
+                            state
+                                .computer_use
+                                .end_turn_with_attention(&thread_id, &turn_id, kind);
                         }
                     }
                 }
@@ -698,6 +765,160 @@ mod peer_cancellation_tests {
         assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
         assert!(ok(timeout(deadline, dropped).await, "operation drop deadline").is_err());
         assert!(!state.auth.is_client_connected(&client_id));
+        daemon.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn computer_use_lifecycle_watcher_pauses_and_signals_attention() {
+        use crate::computer_use::{Access, ApprovalLength, ComputerUseAttentionKind};
+        use kingscode_protocol::{
+            ComputerUseActivity, DurableEvent, ThreadEventRecord, UserInputStatus,
+        };
+
+        let dir = ok(tempfile::tempdir(), "create temporary data directory");
+        let listener = ok(
+            tokio::net::TcpListener::bind("127.0.0.1:0").await,
+            "bind daemon listener",
+        );
+        let config = crate::DaemonConfig::new(dir.path().to_path_buf(), "0.1.0-test");
+        let daemon = ok(
+            crate::DaemonHandle::start(listener, config).await,
+            "start daemon",
+        );
+        let state = daemon.state();
+        let thread_id = "thr-cu";
+        let turn_id = "turn-cu";
+        let activity = || ComputerUseActivity {
+            thread_id: thread_id.to_string(),
+            agent_name: "Codex".to_string(),
+            app_name: "Safari".to_string(),
+        };
+        let publish = |seq, event| {
+            state
+                .store
+                .bus()
+                .publish_committed_thread_event(ThreadEventRecord {
+                    thread_id: thread_id.to_string(),
+                    seq,
+                    turn_id: Some(turn_id.to_string()),
+                    event,
+                    created_at_ms: 0,
+                });
+        };
+
+        state.computer_use.authorize_turn(thread_id, turn_id);
+        state.computer_use.approve(
+            thread_id,
+            turn_id,
+            "safari",
+            "Safari",
+            ApprovalLength::Thread,
+        );
+        let _lease = ok(
+            state.computer_use.begin(turn_id, "safari", activity()),
+            "begin computer use",
+        );
+        let mut attention_rx = state.computer_use.subscribe_attention();
+        let _ = attention_rx.borrow_and_update();
+
+        // Auto-resolved permissions must not interrupt computer use or pull KingsCode forward.
+        publish(
+            1,
+            DurableEvent::PermissionRequested {
+                thread_id: thread_id.to_string(),
+                turn_id: Some(turn_id.to_string()),
+                approval_id: "auto-1".to_string(),
+                tool_name: "Bash".to_string(),
+                summary: "ls".to_string(),
+                payload: json!({}),
+                rule_candidate: None,
+                auto_resolved: Some(true),
+            },
+        );
+        tokio::task::yield_now().await;
+        assert_eq!(state.computer_use.activity(), Some(activity()));
+        assert_eq!(state.computer_use.attention(), None);
+
+        // A real user question pauses computer use immediately while preserving approvals.
+        publish(
+            2,
+            DurableEvent::UserInputRequested {
+                thread_id: thread_id.to_string(),
+                turn_id: Some(turn_id.to_string()),
+                request_id: "q-1".to_string(),
+                message: "Which account?".to_string(),
+                requested_schema: json!({}),
+            },
+        );
+        let deadline = Duration::from_secs(2);
+        ok(
+            ok(
+                timeout(deadline, attention_rx.changed()).await,
+                "wait for question attention",
+            ),
+            "attention channel open",
+        );
+        let attn = match attention_rx.borrow_and_update().clone() {
+            Some(attn) => attn,
+            None => panic!("expected InputNeeded attention"),
+        };
+        assert_eq!(attn.kind, ComputerUseAttentionKind::InputNeeded);
+        assert_eq!(attn.thread_id, thread_id);
+        assert_eq!(attn.request_id.as_deref(), Some("q-1"));
+        assert_eq!(state.computer_use.activity(), None);
+        assert_eq!(
+            state.computer_use.access(thread_id, turn_id, "safari"),
+            Access::Approved
+        );
+
+        // Resolving that question clears an unacknowledged fallback prompt.
+        publish(
+            3,
+            DurableEvent::UserInputResolved {
+                thread_id: thread_id.to_string(),
+                turn_id: Some(turn_id.to_string()),
+                request_id: "q-1".to_string(),
+                status: UserInputStatus::Answered,
+                content: None,
+            },
+        );
+        ok(
+            ok(
+                timeout(deadline, attention_rx.changed()).await,
+                "wait for question resolve",
+            ),
+            "attention channel open",
+        );
+        assert_eq!(attention_rx.borrow_and_update().clone(), None);
+
+        // Resuming computer use and finishing the turn fires TurnCompleted attention.
+        let _resumed = ok(
+            state.computer_use.begin(turn_id, "safari", activity()),
+            "resume computer use",
+        );
+        publish(
+            4,
+            DurableEvent::TurnCompleted {
+                thread_id: thread_id.to_string(),
+                turn_id: turn_id.to_string(),
+                stop_reason: "end_turn".to_string(),
+                finished_at_ms: 0,
+            },
+        );
+        ok(
+            ok(
+                timeout(deadline, attention_rx.changed()).await,
+                "wait for completion attention",
+            ),
+            "attention channel open",
+        );
+        let done = match attention_rx.borrow_and_update().clone() {
+            Some(attn) => attn,
+            None => panic!("expected TurnCompleted attention"),
+        };
+        assert_eq!(done.kind, ComputerUseAttentionKind::TurnCompleted);
+        assert_eq!(state.computer_use.activity(), None);
+
         daemon.shutdown().await;
     }
 }

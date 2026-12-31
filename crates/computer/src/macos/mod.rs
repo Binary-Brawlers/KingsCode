@@ -26,8 +26,8 @@ pub(crate) use capture::{capture, read_live_elements};
 pub(crate) use double_esc::{DoubleEscHandle, start_double_esc_monitor};
 pub(crate) use elements::{ElementHandle, focus_element, locate_element, press_element};
 pub(crate) use input::{
-    begin_pid_cache, drag_pointer, has_focus, last_input_at, move_pointer, owns_point,
-    pointer_button, prepare_input, press_key, scroll, type_text,
+    activate_current_app, begin_pid_cache, drag_pointer, has_focus, last_input_at, move_pointer,
+    owns_point, pointer_button, prepare_input, press_key, scroll, type_text,
 };
 
 /// Apple's one-shot screenshot API needs macOS 14.

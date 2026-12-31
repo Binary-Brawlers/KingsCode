@@ -17,8 +17,10 @@ import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  COMPUTER_USE_OPEN_THREAD_EVENT,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  installComputerUseThreadNavigation,
   installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
@@ -572,4 +574,48 @@ describe("notification plugin fallback", () => {
       expect(invokeMock).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("computer-use thread navigation", () => {
+  afterEach(() => {
+    listenMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("navigates to the computer-use thread while preserving query state when already open", () => {
+    let handler: EventCallback<unknown> | undefined;
+    listenMock.mockImplementation((_event: string, cb: EventCallback<unknown>) => {
+      handler = cb;
+      return Promise.resolve(() => {});
+    });
+    const location = { hash: "#/env-1/other-thread" };
+    vi.stubGlobal("window", { location });
+
+    installComputerUseThreadNavigation();
+    expect(listenMock).toHaveBeenCalledWith(COMPUTER_USE_OPEN_THREAD_EVENT, expect.any(Function));
+
+    handler?.({
+      event: COMPUTER_USE_OPEN_THREAD_EVENT,
+      id: 1,
+      payload: { environmentId: "env-1", threadId: "thr-1" },
+    });
+    expect(location.hash).toBe("#/env-1/thr-1");
+
+    // Already on that thread with a query string: do not reset the route.
+    location.hash = "#/env-1/thr-1?panel=diff";
+    handler?.({
+      event: COMPUTER_USE_OPEN_THREAD_EVENT,
+      id: 2,
+      payload: { environmentId: "env-1", threadId: "thr-1" },
+    });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+
+    // Malformed payloads without an environmentId are ignored.
+    handler?.({
+      event: COMPUTER_USE_OPEN_THREAD_EVENT,
+      id: 3,
+      payload: { threadId: "thr-2" },
+    });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+  });
 });

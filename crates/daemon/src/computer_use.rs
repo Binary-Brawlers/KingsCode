@@ -230,6 +230,10 @@ struct ThreadAccess {
     untrusted_messages: u64,
     /// The turn in which the user pressed Stop.
     stopped_turn_id: Option<String>,
+    /// The turn that last drove another app and has not yet handed focus back to KingsCode.
+    needs_return_turn_id: Option<String>,
+    /// Display name of the agent that last operated another app in this thread.
+    last_agent_name: Option<String>,
     /// Apps the user revoked in Settings; never approved automatically again in this thread.
     revoked_apps: HashSet<String>,
     /// Held during a tool call, so calls an agent makes at the same time run one by one.
@@ -242,6 +246,7 @@ impl ThreadAccess {
     fn authorize(&mut self, turn_id: &str) {
         self.restart_turn = None;
         self.authorized_turn = Some(turn_id.to_owned());
+        self.needs_return_turn_id = None;
         self.views.clear();
         self.last_element_views.clear();
     }
@@ -307,6 +312,32 @@ pub struct ComputerUseCursor {
     pub agent_name: String,
 }
 
+/// Why a turn that used computer use needs the user back in KingsCode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputerUseAttentionKind {
+    /// The agent asked a question or requested user input / a secret.
+    InputNeeded,
+    /// The agent requested permission/approval before running a tool or command.
+    ApprovalNeeded,
+    /// The turn completed (may contain a plain-text question or final result).
+    TurnCompleted,
+    /// The turn failed.
+    TurnFailed,
+}
+
+/// Request for the desktop shell to bring KingsCode back to the front and open the thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputerUseAttention {
+    /// Monotonic counter so consecutive handoffs on the same thread are never coalesced away,
+    /// and a stale acknowledgement cannot clear a newer handoff.
+    pub seq: u64,
+    pub thread_id: String,
+    pub turn_id: Option<String>,
+    pub request_id: Option<String>,
+    pub agent_name: String,
+    pub kind: ComputerUseAttentionKind,
+}
+
 /// The approvals, open approval cards, and the one agent using the computer.
 pub struct ComputerUse {
     inner: Mutex<Inner>,
@@ -318,6 +349,9 @@ pub struct ComputerUse {
     /// `activity` so pointer motion never disrupts the Stop bar or global shortcut.
     cursor: watch::Sender<Option<ComputerUseCursor>>,
     cursor_seq: AtomicU64,
+    /// Latest handoff request asking the desktop shell to return focus to KingsCode.
+    attention: watch::Sender<Option<ComputerUseAttention>>,
+    attention_seq: AtomicU64,
     indicator_ready: watch::Sender<bool>,
 }
 
@@ -329,6 +363,8 @@ impl Default for ComputerUse {
             step_label: watch::Sender::new(None),
             cursor: watch::Sender::new(None),
             cursor_seq: AtomicU64::new(0),
+            attention: watch::Sender::new(None),
+            attention_seq: AtomicU64::new(0),
             indicator_ready: watch::Sender::new(false),
         }
     }
@@ -457,12 +493,17 @@ impl ComputerUse {
             thread
                 .last_element_views
                 .retain(|app, _| thread.approvals.contains_key(app));
+            if !enabled {
+                thread.needs_return_turn_id = None;
+            }
             if active.as_ref() == Some(id) && previous != thread.approvals.len() {
                 stop = true;
             }
         }
         if !enabled {
             inner.pending.clear();
+            self.attention
+                .send_if_modified(|current| current.take().is_some());
         }
         if stop && let Some(id) = active {
             self.stop_if_active(&mut inner, &id);
@@ -548,6 +589,79 @@ impl ComputerUse {
     pub fn clear_cursor(&self) {
         self.cursor
             .send_if_modified(|current| current.take().is_some());
+    }
+
+    /// Follows handoff requests asking the desktop shell to return focus to KingsCode.
+    pub fn subscribe_attention(&self) -> watch::Receiver<Option<ComputerUseAttention>> {
+        self.attention.subscribe()
+    }
+
+    /// The current unacknowledged handoff request, if any.
+    pub fn attention(&self) -> Option<ComputerUseAttention> {
+        self.attention.borrow().clone()
+    }
+
+    /// Clears a handoff request once the desktop shell has focused KingsCode or dismissed it.
+    pub fn clear_attention(&self, seq: u64) {
+        self.attention.send_if_modified(|current| {
+            if current.as_ref().is_some_and(|attn| attn.seq == seq) {
+                *current = None;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    /// Clears a pending handoff prompt when its underlying question or approval request resolves
+    /// (for example, answered from a paired device while a Wayland fallback bar was showing).
+    pub fn clear_attention_for_request(&self, thread_id: &str, request_id: &str) {
+        self.attention.send_if_modified(|current| {
+            if current.as_ref().is_some_and(|attn| {
+                attn.thread_id == thread_id && attn.request_id.as_deref() == Some(request_id)
+            }) {
+                *current = None;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    fn clear_attention_for_thread(&self, thread_id: &str, turn_id: Option<&str>) {
+        self.attention.send_if_modified(|current| {
+            if current.as_ref().is_some_and(|attn| {
+                attn.thread_id == thread_id
+                    && match turn_id {
+                        Some(id) => attn.turn_id.as_deref().is_none_or(|attn_id| attn_id == id),
+                        None => true,
+                    }
+            }) {
+                *current = None;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    fn publish_attention(
+        &self,
+        thread_id: &str,
+        turn_id: Option<String>,
+        request_id: Option<String>,
+        agent_name: String,
+        kind: ComputerUseAttentionKind,
+    ) {
+        let seq = self.attention_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.attention.send_replace(Some(ComputerUseAttention {
+            seq,
+            thread_id: thread_id.to_string(),
+            turn_id,
+            request_id,
+            agent_name,
+            kind,
+        }));
     }
 
     /// The lock that puts one thread's tool calls in order.
@@ -709,6 +823,7 @@ impl ComputerUse {
         thread.untrusted_messages += 1;
         thread.restart_turn = None;
         thread.authorized_turn = None;
+        thread.needs_return_turn_id = None;
         thread.approvals.clear();
         thread.views.clear();
         thread.last_element_views.clear();
@@ -716,6 +831,7 @@ impl ComputerUse {
             .pending
             .retain(|_, pending| pending.thread_id != thread_id);
         self.stop_if_active(&mut inner, thread_id);
+        self.clear_attention_for_thread(thread_id, None);
     }
 
     /// Opens an approval card for `turn_id`; the answer arrives on the returned channel.
@@ -813,6 +929,12 @@ impl ComputerUse {
                 stop
             }
         };
+        if let Some(thread) = inner.threads.get_mut(&activity.thread_id) {
+            thread.needs_return_turn_id = Some(turn_id.to_string());
+            thread.last_agent_name = Some(activity.agent_name.clone());
+        }
+        self.attention
+            .send_if_modified(|current| current.take().is_some());
         self.activity.send_if_modified(|current| {
             let is_new = current.as_ref() != Some(&activity);
             if is_new {
@@ -822,6 +944,71 @@ impl ComputerUse {
             is_new
         });
         Ok(ComputerUseLease { call, stop })
+    }
+
+    /// Pauses active computer use (hiding the Stop bar and cursor overlay without revoking the
+    /// turn's approvals or interrupting the turn) and asks the desktop shell to return focus to
+    /// KingsCode when a computer-use turn asks a question or requests approval.
+    pub fn pause_for_attention(
+        &self,
+        thread_id: &str,
+        turn_id: Option<&str>,
+        request_id: Option<&str>,
+        kind: ComputerUseAttentionKind,
+    ) -> bool {
+        let mut inner = self.inner.lock();
+        let existing_attention_matches = self.attention.borrow().as_ref().is_some_and(|attn| {
+            attn.thread_id == thread_id
+                && match (turn_id, attn.turn_id.as_deref()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        });
+        let (operated_matches, effective_turn_id, agent_name) =
+            match inner.threads.get_mut(thread_id) {
+                Some(thread) => {
+                    let operated_matches = match turn_id {
+                        Some(tid) => {
+                            thread.needs_return_turn_id.as_deref() == Some(tid)
+                                && thread.stopped_turn_id.as_deref() != Some(tid)
+                        }
+                        None => match thread.needs_return_turn_id.as_deref() {
+                            Some(op_tid) => {
+                                thread.authorized_turn.as_deref() == Some(op_tid)
+                                    && thread.stopped_turn_id.as_deref() != Some(op_tid)
+                            }
+                            None => false,
+                        },
+                    };
+                    if !operated_matches && !existing_attention_matches {
+                        return false;
+                    }
+                    let effective_turn_id = match turn_id {
+                        Some(tid) => Some(tid.to_string()),
+                        None => thread
+                            .needs_return_turn_id
+                            .clone()
+                            .or_else(|| thread.authorized_turn.clone()),
+                    };
+                    let agent_name = match &thread.last_agent_name {
+                        Some(name) => name.clone(),
+                        None => "The agent".to_string(),
+                    };
+                    thread.needs_return_turn_id = None;
+                    (operated_matches, effective_turn_id, agent_name)
+                }
+                None => return false,
+            };
+        let _ = operated_matches;
+        self.stop_if_active(&mut inner, thread_id);
+        self.publish_attention(
+            thread_id,
+            effective_turn_id,
+            request_id.map(str::to_string),
+            agent_name,
+            kind,
+        );
+        true
     }
 
     /// Lets go of the computer unless something happened after `call`.
@@ -880,7 +1067,9 @@ impl ComputerUse {
         thread.approvals.clear();
         thread.views.clear();
         thread.last_element_views.clear();
+        thread.needs_return_turn_id = None;
         thread.stopped_turn_id = Some(turn_id);
+        self.clear_attention_for_thread(&thread_id, None);
         Some(thread_id)
     }
 
@@ -954,6 +1143,18 @@ impl ComputerUse {
     /// snapshots and running action. A later turn keeps its own, since the end of a turn can
     /// arrive after the next one started.
     pub fn end_turn(&self, thread_id: &str, turn_id: &str) {
+        self.end_turn_with_attention(thread_id, turn_id, None);
+    }
+
+    /// Same as [`Self::end_turn`], additionally asking the desktop shell to return focus to
+    /// KingsCode when `attention_kind` is `Some` and this turn operated another app without
+    /// already handing focus back or being stopped by the user.
+    pub fn end_turn_with_attention(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        attention_kind: Option<ComputerUseAttentionKind>,
+    ) {
         let mut inner = self.inner.lock();
         // Dropping a card's sender tells the waiting tool call.
         inner
@@ -966,8 +1167,20 @@ impl ComputerUse {
         if is_active_turn {
             self.stop_if_active(&mut inner, thread_id);
         }
+        let existing_attention_matches = self.attention.borrow().as_ref().is_some_and(|attn| {
+            attn.thread_id == thread_id && attn.turn_id.as_deref().is_none_or(|id| id == turn_id)
+        });
         let Some(thread) = inner.threads.get_mut(thread_id) else {
+            if attention_kind.is_none() && existing_attention_matches {
+                self.clear_attention_for_thread(thread_id, Some(turn_id));
+            }
             return;
+        };
+        let operated_matches = thread.needs_return_turn_id.as_deref() == Some(turn_id)
+            && thread.stopped_turn_id.as_deref() != Some(turn_id);
+        let agent_name = match &thread.last_agent_name {
+            Some(name) => name.clone(),
+            None => "The agent".to_string(),
         };
         thread
             .approvals
@@ -975,10 +1188,28 @@ impl ComputerUse {
         if thread.restart_turn.as_deref() == Some(turn_id) {
             thread.restart_turn = None;
         }
+        if thread.needs_return_turn_id.as_deref() == Some(turn_id) {
+            thread.needs_return_turn_id = None;
+        }
         if thread.authorized_turn.as_deref() == Some(turn_id) {
             thread.authorized_turn = None;
             thread.views.clear();
             thread.last_element_views.clear();
+        }
+        match attention_kind {
+            Some(kind) if operated_matches || existing_attention_matches => {
+                self.publish_attention(
+                    thread_id,
+                    Some(turn_id.to_string()),
+                    None,
+                    agent_name,
+                    kind,
+                );
+            }
+            None if existing_attention_matches => {
+                self.clear_attention_for_thread(thread_id, Some(turn_id));
+            }
+            _ => {}
         }
     }
 
@@ -994,6 +1225,7 @@ impl ComputerUse {
                     .authorized_turn
                     .as_ref()
                     .or(thread.restart_turn.as_ref())
+                    .or(thread.needs_return_turn_id.as_ref())
                     .cloned()
                     .map(|turn_id| (thread_id.clone(), turn_id))
             })
@@ -1022,6 +1254,7 @@ impl ComputerUse {
             .pending
             .retain(|_, pending| pending.thread_id != thread_id);
         self.stop_if_active(&mut inner, thread_id);
+        self.clear_attention_for_thread(thread_id, None);
         inner.threads.remove(thread_id);
     }
 }
@@ -1416,5 +1649,144 @@ mod tests {
         let cursor = computer.subscribe_cursor().borrow().clone();
         assert_eq!(cursor.as_ref().map(|c| c.x), Some(50.0));
         assert!(!lease_b.stop().load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn mid_turn_question_pauses_without_losing_approvals_and_signals_attention() {
+        let computer = ComputerUse::default();
+        let lease = begin(&computer, "a");
+        assert!(computer.pause_for_attention(
+            "a",
+            Some("turn"),
+            Some("req-1"),
+            ComputerUseAttentionKind::InputNeeded,
+        ));
+        assert!(lease.stop().load(Ordering::SeqCst));
+        assert_eq!(computer.activity(), None);
+        // Approvals and authorization stay intact so the agent can resume after the user answers.
+        assert!(computer.is_authorized("a", Some("turn")));
+        assert_eq!(computer.access("a", "turn", "notes"), Access::Approved);
+
+        let attn = match computer.attention() {
+            Some(attn) => attn,
+            None => panic!("attention should be published for the computer-use question"),
+        };
+        assert_eq!(attn.thread_id, "a");
+        assert_eq!(attn.turn_id.as_deref(), Some("turn"));
+        assert_eq!(attn.request_id.as_deref(), Some("req-1"));
+        assert_eq!(attn.agent_name, "Codex");
+        assert_eq!(attn.kind, ComputerUseAttentionKind::InputNeeded);
+
+        // Once acknowledged, a later completion without more computer use does not re-focus.
+        computer.clear_attention(attn.seq);
+        assert_eq!(computer.attention(), None);
+        computer.end_turn_with_attention(
+            "a",
+            "turn",
+            Some(ComputerUseAttentionKind::TurnCompleted),
+        );
+        assert_eq!(computer.attention(), None);
+    }
+
+    #[test]
+    fn resuming_computer_use_after_question_rearms_return_on_turn_end_even_after_idle_release() {
+        let computer = ComputerUse::default();
+        let lease = begin(&computer, "a");
+        assert!(computer.pause_for_attention(
+            "a",
+            None,
+            Some("req-1"),
+            ComputerUseAttentionKind::ApprovalNeeded,
+        ));
+        let first_seq = match computer.attention() {
+            Some(attn) => attn.seq,
+            None => panic!("expected approval attention"),
+        };
+        // Stale seq cannot clear a newer attention.
+        computer.clear_attention(first_seq + 99);
+        assert!(computer.attention().is_some());
+        computer.clear_attention(first_seq);
+        assert_eq!(computer.attention(), None);
+
+        // Agent resumes computer use in the same turn, then idle-releases before finishing.
+        let resumed = match computer.begin("turn", "notes", activity("a")) {
+            Ok(lease) => lease,
+            Err(message) => panic!("must resume computer use after pause: {message}"),
+        };
+        let _ = lease;
+        computer.release_after(resumed.call());
+        assert_eq!(computer.activity(), None);
+
+        // Even though the 60s idle release already ran, TurnCompleted still returns to KingsCode.
+        computer.end_turn_with_attention(
+            "a",
+            "turn",
+            Some(ComputerUseAttentionKind::TurnCompleted),
+        );
+        let final_attn = match computer.attention() {
+            Some(attn) => attn,
+            None => panic!("expected turn completion attention after idle release"),
+        };
+        assert_eq!(final_attn.kind, ComputerUseAttentionKind::TurnCompleted);
+        assert!(final_attn.seq > first_seq);
+    }
+
+    #[test]
+    fn non_computer_turns_and_user_stopped_turns_never_request_attention() {
+        let computer = ComputerUse::default();
+        computer.authorize_turn("plain", "turn");
+        assert!(!computer.pause_for_attention(
+            "plain",
+            Some("turn"),
+            Some("req"),
+            ComputerUseAttentionKind::InputNeeded,
+        ));
+        computer.end_turn_with_attention(
+            "plain",
+            "turn",
+            Some(ComputerUseAttentionKind::TurnCompleted),
+        );
+        assert_eq!(computer.attention(), None);
+
+        // User-stopped computer-use turn must not pop KingsCode back up on interrupt or completion.
+        let _lease = begin(&computer, "stopped");
+        assert_eq!(computer.stop_active(), Some("stopped".to_string()));
+        assert_eq!(computer.attention(), None);
+        computer.end_turn_with_attention(
+            "stopped",
+            "turn",
+            Some(ComputerUseAttentionKind::TurnCompleted),
+        );
+        assert_eq!(computer.attention(), None);
+    }
+
+    #[test]
+    fn resolving_request_or_interrupting_clears_pending_wayland_attention() {
+        let computer = ComputerUse::default();
+        let _lease = begin(&computer, "a");
+        assert!(computer.pause_for_attention(
+            "a",
+            Some("turn"),
+            Some("req-42"),
+            ComputerUseAttentionKind::InputNeeded,
+        ));
+        computer.clear_attention_for_request("a", "other-req");
+        assert!(computer.attention().is_some());
+        computer.clear_attention_for_request("a", "req-42");
+        assert_eq!(computer.attention(), None);
+
+        // An unacknowledged mid-turn prompt updates to TurnFailed, or clears on TurnInterrupted.
+        let _lease = match computer.begin("turn", "notes", activity("a")) {
+            Ok(lease) => lease,
+            Err(message) => panic!("must resume: {message}"),
+        };
+        assert!(computer.pause_for_attention(
+            "a",
+            Some("turn"),
+            Some("req-99"),
+            ComputerUseAttentionKind::InputNeeded,
+        ));
+        computer.end_turn("a", "turn");
+        assert_eq!(computer.attention(), None);
     }
 }

@@ -52,6 +52,7 @@ import {
   isNotificationClickPayload,
   resolveNotificationRequest,
   routeNotificationClick,
+  threadHash,
 } from "./nativeNotifications";
 import { createDocumentPasteTarget, pastePlainText, readClipboardText } from "./pasteAsText";
 import { createTauriPreviewBridge } from "./tauriPreviewBridge";
@@ -541,6 +542,29 @@ export function installNotificationApiAdapter(platform: "darwin" | "win32" | "li
   }
 }
 
+export const COMPUTER_USE_OPEN_THREAD_EVENT = "kingscode://computer-use-open-thread";
+
+/**
+ * Listens for return-to-KingsCode handoffs from the desktop shell when a computer-use turn asks
+ * a question, requests approval, or finishes, and navigates straight to that thread.
+ */
+export function installComputerUseThreadNavigation(): void {
+  void listen<unknown>(COMPUTER_USE_OPEN_THREAD_EVENT, (event) => {
+    if (!isNotificationClickPayload(event.payload)) return;
+    const payload = rewriteLegacyNotificationClickPayload(
+      event.payload,
+      getKingsCodeLocalEnvironmentId(),
+    );
+    const environmentId = payload.environmentId;
+    if (typeof environmentId !== "string" || environmentId.length === 0) return;
+    const targetHash = threadHash(environmentId, payload.threadId);
+    const currentBase = window.location.hash.split("?")[0];
+    if (currentBase !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }).catch(() => undefined);
+}
+
 /**
  * Plain `<a target="_blank">` links do nothing in the webview (new windows are denied by the
  * shell), so route external http(s)/mailto clicks to the OS.
@@ -664,6 +688,7 @@ export async function installTauriDesktopBridge(): Promise<void> {
   installTitlebarDragSupport(platform);
   installWindowCloseShortcutGuard();
   installNotificationApiAdapter(platform);
+  installComputerUseThreadNavigation();
   installExternalLinkInterceptor();
   installWindowTitleSync();
   const getDroppedFilePath = createDroppedFilePathResolver();
