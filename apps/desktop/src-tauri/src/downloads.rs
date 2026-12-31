@@ -6,7 +6,7 @@
 //! later when it turns out to open a page: a download never gets that far. macOS and Windows do not
 //! ask the rule about downloads.
 
-use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
@@ -66,22 +66,42 @@ pub fn refuse_blob_pages<R: Runtime>(window: &WebviewWindow<R>) {
     }
 }
 
+/// The names of the downloads that still run. A failed one ends without its path, so the name is
+/// kept from the start. One link can be saved again while its first download still runs.
+#[derive(Default)]
+struct PendingNames(Vec<(Url, String)>);
+
+impl PendingNames {
+    /// Takes the name of a finished download: the one at `path`, or else the oldest from `url`.
+    fn finish(&mut self, url: &Url, path: Option<&Path>) -> Option<String> {
+        let saved_as = path
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy());
+        let index = self
+            .0
+            .iter()
+            .position(|(from, name)| from == url && saved_as.as_deref() == Some(name.as_str()))
+            .or_else(|| self.0.iter().position(|(from, _)| from == url));
+        index.map(|index| self.0.remove(index).1)
+    }
+}
+
 /// Saves the page's downloads to the Downloads folder, under a free name, and tells the page how
 /// each one ended.
 pub fn save_from_page<R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'_, R, M>,
 ) -> WebviewWindowBuilder<'_, R, M> {
-    // A failed download comes without its path, so the name is kept from the start.
-    let names = Mutex::new(HashMap::new());
+    let pending = Mutex::new(PendingNames::default());
     builder.on_download(move |webview, event| {
         match event {
             DownloadEvent::Requested { url, destination } => {
                 if let Some(name) = destination.file_name() {
-                    names.lock().insert(url, name.to_string_lossy().into_owned());
+                    let name = name.to_string_lossy().into_owned();
+                    pending.lock().0.push((url, name));
                 }
             }
-            DownloadEvent::Finished { url, success, .. } => {
-                let name = names.lock().remove(&url);
+            DownloadEvent::Finished { url, path, success } => {
+                let name = pending.lock().finish(&url, path.as_deref());
                 if let Some(file_name) = name {
                     let finished = FinishedDownload {
                         file_name,
@@ -95,4 +115,31 @@ pub fn save_from_page<R: Runtime, M: Manager<R>>(
         }
         true
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use url::Url;
+
+    use super::PendingNames;
+
+    #[test]
+    fn a_link_saved_twice_at_once_keeps_both_names() {
+        let url = match Url::parse("blob:tauri://localhost/1") {
+            Ok(url) => url,
+            Err(err) => panic!("failed to parse the test URL: {err}"),
+        };
+        let mut pending = PendingNames(vec![
+            (url.clone(), "video.mp4".to_string()),
+            (url.clone(), "video (1).mp4".to_string()),
+        ]);
+
+        let second = pending.finish(&url, Some(Path::new("/downloads/video (1).mp4")));
+        assert_eq!(second.as_deref(), Some("video (1).mp4"));
+        // A failed download has no path.
+        assert_eq!(pending.finish(&url, None).as_deref(), Some("video.mp4"));
+        assert_eq!(pending.finish(&url, None), None);
+    }
 }
