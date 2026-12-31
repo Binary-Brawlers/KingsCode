@@ -1287,7 +1287,12 @@ async fn a_bot_chat_stays_in_its_own_project() {
     ok_or_panic(
         h.state()
             .store
-            .assign_thread_to_bot(&bot_chat.id, &bot.id, None)
+            .assign_thread_to_bot(
+                &bot_chat.id,
+                &bot.id,
+                None,
+                kingscode_core::BotChatShown::BotPage,
+            )
             .await,
         "assign_thread_to_bot",
     );

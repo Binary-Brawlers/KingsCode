@@ -2501,8 +2501,9 @@ exit 1\n",
         let probe_cache = Arc::new(ProbeCache::default());
         for id in ["claude-code", "claudeAgent_2"] {
             let generation = probe_cache.generation(id);
-            probe_cache.store_if_current(
+            probe_cache.store_if_current_with_fingerprint(
                 generation,
+                None,
                 &AgentProbe {
                     agent_id: id.to_string(),
                     probed_at_ms: 1,

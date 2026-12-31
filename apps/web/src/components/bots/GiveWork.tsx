@@ -1,22 +1,27 @@
 /**
- * Where you give knights work: pick who, say what. More than one knight works together, the same
- * way as when you mention them in a thread.
+ * Where you give knights work: pick who, say what and in which project. The work is a thread of
+ * that project, the same as when you mention them in a new chat.
  */
-import type { ModelSelection } from "@kingscode/contracts";
+import { type ModelSelection, ThreadId } from "@kingscode/contracts";
 import type { Bot } from "@kingscode/protocol";
+import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { SlidersHorizontalIcon } from "@phosphor-icons/react";
 import { type Ref, useId, useState } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
-import { recordableSubject, teamBrief } from "../chat/knightTasks";
+import { useProjects } from "../../state/entities";
+import { recordableSubject, startKnights } from "../chat/knightTasks";
 import { BotKnight } from "../knights/BotKnight";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { useBotDirectory } from "./BotDirectory";
 import { BotQuickModelButton } from "./BotQuickModelButton";
 import { taskModelSelection } from "./botModel.logic";
 import { exampleTasks } from "./knightDesk.logic";
-import { runBotNow } from "./useBots";
 
 export function GiveWork({
   knights,
@@ -45,41 +50,54 @@ export function GiveWork({
   const [models, setModels] = useState<ReadonlyMap<string, ModelSelection>>(() => new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [given, setGiven] = useState<string | null>(null);
+  const [given, setGiven] = useState<{ names: string; threadId: string | null } | null>(null);
+  const navigate = useNavigate();
+  const { environmentId } = useBotDirectory();
+  const everyProject = useProjects();
+  const [savedProject, setSavedProject] = useLocalStorage(
+    "kingscode:knights:project",
+    null,
+    Schema.NullOr(Schema.String),
+  );
   const team = knights.filter((bot) => chosen.includes(bot.id));
   const lead = team[0];
   const names = team.map((bot) => bot.name).join(gt(" and "));
+  const projects = everyProject.filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      !project.isScratch &&
+      team.every((bot) => bot.projectIds.length === 0 || bot.projectIds.includes(project.id)),
+  );
+  // Until you choose, your only project is the obvious one. An empty choice means no project.
+  const wantedProject = savedProject ?? (projects.length === 1 ? projects[0]!.id : null);
+  const projectId = projects.some(({ id }) => id === wantedProject) ? wantedProject : null;
+  const mustChoose = projectId === null && team.some((bot) => bot.projectIds.length > 0);
 
   const give = async () => {
     const wanted = task.trim();
-    if (!wanted || busy || offline || team.length === 0) return;
+    if (!wanted || busy || offline || team.length === 0 || mustChoose) return;
     setBusy(true);
     setError(null);
     setGiven(null);
-    const results = await Promise.allSettled(
-      team.map((bot) => {
-        const model = models.get(bot.id);
-        return runBotNow(bot.id, {
-          prompt: teamBrief(wanted, wanted, bot, team),
-          subject: recordableSubject(wanted),
-          ...(model ? { modelOverride: taskModelSelection(model) } : {}),
-        });
-      }),
-    );
-    const failures = results.flatMap((result, index) =>
-      result.status === "rejected"
-        ? [
-            `${team[index]?.name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
-          ]
-        : [],
-    );
+    const { started, failed, threadId } = await startKnights({
+      team,
+      asked: wanted,
+      subject: recordableSubject(wanted),
+      projectId: projectId ?? undefined,
+      modelOverride: (botId) => {
+        const model = models.get(botId);
+        return model ? taskModelSelection(model) : undefined;
+      },
+    });
     setBusy(false);
-    if (failures.length > 0) setError(failures.join("\n"));
-    if (failures.length < team.length) {
+    if (failed.length > 0) {
+      setError(failed.map(({ bot, reason }) => `${bot.name}: ${reason}`).join("\n"));
+    }
+    if (started.length > 0) {
       // Keep the words when somebody could not start, so they can be sent again.
-      if (failures.length === 0) setTask("");
+      if (failed.length === 0) setTask("");
       setModels(new Map());
-      setGiven(names);
+      setGiven({ names, threadId: projectId === null ? null : threadId });
       onGiven?.();
     }
   };
@@ -158,7 +176,10 @@ export function GiveWork({
         >
           <SlidersHorizontalIcon />
         </Button>
-        <Button type="submit" disabled={busy || offline || team.length === 0 || !task.trim()}>
+        <Button
+          type="submit"
+          disabled={busy || offline || team.length === 0 || mustChoose || !task.trim()}
+        >
           {busy ? gt("Starting…") : gt("Give work")}
         </Button>
       </div>
@@ -202,16 +223,58 @@ export function GiveWork({
           ))}
         </div>
       ) : null}
+      {team.length === 0 ? null : (
+        <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
+          {gt("Project")}
+          <Select value={projectId ?? ""} onValueChange={(value) => setSavedProject(value)}>
+            <SelectTrigger size="sm" className="w-48" disabled={busy}>
+              <SelectValue>
+                {(value: string | null) =>
+                  projects.find(({ id }) => id === value)?.title ?? gt("Choose a project")
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="start" alignItemWithTrigger={false}>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.title}
+                </SelectItem>
+              ))}
+              <SelectItem value="">{gt("No project")}</SelectItem>
+            </SelectPopup>
+          </Select>
+        </label>
+      )}
       <p className="text-xs text-muted-foreground" aria-live="polite">
-        {given !== null
-          ? gt("{names} started. You can leave this page.", { names: given })
-          : lead
-            ? team.length > 1
-              ? gt("They work together. In any thread, mention them: {mentions}", {
-                  mentions: team.map((bot) => `@${bot.slug}`).join(" "),
-                })
-              : gt("You can also write @{slug} in any thread.", { slug: lead.slug })
-            : null}
+        {given !== null ? (
+          <>
+            {gt("{names} started. You can leave this page.", { names: given.names })}{" "}
+            {given.threadId !== null && environmentId !== null ? (
+              <button
+                type="button"
+                className="rounded underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId, threadId: ThreadId.make(given.threadId!) },
+                  })
+                }
+              >
+                {gt("Open the thread")}
+              </button>
+            ) : null}
+          </>
+        ) : projectId === null ? (
+          gt("Without a project, the work shows on the knight's page only.")
+        ) : lead ? (
+          team.length > 1 ? (
+            gt("They work together. In any thread, mention them: {mentions}", {
+              mentions: team.map((bot) => `@${bot.slug}`).join(" "),
+            })
+          ) : (
+            gt("You can also write @{slug} in any thread.", { slug: lead.slug })
+          )
+        ) : null}
       </p>
       {error === null ? null : (
         <p role="alert" className="text-xs whitespace-pre-line text-destructive">

@@ -10,10 +10,12 @@ mod windows_env;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kingscode_protocol::{AcpAgentConfig, EnvHealth, ToolProbeStatus};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::cache::{ensure_secure_dir, load_cached_env, save_cached_env};
@@ -33,7 +35,29 @@ struct EnvState {
 pub struct EnvResolver {
     data_dir: PathBuf,
     acp_agents: RwLock<Vec<AcpAgentConfig>>,
+    acp_agents_generation: AtomicU64,
+    in_flight_refresh: InFlightRefresh,
     state: RwLock<EnvState>,
+}
+
+/// The refresh that runs now, for the agent settings of that generation.
+type InFlightRefresh = Mutex<Option<(u64, watch::Receiver<Option<EnvHealth>>)>>;
+
+struct InFlightRefreshGuard<'a> {
+    slot: &'a InFlightRefresh,
+    generation: u64,
+}
+
+impl Drop for InFlightRefreshGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self.slot.lock();
+        if guard
+            .as_ref()
+            .is_some_and(|(in_flight_gen, _)| *in_flight_gen == self.generation)
+        {
+            guard.take();
+        }
+    }
 }
 
 fn empty_probe(name: &str, command: &str) -> ToolProbeStatus {
@@ -120,6 +144,8 @@ impl EnvResolver {
         Arc::new(Self {
             data_dir,
             acp_agents: RwLock::new(acp_agents),
+            acp_agents_generation: AtomicU64::new(0),
+            in_flight_refresh: Mutex::new(None),
             state: RwLock::new(initial_state),
         })
     }
@@ -133,24 +159,62 @@ impl EnvResolver {
     }
 
     /// Runs a full login-shell environment capture and CLI probe now, updating the on-disk cache.
+    /// Concurrent calls for the same configured agent generation share one in-flight refresh.
     pub async fn refresh_now(&self) -> EnvHealth {
-        let agents = self.acp_agents.read().clone();
-        let (login_shell, env_map) = capture_login_env(&agents, &self.managed_bin_dir()).await;
-        let now_ms = now_epoch_ms();
-        let mut health =
-            probe_environment(&login_shell, &env_map, &agents, false, Some(now_ms)).await;
+        self.refresh_with(|| async {
+            let agents = self.acp_agents.read().clone();
+            let (login_shell, env_map) = capture_login_env(&agents, &self.managed_bin_dir()).await;
+            let now_ms = now_epoch_ms();
+            let mut health =
+                probe_environment(&login_shell, &env_map, &agents, false, Some(now_ms)).await;
 
+            {
+                let mut guard = self.state.write();
+                reconcile_timed_out_health(&mut health, &guard.health);
+                guard.env_map = env_map.clone();
+                guard.health = health.clone();
+            }
+
+            if let Err(err) = save_cached_env(&self.data_dir, &login_shell, &env_map, &health) {
+                warn!(error = %err, "failed to persist sanitized env cache");
+            }
+
+            health
+        })
+        .await
+    }
+
+    async fn refresh_with<F, Fut>(&self, run: F) -> EnvHealth
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = EnvHealth>,
+    {
+        let generation = self.acp_agents_generation.load(Ordering::SeqCst);
+        let existing = {
+            let guard = self.in_flight_refresh.lock();
+            match guard.as_ref() {
+                Some((in_flight_gen, rx)) if *in_flight_gen == generation => Some(rx.clone()),
+                _ => None,
+            }
+        };
+        if let Some(mut rx) = existing
+            && let Ok(guard) = rx.wait_for(|value| value.is_some()).await
+            && let Some(health) = guard.as_ref()
         {
-            let mut guard = self.state.write();
-            reconcile_timed_out_health(&mut health, &guard.health);
-            guard.env_map = env_map.clone();
-            guard.health = health.clone();
+            return health.clone();
         }
 
-        if let Err(err) = save_cached_env(&self.data_dir, &login_shell, &env_map, &health) {
-            warn!(error = %err, "failed to persist sanitized env cache");
+        let (tx, rx) = watch::channel(None);
+        {
+            let mut guard = self.in_flight_refresh.lock();
+            *guard = Some((generation, rx));
         }
-
+        let _clear = InFlightRefreshGuard {
+            slot: &self.in_flight_refresh,
+            generation,
+        };
+        let health = run().await;
+        let _ = tx.send(Some(health.clone()));
         health
     }
 
@@ -158,6 +222,7 @@ impl EnvResolver {
     pub fn set_acp_agents(&self, agents: Vec<AcpAgentConfig>) {
         let mut guard = self.acp_agents.write();
         *guard = agents;
+        self.acp_agents_generation.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Returns a snapshot of the sanitized environment map for spawning child processes.
@@ -329,5 +394,48 @@ mod tests {
         };
         assert_eq!(acp.version.as_deref(), Some("1.0.5"));
         assert_eq!(acp.error, None);
+    }
+
+    #[tokio::test]
+    async fn concurrent_refreshes_coalesce_into_a_single_run() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        let resolver = super::EnvResolver::new(dir.path().to_path_buf(), Vec::new());
+        let runs = Arc::new(AtomicUsize::new(0));
+        let expected = sample_health(
+            sample_tool("Git", "git", "/usr/bin/git", "2.45.0"),
+            sample_tool("Claude Code", "claude", "/usr/bin/claude", "2.1.0"),
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let r1 = {
+            let runs = Arc::clone(&runs);
+            let expected = expected.clone();
+            resolver.refresh_with(|| async move {
+                runs.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                expected
+            })
+        };
+        let r2 = {
+            let runs = Arc::clone(&runs);
+            let expected = expected.clone();
+            resolver.refresh_with(|| async move {
+                runs.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                expected
+            })
+        };
+        let (h1, h2) = tokio::join!(r1, r2);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(h1.git.version, expected.git.version);
+        assert_eq!(h2.git.version, expected.git.version);
     }
 }

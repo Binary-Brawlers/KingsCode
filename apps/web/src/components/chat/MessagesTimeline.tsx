@@ -44,6 +44,7 @@ import {
   use,
   useContext,
   useLayoutEffect,
+  useMemo,
   useEffect,
   useEffectEvent,
   useRef,
@@ -155,6 +156,8 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
+import { KnightWorkRow } from "./KnightWorkRow";
+import { type KnightWorkGroup, placeKnightWork } from "./knightWork.logic";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 
@@ -227,6 +230,7 @@ function TimelineListFooter({
   );
 }
 
+const NO_KNIGHT_WORK: ReadonlyArray<KnightWorkGroup> = [];
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
@@ -347,6 +351,8 @@ interface MessagesTimelineProps {
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
+  /** What knights were asked in this thread. */
+  knightWork?: ReadonlyArray<KnightWorkGroup>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -450,6 +456,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  knightWork = NO_KNIGHT_WORK,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -806,7 +813,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     `${listIdentityKey}\0${workspaceRoot ?? ""}`,
     rowsInput,
   );
-  const rows = useStableRows(rawRows, listIdentityKey);
+  // Memoized by hand: useStableRows compares the rows it is given by identity while rendering.
+  const placedRows = useMemo(
+    () => (knightWork.length === 0 ? rawRows : placeKnightWork(rawRows, knightWork)),
+    [rawRows, knightWork],
+  );
+  const rows = useStableRows(placedRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1785,6 +1797,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {row.kind === "knight-work" ? <KnightWorkRow row={row} /> : null}
     </div>
   );
 });

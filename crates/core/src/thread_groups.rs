@@ -262,6 +262,7 @@ mod tests {
             forked_from_turn_id: None,
             side_chat: false,
             bot_id: None,
+            bot_chat: None,
             can_manage_bots: None,
             organization: None,
             links: None,

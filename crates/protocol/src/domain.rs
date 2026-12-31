@@ -217,10 +217,16 @@ pub struct Thread {
     /// thread lists.
     #[serde(default)]
     pub side_chat: bool,
-    /// The bot this thread is a chat of; bot chats are shown on the bot's page, not in project lists.
+    /// The bot this thread is a chat of. In a project it is listed like the user's own threads,
+    /// unless `bot_chat` says where else it shows.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub bot_id: Option<String>,
+    /// Where a bot chat shows, when that is not its project's thread list.
+    /// Boxed for the same reason as `organization`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bot_chat: Option<Box<BotChatPlace>>,
     /// Whether the user lets this thread's agent create and manage bots. Missing for a thread that
     /// never can (a bot's chat, a delegated subagent or a linked machine's thread) and from servers
     /// that cannot do it.
@@ -250,6 +256,16 @@ pub struct Thread {
     pub subagent: Option<Box<ThreadSubagentMeta>>,
 }
 
+/// Where a bot's chat shows in place of its project's thread list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum BotChatPlace {
+    /// On the bot's own page: the chat belongs to no project.
+    BotPage,
+    /// In the thread it was asked from.
+    Thread { thread_id: String },
+}
+
 /// Persisted delegation metadata on an app-owned subagent child thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +288,21 @@ pub struct ThreadSubagentMeta {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub result_summary: Option<String>,
+}
+
+impl Thread {
+    /// The thread this bot chat was asked from, which shows it.
+    pub fn asked_from_thread_id(&self) -> Option<&str> {
+        match self.bot_chat.as_deref() {
+            Some(BotChatPlace::Thread { thread_id }) => Some(thread_id),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a bot chat that only the bot's own page shows.
+    pub fn is_on_bot_page(&self) -> bool {
+        matches!(self.bot_chat.as_deref(), Some(BotChatPlace::BotPage))
+    }
 }
 
 impl ThreadSubagentMeta {

@@ -635,6 +635,7 @@ pub fn spawn_codex_session_actor(
             next_rpc_id: 0,
             outgoing: HashMap::new(),
             pending_prompt: None,
+            pending_pre_checkpoint: None,
             turn: None,
             pending_approvals: HashMap::new(),
             pending_inputs: HashMap::new(),
@@ -836,6 +837,7 @@ struct CodexActor {
     next_rpc_id: u64,
     outgoing: HashMap<String, Outgoing>,
     pending_prompt: Option<PendingPrompt>,
+    pending_pre_checkpoint: Option<oneshot::Receiver<Option<String>>>,
     turn: Option<TurnState>,
     pending_approvals: HashMap<String, PendingApprovalEntry>,
     pending_inputs: HashMap<String, PendingInputEntry>,
@@ -1107,6 +1109,7 @@ impl CodexActor {
 
     async fn end_turn(&mut self, end: TurnEnd) {
         self.pending_prompt = None;
+        self.pending_pre_checkpoint = None;
         self.interrupt_deadline = None;
         self.cancel_pending_requests().await;
         let Some(mut turn) = self.turn.take() else {
@@ -1420,7 +1423,21 @@ impl CodexActor {
         self.send_pending_prompt().await;
     }
 
+    /// The pre-turn checkpoint is over, so the prompt it held back may go out.
+    async fn finish_pre_checkpoint(&mut self, sha: Option<String>) {
+        self.pending_pre_checkpoint = None;
+        if let Some(turn) = self.turn.as_mut() {
+            turn.pre_commit_sha = sha;
+        }
+        if self.thread_ready {
+            self.send_pending_prompt().await;
+        }
+    }
+
     async fn send_pending_prompt(&mut self) {
+        if self.pending_pre_checkpoint.is_some() {
+            return;
+        }
         let Some(prompt) = self.pending_prompt.take() else {
             return;
         };
@@ -1519,7 +1536,11 @@ impl CodexActor {
                 if let Some(turn) = self.turn.as_mut() {
                     turn.interrupt_requested = true;
                 }
-                if self.pending_prompt.is_some() || self.process.is_none() {
+                if self.pending_pre_checkpoint.take().is_some() {
+                    self.pending_prompt = None;
+                    self.end_turn(TurnEnd::Interrupted("cancelled".to_string()))
+                        .await;
+                } else if self.pending_prompt.is_some() || self.process.is_none() {
                     self.end_turn(TurnEnd::Interrupted("cancelled".to_string()))
                         .await;
                 } else {
@@ -2578,7 +2599,7 @@ impl CodexActor {
                 model,
                 config_values,
                 interaction_mode,
-                pre_commit_sha,
+                pre_checkpoint,
             } => {
                 if self.turn.is_some() {
                     // The manager queues follow-ups; a second prompt here would be lost.
@@ -2602,6 +2623,8 @@ impl CodexActor {
                     .await;
                     return None;
                 }
+                let (pre_commit_sha, pending_pre_checkpoint) = pre_checkpoint.split();
+                self.pending_pre_checkpoint = pending_pre_checkpoint;
                 self.start_turn(
                     turn_id,
                     pre_commit_sha,
@@ -2660,6 +2683,13 @@ impl CodexActor {
                 None
             }
             SessionCommand::Interrupt => {
+                // A checkpoint that just ended has released the prompt; a steering message
+                // counts on the agent having read it before it is interrupted.
+                if let Some(rx) = self.pending_pre_checkpoint.as_mut()
+                    && let Ok(sha) = rx.try_recv()
+                {
+                    self.finish_pre_checkpoint(sha).await;
+                }
                 self.cancel_pending_requests().await;
                 self.request_interrupt().await;
                 None
@@ -2751,6 +2781,7 @@ impl CodexActor {
 
     /// Stops the process. A running turn ends as interrupted when `cancel_running`.
     async fn stop_process(&mut self, cancel_running: bool) {
+        self.pending_pre_checkpoint = None;
         self.cancel_pending_requests().await;
         if cancel_running && self.turn.is_some() {
             self.end_turn(TurnEnd::Interrupted("shutdown".to_string()))
@@ -2806,6 +2837,7 @@ impl CodexActor {
     async fn run(mut self, mut commands: mpsc::Receiver<SessionCommand>) {
         loop {
             let deadline = self.interrupt_deadline;
+            let has_pending_pre_checkpoint = self.pending_pre_checkpoint.is_some();
             let has_process = self.process.is_some();
             tokio::select! {
                 command = commands.recv() => {
@@ -2847,6 +2879,14 @@ impl CodexActor {
                         self.end_turn(TurnEnd::Interrupted("cancelled".to_string())).await;
                         self.stop_process(false).await;
                     }
+                }
+                pre_res = async {
+                    match self.pending_pre_checkpoint.as_mut() {
+                        Some(rx) => rx.await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_pending_pre_checkpoint => {
+                    self.finish_pre_checkpoint(pre_res.ok().flatten()).await;
                 }
             }
         }
@@ -2984,6 +3024,84 @@ impl ShortClient {
             }
             self.observe(&message).await;
         }
+    }
+
+    async fn request_pair(
+        &mut self,
+        first: (&str, Value),
+        second: (&str, Value),
+    ) -> (Result<Value, String>, Result<Value, String>) {
+        self.next_id += 1;
+        let id1 = format!("kc-{}", self.next_id);
+        self.next_id += 1;
+        let id2 = format!("kc-{}", self.next_id);
+        if let Err(err) = self
+            .write(&json!({ "jsonrpc": "2.0", "id": id1, "method": first.0, "params": first.1 }))
+            .await
+        {
+            return (Err(err.clone()), Err(err));
+        }
+        if let Err(err) = self
+            .write(&json!({ "jsonrpc": "2.0", "id": id2, "method": second.0, "params": second.1 }))
+            .await
+        {
+            return (Err(err.clone()), Err(err));
+        }
+        let mut res1: Option<Result<Value, String>> = None;
+        let mut res2: Option<Result<Value, String>> = None;
+        let extract = |message: &Value| -> Result<Value, String> {
+            if let Some(error) = message.get("error") {
+                return Err(match str_field(error, "message") {
+                    Some(text) => text.to_string(),
+                    None => error.to_string(),
+                });
+            }
+            Ok(match message.get("result") {
+                Some(result) => result.clone(),
+                None => Value::Null,
+            })
+        };
+        while res1.is_none() || res2.is_none() {
+            let message = match self.next_message().await {
+                Ok(message) => message,
+                Err(err) => {
+                    return (
+                        match res1 {
+                            Some(res) => res,
+                            None => Err(err.clone()),
+                        },
+                        match res2 {
+                            Some(res) => res,
+                            None => Err(err),
+                        },
+                    );
+                }
+            };
+            if message.get("method").is_none() {
+                match message.get("id").and_then(Value::as_str) {
+                    Some(id) if id == id1 && res1.is_none() => {
+                        res1 = Some(extract(&message));
+                        continue;
+                    }
+                    Some(id) if id == id2 && res2.is_none() => {
+                        res2 = Some(extract(&message));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            self.observe(&message).await;
+        }
+        (
+            match res1 {
+                Some(res) => res,
+                None => Err("missing response".to_string()),
+            },
+            match res2 {
+                Some(res) => res,
+                None => Err("missing response".to_string()),
+            },
+        )
     }
 
     /// Notes the turn's final message; declines server requests.
@@ -3238,8 +3356,9 @@ pub(crate) async fn probe_codex_until_cancelled(
             Ok(client) => client,
             Err(err) => return Err(err),
         };
-        let models = client.request("model/list", json!({})).await;
-        let account = client.request("account/read", json!({})).await;
+        let (models, account) = client
+            .request_pair(("model/list", json!({})), ("account/read", json!({})))
+            .await;
         client.process.terminate(store).await;
         Ok((models, account))
     };

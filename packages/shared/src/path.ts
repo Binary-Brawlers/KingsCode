@@ -58,7 +58,8 @@ export function normalizeProjectPathForDispatch(value: string): string {
 }
 
 export function normalizeProjectPathForComparison(value: string): string {
-  const normalized = normalizeProjectPathForDispatch(value);
+  // Windows also writes `C:\dir` as `\\?\C:\dir`; both are the same folder.
+  const normalized = normalizeProjectPathForDispatch(value).replace(/^\\\\\?\\(?=[a-z]:)/i, "");
   if (isWindowsDrivePath(normalized) || isUncPath(normalized)) {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }

@@ -453,7 +453,7 @@ function NewKnight({
               <DialogDescription className="mt-1 text-base">
                 {made === null
                   ? gt("Dressed and ready. Change anything you like.")
-                  : gt("At the table, but some of the setup could not be added.")}
+                  : gt("Created, but some of the setup could not be added.")}
               </DialogDescription>
               {chat && (
                 <div className="mt-3 space-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
@@ -602,11 +602,7 @@ function NewKnight({
               )}
               <div className="mt-6 flex flex-wrap gap-2">
                 <Button size="xl" disabled={saving || problem !== null} onClick={() => void send()}>
-                  {saving
-                    ? gt("Sending…")
-                    : made === null
-                      ? gt("Send to the table")
-                      : gt("Try again")}
+                  {saving ? gt("Creating…") : made === null ? gt("Create knight") : gt("Try again")}
                 </Button>
                 {made === null ? (
                   <Button

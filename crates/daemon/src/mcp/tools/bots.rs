@@ -1474,6 +1474,20 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
              Respond concisely to the owner or use `bot_message_peer` (bot: \"{}\", kind: \"reply\") if {} needs your answer. Respect the collaboration depth limit ({next_depth}/{MAX_COLLAB_DEPTH}).",
             caller.name, caller.slug, caller.home_path, caller.slug, caller.name
         );
+        // A team stays together: the peer works in the caller's project, shown in the same thread.
+        let place = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+            Ok(thread) if crate::bot_rpc::works_in(&peer, &thread.project_id) => {
+                crate::bot_runner::RunPlace::beside(&ctx.state, &thread)
+                    .await
+                    .map(|mut place| {
+                        if let Some(asked_from) = thread.asked_from_thread_id() {
+                            place.asked_from = Some(asked_from.to_string());
+                        }
+                        place
+                    })
+            }
+            _ => None,
+        };
         let request = crate::bot_runner::BotRunRequest {
             bot_id: peer.id.clone(),
             prompt,
@@ -1495,6 +1509,8 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             summoned_by_bot_id: Some(caller.id.clone()),
             collab_depth: next_depth,
             project_context: None,
+            place,
+            asked: None,
             model_override: model_override.clone(),
         };
         match crate::bot_runner::start_bot_run(&ctx.state, request).await {
