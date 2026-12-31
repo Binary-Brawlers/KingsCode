@@ -22,11 +22,16 @@ use crate::acp::{
 };
 use crate::antigravity_usage::antigravity_usage_limits;
 
+/// Cold-starting Bun/Node-based ACP CLIs (such as `opencode acp`) on Windows — often
+/// through an npm `.cmd` shim plus antivirus scanning — regularly needs more than 20s.
+#[cfg(windows)]
+const SHORT_SESSION_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg(not(windows))]
 const SHORT_SESSION_TIMEOUT: Duration = Duration::from_secs(20);
 const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Total time spent switching models during a probe to learn per-model options.
 const MODEL_OPTIONS_PROBE_BUDGET: Duration = Duration::from_secs(4);
-/// Per-switch cap so a stalled `session/set_config_option` cannot burn the probe timeout.
+/// Per-switch cap so a stalled `session/set_config_option` cannot burn the probe budget.
 const MODEL_OPTION_SWITCH_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a one-shot prompt (such as a commit message) may run.
 const TEXT_GENERATION_TIMEOUT: Duration = Duration::from_secs(180);
@@ -551,8 +556,9 @@ async fn probe_model_config_options(
     session: &mut ShortSession,
     session_id: &str,
     initial_config: &SessionConfig,
+    budget: Duration,
 ) -> BTreeMap<String, Vec<AgentConfigOption>> {
-    if initial_config.uses_legacy_set_model {
+    if initial_config.uses_legacy_set_model || budget.is_zero() {
         return BTreeMap::new();
     }
     let Some(model_option) = initial_config
@@ -577,7 +583,7 @@ async fn probe_model_config_options(
         per_model.insert(current.to_string(), baseline.clone());
     }
 
-    let deadline = tokio::time::Instant::now() + MODEL_OPTIONS_PROBE_BUDGET;
+    let deadline = tokio::time::Instant::now() + budget;
     for choice in &model_option.choices {
         let model_value = choice.value.trim();
         if model_value.is_empty() || per_model.contains_key(model_value) {
@@ -642,21 +648,26 @@ async fn probe_model_config_options(
     }
 }
 
-/// Runs the handshake, filling `probe` as answers arrive so a failure or timeout
-/// keeps what was already learned.
-async fn run_probe_steps(
+/// Runs the core ACP probe handshake (`initialize` through `session/new`), filling
+/// `probe` as answers arrive so a failure or timeout keeps what was already learned.
+/// Returns the parsed `session/new` config and session id when the handshake succeeds,
+/// so post-handshake enrichment (commands and per-model options) can run under its own
+/// bounded budget without risking a handshake timeout.
+async fn run_probe_handshake(
     session: &mut ShortSession,
     agent: &AcpAgentConfig,
     cwd: &Path,
     preferred_auth: Option<&str>,
     probe: &mut AgentProbe,
     closable: &mut ClosableSession,
-) {
+    active_step: &mut Option<&'static str>,
+) -> Option<(SessionConfig, Option<String>)> {
+    *active_step = Some("initialize");
     let initialize = match session.request("initialize", initialize_params()).await {
         Ok(result) => result,
         Err(failure) => {
             probe.error = Some(failure.message);
-            return;
+            return None;
         }
     };
     probe.agent_name = initialize
@@ -678,17 +689,20 @@ async fn run_probe_steps(
 
     // The configured method selects the credential source (Antigravity), so it is sent
     // before anything that needs an account, as a session start does.
-    if let Some(method_id) = preferred_auth
-        && let Err(failure) = session
+    if let Some(method_id) = preferred_auth {
+        *active_step = Some("authenticate");
+        if let Err(failure) = session
             .request("authenticate", json!({ "methodId": method_id }))
             .await
-    {
-        probe.auth_state = AgentAuthState::Unauthenticated;
-        probe.error = Some(failure.message);
-        return;
+        {
+            probe.auth_state = AgentAuthState::Unauthenticated;
+            probe.error = Some(failure.message);
+            return None;
+        }
     }
 
     if has_capability("/agentCapabilities/auth/status") {
+        *active_step = Some("auth/status");
         match session.request("auth/status", json!({})).await {
             Ok(status) => apply_auth_status(&status, probe),
             // Not fatal: models can still be listed.
@@ -696,8 +710,10 @@ async fn run_probe_steps(
         }
     }
 
+    *active_step = Some("session/new");
     let params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] });
     let session_new = session.request("session/new", params).await;
+    *active_step = None;
     // Some agents (codex-acp) answer `auth/status` with "unknown" while their account
     // check is still running, then push the real state as a notification.
     if let Some(status) = session.latest_auth_status.take() {
@@ -709,20 +725,11 @@ async fn run_probe_steps(
             probe.config_options = initial_config.options.clone();
             let session_id = string_field(&result, "sessionId");
             closable.session_id = session_id.clone();
-            if session.available_commands.is_empty() {
-                session
-                    .drain_available_commands(Duration::from_millis(150))
-                    .await;
-            }
-            if let Some(ref sid) = session_id {
-                probe.model_config_options =
-                    probe_model_config_options(session, sid, &initial_config).await;
-            }
-            probe.slash_commands = std::mem::take(&mut session.available_commands);
             // Agents like agy omit `auth/status` and demand auth on `session/new` when signed out.
             if probe.auth_state == AgentAuthState::Unknown && probe.can_logout {
                 probe.auth_state = AgentAuthState::Authenticated;
             }
+            Some((initial_config, session_id))
         }
         Err(failure) => {
             if failure.code != Some(AUTH_REQUIRED_CODE)
@@ -732,8 +739,33 @@ async fn run_probe_steps(
             } else {
                 probe.auth_state = AgentAuthState::Unauthenticated;
             }
+            None
         }
     }
+}
+
+fn describe_probe_timeout(
+    timeout: Duration,
+    step: Option<&str>,
+    stderr_tail: &Mutex<String>,
+) -> String {
+    let mut message = match step {
+        Some(method) => format!(
+            "Timed out after {}s waiting for the agent during {method}",
+            timeout.as_secs()
+        ),
+        None => format!(
+            "Timed out after {}s waiting for the agent",
+            timeout.as_secs()
+        ),
+    };
+    let mut stderr = stderr_tail.lock().trim().to_string();
+    crate::process::truncate_to_tail(&mut stderr, STDERR_IN_ERROR_MAX_BYTES);
+    if !stderr.is_empty() {
+        message.push_str(": ");
+        message.push_str(&stderr);
+    }
+    message
 }
 
 /// Resolves once `cancel` turns true, and never if its sender is gone.
@@ -777,10 +809,11 @@ async fn opencode_usage_limits(
     env: &BTreeMap<String, String>,
     cancel: watch::Receiver<bool>,
 ) -> Option<AgentUsageLimits> {
-    let command_name = Path::new(&agent.command)
+    let is_opencode = Path::new(&agent.command)
         .file_stem()
-        .and_then(|name| name.to_str());
-    if command_name != Some("opencode") {
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("opencode"));
+    if !is_opencode {
         return None;
     }
     tokio::select! {
@@ -831,6 +864,27 @@ async fn probe_session(
     cwd: &Path,
     cancel: watch::Receiver<bool>,
 ) -> AgentProbe {
+    probe_session_with_timeouts(
+        agent,
+        env,
+        store,
+        cwd,
+        cancel,
+        SHORT_SESSION_TIMEOUT,
+        MODEL_OPTIONS_PROBE_BUDGET,
+    )
+    .await
+}
+
+async fn probe_session_with_timeouts(
+    agent: &AcpAgentConfig,
+    env: &BTreeMap<String, String>,
+    store: &CoreStore,
+    cwd: &Path,
+    cancel: watch::Receiver<bool>,
+    handshake_timeout: Duration,
+    model_options_budget: Duration,
+) -> AgentProbe {
     let mut probe = AgentProbe {
         agent_id: agent.id.clone(),
         probed_at_ms: now_epoch_ms(),
@@ -856,23 +910,65 @@ async fn probe_session(
 
     let mut closable = ClosableSession::default();
     let preferred_auth = eager_auth_method(env);
-    let interruption = tokio::select! {
+    let mut active_step: Option<&'static str> = None;
+    let mut handshake_result = None;
+    let mut interruption = tokio::select! {
         finished = tokio::time::timeout(
-            SHORT_SESSION_TIMEOUT,
-            run_probe_steps(
+            handshake_timeout,
+            run_probe_handshake(
                 &mut session,
                 agent,
                 cwd,
                 preferred_auth.as_deref(),
                 &mut probe,
                 &mut closable,
+                &mut active_step,
             ),
-        ) => finished.err().map(|_| format!(
-            "Timed out after {}s waiting for the agent",
-            SHORT_SESSION_TIMEOUT.as_secs()
-        )),
-        _ = wait_for_cancel(cancel) => Some("KingsCode is shutting down".to_string()),
+        ) => match finished {
+            Ok(outcome) => {
+                handshake_result = outcome;
+                None
+            }
+            Err(_) => Some(describe_probe_timeout(
+                handshake_timeout,
+                active_step,
+                &session.process.stderr_tail,
+            )),
+        },
+        _ = wait_for_cancel(cancel.clone()) => Some("KingsCode is shutting down".to_string()),
     };
+
+    // Best-effort post-handshake enrichment runs under its own bounded budget so switching
+    // through many models (such as OpenCode's catalog) cannot push an already-succeeded
+    // `initialize` + `session/new` handshake past `handshake_timeout`.
+    if interruption.is_none()
+        && let Some((initial_config, session_id)) = handshake_result
+    {
+        let enrich = async {
+            if session.available_commands.is_empty() {
+                session
+                    .drain_available_commands(Duration::from_millis(150))
+                    .await;
+            }
+            if let Some(ref sid) = session_id {
+                probe.model_config_options = probe_model_config_options(
+                    &mut session,
+                    sid,
+                    &initial_config,
+                    model_options_budget,
+                )
+                .await;
+            }
+            probe.slash_commands = std::mem::take(&mut session.available_commands);
+        };
+        tokio::select! {
+            () = enrich => {}
+            () = wait_for_cancel(cancel) => {
+                interruption = Some("KingsCode is shutting down".to_string());
+            }
+        }
+    }
+
     match interruption {
         Some(message) => probe.error = Some(message),
         None => {
@@ -1212,10 +1308,19 @@ impl ProbeCache {
 
 #[cfg(test)]
 mod tests {
-    use super::{config_option_for, parse_auth_methods};
-    use kingscode_protocol::AgentConfigOption;
-    use kingscode_protocol::{AcpAgentConfig, AgentAuthMethodKind};
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use kingscode_core::{CoreDb, CoreStore};
+    use kingscode_protocol::{AcpAgentConfig, AgentAuthMethodKind, AgentConfigOption};
+    use kingscode_test_fixtures::fake_acp_agent_bin_path;
+    use parking_lot::Mutex;
     use serde_json::json;
+    use tokio::sync::watch;
+
+    use super::{
+        config_option_for, describe_probe_timeout, parse_auth_methods, probe_session_with_timeouts,
+    };
 
     fn sample_agent(command: &str, args: &[&str]) -> AcpAgentConfig {
         AcpAgentConfig {
@@ -1372,6 +1477,120 @@ mod tests {
                     "codex-acp"
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn describe_probe_timeout_includes_step_and_stderr() {
+        let empty = Mutex::new(String::new());
+        assert_eq!(
+            describe_probe_timeout(Duration::from_secs(20), Some("session/new"), &empty),
+            "Timed out after 20s waiting for the agent during session/new"
+        );
+        assert_eq!(
+            describe_probe_timeout(Duration::from_secs(45), None, &empty),
+            "Timed out after 45s waiting for the agent"
+        );
+        let with_stderr = Mutex::new("  waiting on MCP server  \n".to_string());
+        assert_eq!(
+            describe_probe_timeout(Duration::from_secs(20), Some("initialize"), &with_stderr),
+            "Timed out after 20s waiting for the agent during initialize: waiting on MCP server"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_model_options_do_not_fail_probe_past_handshake_timeout() {
+        let data_dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir failed: {err}"),
+        };
+        let db = match CoreDb::open(data_dir.path()).await {
+            Ok(db) => db,
+            Err(err) => panic!("CoreDb::open failed: {err}"),
+        };
+        let store = CoreStore::new(db);
+        let fake_bin = match fake_acp_agent_bin_path() {
+            Ok(path) => path.to_string_lossy().into_owned(),
+            Err(err) => panic!("fake_acp_agent_bin_path failed: {err}"),
+        };
+        let agent = sample_agent(
+            &fake_bin,
+            &[
+                "--per-model-options",
+                "--slow-session-new",
+                "--slow-config-option",
+            ],
+        );
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let (_tx, cancel) = watch::channel(false);
+        let handshake_timeout = Duration::from_millis(1200);
+
+        let started = tokio::time::Instant::now();
+        let probe = probe_session_with_timeouts(
+            &agent,
+            &env,
+            &store,
+            data_dir.path(),
+            cancel,
+            handshake_timeout,
+            Duration::from_millis(2500),
+        )
+        .await;
+
+        assert!(
+            started.elapsed() > handshake_timeout,
+            "expected total probe duration ({:?}) to exceed handshake timeout ({handshake_timeout:?})",
+            started.elapsed()
+        );
+        assert_eq!(probe.error, None);
+        let Some(opus_opts) = probe.model_config_options.get("opus") else {
+            panic!(
+                "expected per-model options for opus: {:?}",
+                probe.model_config_options
+            );
+        };
+        assert!(opus_opts.iter().any(|opt| opt.id == "effort"));
+    }
+
+    #[tokio::test]
+    async fn probe_timeout_reports_stalled_step_and_stderr() {
+        let data_dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir failed: {err}"),
+        };
+        let db = match CoreDb::open(data_dir.path()).await {
+            Ok(db) => db,
+            Err(err) => panic!("CoreDb::open failed: {err}"),
+        };
+        let store = CoreStore::new(db);
+        let fake_bin = match fake_acp_agent_bin_path() {
+            Ok(path) => path.to_string_lossy().into_owned(),
+            Err(err) => panic!("fake_acp_agent_bin_path failed: {err}"),
+        };
+        let agent = sample_agent(&fake_bin, &["--stall-session-new"]);
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let (_tx, cancel) = watch::channel(false);
+
+        let probe = probe_session_with_timeouts(
+            &agent,
+            &env,
+            &store,
+            data_dir.path(),
+            cancel,
+            Duration::from_millis(500),
+            Duration::from_millis(500),
+        )
+        .await;
+
+        assert_eq!(probe.agent_name.as_deref(), Some("fake-acp-agent"));
+        let Some(error) = probe.error.as_deref() else {
+            panic!("expected timeout error");
+        };
+        assert!(error.contains("Timed out after"), "got: {error}");
+        assert!(error.contains("during session/new"), "got: {error}");
+        assert!(
+            error.contains("MCP server handshake blocked"),
+            "got: {error}"
         );
     }
 }

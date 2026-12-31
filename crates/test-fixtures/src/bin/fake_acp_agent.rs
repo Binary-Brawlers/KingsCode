@@ -977,6 +977,9 @@ fn main() {
     let no_plan_mode = has_flag("--no-plan-mode");
     let per_model_options = has_flag("--per-model-options");
     let advertises_mcp_http = has_flag("--mcp-http");
+    let slow_session_new = has_flag("--slow-session-new");
+    let stall_session_new = has_flag("--stall-session-new");
+    let slow_config_option = has_flag("--slow-config-option");
     let mut settings = FakeSettings {
         model: "default".to_string(),
         effort: if per_model_options {
@@ -1137,6 +1140,14 @@ fn main() {
                 }
             }
             "session/new" => {
+                if stall_session_new {
+                    let _ = writeln!(io::stderr(), "MCP server handshake blocked");
+                    let _ = io::stderr().flush();
+                    continue;
+                }
+                if slow_session_new {
+                    thread::sleep(Duration::from_millis(350));
+                }
                 settings.mcp_servers = match params.get("mcpServers") {
                     Some(servers) => servers.clone(),
                     None => Value::Null,
@@ -1189,6 +1200,9 @@ fn main() {
             }
             "session/set_config_option" => {
                 record_early_messages(&rx, &mut settings);
+                if slow_config_option {
+                    thread::sleep(Duration::from_millis(900));
+                }
                 let config_id = string_param(&params, "configId");
                 let value = string_param(&params, "value");
                 settings.received.push(format!("{config_id}={value}"));
