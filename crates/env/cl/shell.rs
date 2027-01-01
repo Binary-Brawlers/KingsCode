@@ -1,18 +1,14 @@
 //! Login-shell environment capture, sanitization, and fallback PATH management.
 
-use std::collections::{BTreeMap, HashMap};
-use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use kingscode_protocol::{AcpAgentConfig, ProviderKind};
-use parking_lot::Mutex;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tracing::debug;
@@ -333,30 +329,7 @@ fn resolve_agent_command_in_env_for_platform<'a>(
     std::borrow::Cow::Borrowed(command)
 }
 
-const MAX_COMMAND_CACHE_ENTRIES: usize = 256;
 const MAX_CMD_SHIM_BYTES: u64 = 4_096;
-
-fn command_path_cache() -> &'static Mutex<HashMap<(String, u64), PathBuf>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, u64), PathBuf>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Clears cached `PATH` command lookups.
-pub fn clear_command_resolution_cache() {
-    command_path_cache().lock().clear();
-}
-
-fn env_lookup_fingerprint(env_map: &BTreeMap<String, String>, is_windows: bool) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    is_windows.hash(&mut hasher);
-    env_map.get("PATH").hash(&mut hasher);
-    let pathext = env_map
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATHEXT"))
-        .map(|(_, val)| val.as_str());
-    pathext.hash(&mut hasher);
-    hasher.finish()
-}
 
 /// Platform-parameterized command resolution so Windows `PATHEXT` rules can be unit-tested
 /// on any host OS.
@@ -378,30 +351,10 @@ fn resolve_command_in_env_for_platform(
     let Some(path_val) = env_map.get("PATH") else {
         return None;
     };
-    let fingerprint = env_lookup_fingerprint(env_map, is_windows);
-    let cache_key = (trimmed.to_string(), fingerprint);
-    let cached = command_path_cache().lock().get(&cache_key).cloned();
-    if let Some(cached_path) = cached {
-        let still_valid = if is_windows {
-            is_regular_file(&cached_path)
-        } else {
-            is_executable_file(&cached_path)
-        };
-        if still_valid {
-            return Some(cached_path);
-        }
-        command_path_cache().lock().remove(&cache_key);
-    }
-
     for dir in env::split_paths(path_val) {
         if let Some(found) =
             first_executable_candidate_for_platform(&dir.join(trimmed), env_map, is_windows)
         {
-            let mut cache = command_path_cache().lock();
-            if cache.len() >= MAX_COMMAND_CACHE_ENTRIES {
-                cache.clear();
-            }
-            cache.insert(cache_key, found.clone());
             return Some(found);
         }
     }
@@ -580,24 +533,31 @@ fn parse_cmd_tokens(input: &str) -> Option<Vec<String>> {
     Some(tokens)
 }
 
-fn is_safe_shim_set_var(trimmed_line: &str) -> bool {
-    let Some(rest) = trimmed_line.get(4..) else {
-        return true;
-    };
-    let rest = rest.trim_start();
-    let rest = match rest.strip_prefix('"') {
-        Some(inner) => inner,
-        None => rest,
-    };
-    let Some((name, _)) = rest.split_once('=') else {
-        return false;
-    };
-    let name = name.trim();
-    name.eq_ignore_ascii_case("dp0")
-        || name.eq_ignore_ascii_case("_prog")
-        || name.eq_ignore_ascii_case("PATHEXT")
-        || name.eq_ignore_ascii_case("NODE_PATH")
-}
+/// The lines npm and pnpm shims are made of besides the Node call, lowercased. Anything else may
+/// be setup the script needs, so a shim with other lines (such as pnpm's `NODE_PATH`) still runs
+/// through `cmd.exe`.
+const SHIM_BOILERPLATE: &[&str] = &[
+    "echo off",
+    "goto start",
+    ":find_dp0",
+    "set dp0=%~dp0",
+    "exit /b",
+    ":start",
+    "setlocal",
+    "endlocal",
+    "call :find_dp0",
+    "if exist \"%dp0%\\node.exe\" (",
+    "if exist \"%~dp0\\node.exe\" (",
+    "if exist \"%~dp0node.exe\" (",
+    "set \"_prog=%dp0%\\node.exe\"",
+    "set \"_prog=node\"",
+    "set pathext=%pathext:;.js;=;%",
+    ") else (",
+    ")",
+];
+
+/// What npm puts before the Node call on the same line.
+const SHIM_CALL_PREFIX: &str = "endlocal & goto #_undefined_# 2>nul || title %comspec% &";
 
 fn strip_dp0_prefix(token: &str) -> Option<&str> {
     let lower = token.to_ascii_lowercase();
@@ -612,6 +572,8 @@ fn strip_dp0_prefix(token: &str) -> Option<&str> {
 fn is_node_shim_program(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     lower == "%_prog%"
+        || lower == "node"
+        || lower == "node.exe"
         || lower == "%dp0%\\node.exe"
         || lower == "%dp0%/node.exe"
         || lower == "%~dp0\\node.exe"
@@ -656,36 +618,39 @@ pub(crate) fn unwrap_windows_npm_cmd_shim(
     let mut invocation: Option<(Vec<String>, String)> = None;
     for raw_line in content.lines() {
         let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let upper = trimmed.to_ascii_uppercase();
-        if upper.starts_with("SET ") && !is_safe_shim_set_var(trimmed) {
-            return None;
-        }
-        // npm emits `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\..." %*`
-        let candidate = match trimmed.rsplit('&').next() {
-            Some(part) => part.trim(),
+        let line = match trimmed.strip_prefix('@') {
+            Some(rest) => rest.trim_start(),
             None => trimmed,
         };
-        if !candidate.ends_with("%*") {
+        if line.is_empty() {
             continue;
         }
-        let without_args = candidate.trim_end_matches("%*").trim();
+        let lower = line.to_ascii_lowercase();
+        if SHIM_BOILERPLATE.contains(&lower.as_str()) {
+            continue;
+        }
+        let call = if lower.starts_with(SHIM_CALL_PREFIX) {
+            match line.get(SHIM_CALL_PREFIX.len()..) {
+                Some(rest) => rest.trim_start(),
+                None => return None,
+            }
+        } else {
+            line
+        };
+        let Some(without_args) = call.strip_suffix("%*") else {
+            return None;
+        };
         let Some(tokens) = parse_cmd_tokens(without_args) else {
             return None;
         };
-        let Some(first) = tokens.first() else {
-            continue;
+        let Some((program, rest)) = tokens.split_first() else {
+            return None;
         };
-        if !is_node_shim_program(first) {
-            continue;
+        if !is_node_shim_program(program) {
+            return None;
         }
-        let Some(rest) = tokens.get(1..) else {
-            continue;
-        };
         let Some((script_token, flag_tokens)) = rest.split_last() else {
-            continue;
+            return None;
         };
         let mut flags = Vec::with_capacity(flag_tokens.len());
         for flag in flag_tokens {
@@ -709,7 +674,12 @@ pub(crate) fn unwrap_windows_npm_cmd_shim(
         if !is_regular_file(&script_path) {
             return None;
         }
-        invocation = Some((flags, script_path.to_string_lossy().into_owned()));
+        let found = (flags, script_path.to_string_lossy().into_owned());
+        // A shim calls Node once per branch of its `node.exe` check, always the same way.
+        if invocation.as_ref().is_some_and(|known| *known != found) {
+            return None;
+        }
+        invocation = Some(found);
     }
 
     let Some((flags, script_arg)) = invocation else {
@@ -946,9 +916,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        clear_command_resolution_cache, extract_sentinel_env, normalize_windows_env,
-        parse_nul_env, resolve_agent_command_in_env_for_platform,
-        resolve_command_in_env_for_platform, sanitize_env, unwrap_windows_npm_cmd_shim,
+        extract_sentinel_env, normalize_windows_env, parse_nul_env,
+        resolve_agent_command_in_env_for_platform, resolve_command_in_env_for_platform,
+        sanitize_env, unwrap_windows_npm_cmd_shim,
     };
 
     #[test]
@@ -1297,8 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn path_resolution_cache_recovers_after_binary_moves() {
-        clear_command_resolution_cache();
+    fn path_resolution_follows_installed_and_removed_binaries() {
         let temp = match tempfile::tempdir() {
             Ok(dir) => dir,
             Err(err) => panic!("failed to create tempdir: {err}"),
@@ -1326,13 +1295,7 @@ mod tests {
             resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
             Some(first_bin.clone())
         );
-        // Repeat hits cache cleanly.
-        assert_eq!(
-            resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
-            Some(first_bin.clone())
-        );
 
-        // Removing the cached file and adding it to a later PATH dir invalidates and recovers.
         if let Err(err) = fs::remove_file(&first_bin) {
             panic!("failed to remove first binary: {err}");
         }
@@ -1342,6 +1305,15 @@ mod tests {
         assert_eq!(
             resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
             Some(second_bin)
+        );
+
+        // Installed again in the earlier folder while the later one stays.
+        if let Err(err) = fs::write(&first_bin, "MZ") {
+            panic!("failed to write first binary again: {err}");
+        }
+        assert_eq!(
+            resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
+            Some(first_bin)
         );
     }
 
@@ -1375,7 +1347,10 @@ mod tests {
         }
         assert_eq!(
             unwrap_windows_npm_cmd_shim(&npm_shim, &env_map),
-            Some((node_exe.clone(), vec![script.to_string_lossy().into_owned()]))
+            Some((
+                node_exe.clone(),
+                vec![script.to_string_lossy().into_owned()]
+            ))
         );
 
         // pnpm-style shim with leading static node flags.
@@ -1403,6 +1378,39 @@ mod tests {
             panic!("failed to write custom shim: {err}");
         }
         assert_eq!(unwrap_windows_npm_cmd_shim(&custom_shim, &env_map), None);
+
+        // So is any other setup the Node process would miss.
+        for setup in [
+            "@SET REVIEW_MODE=required",
+            "CALL setup.cmd",
+            "@IF NOT DEFINED NODE_PATH (\r\n  @SET \"NODE_PATH=C:\\deps\"\r\n)",
+            "SET \"_prog=other.exe\"",
+        ] {
+            let body = format!(
+                "@ECHO off\r\n{setup}\r\n\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\pkg\\cli.js\" %*\r\n"
+            );
+            if let Err(err) = fs::write(&custom_shim, body) {
+                panic!("failed to write custom shim: {err}");
+            }
+            assert_eq!(
+                unwrap_windows_npm_cmd_shim(&custom_shim, &env_map),
+                None,
+                "{setup}"
+            );
+        }
+
+        // pnpm and older npm shims repeat the call for a Node found on PATH.
+        let two_calls = "@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\pkg\\cli.js\" %*\r\n) ELSE (\r\n  @SETLOCAL\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\node_modules\\pkg\\cli.js\" %*\r\n)\r\n";
+        if let Err(err) = fs::write(&custom_shim, two_calls) {
+            panic!("failed to write two-call shim: {err}");
+        }
+        assert_eq!(
+            unwrap_windows_npm_cmd_shim(&custom_shim, &env_map),
+            Some((
+                node_exe.clone(),
+                vec![script.to_string_lossy().into_owned()]
+            ))
+        );
 
         // Shim targeting a missing script is rejected.
         let missing_shim = dir.join("missing.cmd");
