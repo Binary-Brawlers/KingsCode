@@ -35,6 +35,8 @@ Each sample reports:
 
 `Switch.firstMs` and `Switch.laterMedianMs` are the navigation times. `Memory` compares the JavaScript heap and DOM node count before and after the interactions, with garbage collected each time. Some growth is expected from caches and the second conversation. Look for an increase between builds.
 
+`Leak.nodes` and `Leak.listeners` are DOM nodes and event listeners still held after 12 more thread switches and 12 more sidebar toggles. Both should stay near zero. The test fails at 15% growth.
+
 ### Targets
 
 | Number                                                | Target                                                | Checked by the test |
@@ -42,6 +44,7 @@ Each sample reports:
 | `Resize.layouts`                                      | 1, at most 5                                          | Yes                 |
 | `Resize.fps`                                          | Close to `Idle.fps`                                   | No                  |
 | `Resize.over50ms`, `Type.over50ms`, `Stream.over50ms` | 0                                                     | No                  |
+| `Leak.nodes`, `Leak.listeners`                        | Near 0, below 15% of the total                        | Yes                 |
 | Everything else                                       | No worse than the previous build across repeated runs | No                  |
 
 The layout limit does not depend on machine speed. Resizing the chat on every pointer move took 77 to 79 layouts for the same drag. The test also fails if the drag guide is missing, since a drag that never started would report no layouts. Timings vary with hardware and load, so they never fail a run.

@@ -428,7 +428,11 @@ it.runIf(import.meta.env.PROD)(
     const retainedMemory = async () => {
       await session.send("HeapProfiler.collectGarbage");
       const read = await counters();
-      return { heapMB: read("JSHeapUsedSize") / 1024 ** 2, nodes: read("Nodes") };
+      return {
+        heapMB: read("JSHeapUsedSize") / 1024 ** 2,
+        nodes: read("Nodes"),
+        listeners: read("JSEventListeners"),
+      };
     };
     // scripts/workspace-performance.mjs reads these from the WORKSPACE_PERFORMANCE line.
     const report: Record<string, number> = {};
@@ -551,11 +555,31 @@ it.runIf(import.meta.env.PROD)(
     report["Memory.heapEndMB"] = memoryAfter.heapMB;
     report["Memory.heapGrowthMB"] = memoryAfter.heapMB - memoryBefore.heapMB;
     report["Memory.nodeGrowth"] = memoryAfter.nodes - memoryBefore.nodes;
+    // Everything is warm by now, so repeating the same work must not leave anything behind.
+    for (let i = 0; i < 6; i++) {
+      for (const threadId of [second.id, first.id]) {
+        await router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: ENVIRONMENT_ID, threadId },
+        });
+        await wait(150);
+      }
+      trigger.click();
+      await wait(220);
+      trigger.click();
+      await wait(220);
+    }
+    const memoryRepeated = await retainedMemory();
+    report["Leak.nodes"] = memoryRepeated.nodes - memoryAfter.nodes;
+    report["Leak.listeners"] = memoryRepeated.listeners - memoryAfter.listeners;
     console.info(`WORKSPACE_PERFORMANCE ${JSON.stringify(report)}`);
     await session.send("Performance.disable");
     // One layout is normal. Resizing the chat on every move took 77 or more for these 50 moves,
     // so the margin allows an unrelated update without hiding that regression.
     expect(resize.layouts).toBeLessThanOrEqual(5);
+    // A conversation left behind by each of the 12 switches would add thousands of nodes.
+    expect(report["Leak.nodes"]).toBeLessThan(memoryAfter.nodes * 0.15);
+    expect(report["Leak.listeners"]).toBeLessThan(memoryAfter.listeners * 0.15);
   },
   60_000,
 );
