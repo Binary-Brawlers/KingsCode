@@ -46,11 +46,20 @@ vi.mock(import("../state/use-atom-command"), async (original) => {
 });
 vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  const session = Atom.make(
+    AsyncResult.success({ authenticated: true, permissions: ["filesystem:read"] }),
+  );
+  const actual = await original();
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
-    ...(await original()),
+    ...actual,
+    environmentSession: {
+      ...actual.environmentSession,
+      sessionStateAtom: (() => session) as never,
+    },
     readEnvironmentScope,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
@@ -104,6 +113,7 @@ vi.mock(import("@kingscode/client-runtime/change-request-links"), async (origina
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
+import { MediaActions } from "./media/MediaActions";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 
 const threadRef = {
@@ -124,7 +134,6 @@ const linkedPullRequest: ThreadPullRequestLink = {
 const serverConfig = {
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
-  shellRevealInFileManagerKind: "xdg-open",
   environment: { platform: { os: "linux" }, capabilities: {} },
 };
 
@@ -231,6 +240,50 @@ it("does not launch an editor after revocation during a native context menu", as
     choose("open");
   });
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("opens the file manager at the resolved file without its line number", async () => {
+  using _setup = setup();
+  state.choose.mockResolvedValue("reveal");
+  await using screen = await renderMarkdown("[Readme](docs/readme.md:12)");
+  await screen.openContextMenu();
+  expect(state.choose.mock.lastCall![0]).toContainEqual({ id: "reveal", label: "Open in Files" });
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: "/work/docs/readme.md", editor: "file-manager", reveal: true },
+    }),
+  );
+});
+
+it("reveals a local media file from its copy-path menu", async () => {
+  using _setup = setup();
+  state.choose.mockResolvedValue("reveal");
+  const path = "/work/images/demo.png";
+  await using screen = await render(
+    <MediaActions
+      source={{
+        kind: "image",
+        name: "demo.png",
+        src: null,
+        reference: { kind: "file", path, relativePath: "images/demo.png" },
+        asset: {
+          environmentId: threadRef.environmentId,
+          resource: { _tag: "media-file", threadId: threadRef.threadId, path },
+        },
+      }}
+    >
+      <button type="button">Demo</button>
+    </MediaActions>,
+  );
+  await userEvent.click(screen.container.querySelector("button")!, { button: "right" });
+  expect(offeredActions()).toContain("reveal");
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: path, editor: "file-manager", reveal: true },
+    }),
+  );
 });
 
 it("does not reveal a file after revocation during its workspace lookup", async () => {

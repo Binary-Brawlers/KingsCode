@@ -449,6 +449,7 @@ async fn open_in_editor(
     state: tauri::State<'_, DesktopDaemonState>,
     editor_id: editor::ExternalEditor,
     path: String,
+    reveal: Option<bool>,
 ) -> Result<(), String> {
     let daemon = match state.daemon().await {
         Ok(daemon) => daemon,
@@ -466,7 +467,13 @@ async fn open_in_editor(
 
     let env = daemon.state().env_resolver.current_env();
     let launch_result = tauri::async_runtime::spawn_blocking(move || {
-        editor::open_in_editor(editor_id, Path::new(&path), &roots, &env)
+        editor::open_in_editor(
+            editor_id,
+            Path::new(&path),
+            &roots,
+            &env,
+            reveal == Some(true),
+        )
     })
     .await;
     match launch_result {

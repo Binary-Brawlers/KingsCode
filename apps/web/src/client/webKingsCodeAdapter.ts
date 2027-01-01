@@ -25,9 +25,13 @@ const webKingsCodePlatform: KingsCodePlatformHooks = {
     notifyBrowserSessionLost();
   },
   listLocalEditors: listAvailableEditorsNative,
-  async openLocalEditor({ cwd, editor }) {
+  async openLocalEditor({ cwd, editor, reveal }) {
     if (isTauriRuntime()) {
-      await invoke<void>("open_in_editor", { editorId: editor, path: cwd });
+      await invoke<void>("open_in_editor", {
+        editorId: editor,
+        path: cwd,
+        ...(reveal ? { reveal } : {}),
+      });
     }
   },
 

@@ -28,3 +28,16 @@ export function revealInFileExplorerLabelForKind(
   if (kind === "file-explorer") return resolve(msg("Reveal in File Explorer"));
   return resolve(msg("Reveal in Files"));
 }
+
+export function openInFileManagerLabel(
+  platform: ExecutionEnvironmentPlatformOs | FileManagerRevealKind,
+  resolve: MessageResolver = m,
+): string {
+  const editor =
+    platform === "finder" || platform === "darwin"
+      ? "Finder"
+      : platform === "file-explorer" || platform === "windows"
+        ? resolve(msg("File Explorer", { $context: "the Windows file manager app" }))
+        : resolve(msg("Files", { $context: "the Linux file manager app" }));
+  return resolve(msg("Open in {editor}", { editor }));
+}

@@ -238,6 +238,7 @@ import {
   type ChatImageAttachment,
   type DiscoveredLocalServerList,
   type EditorId,
+  type LaunchEditorInput,
   type ExecutionEnvironmentDescriptor,
   type FilesystemBrowseResult,
   type FilesystemGetMetadataInput,
@@ -2829,6 +2830,7 @@ export function mapSystemToServerConfig(
     issues: [...issues],
     providers,
     availableEditors: [...availableEditors],
+    shellRevealInFileManager: availableEditors.includes("file-manager"),
     threadFind: true,
     threadFindProgressive: true,
     shellThreadFamilies: true,
@@ -13437,13 +13439,9 @@ export function createKingsCodeRpcSessionLayer(
                   new Error("Open in editor is only available for this computer."),
                 );
               }
-              const { cwd, editor } = (payload ?? {}) as {
-                readonly cwd: string;
-                readonly editor: string;
-              };
               return Effect.tryPromise({
                 try: async () => {
-                  await platform.openLocalEditor?.({ cwd, editor });
+                  await platform.openLocalEditor?.(payload as LaunchEditorInput);
                 },
                 catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
               });
