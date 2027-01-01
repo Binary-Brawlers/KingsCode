@@ -97,8 +97,9 @@ import React, {
 import { parseAssistantCitationHref } from "@kingscode/shared/assistantCitations";
 import { parseComposerContextHref } from "@kingscode/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
-import { parseKnightLinkHref, type ParsedKnightLink } from "./bots/knightLinks";
+import { parseKnightLinkHref, type ParsedKnightLink } from "@kingscode/shared/knightLinks";
 import { parseThreadLinkHref } from "@kingscode/shared/threadLinks";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@kingscode/shared/codexArtifactTemplates";
@@ -460,8 +461,22 @@ function markdownUrlTransform(href: string) {
   return safeUrl(href);
 }
 
-function MarkdownKnightLink({ link, label }: { link: ParsedKnightLink; label: string }) {
+function MarkdownKnightLink({
+  link,
+  label,
+  environmentId,
+}: {
+  link: ParsedKnightLink;
+  label: string;
+  environmentId: EnvironmentId | null;
+}) {
+  const gt = useGT();
   const navigate = useNavigate();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // The Knights page only shows this machine's Knights.
+  if (environmentId !== null && environmentId !== primaryEnvironmentId) {
+    return <span title={gt("This Knight is on another machine")}>{label}</span>;
+  }
   return (
     <button
       type="button"
@@ -1350,6 +1365,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const written = hastPlainTextDeep(node).trim();
       return (
         <MarkdownKnightLink
+          environmentId={environmentId}
           link={knightLink}
           label={written && written !== href ? written : gt("Open Knight")}
         />

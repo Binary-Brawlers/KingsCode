@@ -404,10 +404,30 @@ export function extractPromptModelOverrides(
 }
 
 const EXPLICIT_PARALLEL_RE =
-  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|separately|independently|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/i;
+  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|separately|independently|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/gi;
 const EXPLICIT_UNORDERED_RE = /\b(?:not in order|out of order|no need to wait)\b/i;
 const EXPLICIT_SEQUENCE_RE =
   /\b(?:(?:run|work|go|execute|proceed|do (?:this|it|them))\s+in order|in mention order|one by one|one after (?:another|the other)|sequentially|in sequence|take turns)\b/i;
+const NEGATION_BEFORE_RE =
+  /\b(?:not|never|don['’]?t|shouldn['’]?t|can['’]?t|cannot|mustn['’]?t|avoid|without|instead of|rather than)\b/i;
+const SAME_TIME_RE =
+  /^(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|(?:both|all) at once)$/i;
+
+/** What a prompt says outright about working at once. "Not in parallel" asks for turns. */
+function explicitParallelCue(prompt: string): "parallel" | "ordered" | null {
+  if (EXPLICIT_UNORDERED_RE.test(prompt)) return "parallel";
+  let cue: "ordered" | null = null;
+  for (const match of prompt.matchAll(EXPLICIT_PARALLEL_RE)) {
+    const clause = prompt
+      .slice(Math.max(0, match.index - 60), match.index)
+      .split(/[,;:.!?\n]|\b(?:and|but)\b/i)
+      .at(-1)!;
+    if (!NEGATION_BEFORE_RE.test(clause)) return "parallel";
+    if (SAME_TIME_RE.test(match[0])) cue = "ordered";
+  }
+  return cue;
+}
+
 const DIRECT_ARROW_RE = /^\s*(?:->|-->|=>|→|➜|➔)\s*$/;
 const STEP_ONE_BEFORE_RE = /(?:^|\n)\s*(?:1[.)]|step\s*1\b[:.)-]?\s*)\s*$/i;
 const STEP_TWO_BETWEEN_RE = /(?:^|[.!?\n])\s*(?:2[.)]|step\s*2\b[:.)-]?\s*)\s*$/i;
@@ -443,9 +463,8 @@ function knightNameAlternatives(bots: ReadonlyArray<Bot>): string[] {
  */
 export function inferOrderedSummon(prompt: string, summonedBots: ReadonlyArray<Bot>): boolean {
   if (summonedBots.length < 2 || !prompt.trim()) return false;
-  if (EXPLICIT_PARALLEL_RE.test(prompt) || EXPLICIT_UNORDERED_RE.test(prompt)) {
-    return false;
-  }
+  const cue = explicitParallelCue(prompt);
+  if (cue) return cue === "ordered";
   if (EXPLICIT_SEQUENCE_RE.test(prompt)) return true;
 
   const bySlug = new Map<string, Bot>();
@@ -472,10 +491,13 @@ export function inferOrderedSummon(prompt: string, summonedBots: ReadonlyArray<B
   if (spans.length < 2) return false;
 
   const firstSpan = spans[0]!;
-  const beforeFirst = prompt.slice(0, firstSpan.startIndex);
+  // The patterns below allow spaces in several places, so a long run of them is slow to rule out.
+  const collapse = (text: string) =>
+    text.replace(/\s+/g, (run) => (run.includes("\n") ? "\n" : " "));
+  const beforeFirst = collapse(prompt.slice(0, firstSpan.startIndex));
   const clauses = spans.map((span, index) => {
     const nextStart = spans[index + 1]?.startIndex ?? prompt.length;
-    return prompt.slice(span.endIndex, nextStart);
+    return collapse(prompt.slice(span.endIndex, nextStart));
   });
 
   for (let i = 0; i < spans.length - 1; i += 1) {
@@ -669,8 +691,7 @@ export function inferSummonMode(
   inferredLead?: InferredLeadKnight | null,
 ): InferredSummonMode {
   if (summonedBots.length < 2) return { mode: "ordered", source: "default" };
-  if (EXPLICIT_PARALLEL_RE.test(prompt) || EXPLICIT_UNORDERED_RE.test(prompt))
-    return { mode: "parallel", source: "prompt" };
+  if (explicitParallelCue(prompt) === "parallel") return { mode: "parallel", source: "prompt" };
   if (inferOrderedSummon(prompt, summonedBots)) return { mode: "ordered", source: "prompt" };
   const lead = inferredLead ?? inferLeadKnight(prompt, summonedBots);
   if (lead?.source === "prompt") {

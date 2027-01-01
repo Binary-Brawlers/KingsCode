@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseKnightLinkHref } from "./knightLinks";
+import { parseKnightLinkHref } from "./knightLinks.ts";
 
 describe("Knight links", () => {
   const base = "kingscode-knight://A_b-42";

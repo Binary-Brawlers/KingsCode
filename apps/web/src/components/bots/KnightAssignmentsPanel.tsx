@@ -425,7 +425,7 @@ export function KnightAssignmentCard({
           );
         })}
       </ol>
-      {expanded && <p className="whitespace-pre-wrap wrap-anywhere">{a.finalSummary || a.brief}</p>}
+      {!compact && <p className="whitespace-pre-wrap wrap-anywhere">{a.finalSummary || a.brief}</p>}
       {a.artifacts.length > 0 && <Artifacts assignment={a} />}
     </article>
   );

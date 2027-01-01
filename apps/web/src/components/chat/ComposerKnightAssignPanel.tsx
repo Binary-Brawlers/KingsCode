@@ -55,6 +55,7 @@ const KnightCard = memo(function KnightCard({
   active,
   multi,
   queued,
+  choosesModel,
   sending,
   autoReason,
   onLead,
@@ -69,6 +70,7 @@ const KnightCard = memo(function KnightCard({
     active: boolean;
     multi: boolean;
     queued: boolean;
+    choosesModel: boolean;
   }) {
   const gt = useGT();
   return (
@@ -119,16 +121,18 @@ const KnightCard = memo(function KnightCard({
             </TooltipPopup>
           </Tooltip>
         )}
-        <BotQuickModelButton
-          bot={bot}
-          mode="override"
-          size="xs"
-          className="max-w-40"
-          disabled={sending}
-          override={selection}
-          overrideSource={source}
-          onOverrideChange={(next) => onOverride(bot.id, next)}
-        />
+        {choosesModel && (
+          <BotQuickModelButton
+            bot={bot}
+            mode="override"
+            size="xs"
+            className="max-w-40"
+            disabled={sending}
+            override={selection}
+            overrideSource={source}
+            onOverrideChange={(next) => onOverride(bot.id, next)}
+          />
+        )}
         <Button
           type="button"
           size="icon-xs"
@@ -239,6 +243,8 @@ export const ComposerKnightAssignPanel = memo(function ComposerKnightAssignPanel
             multi={multi}
             active={multi && bot.id === lead.id}
             queued={queues(bot)}
+            // In lead mode only the lead's run starts here. The lead picks the others' models.
+            choosesModel={!multi || mode !== "lead" || bot.id === lead.id}
             sending={sending}
             autoReason={props.autoReason}
             onLead={props.onLead}

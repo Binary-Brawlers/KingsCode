@@ -6,6 +6,7 @@ import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplates.ts";
 import { parseComposerContextHref } from "./composerContextReferences.ts";
 import { parseFileUrlHref } from "./fileLinks.ts";
+import { parseKnightLinkHref } from "./knightLinks.ts";
 import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
@@ -124,6 +125,7 @@ export function rehypePreserveImageSourceMeta() {
 const IN_APP_HREF_PROTOCOLS = [
   "kingscode-citation",
   "kingscode-context",
+  "kingscode-knight",
   "kingscode-thread",
   // Read-only fallback for legacy persisted messages.
   "t3-citation",
@@ -142,6 +144,7 @@ const IMAGE_SRC_PROTOCOLS = [
 // The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first
 // and drop malformed in-app scheme URLs before sanitization.
 function normalizeLocalFileHref(href: string): string | undefined {
+  if (/^kingscode-knight:/i.test(href)) return parseKnightLinkHref(href) ? href : undefined;
   if (/^(?:kingscode|t3)-(?:citation|context|thread):/i.test(href)) {
     return parseAssistantCitationHref(href) ||
       parseComposerContextHref(href) ||
