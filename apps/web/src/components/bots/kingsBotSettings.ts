@@ -1,3 +1,4 @@
+import { getPerformancePolicy, usePreferStillGraphics } from "../../lib/performancePolicy";
 import * as Schema from "effect/Schema";
 import { readLocalStorageValue, useLocalStorage } from "../../hooks/useLocalStorage";
 
@@ -21,6 +22,7 @@ const Motion = Schema.Literals(["system", "full", "gentle", "reduced"]);
 const motionKey = "kingscode:bots:motion";
 
 export function shouldPreloadKingsBot() {
+  if (getPerformancePolicy().reduceMotion) return false;
   const motion = readLocalStorageValue(motionKey, "system", Motion);
   return motion === "system"
     ? !window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -35,4 +37,10 @@ export function useKingsBotMotion() {
 /** Only the shortcuts above threads. The Bots button stays available in the sidebar. */
 export function useShowSidebarBots() {
   return useLocalStorage("kingscode:bots:showSidebarBots", true, Schema.Boolean);
+}
+
+/** Respect temporary performance limits without changing the user's saved motion choice. */
+export function useEffectiveBotMotion() {
+  const [motion] = useKingsBotMotion();
+  return usePreferStillGraphics() ? "reduced" : motion;
 }

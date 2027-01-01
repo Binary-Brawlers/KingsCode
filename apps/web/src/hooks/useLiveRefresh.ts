@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { subscribeBackgroundRefresh } from "../lib/backgroundRefresh";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -109,7 +111,8 @@ export function useLiveRefresh(
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined) {
-        lastRefreshedAtByView.set(viewId, now);
+        if (!refreshOnShow) lastRefreshedAtByView.set(viewId, now);
+        else if (visible()) read(now);
         return;
       }
       if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
@@ -122,35 +125,18 @@ export function useLiveRefresh(
       }
     };
 
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const syncTimer = () => {
-      clearInterval(timer);
-      timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
-    };
-    const onVisibilityChange = () => {
-      onArrival();
-      syncTimer();
-    };
-
-    const stopWatchingInteraction = watchInteraction(() => {
-      onArrival();
-      syncTimer();
-    });
-    if (refreshOnShow) {
+    const stopRefresh = subscribeBackgroundRefresh(
+      (reason) => (reason === "return" ? onArrival() : onInterval()),
+      intervalMs,
+      { subscribeResume: watchInteraction },
+    );
+    if (refreshOnShow && visible()) {
       const now = Date.now();
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined || now - lastRefreshedAt >= LIVE_REFRESH_MIN_INTERVAL_MS) {
         read(now);
       }
     } else onArrival();
-    syncTimer();
-    window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      stopWatchingInteraction();
-    };
+    return stopRefresh;
   }, [enabled, viewId, intervalMs, refreshOnShow]);
 }
