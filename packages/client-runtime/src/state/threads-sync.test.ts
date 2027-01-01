@@ -51,6 +51,7 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
+import { createIdleThreadRetention } from "./threadRetention.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
@@ -423,6 +424,40 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
+  it("bounds idle snapshots without touching live threads or reviving an evicted snapshot", () => {
+    let limit = 2;
+    const retention = createIdleThreadRetention<string>(() => limit);
+    const [first, second, third] = [
+      retention.createSlot(),
+      retention.createSlot(),
+      retention.createSlot(),
+    ] as const;
+    first.snapshot = "first";
+    first.deactivate();
+    second.snapshot = "second";
+    second.deactivate();
+    first.activate();
+    first.deactivate();
+    third.snapshot = "third";
+    third.deactivate();
+    expect(second.snapshot).toBeUndefined();
+    second.snapshot = "late persistence";
+    expect(second.snapshot).toBeUndefined();
+    first.activate();
+    limit = 0;
+    retention.trim();
+    expect(first.snapshot).toBe("first");
+    expect(third.snapshot).toBeUndefined();
+    limit = 2;
+    second.activate();
+    second.snapshot = "fresh";
+    second.deactivate();
+    expect(second.snapshot).toBe("fresh");
+    retention.clear();
+    expect(second.snapshot).toBeUndefined();
+    expect(first.snapshot).toBe("first");
+  });
+
   it.effect.each([
     ["disk", false],
     ["retained", false],

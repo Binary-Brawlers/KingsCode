@@ -26,7 +26,13 @@ serveWorker<WordMethods>({
   },
   layout: () => required().step(),
   paint: async (input, signal) => {
-    const painted = await required().paint(input.index, input.scale, input.ratio, signal);
+    const painted = await required().paint(
+      input.index,
+      input.scale,
+      input.ratio,
+      signal,
+      input.memoryConstrained,
+    );
 
     return painted ? new Transfer(painted, [painted.bitmap]) : undefined;
   },

@@ -1,3 +1,8 @@
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../../lib/performancePolicy";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
@@ -30,16 +35,28 @@ let nextRendererId = 0;
 const ENTRY_OVERHEAD_CHARS = 200;
 const entrySize = (key: string) => key.length + ENTRY_OVERHEAD_CHARS;
 
-function remember(key: string, entry: Rendered) {
-  // One huge message would otherwise evict everything else.
-  if (entrySize(key) > MAX_CACHED_CHARS / 4) return;
-  rendered.set(key, entry);
-  cachedChars += entrySize(key);
+function budget() {
+  return getPerformancePolicy().memoryConstrained ? MAX_CACHED_CHARS / 4 : MAX_CACHED_CHARS;
+}
+
+function trim(maxChars: number) {
   for (const oldest of rendered.keys()) {
-    if (cachedChars <= MAX_CACHED_CHARS) break;
+    if (cachedChars <= maxChars) break;
     rendered.delete(oldest);
     cachedChars -= entrySize(oldest);
   }
+}
+
+subscribePerformancePolicy(() => trim(budget()));
+subscribeMemoryRelease(() => trim(0));
+
+function remember(key: string, entry: Rendered) {
+  const maxChars = budget();
+  // One huge message would otherwise evict everything else.
+  if (entrySize(key) > maxChars / 4) return;
+  rendered.set(key, entry);
+  cachedChars += entrySize(key);
+  trim(maxChars);
 }
 
 /** Renders markdown with Words, keeping one parse cache per option set. */

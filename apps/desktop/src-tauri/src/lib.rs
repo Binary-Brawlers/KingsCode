@@ -16,6 +16,7 @@ mod pocket_pack;
 mod pocket_voice;
 mod preview;
 mod preview_tunnel;
+mod resources;
 mod runtime_watchdog;
 mod ssh;
 mod update_channel;
@@ -1414,6 +1415,10 @@ fn base_invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
 {
     tauri::generate_handler![
         get_app_info,
+        resources::workspace_resources,
+        resources::workspace_memory,
+        resources::release_idle_resources,
+        resources::set_resource_limits,
         quit_app,
         bot_companion::open_bot_companion,
         bot_companion::close_bot_companion,
@@ -1768,6 +1773,7 @@ pub fn run() {
             }
 
             app.manage(preview::PreviewManager::default());
+            app.manage(resources::ResourceSampler::default());
             app.manage(preview_tunnel::PreviewTunnelProxies::default());
             app.manage(ssh::SshState::new(app.handle()));
             app.manage(WebLinkQueue::default());

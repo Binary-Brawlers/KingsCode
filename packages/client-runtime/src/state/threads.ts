@@ -45,7 +45,7 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { createIdleThreadRetention, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -1283,14 +1283,17 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     | R,
     E
   >,
+  maxIdleSnapshots: () => number = () => Infinity,
 ) {
+  const retention = createIdleThreadRetention<ThreadResumeSnapshot>(maxIdleSnapshots);
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get) => {
+      const slot = retention.createSlot();
+      get.addFinalizer(slot.evict);
+      return slot;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1303,6 +1306,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
+          resume.activate();
+          get.addFinalizer(resume.deactivate);
           const live = threadStateChanges(environmentId, threadId, resume);
           return resume.snapshot === undefined
             ? live
@@ -1316,6 +1321,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   });
 
   return {
+    trimIdleSnapshots: retention.trim,
+    clearIdleSnapshots: retention.clear,
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
   };
