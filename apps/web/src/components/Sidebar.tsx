@@ -43,7 +43,10 @@ import {
   placePinnedGroups,
   threadGroups,
 } from "@kingscode/client-runtime/state/thread-groups";
-import { activeThreadSortKey, sortSettledThreads } from "@kingscode/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  sortSettledThreads,
+} from "@kingscode/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -306,7 +309,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "./ui/combobox";
-import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, useMobileSidebar } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarBotShortcuts } from "./bots/SidebarBotDock";
 import { KINGSCODE_SUPPORTS } from "../kingsCodeFeatures";
@@ -1170,11 +1173,15 @@ function useSidebarVirtualWindow(input: {
 
     viewport.addEventListener("scroll", scheduleSync, { passive: true });
     let viewportHeight: number | undefined;
-    const stopObservingResize = observeResize(viewport, ([entry]) => {
-      if (!entry || viewportHeight === entry.contentRect.height) return;
-      viewportHeight = entry.contentRect.height;
-      scheduleSync();
-    });
+    const stopObservingResize = observeResize(
+      viewport,
+      ([entry]) => {
+        if (!entry || viewportHeight === entry.contentRect.height) return;
+        viewportHeight = entry.contentRect.height;
+        scheduleSync();
+      },
+      { syncReact: false },
+    );
     return () => {
       viewport.removeEventListener("scroll", scheduleSync);
       stopObservingResize();
@@ -1245,7 +1252,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useMobileSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -1975,31 +1982,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
-  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
-    if (isSidebarNestedLinkClick(event.target)) return;
-    const isMac = isMacPlatform(navigator.platform);
-    const isModClick = isMac ? event.metaKey : event.ctrlKey;
-    const threadKey = scopedThreadKey(threadRef);
-    const openThreadKey =
-      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
-        ? routeRowThreadKey
-        : null;
-    if (isModClick) {
-      event.preventDefault();
-      toggleThreadSelection(threadKey, openThreadKey);
-      return;
-    }
-    if (event.shiftKey) {
-      event.preventDefault();
-      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
-      return;
-    }
-    // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
-    if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
-      return;
-    }
-    navigateToThread(threadRef);
-  };
+  // Every row receives this handler. Read the latest route on click without
+  // invalidating all the other memoized rows on navigation.
+  const handleThreadClick = useStableCallback(
+    (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+      if (isSidebarNestedLinkClick(event.target)) return;
+      const isMac = isMacPlatform(navigator.platform);
+      const isModClick = isMac ? event.metaKey : event.ctrlKey;
+      const threadKey = scopedThreadKey(threadRef);
+      const openThreadKey =
+        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
+          ? routeRowThreadKey
+          : null;
+      if (isModClick) {
+        event.preventDefault();
+        toggleThreadSelection(threadKey, openThreadKey);
+        return;
+      }
+      if (event.shiftKey) {
+        event.preventDefault();
+        rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+        return;
+      }
+      // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
+      if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
+        return;
+      }
+      navigateToThread(threadRef);
+    },
+  );
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -2551,7 +2562,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ].join("\0");
   const buildList = () => {
     const sidebarVirtualEntries: SidebarVirtualEntry[] = [];
-    let virtualThreadRowCount = 0;
     for (let itemIndex = 0; itemIndex < sidebarListItemsFresh.length; itemIndex += 1) {
       const item = sidebarListItemsFresh[itemIndex]!;
       if (item.kind === "group") {
@@ -2605,7 +2615,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           folderRow: undefined,
           lastInGroup: outline !== undefined && !nextVisibleInGroup,
         });
-        virtualThreadRowCount += 1;
         continue;
       }
       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -2635,7 +2644,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               folderRow,
               lastInGroup: false,
             });
-            virtualThreadRowCount += 1;
           }
         }
         continue;
@@ -2667,7 +2675,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       layoutKey,
       sidebarListItems: sidebarListItemsFresh,
       sidebarVirtualEntries,
-      virtualThreadRowCount,
+      shouldVirtualize: shouldVirtualizeSidebarList(sidebarVirtualEntries),
     };
   };
   const [listState, setListState] = useState(buildList);
@@ -2676,7 +2684,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     currentList = buildList();
     setListState(currentList);
   }
-  const { sidebarListItems, sidebarVirtualEntries, virtualThreadRowCount } = currentList;
+  const { sidebarListItems, sidebarVirtualEntries, shouldVirtualize } = currentList;
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
@@ -2686,7 +2694,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
-  const isVirtualized = !isSearchingThreads && shouldVirtualizeSidebarList(virtualThreadRowCount);
+  const isVirtualized = !isSearchingThreads && shouldVirtualize;
   const draggedId = dragState?.activeKey;
   const sidebarVirtualSegments = useSidebarVirtualWindow({
     enabled: isVirtualized,
@@ -2714,17 +2722,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
+    shiftGuardRef.current?.update();
     if (isVirtualized) {
       // Suspend list motion while windowed so scrolled-out DOM nodes are not retained or faded.
       listMotionRef.current?.suspend();
       return;
     }
-    shiftGuardRef.current?.update();
     // Shelf rows would travel over stationary headers below the bottom-anchored shelf.
     const shelvesUnchanged = previousShelfExpansionKeyRef.current === shelfExpansionKey;
     previousShelfExpansionKeyRef.current = shelfExpansionKey;
     listMotionRef.current?.update(listMotionAnimate && shelvesUnchanged);
   }, [isVirtualized, listMotionLayoutKey, listMotionAnimate, shelfExpansionKey]);
+  // Rows that scrolling brings into the window did not move under the pointer.
+  // Runs after the update above, so a real reorder is marked first.
+  useLayoutEffect(() => {
+    if (sidebarVirtualSegments !== null) shiftGuardRef.current?.rebase();
+  }, [sidebarVirtualSegments]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))

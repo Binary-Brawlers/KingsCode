@@ -8,7 +8,6 @@ import {
   shouldVirtualizeSidebarList,
   SIDEBAR_LIST_GAP_PX,
   SIDEBAR_ROW_ESTIMATED_HEIGHT_PX,
-  SIDEBAR_VIRTUALIZATION_THRESHOLD,
   type SidebarVirtualLayoutItem,
 } from "./Sidebar.virtualization";
 
@@ -21,17 +20,16 @@ function makeCardItems(count: number): SidebarVirtualLayoutItem[] {
 }
 
 describe("shouldVirtualizeSidebarList", () => {
-  it("disables virtualization for short lists at or below the threshold", () => {
-    expect(shouldVirtualizeSidebarList(0)).toBe(false);
-    expect(shouldVirtualizeSidebarList(10)).toBe(false);
-    expect(shouldVirtualizeSidebarList(SIDEBAR_VIRTUALIZATION_THRESHOLD)).toBe(false);
-  });
-
-  it("enables virtualization once thread rows exceed the threshold", () => {
-    expect(shouldVirtualizeSidebarList(SIDEBAR_VIRTUALIZATION_THRESHOLD + 1)).toBe(true);
-    expect(shouldVirtualizeSidebarList(250)).toBe(true);
-    expect(shouldVirtualizeSidebarList(20, 15)).toBe(true);
-    expect(shouldVirtualizeSidebarList(15, 15)).toBe(false);
+  it("windows tall cards earlier while keeping compact lists mounted", () => {
+    const compact = makeCardItems(51).map((item) => ({
+      ...item,
+      estimatedHeightPx: SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.slim,
+    }));
+    expect(shouldVirtualizeSidebarList([])).toBe(false);
+    expect(shouldVirtualizeSidebarList(makeCardItems(10))).toBe(false);
+    expect(shouldVirtualizeSidebarList(makeCardItems(27))).toBe(true);
+    expect(shouldVirtualizeSidebarList(compact.slice(0, 50))).toBe(false);
+    expect(shouldVirtualizeSidebarList(compact)).toBe(true);
   });
 });
 

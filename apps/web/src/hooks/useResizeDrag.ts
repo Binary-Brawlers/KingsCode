@@ -12,6 +12,8 @@ interface ResizeSession {
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
   resize: (width: number, rawWidth: number) => number;
+  /** For transform-only previews that can follow the event without forcing layout. */
+  immediate?: boolean;
   cancelOnInterrupt?: boolean;
   finish: (width: number, moved: boolean) => void;
   cleanup?: (committed: boolean) => void;
@@ -120,6 +122,10 @@ function createResizeDrag<T extends HTMLElement>() {
       event.preventDefault();
       active.pendingX = event.clientX;
       if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
+      if (active.session.immediate) {
+        flush(active);
+        return;
+      }
       if (active.frame !== null) return;
       active.frame = requestAnimationFrame(() => {
         active.frame = null;

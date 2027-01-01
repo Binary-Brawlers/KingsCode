@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useBotDirectory } from "./BotDirectory";
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useMobileSidebar } from "../ui/sidebar";
 import { BotKnight } from "../knights/BotKnight";
 import { WELCOME_LOOK } from "../knights/knightLook.logic";
 import { KnightPicture } from "../knights/KnightPicture";
@@ -79,7 +79,7 @@ export function SidebarBotList() {
   const { bots, summaries, nowMs, offline } = useBotDirectory();
   const selected = useLocation({ select: (location) => location.search.bot });
   const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useMobileSidebar();
   const gt = useGT();
   const messages = useMessages();
   if (bots.length === 0) return null;
@@ -139,7 +139,7 @@ function BotShortcuts() {
   const { bots, summaries, nowMs, offline } = useBotDirectory();
   const { lead, busy } = botDock(bots, summaries, nowMs);
   const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useMobileSidebar();
   const gt = useGT();
   const messages = useMessages();
   if (!lead) return null;

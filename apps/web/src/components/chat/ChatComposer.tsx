@@ -1247,9 +1247,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return { selection: null, source: null };
   };
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
-  const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
-    null,
-  );
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
@@ -1647,15 +1644,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (isLiteralPendingAnswer) return;
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
-  const [cursorClampedFor, setCursorClampedFor] = useState({ prompt, isLiteralPendingAnswer });
-  if (
-    cursorClampedFor.prompt !== prompt ||
-    cursorClampedFor.isLiteralPendingAnswer !== isLiteralPendingAnswer
-  ) {
-    setCursorClampedFor({ prompt, isLiteralPendingAnswer });
-    if (!isLiteralPendingAnswer) {
-      setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
-    }
+  // The editor already supplies a valid cursor for normal edits. Only an
+  // external replacement that shortens the prompt needs another render. While a
+  // question is open the editor shows its answer, so the prompt says nothing
+  // about where the cursor may be.
+  if (activePendingProgress === null) {
+    const promptEnd = clampCollapsedComposerCursor(prompt, prompt.length);
+    if (composerCursor > promptEnd) setComposerCursor(promptEnd);
   }
 
   if (composerSubmissionError !== null) {
@@ -1674,11 +1669,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedPromptEffort,
     selectedProvider,
   ] as const;
-  const [providerInputValidatedFor, setProviderInputValidatedFor] = useState(providerInputInputs);
-  if (providerInputInputs.some((value, index) => value !== providerInputValidatedFor[index])) {
-    setProviderInputValidatedFor(providerInputInputs);
-    setProviderInputSubmissionError(null);
+  // Remember the inputs only for a failed validation. Tracking a separate
+  // validated snapshot on successful edits restarted render on every key.
+  const [providerError, setProviderError] = useState<{
+    message: string;
+    inputs: typeof providerInputInputs;
+  } | null>(null);
+  if (
+    providerError &&
+    providerInputInputs.some((value, index) => value !== providerError.inputs[index])
+  ) {
+    setProviderError(null);
   }
+  const reportProviderValidation = useStableCallback((message: string | null) => {
+    setProviderError(message === null ? null : { message, inputs: providerInputInputs });
+  });
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- keeps the shared images ref in step with committed draft images for async handlers
   useEffect(() => {
@@ -1761,7 +1766,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedItemId(null);
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);
-    setProviderInputSubmissionError(null);
+    setProviderError(null);
     const pendingAnswer = activePendingProgress?.customAnswer;
     const { cursor, trigger } = composerStateAtPromptEnd(
       typeof pendingAnswer === "string" ? pendingAnswer : prompt,
@@ -1847,7 +1852,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     textChanged: boolean,
     fromHistory = false,
   ) => {
-    refreshWorkspaceSnapshotOnTyping();
+    if (textChanged) refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
       : detectComposerTrigger(nextPrompt, expandedCursor);
@@ -1863,6 +1868,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expandedCursor,
         cursorAdjacentToMention,
       );
+      return;
+    }
+    // A selection change still drives completions. It cannot add or remove
+    // context chips and should neither publish a draft nor extend the typing guard.
+    if (!textChanged) {
+      setComposerCursor(nextCursor);
+      followComposerCaret(trigger);
       return;
     }
     onTypingGuardDraftChange();
@@ -3950,7 +3962,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: "provider-turn",
         });
         providerInputRejectedRef.current = validationMessage !== null;
-        setProviderInputSubmissionError(validationMessage);
+        reportProviderValidation(validationMessage);
         return validationMessage === null;
       },
     }),
@@ -4005,6 +4017,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProvider,
       selectedProviderModels,
       compactThreadContextStable,
+      reportProviderValidation,
     ],
   );
 
@@ -4553,7 +4566,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </div>
 
             <ComposerPromptLengthValidation
-              message={providerInputSubmissionError ?? composerSubmissionError}
+              message={providerError?.message ?? composerSubmissionError}
             />
 
             {speechInput.preview ? (

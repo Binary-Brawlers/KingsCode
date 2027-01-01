@@ -9,6 +9,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { createStore, useStore, type StoreApi } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { useChatCanvasRegisterTimeline, useChatCanvasTimelineEndInset } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
@@ -92,6 +93,7 @@ import {
   resolveTimelineMinimapCurrentIndex,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_MIN_ITEMS,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
@@ -185,14 +187,33 @@ const TIMELINE_LIST_FADE_HEADER = (
 // Gutter and scroll changes only invalidate the minimap, even when the hit strip
 // changes width on every pixel of a panel drag.
 type MinimapProps = ComponentProps<typeof TimelineMinimap>;
-type MinimapState = Pick<MinimapProps, "hasPersistentGutter" | "hitStrip" | "currentIndex" | "atEnd">;
+type MinimapState = Pick<MinimapProps, "hasPersistentGutter" | "hitStrip"> & {
+  currentIndex: number | null;
+  atEnd: boolean;
+};
 
 function MeasuredTimelineMinimap({
   store,
   ...props
-}: Omit<MinimapProps, keyof MinimapState> & { store: StoreApi<MinimapState> }) {
-  const state = useStore(store);
-  return <TimelineMinimap {...props} {...state} />;
+}: Pick<MinimapProps, "items" | "stripMap" | "onWheel" | "onSelect"> & {
+  store: StoreApi<MinimapState>;
+}) {
+  // Crossing a turn only changes the buttons at the ends of the list. Read
+  // the exact index on interaction so clicks still target the adjacent turn.
+  const count = props.items.length;
+  const state = useStore(
+    store,
+    useShallow(({ hasPersistentGutter, hitStrip, currentIndex, atEnd }) => ({
+      hasPersistentGutter,
+      hitStrip,
+      canGoBack: currentIndex !== null && currentIndex > 0 && currentIndex < count,
+      canGoForward:
+        !atEnd && currentIndex !== null && currentIndex >= 0 && currentIndex < count - 1,
+    })),
+  );
+  return (
+    <TimelineMinimap {...props} {...state} getCurrentIndex={() => store.getState().currentIndex} />
+  );
 }
 
 function TimelineListFooter({
@@ -202,7 +223,7 @@ function TimelineListFooter({
   children,
 }: {
   readonly composerInset: number;
-  readonly observeGutter: (lane: HTMLDivElement | null) => (() => void) | undefined;
+  readonly observeGutter: ((lane: HTMLDivElement | null) => (() => void) | undefined) | undefined;
   readonly onGrow: (() => void) | undefined;
   readonly children?: ReactNode;
 }) {
@@ -835,6 +856,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
+  const showMinimap = minimapItems.length >= TIMELINE_MINIMAP_MIN_ITEMS;
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
@@ -986,7 +1008,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
-    if (!state || minimapItems.length === 0) {
+    if (!state || !showMinimap) {
       return;
     }
 
@@ -1011,6 +1033,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleRange.start,
       visibleRange.end,
     );
+    // The exact bottom, since Next can still scroll inside the follow re-arm zone.
+    const atEnd =
+      viewport !== undefined &&
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
     const nextInViewStrips = new Set<HTMLSpanElement>();
     if (visibleItems) {
       for (let index = visibleItems.start; index <= visibleItems.end; index += 1) {
@@ -1040,10 +1066,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    // The exact bottom, since Next can still scroll inside the follow re-arm zone.
-    const atEnd =
-      viewport !== undefined &&
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
     const current = minimapStore.getState();
     if (current.currentIndex !== nextCurrentIndex || current.atEnd !== atEnd) {
       minimapStore.setState({ currentIndex: nextCurrentIndex, atEnd });
@@ -1052,7 +1074,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
   const scheduleMinimapRefresh = useStableCallback(() => {
-    if (minimapRefreshFrameRef.current !== null) return;
+    if (!showMinimap || minimapRefreshFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
@@ -1062,8 +1084,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
-    if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+    if (showMinimap && !restoringThreadPosition) scheduleMinimapRefresh();
+    if (!showMinimap) inViewMinimapStripsRef.current = new Set();
+  }, [showMinimap, restoringThreadPosition, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1473,7 +1496,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
-      observeGutter={observeGutter}
+      observeGutter={showMinimap ? observeGutter : undefined}
       onGrow={onFooterGrow}
     >
       {footer}

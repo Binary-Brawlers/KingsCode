@@ -728,6 +728,33 @@ describe("MessagesTimeline messages", () => {
         expect(Math.abs(after - before)).toBeLessThan(30);
       });
     }
+
+    // A wheel or trackpad scroll reports no end until it settles. Hold that back and resize.
+    const holdScrollEnd = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("scrollend", holdScrollEnd, true);
+    onTestFinished(() => window.removeEventListener("scrollend", holdScrollEnd, true));
+    for (let tick = 0; tick < 12; tick += 1) {
+      viewport.scrollTop += 70;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const box = viewport.getBoundingClientRect();
+    const middle = document.caretPositionFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    )!;
+    const reading = document.createRange();
+    reading.setStart(middle.offsetNode, middle.offset);
+    const offset = () => reading.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    const during = offset();
+    const textWidth = target.getBoundingClientRect().width;
+    screen.container.style.width = "500px";
+    await vi.waitFor(() => {
+      expect(target.getBoundingClientRect().width).toBeLessThan(textWidth);
+      // The followed line can sit half a screen from this one, so allow for rewrapping between.
+      expect(offset()).toBeGreaterThan(0);
+      expect(offset()).toBeLessThan(viewport.clientHeight);
+      expect(Math.abs(offset() - during)).toBeLessThan(viewport.clientHeight / 2);
+    });
   });
 
   it("disables the minimap's next turn button at the bottom of the thread", async () => {

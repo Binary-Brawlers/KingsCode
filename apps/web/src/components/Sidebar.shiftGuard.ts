@@ -1,6 +1,8 @@
 // How long a row the list just moved ignores presses. A click that was already
 // on its way when the row slid under the pointer lands within this window.
 const MOVED_ROW_PRESS_DELAY_MS = 500;
+// Moving the mouse to a new target after the shift is an intentional press.
+const POINTER_SLOP_PX = 8;
 // Moves this soon after the user's own press or key are theirs, such as the next
 // row sliding up after Settle. Same window as Cumulative Layout Shift's
 // hadRecentInput.
@@ -37,7 +39,14 @@ function readTops(list: HTMLElement) {
 export function createSidebarShiftGuard(list: HTMLElement) {
   const view = list.ownerDocument.defaultView;
   let tops = readTops(list);
-  const movedAt = new WeakMap<Element, number>();
+  const movedAt = new WeakMap<Element, { time: number; x: number; y: number }>();
+  let mouseX = Number.NaN;
+  let mouseY = Number.NaN;
+  const trackMouse = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    mouseX = event.clientX;
+    mouseY = event.clientY;
+  };
   let lastInputAt = Number.NEGATIVE_INFINITY;
   // Pointers still down on a dropped press. Only their own release or cancel ends the drop, so
   // a key or another pointer meanwhile cannot hand that press's click to the row.
@@ -61,7 +70,15 @@ export function createSidebarShiftGuard(list: HTMLElement) {
     const now = performance.now();
     const row = rowOf(event.target);
     const moved = row === null ? undefined : movedAt.get(row);
-    if (moved !== undefined && now - moved < MOVED_ROW_PRESS_DELAY_MS) {
+    if (row && moved) movedAt.delete(row);
+    if (
+      moved &&
+      now - moved.time < MOVED_ROW_PRESS_DELAY_MS &&
+      !(
+        event.pointerType === "mouse" &&
+        Math.hypot(event.clientX - moved.x, event.clientY - moved.y) > POINTER_SLOP_PX
+      )
+    ) {
       heldDrops.add(event.pointerId);
       pressDropped = true;
       swallow(event);
@@ -98,6 +115,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   };
 
   // Window capture runs before React and dnd-kit see the press.
+  view?.addEventListener("pointermove", trackMouse, { capture: true, passive: true });
   view?.addEventListener("pointerdown", onPointerDown, { capture: true });
   view?.addEventListener("pointerup", onPointerUp, { capture: true });
   view?.addEventListener("pointercancel", onPointerCancel, { capture: true });
@@ -107,10 +125,15 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   }
 
   return {
+    /** Adopts the current positions without marking moves, after scrolling mounted other rows. */
+    rebase() {
+      tops = readTops(list);
+    },
     update() {
       const next = readTops(list);
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
+      const shift = { time: now, x: mouseX, y: mouseY };
       const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
       for (const [row, top] of next) {
         const previous = tops.get(row);
@@ -120,11 +143,12 @@ export function createSidebarShiftGuard(list: HTMLElement) {
         if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;
         // The latest move decides: one the user caused clears an earlier mark.
         if (ownMove) movedAt.delete(row);
-        else movedAt.set(row, now);
+        else movedAt.set(row, shift);
       }
       tops = next;
     },
     dispose() {
+      view?.removeEventListener("pointermove", trackMouse, { capture: true });
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
       view?.removeEventListener("pointerup", onPointerUp, { capture: true });
       view?.removeEventListener("pointercancel", onPointerCancel, { capture: true });
