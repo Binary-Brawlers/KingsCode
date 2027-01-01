@@ -607,6 +607,37 @@ describe("MessagesTimeline messages", () => {
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
+  it("scrolls on its own layer and keeps panel offsets out of the message rows", async () => {
+    setup();
+    const props = baseProps();
+    await using screen = await renderElement(
+      <div className="h-full [--chat-lane-inset-end:40px]">
+        <MessagesTimeline
+          {...props}
+          topFadeEnabled
+          timelineEntries={[message("Only message", {}, "turn-only")]}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => expect(screen.text()).toContain("Only message"));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const style = getComputedStyle(viewport);
+    // Either a mask or a missing layer redraws the whole conversation for every scrolled frame.
+    expect(style.maskImage).toBe("none");
+    expect(style.willChange).toBe("scroll-position");
+    expect(style.getPropertyValue("--chat-lane-inset-end")).toBe("40px");
+    expect(
+      getComputedStyle(viewport.firstElementChild!).getPropertyValue("--chat-lane-inset-end"),
+    ).toBe("");
+    // A layer per idle button forces a layer on every message after it.
+    for (const button of viewport.querySelectorAll("button")) {
+      expect(getComputedStyle(button).willChange).toBe("auto");
+    }
+    const fade = screen.container.querySelector("[data-timeline-top-fade]")!;
+    expect(fade.getBoundingClientRect().top).toBe(viewport.getBoundingClientRect().top);
+    expect(getComputedStyle(fade).pointerEvents).toBe("none");
+  });
+
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
     const props = baseProps();

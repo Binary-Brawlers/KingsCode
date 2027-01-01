@@ -1629,12 +1629,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
               tabIndex={-1}
               data-workspace-focus-default
               className={cn(
-                "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
-                topFadeEnabled && "topbar-scroll-fade",
+                // Isolated so row z-indexes stay below the fade and the minimap. The scroll
+                // hint gives the list its own layer; without it, browsers can repaint the
+                // whole page behind it for every scrolled frame.
+                "messages-timeline-scroll isolate will-change-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            {topFadeEnabled ? (
+              <div aria-hidden="true" data-timeline-top-fade className="topbar-scroll-fade-cover" />
+            ) : null}
             <MeasuredTimelineMinimap
               store={minimapStore}
               items={minimapItems}
