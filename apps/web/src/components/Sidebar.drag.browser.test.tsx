@@ -25,7 +25,9 @@ import {
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { Sidebar, SidebarProvider, SidebarRail } from "./ui/sidebar";
+import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger } from "./ui/sidebar";
+import { useSidebarRowSubscriptionLease } from "./Sidebar.logic";
+import { PreviewPanelShell } from "./preview/PreviewPanelShell";
 import { SidebarSearchResultRow } from "./sidebar/SidebarThreadRow";
 
 // The socket is the only fake layer.
@@ -331,6 +333,84 @@ it("previews a sidebar drag without reflow and commits only on release", async (
   await act(() => restore("pointerup", 310));
   expect(gap.offsetWidth).toBe(300);
   expect(onResize.mock.calls).toEqual([[410], [200], [300]]);
+});
+
+it("previews an inset right panel without reflow and cancels interrupted drags", async () => {
+  await page.viewport(1400, 900);
+  const storageKey = "test_preview_resize";
+  using _storage = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+  await using screen = await render(
+    <>
+      <style>{stylesheet}</style>
+      <div
+        data-panel-animations="true"
+        style={
+          {
+            display: "flex",
+            position: "fixed",
+            left: 60,
+            top: 40,
+            width: 1100,
+            height: 540,
+            "--panel-animation-duration": "100ms",
+          } as React.CSSProperties
+        }
+      >
+        <div style={{ flex: 1 }} />
+        <PreviewPanelShell mode="inline" open widthStorageKey={storageKey} defaultWidth={540}>
+          Preview
+        </PreviewPanelShell>
+      </div>
+    </>,
+  );
+  const panel = screen.container.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]')!;
+  const fire = dragPointer(panel.querySelector<HTMLElement>('[role="separator"]')!);
+  const guide = () => document.querySelector<HTMLElement>('[data-slot="panel-resize-guide"]');
+  await vi.waitFor(() => expect(panel.offsetWidth).toBe(540));
+  const before = panel.getBoundingClientRect();
+  fire("pointerdown", before.left);
+  fire("pointermove", before.left - 300);
+  const line = guide()?.getBoundingClientRect();
+  // The panel must leave 360px for the conversation.
+  expect(line?.left).toBe(before.right - 740 - 1);
+  expect(line?.top).toBe(before.top);
+  expect(line?.height).toBe(before.height);
+  expect(panel.offsetWidth).toBe(540);
+  fire("pointercancel", before.left - 300);
+  expect(guide()).toBeNull();
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  fire("pointerdown", before.left);
+  fire("pointermove", before.left - 70);
+  expect(panel.offsetWidth).toBe(540);
+  await act(() => fire("pointerup", before.left - 100));
+  expect(panel.offsetWidth).toBe(640);
+  expect(guide()).toBeNull();
+  expect(localStorage.getItem(storageKey)).toBe("640");
+});
+
+it("pauses live row status after a stable collapse while preserving mounted shortcuts", async () => {
+  await page.viewport(1400, 900);
+  function Row() {
+    const { leaseLiveStatus } = useSidebarRowSubscriptionLease(true);
+    return <span data-status={leaseLiveStatus ? "live" : "paused"} />;
+  }
+  await using screen = await render(
+    <SidebarProvider defaultOpen={false}>
+      <Sidebar>
+        <Row />
+      </Sidebar>
+      <SidebarTrigger />
+    </SidebarProvider>,
+  );
+  const row = screen.container.querySelector<HTMLElement>("[data-status]")!;
+  const trigger = screen.container.querySelector<HTMLElement>('[data-sidebar="trigger"]')!;
+  expect(row.dataset.status).toBe("paused");
+  await act(() => trigger.click());
+  await vi.waitFor(() => expect(row.dataset.status).toBe("live"));
+  await act(() => trigger.click());
+  expect(row.dataset.status).toBe("live");
+  await vi.waitFor(() => expect(row.dataset.status).toBe("paused"));
+  expect(row.isConnected).toBe(true);
 });
 
 it("guards a displaced row under the pointer but accepts a retry or deliberate retarget", () => {

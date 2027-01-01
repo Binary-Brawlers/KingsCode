@@ -2,6 +2,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { T, useGT } from "gt-react";
+import { SidebarActivity } from "../sidebar/SidebarActivity";
 import { SidebarIcon, SidebarSimpleIcon } from "@phosphor-icons/react";
 import * as React from "react";
 import { cn } from "~/lib/utils";
@@ -17,6 +18,7 @@ import {
 } from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { createPanelResizeGuide } from "~/hooks/panelResizeGuide";
 import { useResizeDrag, type ResizeBounds } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -380,7 +382,7 @@ function Sidebar({
               )}
               {...props}
             >
-              {children}
+              <SidebarActivity visible={openMobile}>{children}</SidebarActivity>
             </div>
           </SheetPopup>
         </Sheet>
@@ -415,10 +417,10 @@ function Sidebar({
         <div
           className={cn(
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex [[data-sidebar-resizing]_&]:transition-none!",
-            "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            "[[data-panel-animations=true]_&]:transition-[translate,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
-              : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
+              ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
+              : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -432,7 +434,7 @@ function Sidebar({
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
-            {children}
+            <SidebarActivity visible={!offcanvasCollapsed}>{children}</SidebarActivity>
           </div>
         </div>
       </div>
@@ -493,25 +495,6 @@ function useRefreshSidebarBounds(
   }, [readBounds, refresh]);
 }
 
-// Only move a composited line during a drag. Changing the flex gap also reflows
-// the entire conversation, even when React has no new work to do.
-function createSidebarResizeGuide(side: "left" | "right") {
-  const guide = document.createElement("div");
-  guide.dataset.slot = "sidebar-resize-guide";
-  guide.setAttribute("aria-hidden", "true");
-  guide.className =
-    "pointer-events-none fixed inset-y-0 z-50 w-0.5 bg-primary will-change-transform";
-  guide.style[side] = "0";
-  return {
-    move(width: number) {
-      const offset = Math.max(0, width - 1);
-      guide.style.transform = `translateX(${side === "left" ? offset : -offset}px)`;
-      if (!guide.isConnected) document.body.append(guide);
-    },
-    remove: () => guide.remove(),
-  };
-}
-
 function commitSidebarWidth(
   wrapper: HTMLElement,
   options: SidebarResolvedResizableOptions,
@@ -546,7 +529,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
     if (!wrapper) return null;
-    const guide = createSidebarResizeGuide("left");
+    const guide = createPanelResizeGuide("left");
     readBounds.current = () => ({ min: 0, max: sidebarResizeBounds(options).max });
     let restorePending = false;
     return {
@@ -658,7 +641,7 @@ function SidebarRail({
       Math.min(sidebarContainer.getBoundingClientRect().width, bounds.max),
     );
     let collapsePending = false;
-    const guide = createSidebarResizeGuide(side);
+    const guide = createPanelResizeGuide(side);
     return {
       width,
       edge: side === "left" ? "right" : "left",
@@ -934,8 +917,6 @@ function SidebarMenuButton({
   isActive?: boolean;
   tooltip?: string | React.ComponentProps<typeof TooltipPopup>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
-  const { isMobile, state } = useSidebar();
-
   const defaultProps = {
     className: cn(sidebarMenuButtonVariants({ size, variant }), className),
     "data-active": isActive,
@@ -956,15 +937,26 @@ function SidebarMenuButton({
     return buttonElement;
   }
 
-  if (typeof tooltip === "string") {
-    tooltip = {
-      children: tooltip,
-    };
-  }
+  return (
+    <SidebarMenuTooltip
+      button={buttonElement as React.ReactElement<Record<string, unknown>>}
+      tooltip={typeof tooltip === "string" ? { children: tooltip } : tooltip}
+    />
+  );
+}
 
+// Plain menu buttons have no dependency on the toggle state.
+function SidebarMenuTooltip({
+  button,
+  tooltip,
+}: {
+  button: React.ReactElement<Record<string, unknown>>;
+  tooltip: React.ComponentProps<typeof TooltipPopup>;
+}) {
+  const { isMobile, state } = useSidebar();
   return (
     <Tooltip>
-      <TooltipTrigger render={buttonElement as React.ReactElement<Record<string, unknown>>} />
+      <TooltipTrigger render={button} />
       <TooltipPopup
         align="center"
         hidden={state !== "collapsed" || isMobile}
