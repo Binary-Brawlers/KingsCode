@@ -26,6 +26,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { subscribeBackgroundRefresh } from "../../lib/backgroundRefresh";
 import { getDocumentActivity } from "../../lib/documentActivity";
+import { usePreferStillGraphics } from "../../lib/performancePolicy";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
@@ -551,6 +552,7 @@ function DetailedMeterRow({
   meter: ResourceMeter;
   tooltip: ReactNode;
 }) {
+  const still = usePreferStillGraphics();
   return (
     <SharedTooltipTrigger
       render={<div className="col-span-3 grid grid-cols-subgrid items-center" />}
@@ -563,10 +565,14 @@ function DetailedMeterRow({
         className="h-1 overflow-hidden rounded-full bg-muted-foreground/15"
       >
         <div
-          // No transition: a reading arrives every few seconds, and animating the width
-          // would keep the whole window redrawing for as long as the sidebar is open.
-          className={cn("h-full rounded-full", BAR_CLASS[meter.level])}
-          style={{ width: `${meter.fraction === null ? 0 : meter.fraction * 100}%` }}
+          // Slide a full-width bar inside the clipped track. Animating the width instead
+          // would lay out the page on every frame, several times a minute.
+          className={cn(
+            "h-full rounded-full",
+            !still && "transition-transform duration-500 ease-out motion-reduce:transition-none",
+            BAR_CLASS[meter.level],
+          )}
+          style={{ transform: `translateX(${((meter.fraction ?? 0) - 1) * 100}%)` }}
         />
       </div>
       <span className="flex items-center justify-end gap-1 tabular-nums">

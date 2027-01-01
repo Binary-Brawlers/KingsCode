@@ -278,7 +278,7 @@ it("keeps the caret in place while typing an answer over an empty thread draft",
   await expect.element(editor).toHaveTextContent("wiXYde");
 });
 
-it("previews a sidebar drag without reflow and commits only on release", async () => {
+it("moves the sidebar with the pointer and resizes the chat only on release", async () => {
   await page.viewport(1400, 900);
   const storageKey = "test_sidebar_resize";
   const onResize = vi.fn();
@@ -295,43 +295,55 @@ it("previews a sidebar drag without reflow and commits only on release", async (
         >
           <SidebarRail />
         </Sidebar>
+        {/* Stacked like the terminal drawer, the topmost part of the chat. */}
+        <div style={{ position: "fixed", inset: 0, zIndex: 45 }} />
       </SidebarProvider>
     </>,
   );
   const gap = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
   const rail = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-rail"]')!;
-  const guide = () => document.querySelector<HTMLElement>('[data-slot="sidebar-resize-guide"]');
+  const container = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+  const edge = () => Math.round(container.getBoundingClientRect().right);
+  const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
   const before = gap.offsetWidth;
   const fire = dragPointer(rail);
   fire("pointerdown", before);
   fire("pointermove", 350);
-  await new Promise<number>((resolve) => requestAnimationFrame(resolve));
-  expect(guide()?.getBoundingClientRect().left).toBe(349);
+  await frame();
+  expect(edge()).toBe(350);
+  expect(container.contains(document.elementFromPoint(320, 400))).toBe(true);
   expect(gap.offsetWidth).toBe(before);
   expect(localStorage.getItem(storageKey)).toBeNull();
   fire("pointercancel", 350);
-  expect(guide()).toBeNull();
+  await vi.waitFor(() => expect(container.getBoundingClientRect().width).toBe(before));
   expect(onResize).not.toHaveBeenCalled();
   fire("pointerdown", before);
   fire("pointermove", 600);
-  expect(guide()?.getBoundingClientRect().left).toBe(499);
+  await frame();
+  expect(edge()).toBe(500);
   fire("pointerup", 410);
   expect(gap.offsetWidth).toBe(410);
+  expect(edge()).toBe(410);
   expect(localStorage.getItem(storageKey)).toBe("410");
-  expect(guide()).toBeNull();
   fire("pointerdown", 410);
   fire("pointermove", 10);
-  expect(guide()?.getBoundingClientRect().left).toBe(0);
+  await frame();
+  expect(edge()).toBe(0);
+  expect(gap.offsetWidth).toBe(410);
   await act(() => fire("pointerup", 10));
   expect(gap.offsetWidth).toBe(0);
+  expect(edge()).toBe(0);
   const restore = dragPointer(
     screen.container.querySelector<HTMLElement>('[data-slot="sidebar-restore-handle"]')!,
   );
   restore("pointerdown", 10);
   restore("pointermove", 310);
+  await frame();
+  expect(edge()).toBe(300);
   expect(gap.offsetWidth).toBe(0);
   await act(() => restore("pointerup", 310));
   expect(gap.offsetWidth).toBe(300);
+  expect(edge()).toBe(300);
   expect(onResize.mock.calls).toEqual([[410], [200], [300]]);
 });
 
@@ -456,8 +468,8 @@ it("guards a displaced row under the pointer but accepts a retry or deliberate r
   expect(fire(scrolledIn, "pointerdown", 55)).toBe(true);
 });
 
-// Run explicitly with production React. Only the drag's layout count can fail: timings are
-// reported, since they depend on the host's refresh rate, GPU and concurrent load.
+// Run explicitly with production React. Only the chat's size during the drag and leaks can
+// fail: timings are reported, since they depend on the host's refresh rate, GPU and concurrent load.
 it.runIf(import.meta.env.PROD)(
   "profiles workspace interactions",
   async () => {
@@ -558,16 +570,26 @@ it.runIf(import.meta.env.PROD)(
     const rail = host.querySelector<HTMLElement>('[data-slot="sidebar-rail"]')!;
     const fire = dragPointer(rail);
     const start = rail.getBoundingClientRect().x + rail.offsetWidth / 2;
+    const sidebar = host.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+    const sidebarWidth = sidebar.offsetWidth;
+    let chatResizes = -1; // The observer reports once when it starts.
+    const chatSize = new ResizeObserver(() => chatResizes++);
+    chatSize.observe(host.querySelector(".messages-timeline-scroll")!);
     fire("pointerdown", start);
-    const resize = await sample("Resize", async () => {
+    await sample("Resize", async () => {
       for (let i = 0; i < 50; i++) {
         fire("pointermove", start + 16 * Math.min(i, 50 - i));
         await frame();
       }
     });
-    // Without a live drag, a layout count of zero would mean nothing.
-    expect(document.querySelector('[data-slot="sidebar-resize-guide"]')).not.toBeNull();
+    // Without a live drag, an unchanged chat would mean nothing.
+    fire("pointermove", start + 100);
+    await frame();
+    await frame();
+    expect(sidebar.offsetWidth).toBe(sidebarWidth + 100);
+    chatSize.disconnect();
     fire("pointercancel", start);
+    report["Resize.chatResizes"] = chatResizes;
     const trigger = host.querySelector<HTMLElement>('[data-sidebar="trigger"]')!;
     await sample("Toggle", async () => {
       for (let i = 0; i < 6; i++) {
@@ -654,9 +676,8 @@ it.runIf(import.meta.env.PROD)(
     report["Leak.listeners"] = memoryRepeated.listeners - memoryAfter.listeners;
     console.info(`WORKSPACE_PERFORMANCE ${JSON.stringify(report)}`);
     await session.send("Performance.disable");
-    // One layout is normal. Resizing the chat on every move took 77 or more for these 50 moves,
-    // so the margin allows an unrelated update without hiding that regression.
-    expect(resize.layouts).toBeLessThanOrEqual(5);
+    // Rewrapping the conversation on every move is what made this drag slow.
+    expect(chatResizes).toBe(0);
     // A conversation left behind by each of the 12 switches would add thousands of nodes.
     expect(report["Leak.nodes"]).toBeLessThan(memoryAfter.nodes * 0.15);
     expect(report["Leak.listeners"]).toBeLessThan(memoryAfter.listeners * 0.15);
