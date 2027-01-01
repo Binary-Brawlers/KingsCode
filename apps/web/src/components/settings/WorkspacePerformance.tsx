@@ -91,6 +91,23 @@ export function WorkspacePerformance() {
           </Select>
         }
       />
+      {isTauriRuntime() && prefs.profile !== "performance" && prefs.profile !== "battery-saver" && (
+        <SettingsRow
+          devicePreference
+          {...setting("workspace-battery")}
+          description={gt("Refresh less often in the background and keep graphics still.")}
+          status={policy.savingPower ? gt("On battery. Saving power now.") : undefined}
+          control={
+            <Switch
+              checked={prefs.saveOnBattery !== false}
+              aria-label={gt("Save power on battery")}
+              onCheckedChange={(saveOnBattery) =>
+                savePerformancePreferences({ ...prefs, saveOnBattery })
+              }
+            />
+          }
+        />
+      )}
       {prefs.profile === "custom" && (
         <>
           {limits.map(([key, label, max]) => (

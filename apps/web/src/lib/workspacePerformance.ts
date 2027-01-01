@@ -8,6 +8,7 @@ import {
   releaseWorkspaceMemory,
   subscribePerformancePolicy,
   updateMemoryPressure,
+  updatePowerSource,
   watchPerformancePreferences,
 } from "./performancePolicy";
 
@@ -21,6 +22,8 @@ export interface WorkspaceProcess {
 interface Memory {
   totalBytes: number;
   availableBytes: number;
+  /** Null where the desktop bridge cannot tell, as on Windows. */
+  onBattery?: boolean | null;
 }
 export interface ResourceSample extends Memory {
   processes: WorkspaceProcess[];
@@ -37,6 +40,24 @@ export async function releaseIdleResources() {
   return isTauriRuntime() ? invoke<number>("release_idle_resources") : 0;
 }
 
+interface BatteryManager extends EventTarget {
+  readonly charging: boolean;
+}
+
+/** WebView2 reports power changes as they happen. WebKit has no battery API. */
+function watchBattery() {
+  const { getBattery } = navigator as Navigator & { getBattery?: () => Promise<BatteryManager> };
+  if (!getBattery) return;
+  void getBattery.call(navigator).then(
+    (battery) => {
+      const update = () => updatePowerSource(!battery.charging);
+      battery.addEventListener("chargingchange", update);
+      update();
+    },
+    () => {},
+  );
+}
+
 function startPressureMonitor() {
   // The process table is only queried while the task manager is open.
   let busy = false;
@@ -48,6 +69,7 @@ function startPressureMonitor() {
     try {
       const memory = await invoke<Memory>("workspace_memory");
       updateMemoryPressure(memory.availableBytes, memory.totalBytes);
+      if (typeof memory.onBattery === "boolean") updatePowerSource(memory.onBattery);
     } catch {
       // Older desktop bridges have no memory sampler.
     } finally {
@@ -63,6 +85,7 @@ function startPressureMonitor() {
       previewMinutes,
     }).catch(() => {});
   };
+  watchBattery();
   apply();
   subscribePerformancePolicy(apply);
   subscribeDocumentActivity(() => void sample());
@@ -175,7 +198,8 @@ export function startWorkspacePerformance(router: AppRouter) {
     requestAnimationFrame(() => {
       const now = performance.now();
       if (metrics.startup === null) metrics.startup = Math.round(now);
-      else if (thread?.kind === "server" && start !== undefined) metrics.switchMs = Math.round(now - start);
+      else if (thread?.kind === "server" && start !== undefined)
+        metrics.switchMs = Math.round(now - start);
     });
   });
 }

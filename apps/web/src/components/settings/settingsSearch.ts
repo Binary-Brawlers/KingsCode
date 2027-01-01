@@ -954,6 +954,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("lightweight battery saver custom memory limits idle agents animations")],
   },
   {
+    id: "workspace-battery",
+    title: msg("Save power on battery"),
+    to: "/settings/general",
+    searchTerms: [msg("laptop unplugged charger power saver energy")],
+    desktopOnly: true,
+  },
+  {
     id: "workspace-task-manager",
     title: msg("Task manager"),
     to: "/settings/general",

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kingscode_daemon::background::read_on_battery;
 use serde::Serialize;
 use sysinfo::{MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::State;
@@ -121,21 +122,35 @@ impl Sample {
 #[derive(Default)]
 pub(super) struct ResourceSampler(Arc<Mutex<Sample>>);
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorkspaceConditions {
+    available_bytes: u64,
+    total_bytes: u64,
+    /// None on Windows, where WebView2 reports the power source itself.
+    on_battery: Option<bool>,
+}
+
 /// Keep automatic pressure checks independent of the process table and database.
 #[tauri::command]
-pub(super) async fn workspace_memory() -> Result<WorkspaceResources, String> {
-    match tauri::async_runtime::spawn_blocking(|| {
+pub(super) async fn workspace_memory() -> Result<WorkspaceConditions, String> {
+    let on_battery = if cfg!(windows) {
+        None
+    } else {
+        Some(read_on_battery().await)
+    };
+    match tauri::async_runtime::spawn_blocking(move || {
         let mut system = System::new();
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        WorkspaceResources {
+        WorkspaceConditions {
             available_bytes: system.available_memory(),
             total_bytes: system.total_memory(),
-            processes: Vec::new(),
+            on_battery,
         }
     })
     .await
     {
-        Ok(memory) => Ok(memory),
+        Ok(conditions) => Ok(conditions),
         Err(_) => Err("Memory sample unavailable".into()),
     }
 }
