@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
+import type { SidebarThreadFilter } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -29,9 +30,10 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
-  needsYouOnly: boolean;
+  threadFilter: SidebarThreadFilter;
   needsYouCount: number;
-  onToggleNeedsYou: () => void;
+  workingCount: number;
+  onToggleThreadFilter: (filter: Exclude<SidebarThreadFilter, "all">) => void;
   /** Shown right under the search field, above the thread filters. */
   bots?: ReactNode;
 }
@@ -52,12 +54,15 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
-  needsYouOnly,
+  threadFilter,
   needsYouCount,
-  onToggleNeedsYou,
+  workingCount,
+  onToggleThreadFilter,
   bots,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const needsYouActive = threadFilter === "needs-you";
+  const workingActive = threadFilter === "working";
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -134,56 +139,91 @@ export function SidebarThreadHeader({
         </div>
       </div>
       {bots}
-      <div className="flex items-center">
-        <SharedTooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              aria-pressed={needsYouOnly}
-              onClick={onToggleNeedsYou}
-              className={cn(
-                "h-6 gap-1.5 rounded-md px-2 text-xs font-medium",
-                needsYouOnly
-                  ? "bg-sidebar-row-active text-sidebar-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground"
-                  : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-              )}
-            />
+      <div className="flex flex-wrap items-center gap-1">
+        <SidebarFilterPill
+          active={needsYouActive}
+          count={needsYouCount}
+          activeDotClassName="bg-warning"
+          tooltip={
+            needsYouActive
+              ? gt("Show all threads")
+              : gt("Show only threads needing your attention")
           }
-          label={
-            needsYouOnly ? gt("Show all threads") : gt("Show only threads needing your attention")
-          }
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              needsYouCount > 0
-                ? "bg-warning"
-                : needsYouOnly
-                  ? "bg-sidebar-foreground/60"
-                  : "bg-sidebar-muted-foreground/45",
-            )}
-          />
-          <span>
-            <T>Needs you</T>
-          </span>
-          {needsYouCount > 0 ? (
-            <span
-              className={cn(
-                "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
-                needsYouOnly
-                  ? "bg-sidebar-foreground/12 text-sidebar-foreground"
-                  : "bg-sidebar-row-hover text-sidebar-muted-foreground",
-              )}
-            >
-              {needsYouCount}
-            </span>
-          ) : null}
-        </SharedTooltipTrigger>
+          label={<T>Needs you</T>}
+          onClick={() => onToggleThreadFilter("needs-you")}
+        />
+        <SidebarFilterPill
+          active={workingActive}
+          count={workingCount}
+          activeDotClassName="bg-info"
+          tooltip={workingActive ? gt("Show all threads") : gt("Show only working threads")}
+          label={<T>Working</T>}
+          onClick={() => onToggleThreadFilter("working")}
+        />
       </div>
     </div>
+  );
+}
+
+function SidebarFilterPill({
+  active,
+  count,
+  activeDotClassName,
+  tooltip,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  count: number;
+  activeDotClassName: string;
+  tooltip: string;
+  label: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-pressed={active}
+          onClick={onClick}
+          className={cn(
+            "h-6 gap-1.5 rounded-md px-2 text-xs font-medium",
+            active
+              ? "bg-sidebar-row-active text-sidebar-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground"
+              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+          )}
+        />
+      }
+      label={tooltip}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          count > 0
+            ? activeDotClassName
+            : active
+              ? "bg-sidebar-foreground/60"
+              : "bg-sidebar-muted-foreground/45",
+        )}
+      />
+      <span>{label}</span>
+      {count > 0 ? (
+        <span
+          className={cn(
+            "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
+            active
+              ? "bg-sidebar-foreground/12 text-sidebar-foreground"
+              : "bg-sidebar-row-hover text-sidebar-muted-foreground",
+          )}
+        >
+          {count}
+        </span>
+      ) : null}
+    </SharedTooltipTrigger>
   );
 }
 

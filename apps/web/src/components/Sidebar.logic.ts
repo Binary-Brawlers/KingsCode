@@ -1,6 +1,8 @@
 import type { EnvironmentServerConfig } from "@kingscode/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@kingscode/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@kingscode/client-runtime/state/models";
+import { adjacentGroupMembers } from "@kingscode/client-runtime/state/thread-groups";
+import { sortWorkingThreadsBySend } from "@kingscode/client-runtime/state/thread-inbox";
 import { isShownUnderParent } from "@kingscode/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@kingscode/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@kingscode/shared/threadPullRequests";
@@ -1331,6 +1333,15 @@ export function threadNeedsUserAttention(
   return status === "ready" && (hasUnseenRunFailure(resolved) || hasUnseenCompletion(resolved));
 }
 
+export type SidebarThreadFilter = "all" | "needs-you" | "working";
+
+export function toggleSidebarThreadFilter(
+  current: SidebarThreadFilter,
+  next: Exclude<SidebarThreadFilter, "all">,
+): SidebarThreadFilter {
+  return current === next ? "all" : next;
+}
+
 /**
  * Filters threads down to those currently needing user attention, falling back to
  * local visited timestamps when the server shell omits `lastVisitedAt`.
@@ -1347,6 +1358,137 @@ export function filterThreadsNeedingAttention<
       localLastVisitedAtById?.[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
     ),
   );
+}
+
+/**
+ * Whether a thread is currently working or waiting on background work/subagents
+ * without needing the user's attention.
+ */
+export function threadIsWorking(thread: ThreadNeedsAttentionInput): boolean {
+  const status = resolveSidebarRowStatus(thread);
+  if (status === "preparing" || status === "working") {
+    return true;
+  }
+  if (status !== "waiting") {
+    return false;
+  }
+  // A settled ready plan waiting on user review stays out of Working, even while background work runs.
+  return !(
+    thread.interactionMode === "plan" &&
+    thread.hasActionableProposedPlan &&
+    isLatestRunSettled(thread.latestRun, thread.runtime)
+  );
+}
+
+/** Filters threads down to those currently working. */
+export function filterWorkingThreads<T extends ThreadNeedsAttentionInput>(
+  threads: readonly T[],
+): T[] {
+  return threads.filter(threadIsWorking);
+}
+
+const EMPTY_FILTERED_THREADS: readonly never[] = [];
+
+type SidebarFilterSectionThread = ThreadNeedsAttentionInput &
+  Pick<
+    SidebarThreadSummary,
+    "environmentId" | "id" | "createdAt" | "latestUserAuthoredMessageAt" | "group"
+  >;
+
+/**
+ * Applies the active sidebar filter across partitioned thread sections and computes pill counts.
+ * While a filter is active, matching threads from the Working shelf are folded into `activeThreads`
+ * so results stay at the top of the list instead of anchored below a bottom shelf header.
+ */
+export function applySidebarThreadFilter<T extends SidebarFilterSectionThread>(input: {
+  readonly filter: SidebarThreadFilter;
+  readonly pinnedThreads: readonly T[];
+  readonly activeThreads: readonly T[];
+  readonly workingThreads: readonly T[];
+  readonly snoozedThreads: readonly T[];
+  readonly settledThreads: readonly T[];
+  readonly localLastVisitedAtById?: Readonly<Record<string, string | undefined>>;
+  readonly groupsFirst: boolean;
+}): {
+  readonly pinnedThreads: readonly T[];
+  readonly activeThreads: readonly T[];
+  readonly workingThreads: readonly T[];
+  readonly snoozedThreads: readonly T[];
+  readonly settledThreads: readonly T[];
+  readonly needsYouCount: number;
+  readonly workingCount: number;
+} {
+  const {
+    filter,
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    localLastVisitedAtById,
+    groupsFirst,
+  } = input;
+
+  const needsAttentionPinned = filterThreadsNeedingAttention(pinnedThreads, localLastVisitedAtById);
+  const needsAttentionActive = filterThreadsNeedingAttention(activeThreads, localLastVisitedAtById);
+  const needsAttentionWorking = filterThreadsNeedingAttention(
+    workingThreads,
+    localLastVisitedAtById,
+  );
+  const needsYouCount =
+    needsAttentionPinned.length + needsAttentionActive.length + needsAttentionWorking.length;
+
+  const workingPinned = filterWorkingThreads(pinnedThreads);
+  const workingActive = filterWorkingThreads(activeThreads);
+  const workingShelf = filterWorkingThreads(workingThreads);
+  const workingCount = workingPinned.length + workingActive.length + workingShelf.length;
+
+  if (filter === "all") {
+    return {
+      pinnedThreads,
+      activeThreads,
+      workingThreads,
+      snoozedThreads,
+      settledThreads,
+      needsYouCount,
+      workingCount,
+    };
+  }
+
+  if (filter === "needs-you") {
+    const mergedActive =
+      needsAttentionWorking.length === 0
+        ? needsAttentionActive
+        : groupsFirst
+          ? adjacentGroupMembers([...needsAttentionActive, ...needsAttentionWorking], true)
+          : [...needsAttentionActive, ...needsAttentionWorking];
+    return {
+      pinnedThreads: needsAttentionPinned,
+      activeThreads: mergedActive,
+      workingThreads: EMPTY_FILTERED_THREADS,
+      snoozedThreads: EMPTY_FILTERED_THREADS,
+      settledThreads: EMPTY_FILTERED_THREADS,
+      needsYouCount,
+      workingCount,
+    };
+  }
+
+  const mergedWorking =
+    workingShelf.length === 0
+      ? workingActive
+      : (() => {
+          const sorted = sortWorkingThreadsBySend([...workingActive, ...workingShelf]);
+          return groupsFirst ? adjacentGroupMembers(sorted, true) : sorted;
+        })();
+  return {
+    pinnedThreads: workingPinned,
+    activeThreads: mergedWorking,
+    workingThreads: EMPTY_FILTERED_THREADS,
+    snoozedThreads: EMPTY_FILTERED_THREADS,
+    settledThreads: EMPTY_FILTERED_THREADS,
+    needsYouCount,
+    workingCount,
+  };
 }
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */
@@ -1470,10 +1612,8 @@ export function firstValidTimestampMs(
 }
 
 export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@kingscode/client-runtime/state/thread-sort";
-export {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@kingscode/client-runtime/state/thread-inbox";
+export { sortInboxThreadsByReturn } from "@kingscode/client-runtime/state/thread-inbox";
+export { sortWorkingThreadsBySend };
 
 export { pinOrderKeyBetween } from "@kingscode/client-runtime/state/thread-sort";
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@kingscode/client-runtime/state/thread-sort";

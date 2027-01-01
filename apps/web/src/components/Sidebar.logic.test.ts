@@ -8,8 +8,10 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  applySidebarThreadFilter,
   filterSidebarProjectScopeItems,
   filterThreadsNeedingAttention,
+  filterWorkingThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
@@ -42,7 +44,9 @@ import {
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
+  threadIsWorking,
   threadNeedsUserAttention,
+  toggleSidebarThreadFilter,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@kingscode/client-runtime/environment";
@@ -2093,6 +2097,198 @@ describe("filterThreadsNeedingAttention", () => {
     ];
     const folders = groupSidebarThreadsByProject(groups, filtered, () => false);
     expect(folders.map((folder) => folder.group.projectKey)).toEqual(["a", "c"]);
+  });
+});
+
+describe("threadIsWorking and sidebar filter", () => {
+  const baseRuntime = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+  const idleRead = {
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    interactionMode: "default" as const,
+    latestRun: makeLatestRun(),
+    lastVisitedAt: "2026-03-09T10:06:00.000Z",
+    runtime: null,
+  };
+
+  it("matches preparing, active runs, child waits, monitoring idle, and awaited background work", () => {
+    for (const status of ["preparing", "queued", "starting", "running", "waiting", "idle"] as const) {
+      expect(threadIsWorking({ ...idleRead, runtime: { ...baseRuntime, status } })).toBe(true);
+    }
+    expect(
+      threadIsWorking({ ...idleRead, runtime: baseRuntime, blockedOnThreadWait: true }),
+    ).toBe(true);
+    expect(
+      threadIsWorking({
+        ...idleRead,
+        pendingBackgroundTasks: [
+          { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it("excludes idle, completed, failed, attention-blocked, and settled plan-ready threads", () => {
+    expect(threadIsWorking(idleRead)).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: { ...baseRuntime, status: "completed" } }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: { ...baseRuntime, status: "failed" } }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({
+        ...idleRead,
+        runtime: { ...baseRuntime, status: "failed", lastErrorClass: "usage_limit" },
+      }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: baseRuntime, hasPendingApprovals: true }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: baseRuntime, hasPendingUserInput: true }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: baseRuntime, pendingSubagentRequest: "approval" }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({ ...idleRead, runtime: baseRuntime, pendingGuestMessageCount: 1 }),
+    ).toBe(false);
+    expect(
+      threadIsWorking({
+        ...idleRead,
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        runtime: { ...baseRuntime, status: "idle" },
+      }),
+    ).toBe(false);
+  });
+
+  it("toggles mutually exclusive sidebar filters back to all on repeat click", () => {
+    expect(toggleSidebarThreadFilter("all", "working")).toBe("working");
+    expect(toggleSidebarThreadFilter("working", "needs-you")).toBe("needs-you");
+    expect(toggleSidebarThreadFilter("needs-you", "needs-you")).toBe("all");
+    expect(toggleSidebarThreadFilter("working", "working")).toBe("all");
+  });
+
+  it("counts both filters across pinned/active/working and folds working shelf rows to the top when filtered", () => {
+    const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
+    const group = { id: "grp-1", name: "Feature" };
+    const pinnedWorking = makeThread({
+      id: ThreadId.make("t-pinned-working"),
+      projectId: projectA,
+      runtime: baseRuntime,
+    });
+    const pinnedIdle = makeThread({
+      id: ThreadId.make("t-pinned-idle"),
+      projectId: projectA,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+    });
+    const groupedWorking = makeThread({
+      id: ThreadId.make("t-grouped-working"),
+      projectId: projectA,
+      group,
+      createdAt: "2026-03-09T10:01:00.000Z",
+      runtime: baseRuntime,
+    });
+    const approvalActive = makeThread({
+      id: ThreadId.make("t-approval"),
+      projectId: projectB,
+      hasPendingApprovals: true,
+    });
+    const shelfOlder = makeThread({
+      id: ThreadId.make("t-shelf-older"),
+      projectId: projectA,
+      createdAt: "2026-03-09T10:00:00.000Z",
+      runtime: baseRuntime,
+    });
+    const shelfNewer = makeThread({
+      id: ThreadId.make("t-shelf-newer"),
+      projectId: projectB,
+      createdAt: "2026-03-09T10:05:00.000Z",
+      runtime: { ...baseRuntime, status: "preparing" },
+    });
+    const shelfGraceUnread = makeThread({
+      id: ThreadId.make("t-shelf-unread"),
+      projectId: projectB,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:04:00.000Z",
+    });
+    const snoozedWorking = makeThread({
+      id: ThreadId.make("t-snoozed"),
+      projectId: projectB,
+      runtime: baseRuntime,
+    });
+    const settledApproval = makeThread({
+      id: ThreadId.make("t-settled"),
+      projectId: projectB,
+      hasPendingApprovals: true,
+    });
+
+    const baseInput = {
+      pinnedThreads: [pinnedWorking, pinnedIdle],
+      activeThreads: [groupedWorking, approvalActive],
+      workingThreads: [shelfOlder, shelfNewer, shelfGraceUnread],
+      snoozedThreads: [snoozedWorking],
+      settledThreads: [settledApproval],
+      groupsFirst: true,
+    };
+
+    const allView = applySidebarThreadFilter({ ...baseInput, filter: "all" });
+    expect(allView.needsYouCount).toBe(2);
+    expect(allView.workingCount).toBe(4);
+    expect(allView.pinnedThreads).toBe(baseInput.pinnedThreads);
+    expect(allView.workingThreads).toBe(baseInput.workingThreads);
+
+    const workingView = applySidebarThreadFilter({ ...baseInput, filter: "working" });
+    expect(workingView.pinnedThreads.map((t) => t.id)).toEqual([pinnedWorking.id]);
+    // Grouped working threads stay before ungrouped threads, and working-shelf threads sort newest-first.
+    expect(workingView.activeThreads.map((t) => t.id)).toEqual([
+      groupedWorking.id,
+      shelfNewer.id,
+      shelfOlder.id,
+    ]);
+    expect(workingView.workingThreads).toEqual([]);
+    expect(workingView.snoozedThreads).toEqual([]);
+    expect(workingView.settledThreads).toEqual([]);
+
+    const needsYouView = applySidebarThreadFilter({ ...baseInput, filter: "needs-you" });
+    expect(needsYouView.pinnedThreads).toEqual([]);
+    expect(needsYouView.activeThreads.map((t) => t.id)).toEqual([
+      approvalActive.id,
+      shelfGraceUnread.id,
+    ]);
+    expect(needsYouView.workingThreads).toEqual([]);
+    expect(needsYouView.snoozedThreads).toEqual([]);
+    expect(needsYouView.settledThreads).toEqual([]);
+
+    // Boring mode hides projects without matching working threads.
+    const filtered = filterWorkingThreads([groupedWorking, approvalActive, pinnedIdle]);
+    const folders = groupSidebarThreadsByProject(
+      [
+        {
+          projectKey: "a",
+          memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectA }],
+        },
+        {
+          projectKey: "b",
+          memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectB }],
+        },
+      ],
+      filtered,
+      () => false,
+    );
+    expect(folders.map((folder) => folder.group.projectKey)).toEqual(["a"]);
   });
 });
 
