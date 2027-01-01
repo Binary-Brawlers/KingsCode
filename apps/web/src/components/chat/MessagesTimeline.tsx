@@ -91,6 +91,8 @@ import {
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
+  resolveTimelineMinimapStripIndex,
+  shouldAnimateTimelineMinimapJump,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_MIN_ITEMS,
@@ -552,7 +554,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
-  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const [minimapStripMap] = useState(() => new Map<number, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
@@ -1025,7 +1027,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           viewport.getBoundingClientRect().top -
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
-    const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
+    // Picked by hand: spreading the state runs its `distanceFromEnd` getter, which reads layout.
+    const { startBuffered, endBuffered, scrollLength, positionAtIndex, sizeAtIndex } = state;
+    const buffered = { startBuffered, endBuffered, positionAtIndex, sizeAtIndex };
+    const visibleRange = resolveTimelineMinimapVisibleRange({ ...buffered, scroll, scrollLength });
     // Long threads have thousands of strips: only touch the visible band and the
     // strips that just left it, instead of walking every turn on each scroll tick.
     const visibleItems = resolveVisibleMinimapItemRange(
@@ -1039,8 +1044,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
     const nextInViewStrips = new Set<HTMLSpanElement>();
     if (visibleItems) {
-      for (let index = visibleItems.start; index <= visibleItems.end; index += 1) {
-        const strip = minimapStripMap.get(minimapItems[index]!.id);
+      const count = minimapRowIndices.length;
+      const lastStrip = resolveTimelineMinimapStripIndex(visibleItems.end, count);
+      for (
+        let index = resolveTimelineMinimapStripIndex(visibleItems.start, count);
+        index <= lastStrip;
+        index += 1
+      ) {
+        const strip = minimapStripMap.get(index);
         if (!strip) continue;
         nextInViewStrips.add(strip);
         // Avoid dirtying style state on every scroll tick for unchanged strips.
@@ -1057,9 +1068,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
     const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
     const currentRange = resolveTimelineMinimapVisibleRange({
-      ...state,
+      ...buffered,
       scroll: scroll + currentInset,
-      scrollLength: state.scrollLength - currentInset,
+      scrollLength: scrollLength - currentInset,
     });
     const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
       visibleStart: currentRange.start,
@@ -1073,8 +1084,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
+  const contentSizeFrameRef = useRef<number | null>(null);
+  const cancelMinimapRefresh = () => {
+    if (minimapRefreshFrameRef.current === null) return;
+    cancelAnimationFrame(minimapRefreshFrameRef.current);
+    minimapRefreshFrameRef.current = null;
+  };
   const scheduleMinimapRefresh = useStableCallback(() => {
     if (!showMinimap || minimapRefreshFrameRef.current !== null) return;
+    // A pending content size frame refreshes the minimap after its own reads.
+    if (contentSizeFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
@@ -1086,7 +1105,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useLayoutEffect(() => {
     if (showMinimap && !restoringThreadPosition) scheduleMinimapRefresh();
     if (!showMinimap) inViewMinimapStripsRef.current = new Set();
-  }, [showMinimap, restoringThreadPosition, scheduleMinimapRefresh]);
+    // Strips belong to slots, so added turns can move the visible band without a scroll.
+  }, [showMinimap, minimapItems.length, restoringThreadPosition, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1150,6 +1170,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
     }
     handleScroll();
+    // Refresh in this frame: a frame of its own would write strips between
+    // this frame's layout reads and the next one's.
+    cancelMinimapRefresh();
+    refreshMinimap();
   });
   // The frame catches inset changes that move a full-width lane without resizing it.
   // One subscription batches all three boxes, regardless of how many rows rewrap.
@@ -1378,19 +1402,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopDisclosureReveal = viewport?.subscribe(() => {
       disclosureRevealRef.current = null;
     });
-    let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
     let scheduledData: unknown = null;
     const scheduleContentSizeChanged = () => {
       if (!list) return;
       const laidOutData = list.getState().data;
-      if (contentSizeFrame !== null) {
+      if (contentSizeFrameRef.current !== null) {
         if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
+        cancelAnimationFrame(contentSizeFrameRef.current);
       }
+      cancelMinimapRefresh();
       scheduledData = laidOutData;
-      contentSizeFrame = requestAnimationFrame(() => {
-        contentSizeFrame = null;
+      contentSizeFrameRef.current = requestAnimationFrame(() => {
+        contentSizeFrameRef.current = null;
         handleContentSizeChanged(laidOutData);
         revealExpandedDisclosure();
       });
@@ -1404,7 +1428,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopPreservingReadingPosition?.();
       stopRememberingRelease?.();
       stopDisclosureReveal?.();
-      if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
+      if (contentSizeFrameRef.current !== null) {
+        cancelAnimationFrame(contentSizeFrameRef.current);
+        contentSizeFrameRef.current = null;
+      }
       if (disclosureRevealFrameRef.current !== null) {
         cancelAnimationFrame(disclosureRevealFrameRef.current);
         disclosureRevealFrameRef.current = null;
@@ -1412,10 +1439,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
-      if (minimapRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(minimapRefreshFrameRef.current);
-        minimapRefreshFrameRef.current = null;
-      }
+      cancelMinimapRefresh();
       listRef.current = null;
       registerTimeline?.(null);
     };
@@ -1620,7 +1644,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 navigateTimeline();
                 void listRef.current?.scrollToIndex({
                   index: item.rowIndex,
-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                  animated:
+                    shouldAnimateTimelineMinimapJump(
+                      listRef.current.getState().start,
+                      item.rowIndex,
+                    ) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
                   viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
                 });
               }}

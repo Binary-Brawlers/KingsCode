@@ -37,7 +37,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
-import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
+import { resolveTimelineIsAtEnd, TIMELINE_MINIMAP_MAX_STRIPS } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
@@ -820,6 +820,53 @@ describe("MessagesTimeline messages", () => {
         300,
       );
       expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+  });
+
+  it("bounds the minimap of a long thread while every turn stays reachable", async () => {
+    setup();
+    const props = baseProps();
+    const turns = (count: number) =>
+      Array.from({ length: count }, (_, index) => [
+        message(`Question ${index}`, {}, `user-${index}`),
+        message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+      ]).flat();
+    const entries = turns(400);
+    await using screen = await renderTimeline(entries, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const strips = () => [
+      ...screen.container.querySelectorAll<HTMLElement>("[data-minimap-strip]"),
+    ];
+    await vi.waitFor(() => expect(strips().at(-1)?.dataset.inView).toBe("true"));
+    const before = strips();
+    expect(before).toHaveLength(TIMELINE_MINIMAP_MAX_STRIPS);
+    expect(before[0]?.dataset.inView).toBe("false");
+
+    // New turns reuse the mounted strips.
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={turns(401)} />);
+    const after = strips();
+    expect(after).toHaveLength(before.length);
+    expect(after.every((strip, index) => strip === before[index])).toBe(true);
+
+    // Turn 1 shares a strip with its neighbor, but the keyboard still selects it exactly.
+    const jump = screen.buttons(/^Jump to message/)[0]!;
+    const press = (key: string) =>
+      act(() => {
+        jump.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    await act(() => jump.focus());
+    await press("Home");
+    await press("ArrowDown");
+    expect(jump.getAttribute("aria-label")).toContain("Question 1");
+    await press("Enter");
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-message-id="user-1"]');
+      expect(row).not.toBeNull();
+      const offset = row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(100);
+      expect(strips()[0]?.dataset.inView).toBe("true");
+      expect(strips().at(-1)?.dataset.inView).toBe("false");
     });
   });
 
