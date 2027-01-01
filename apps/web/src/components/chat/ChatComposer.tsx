@@ -1645,8 +1645,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
   // The editor already supplies a valid cursor for normal edits. Only an
-  // external replacement that shortens the prompt needs another render.
-  if (!isLiteralPendingAnswer) {
+  // external replacement that shortens the prompt needs another render. While a
+  // question is open the editor shows its answer, so the prompt says nothing
+  // about where the cursor may be.
+  if (activePendingProgress === null) {
     const promptEnd = clampCollapsedComposerCursor(prompt, prompt.length);
     if (composerCursor > promptEnd) setComposerCursor(promptEnd);
   }

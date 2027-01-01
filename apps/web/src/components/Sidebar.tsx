@@ -2722,17 +2722,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
+    shiftGuardRef.current?.update();
     if (isVirtualized) {
       // Suspend list motion while windowed so scrolled-out DOM nodes are not retained or faded.
       listMotionRef.current?.suspend();
       return;
     }
-    shiftGuardRef.current?.update();
     // Shelf rows would travel over stationary headers below the bottom-anchored shelf.
     const shelvesUnchanged = previousShelfExpansionKeyRef.current === shelfExpansionKey;
     previousShelfExpansionKeyRef.current = shelfExpansionKey;
     listMotionRef.current?.update(listMotionAnimate && shelvesUnchanged);
   }, [isVirtualized, listMotionLayoutKey, listMotionAnimate, shelfExpansionKey]);
+  // Rows that scrolling brings into the window did not move under the pointer.
+  // Runs after the update above, so a real reorder is marked first.
+  useLayoutEffect(() => {
+    if (sidebarVirtualSegments !== null) shiftGuardRef.current?.rebase();
+  }, [sidebarVirtualSegments]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))

@@ -11,7 +11,7 @@ export function preserveReadingPosition(
   let anchor: { range: Range; top: number } | null = null;
   let frame: number | null = null;
 
-  const capture = () => {
+  const capture = (fromMiddle = false) => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
@@ -36,7 +36,8 @@ export function preserveReadingPosition(
     // A point near the top captures text rather than the paragraph's bounding box.
     const x = box.left + box.width / 2;
     // The first point can land in paragraph spacing. Look only within the first few lines.
-    for (let inset = Math.min(24, box.height / 2); inset < Math.min(64, box.height); inset += 8) {
+    const first = fromMiddle ? box.height / 2 : Math.min(24, box.height / 2);
+    for (let inset = first; inset < Math.min(first + 40, box.height); inset += 8) {
       const y = box.top + inset;
       const position = document.caretPositionFromPoint?.(x, y);
       const range = document.createRange();
@@ -93,25 +94,38 @@ export function preserveReadingPosition(
     },
     { syncReact: false },
   );
+  // Re-reads where the anchored text is now. False once it left the view or was unmounted.
+  const followAnchor = () => {
+    if (!anchor || !enabled() || !scroller.contains(anchor.range.startContainer)) return false;
+    const top = anchor.range.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (top < 0 || top >= scroller.clientHeight) return false;
+    anchor.top = top;
+    return true;
+  };
   // Capture a single jump immediately, since a resize may follow in the same
-  // task. During a continuous scroll avoid hit-testing text on every tick.
-  // Discard the old anchor until the new position settles.
+  // task. During a continuous scroll follow that text instead of hit-testing
+  // on every tick, and pick new text only when it leaves the view.
   const useScrollEnd = !scroller.isContentEditable && "onscrollend" in scroller;
   let scrolling = false;
+  let scrolled = false;
   const onScroll = () => {
     if (!useScrollEnd) return capture();
     if (frame !== null || (width !== null && scroller.clientWidth !== width)) return;
-    if (scrolling) anchor = null;
-    else capture();
+    // Text at the top edge leaves on the next tick down, so follow a line in the middle.
+    if (!scrolling) capture();
+    else if (!followAnchor()) capture(true);
+    scrolled = scrolling;
     scrolling = true;
   };
   const onScrollEnd = () => {
     scrolling = false;
-    if (!anchor) capture();
+    if (scrolled || !anchor) capture();
+    scrolled = false;
   };
   scroller.addEventListener("scroll", onScroll, { passive: true });
   if (useScrollEnd) scroller.addEventListener("scrollend", onScrollEnd);
-  scroller.addEventListener("input", capture);
+  const onInput = () => capture();
+  scroller.addEventListener("input", onInput);
   const captureSelection = () => {
     if (document.activeElement === scroller) capture();
   };
@@ -134,7 +148,7 @@ export function preserveReadingPosition(
     if (frame !== null) cancelAnimationFrame(frame);
     scroller.removeEventListener("scroll", onScroll);
     if (useScrollEnd) scroller.removeEventListener("scrollend", onScrollEnd);
-    scroller.removeEventListener("input", capture);
+    scroller.removeEventListener("input", onInput);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
     scroller.removeEventListener("touchmove", interrupt);

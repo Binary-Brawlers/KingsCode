@@ -19,6 +19,7 @@ import {
   emitThreadEvent,
   installFakeEnvironment,
   threadWithHistory,
+  threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -238,6 +239,43 @@ function dragPointer(handle: HTMLElement) {
     );
 }
 
+it("keeps the caret in place while typing an answer over an empty thread draft", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithQuestion("asking", "Which width?");
+  using _environment = installFakeEnvironment([
+    {
+      ...thread,
+      items: thread.items.map((item) =>
+        item.type === "user_input_request"
+          ? {
+              ...item,
+              questions: item.questions.map((question) => ({
+                ...question,
+                allowCustomAnswer: true,
+              })),
+            }
+          : item,
+      ),
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("Which width?").first()).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("wide");
+  await expect.element(editor).toHaveTextContent("wide");
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}XY");
+  await expect.element(editor).toHaveTextContent("wiXYde");
+});
+
 it("previews a sidebar drag without reflow and commits only on release", async () => {
   await page.viewport(1400, 900);
   const storageKey = "test_sidebar_resize";
@@ -328,6 +366,14 @@ it("guards a displaced row under the pointer but accepts a retry or deliberate r
   expect(fire(first, "pointerdown", 11)).toBe(true);
   fire(first, "pointerup", 11);
   expect(fire(second, "pointerdown", 55)).toBe(true);
+  fire(second, "pointerup", 55);
+
+  // A virtualized list mounts rows while scrolling. Those did not move.
+  const scrolledIn = document.createElement("li");
+  list.append(scrolledIn);
+  guard.rebase();
+  guard.update();
+  expect(fire(scrolledIn, "pointerdown", 55)).toBe(true);
 });
 
 // Run explicitly with production React. Report timing instead of making CI

@@ -125,6 +125,10 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   }
 
   return {
+    /** Adopts the current positions without marking moves, after scrolling mounted other rows. */
+    rebase() {
+      tops = readTops(list);
+    },
     update() {
       const next = readTops(list);
       const now = performance.now();
