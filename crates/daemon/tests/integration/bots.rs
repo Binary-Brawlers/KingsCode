@@ -12,9 +12,9 @@ use axum::http::{Method, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use kingscode_daemon::{DaemonConfig, DaemonHandle, DaemonState, build_router};
 use kingscode_protocol::{
-    BotNotificationTone, ClientFrame, NotificationAction, NotificationLevel,
-    NotificationSourceKind, ProjectAddParams, ServerFrame, ThreadCreateParams, ThreadStatus,
-    TurnStatus,
+    BotNotificationTone, BotResultsTo, BotRunsIn, ClientFrame, NotificationAction,
+    NotificationLevel, NotificationSourceKind, ProjectAddParams, ServerFrame, ThreadCreateParams,
+    ThreadStatus, TurnStatus,
 };
 use kingscode_test_fixtures::fake_claude_cli_bin_path;
 use serde_json::{Value, json};
@@ -412,6 +412,218 @@ async fn bot_run_now_finishes_done() {
     assert!(journal.is_file(), "{} should exist", journal.display());
     let contents = ok_or_panic(tokio::fs::read_to_string(&journal).await, "read journal");
     assert!(contents.contains("done:"), "{contents}");
+}
+
+/// The words a knight's newest finished run was given; the fake Claude answers by repeating them.
+async fn told(handle: &DaemonHandle, ws: &mut WsStream, bot_id: &str) -> String {
+    let run = wait_for_latest_run_end(ws, bot_id).await;
+    assert_eq!(str_field(&run, "status", "run"), "done");
+    let reply = handle
+        .state()
+        .store
+        .latest_assistant_message_text(str_field(&run, "threadId", "run"))
+        .await;
+    some_or_panic(ok_or_panic(reply, "read reply"), "reply")
+}
+
+#[tokio::test]
+async fn knights_in_order_pass_on_the_whole_report_and_where_the_work_is() {
+    let (data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let mut ids = Vec::new();
+    for name in ["Dara", "Priya", "Quinn"] {
+        let created = call_ok(
+            &mut ws,
+            "bots.create",
+            json!({ "name": name, "modelSelection": { "agentId": "claude-code" } }),
+        )
+        .await;
+        ids.push(str_field(some_or_panic(created.get("bot"), "bot"), "id", "bot").to_string());
+    }
+    let [dara, priya, quinn] = ids.as_slice() else {
+        panic!("three knights");
+    };
+    // Longer than the 300 characters a run keeps, with the part that matters at the end.
+    let design = format!(
+        "Design it. {} Saved as wireframe-7.md",
+        "detail ".repeat(100)
+    );
+    call_ok(
+        &mut ws,
+        "bots.runOrder",
+        json!([
+            { "id": dara, "prompt": design },
+            { "id": priya },
+            { "id": quinn, "prompt": "Check it." },
+        ]),
+    )
+    .await;
+
+    let last = told(&handle, &mut ws, quinn).await;
+    let second = told(&handle, &mut ws, priya).await;
+    let first = told(&handle, &mut ws, dara).await;
+
+    let ask = "Another Knight continues from your work.";
+    let home = |slug: &str| {
+        data_dir
+            .path()
+            .join("bots")
+            .join(slug)
+            .display()
+            .to_string()
+    };
+    assert!(first.contains(ask), "{first}");
+    assert!(!first.contains("Report from"), "{first}");
+    assert!(second.contains("Report from Dara"), "{second}");
+    assert!(second.contains("Saved as wireframe-7.md"), "{second}");
+    assert!(second.contains(&home("dara")), "{second}");
+    // A step without words of its own still gets the usual request.
+    assert!(second.contains("Do what your SOUL.md says"), "{second}");
+    // The last knight hears from everyone before it, and has nobody to hand over to: the request
+    // appears only inside the reports, which repeat the first two knights' words.
+    assert!(last.contains("Report from Priya"), "{last}");
+    assert!(last.contains(&home("priya")), "{last}");
+    let own_words = some_or_panic(last.split("Reports from the Knights").next(), "own words");
+    assert!(own_words.contains("Check it."), "{own_words}");
+    assert!(!own_words.contains(ask), "{own_words}");
+}
+
+#[tokio::test]
+async fn peer_wake_inherits_project_context_only_when_peer_is_allowed() {
+    let (_data_dir, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+
+    let root_a = ok_or_panic(tempfile::tempdir(), "allowed project dir");
+    let root_b = ok_or_panic(tempfile::tempdir(), "other project dir");
+    let root_a_str = root_a.path().to_string_lossy().to_string();
+
+    let added_a = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": &root_a_str, "name": "AllowedProj" }),
+    )
+    .await;
+    let project_a = some_or_panic(added_a.get("project"), "allowed project");
+    let allowed_proj_id = str_field(project_a, "id", "allowed project").to_string();
+    let root_a_str = str_field(project_a, "rootPath", "allowed project").to_string();
+
+    let added_b = call_ok(
+        &mut ws,
+        "project.add",
+        json!({ "rootPath": root_b.path().to_string_lossy(), "name": "OtherProj" }),
+    )
+    .await;
+    let other_proj_id = str_field(
+        some_or_panic(added_b.get("project"), "other project"),
+        "id",
+        "other project",
+    )
+    .to_string();
+
+    let mut ids = Vec::new();
+    for name in ["Boss", "Rive", "Restricted"] {
+        let created = call_ok(
+            &mut ws,
+            "bots.create",
+            json!({ "name": name, "modelSelection": { "agentId": "claude-code" } }),
+        )
+        .await;
+        ids.push(str_field(some_or_panic(created.get("bot"), "bot"), "id", "bot").to_string());
+    }
+    let [boss_id, rive_id, restricted_id] = ids.as_slice() else {
+        panic!("three knights");
+    };
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({ "id": restricted_id, "projectIds": [other_proj_id] }),
+    )
+    .await;
+
+    let boss_thread = bot_home_thread_id(&mut ws, boss_id).await;
+    let state = handle.state();
+    let checkpoint = json!({
+        "request": {
+            "bot_id": boss_id,
+            "prompt": "Coordinate project work.",
+            "runs_in": BotRunsIn::NewChat,
+            "results_to": BotResultsTo::Chat,
+            "automation_id": null,
+            "event": null,
+            "subject": "Project task",
+            "summoned_by_bot_id": null,
+            "collab_depth": 0,
+            "project_context": ["AllowedProj", &root_a_str],
+            "model_override": null,
+        },
+        "project": allowed_proj_id,
+        "remaining": [],
+        "reports": "",
+    });
+    let boss_run = ok_or_panic(
+        state
+            .store
+            .begin_checkpointed_run(
+                boss_id,
+                None,
+                Some("Project task"),
+                None,
+                0,
+                Some(&checkpoint.to_string()),
+                None,
+            )
+            .await,
+        "boss checkpointed run",
+    );
+    ok_or_panic(
+        state
+            .store
+            .set_bot_run_thread(&boss_run.id, &boss_thread)
+            .await,
+        "bind boss thread",
+    );
+
+    let token = mcp_token(&handle, &boss_thread).await;
+    let app = build_router(state.clone());
+
+    let (is_error, sent_rive) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "rive",
+            "kind": "handoff",
+            "message": "Please apply the fix.",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent_rive}");
+    let rive_told = told(&handle, &mut ws, rive_id).await;
+    assert!(rive_told.contains("<kingscode-context>"), "{rive_told}");
+    assert!(rive_told.contains(&root_a_str), "{rive_told}");
+
+    let (is_error, sent_restricted) = mcp_call_tool(
+        &app,
+        state,
+        &token,
+        "bot_message_peer",
+        json!({
+            "bot": "restricted",
+            "kind": "handoff",
+            "message": "Please check this.",
+            "wake": true,
+        }),
+    )
+    .await;
+    assert!(!is_error, "{sent_restricted}");
+    let restricted_told = told(&handle, &mut ws, restricted_id).await;
+    assert!(
+        !restricted_told.contains("<kingscode-context>"),
+        "{restricted_told}"
+    );
+    assert!(!restricted_told.contains(&root_a_str), "{restricted_told}");
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   extractPromptModelOverrides,
   extractSummonedBots,
+  inferOrderedSummon,
   matchComposerBotItems,
   type ProviderChoiceEntry,
 } from "./composerBotMentions";
@@ -265,6 +266,29 @@ describe("chat assignments", () => {
     expect(memberBrief).toContain("wake=false");
     expect(memberBrief).not.toEqual(leadBrief);
   });
+  it("formats ordered relay briefs without mislabeling the first knight or blocking final-step corrections", () => {
+    const raw = "@ui-ux-researcher research, @ui-designer build, @senior-product-designer review";
+    const team = [researcher, designer, lead];
+    const first = teamBrief(raw, "", researcher, team, true);
+    const middle = teamBrief(raw, "", designer, team, true);
+    const last = teamBrief(raw, "", lead, team, true);
+
+    expect(first).toContain("Ordered relay (step 1 of 3).");
+    expect(first).not.toContain("Lead @ui-ux-researcher");
+    expect(first).toContain("1. @ui-ux-researcher");
+    expect(first).toContain("@ui-designer");
+    expect(first).toContain("do not wake peers");
+
+    expect(middle).toContain("Ordered relay (step 2 of 3).");
+    expect(middle).toContain("@senior-product-designer");
+    expect(middle).toContain("do not wake peers");
+
+    expect(last).toContain("Ordered relay (final step, 3 of 3).");
+    expect(last).toContain("bot_message_peer with wake=true");
+    expect(last).toContain("workspace and exact file paths");
+    expect(last).toContain("otherwise report the final result to the owner without waking peers");
+    expect(last).toContain(raw);
+  });
   it("does not assign a model from the next handle", () => {
     const overrides = extractPromptModelOverrides(
       "@ui-designer work with @senior-product-designer[claude-code:claude-opus-4-5]",
@@ -292,5 +316,182 @@ describe("chat assignments", () => {
     await expect(taskFiles([null])).rejects.toThrow();
     await expect(taskFiles([new File(["x".repeat(64001)], "big.md")])).rejects.toThrow();
     expect(await taskFiles([new File(["notes"], "design.md")])).toContain("notes");
+  });
+});
+
+describe("inferOrderedSummon", () => {
+  it("returns false for fewer than two knights or blank prompts", () => {
+    expect(inferOrderedSummon("then build it", [designer])).toBe(false);
+    expect(inferOrderedSummon("   ", [designer, lead])).toBe(false);
+  });
+
+  it("lets explicit parallel or unordered cues override sequential wording", () => {
+    expect(
+      inferOrderedSummon("@ui-designer build it, then @senior-product-designer review in parallel", [
+        designer,
+        lead,
+      ]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer and @senior-product-designer work one by one at the same time",
+        [designer, lead],
+      ),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer -> @senior-product-designer simultaneously",
+        [designer, lead],
+      ),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer work in order, actually not in order @senior-product-designer",
+        [designer, lead],
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps neutral parallel prompts, traps, and backwards mentions unordered", () => {
+    expect(
+      inferOrderedSummon("@ui-designer fix login and @senior-product-designer fix signup", [
+        designer,
+        lead,
+      ]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon("@ui-designer @senior-product-designer review this PR", [designer, lead]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer @senior-product-designer fix this bug in order to ship",
+        [designer, lead],
+      ),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon("@ui-designer @senior-product-designer fix the CI pipeline", [
+        designer,
+        lead,
+      ]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon("@ui-designer @senior-product-designer give a step by step guide", [
+        designer,
+        lead,
+      ]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer fix auth and then run tests, and @senior-product-designer polish the landing page",
+        [designer, lead],
+      ),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer design it and @senior-product-designer send the report to me",
+        [designer, lead],
+      ),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon("@senior-product-designer review what @ui-designer builds", [
+        lead,
+        designer,
+      ]),
+    ).toBe(false);
+    expect(
+      inferOrderedSummon(
+        "@senior-product-designer manage the project. @ui-designer build the app, then @senior-product-designer review it",
+        [lead, designer],
+      ),
+    ).toBe(false);
+  });
+
+  it("detects explicit global sequential wording", () => {
+    for (const phrase of ["work in order", "one by one", "sequentially", "take turns"]) {
+      expect(
+        inferOrderedSummon(`@ui-designer @senior-product-designer ${phrase}`, [designer, lead]),
+      ).toBe(true);
+    }
+  });
+
+  it("detects arrows, numbered steps, and first/second framing", () => {
+    expect(
+      inferOrderedSummon("@ui-designer -> @senior-product-designer", [designer, lead]),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon("@ui-ux-researcher → @ui-designer", [researcher, designer]),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "1. @ui-designer build the screen.\n2. @senior-product-designer review it.",
+        [designer, lead],
+      ),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "First @ui-designer build the screen, then @senior-product-designer review it.",
+        [designer, lead],
+      ),
+    ).toBe(true);
+  });
+
+  it("detects natural transitions, handoffs, and inline model overrides", () => {
+    expect(
+      inferOrderedSummon("@ui-designer draft it, then @senior-product-designer approve it", [
+        designer,
+        lead,
+      ]),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon("@ui-designer draft it and then @senior-product-designer approve it", [
+        designer,
+        lead,
+      ]),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon("@ui-designer draft it. Next, @senior-product-designer polish it", [
+        designer,
+        lead,
+      ]),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer draft it. Once UI Designer is done, @senior-product-designer check it",
+        [designer, lead],
+      ),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer[claude-code:claude-opus-4-5] draft it, then @senior-product-designer(codex:gpt-5) approve it",
+        [designer, lead],
+      ),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer build the widget and hand it off to @senior-product-designer",
+        [designer, lead],
+      ),
+    ).toBe(true);
+  });
+
+  it("detects downstream review and approval wording, including special characters in names", () => {
+    expect(
+      inferOrderedSummon(
+        "@ui-designer work on building the project. @senior-product-designer you are the one managing and approving the results from the other knights.",
+        [designer, lead],
+      ),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "@ui-designer work on this project, then @senior-product-designer you are the manager of this project. UI Designer knight would submit it's work to you and you would review it and then send corrections back to it to work on.",
+        [designer, lead],
+      ),
+    ).toBe(true);
+    expect(
+      inferOrderedSummon(
+        "@ui-ux-researcher synthesize interviews. @ui-designer review UI/UX Researcher's findings",
+        [researcher, designer],
+      ),
+    ).toBe(true);
   });
 });

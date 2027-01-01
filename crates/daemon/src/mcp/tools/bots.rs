@@ -1474,6 +1474,8 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
              Respond concisely to the owner or use `bot_message_peer` (bot: \"{}\", kind: \"reply\") if {} needs your answer. Respect the collaboration depth limit ({next_depth}/{MAX_COLLAB_DEPTH}).",
             caller.name, caller.slug, caller.home_path, caller.slug, caller.name
         );
+        let (inherited_project_id, inherited_project_context) =
+            resolve_inherited_project_context(ctx, &peer).await;
         let request = crate::bot_runner::BotRunRequest {
             bot_id: peer.id.clone(),
             prompt,
@@ -1494,10 +1496,26 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             subject: Some(topic),
             summoned_by_bot_id: Some(caller.id.clone()),
             collab_depth: next_depth,
-            project_context: None,
+            project_context: inherited_project_context,
             model_override: model_override.clone(),
         };
-        match crate::bot_runner::start_bot_run(&ctx.state, request).await {
+        let started = match inherited_project_id {
+            Some(project_id) => {
+                crate::bot_runner::admit(
+                    &ctx.state,
+                    crate::bot_runner::Checkpoint {
+                        request,
+                        project: Some(project_id),
+                        remaining: vec![],
+                        reports: String::new(),
+                    },
+                    None,
+                )
+                .await
+            }
+            None => crate::bot_runner::start_bot_run(&ctx.state, request).await,
+        };
+        match started {
             Ok(run) => {
                 let _ = ctx
                     .state
@@ -1534,6 +1552,44 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         "depth": next_depth,
         "modelOverride": model_override_json,
     }))
+}
+
+async fn resolve_inherited_project_context(
+    ctx: &ToolContext,
+    peer: &Bot,
+) -> (Option<String>, Option<(String, String)>) {
+    let raw = match ctx
+        .state
+        .store
+        .knight_checkpoint_for_thread(&ctx.session.thread_id)
+        .await
+    {
+        Ok(Some(raw)) => raw,
+        Ok(None) | Err(_) => return (None, None),
+    };
+    let saved = match serde_json::from_str::<crate::bot_runner::Checkpoint>(&raw) {
+        Ok(saved) => saved,
+        Err(_) => return (None, None),
+    };
+    let Some(project_id) = saved.project else {
+        return (None, None);
+    };
+    if !crate::bot_rpc::works_in(peer, &project_id) {
+        return (None, None);
+    }
+    let project = match ctx.state.store.get_project(&project_id).await {
+        Ok(project) => project,
+        Err(_) => return (None, None),
+    };
+    let caller_matches = saved
+        .request
+        .project_context
+        .as_ref()
+        .is_some_and(|(_, path)| path == &project.root_path);
+    if !caller_matches {
+        return (None, None);
+    }
+    (Some(project_id), Some((project.name, project.root_path)))
 }
 
 /// Builds a one-off `TaskModelSelection` for waking a peer without altering its saved default.

@@ -404,3 +404,144 @@ export function extractPromptModelOverrides(
   }
   return overrides;
 }
+
+const EXPLICIT_PARALLEL_RE =
+  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|separately|independently|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/i;
+const EXPLICIT_UNORDERED_RE = /\b(?:not in order|out of order|no need to wait)\b/i;
+const EXPLICIT_SEQUENCE_RE =
+  /\b(?:(?:run|work|go|execute|proceed|do (?:this|it|them))\s+in order|in mention order|one by one|one after (?:another|the other)|sequentially|in sequence|take turns)\b/i;
+const DIRECT_ARROW_RE = /^\s*(?:->|-->|=>|→|➜|➔)\s*$/;
+const STEP_ONE_BEFORE_RE = /(?:^|\n)\s*(?:1[.)]|step\s*1\b[:.)-]?\s*)\s*$/i;
+const STEP_TWO_BETWEEN_RE = /(?:^|[.!?\n])\s*(?:2[.)]|step\s*2\b[:.)-]?\s*)\s*$/i;
+const FIRST_BEFORE_RE = /(?:^|[.!?\n]\s*)first(?:ly)?\s*[,:-]?\s*(?:have|let|ask|get)?\s*$/i;
+const NEXT_AFTER_FIRST_RE =
+  /(?:^|[,.;:!?\n—–-]|\band\b)\s*(?:second(?:ly)?|then|next|after(?:wards?|\s+that)?|finally|lastly)\s*(?:[,:-]\s*)?(?:have|let|ask|get)?\s*$/i;
+const GOES_FIRST_RE = /^\s*(?:goes?\s+|works?\s+|runs?\s+)?first\b/i;
+const GOES_SECOND_RE = /^\s*(?:goes?\s+|works?\s+|runs?\s+)?(?:second|next|after)\b/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function knightNameAlternatives(bots: ReadonlyArray<Bot>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const bot of bots) {
+    for (const raw of [bot.slug, bot.name]) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(escapeRegExp(trimmed));
+    }
+  }
+  return out;
+}
+
+/**
+ * Infers whether a multi-knight summon prompt requests sequential execution
+ * in mention order (e.g., handoffs, staged steps, or downstream review).
+ */
+export function inferOrderedSummon(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+): boolean {
+  if (summonedBots.length < 2 || !prompt.trim()) return false;
+  if (EXPLICIT_PARALLEL_RE.test(prompt) || EXPLICIT_UNORDERED_RE.test(prompt)) {
+    return false;
+  }
+  if (EXPLICIT_SEQUENCE_RE.test(prompt)) return true;
+
+  const bySlug = new Map<string, Bot>();
+  for (const bot of summonedBots) {
+    bySlug.set(bot.slug.toLowerCase(), bot);
+  }
+
+  const spans: Array<{ bot: Bot; startIndex: number; endIndex: number }> = [];
+  const seen = new Set<string>();
+  MENTION_WITH_INLINE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_WITH_INLINE_RE.exec(prompt)) !== null) {
+    const rawSlug = match[2];
+    if (!rawSlug) continue;
+    const bot = bySlug.get(rawSlug.toLowerCase());
+    if (!bot || seen.has(bot.id)) continue;
+    seen.add(bot.id);
+    spans.push({
+      bot,
+      startIndex: match.index,
+      endIndex: match.index + match[0].length,
+    });
+  }
+  if (spans.length < 2) return false;
+
+  const firstSpan = spans[0]!;
+  const beforeFirst = prompt.slice(0, firstSpan.startIndex);
+  const clauses = spans.map((span, index) => {
+    const nextStart = spans[index + 1]?.startIndex ?? prompt.length;
+    return prompt.slice(span.endIndex, nextStart);
+  });
+
+  for (let i = 0; i < spans.length - 1; i += 1) {
+    if (DIRECT_ARROW_RE.test(clauses[i]!)) return true;
+  }
+
+  const firstClause = clauses[0]!;
+  const secondClause = clauses[1]!;
+  if (STEP_ONE_BEFORE_RE.test(beforeFirst) && STEP_TWO_BETWEEN_RE.test(firstClause)) {
+    return true;
+  }
+  if (FIRST_BEFORE_RE.test(beforeFirst) && NEXT_AFTER_FIRST_RE.test(firstClause)) {
+    return true;
+  }
+  if (GOES_FIRST_RE.test(firstClause) && GOES_SECOND_RE.test(secondClause)) {
+    return true;
+  }
+
+  for (let i = 0; i < spans.length - 1; i += 1) {
+    const between = clauses[i]!;
+    const earlierNames = knightNameAlternatives(spans.slice(0, i + 1).map((s) => s.bot));
+    const earlierSubjects = ["that", "it", "they", "he", "she", ...earlierNames].join("|");
+    const tailTransitionRe = new RegExp(
+      `(?:^|[,.;:!?\\n—–-]|\\band\\b)\\s*(?:then|next|after that|afterwards?|following that|followed by|finally|lastly|(?:once|when|after)\\s+(?:(?:${earlierSubjects})(?:\\s+knight)?(?:'s|'re|\\s+is|\\s+are)?\\s+)?(?:done|finished|finishes|complete[sd]?|ready)|(?:hand(?:ing)?(?:\\s+(?:it|this|that|everything|the\\s+work|your\\s+work|its\\s+work|it's\\s+work))?\\s+off|handoff|pass(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+)(?:\\s+on)?|submit(?:ting)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+)|send(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+))\\s+to)\\s*(?:[,:-]?\\s*(?:have|let|ask|get)?\\s*)$`,
+      "i",
+    );
+    if (tailTransitionRe.test(between)) return true;
+
+    const laterNames = knightNameAlternatives(spans.slice(i + 1).map((s) => s.bot));
+    const laterTargets = [...laterNames, "the\\s+next\\s+(?:knight|agent|one)"].join("|");
+    const handoffToLaterRe = new RegExp(
+      `\\b(?:hand(?:ing)?(?:\\s+(?:it|this|that|everything|the\\s+work|your\\s+work|its\\s+work))?\\s+off|handoff|pass(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+)(?:\\s+on)?|submit(?:ting)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+))\\s+to\\s+@?(?:${laterTargets})(?:\\s+knight)?\\b`,
+      "i",
+    );
+    if (handoffToLaterRe.test(between)) return true;
+  }
+
+  for (let i = 1; i < spans.length; i += 1) {
+    const clause = clauses[i]!;
+    const earlierNames = knightNameAlternatives(spans.slice(0, i).map((s) => s.bot));
+    const earlierRef = [
+      ...earlierNames,
+      "the\\s+other\\s+knights?",
+      "the\\s+previous\\s+knights?",
+      "the\\s+prior\\s+knights?",
+      "earlier\\s+knights?",
+    ].join("|");
+    const artifact =
+      "(?:work|results?|output|changes|code|draft|report|findings|implementation|design|build)";
+    const downstreamReviewRe = new RegExp(
+      `\\b(?:review(?:ing)?|approv(?:e|ing)|verif(?:y|ying)|audit(?:ing)?|critiqu(?:e|ing)|check(?:ing)?|test(?:ing)?|refin(?:e|ing)|polish(?:ing)?|evaluat(?:e|ing)|validat(?:e|ing)|integrat(?:e|ing)|implement(?:ing)?|continu(?:e|ing)\\s+from|build(?:ing)?\\s+on(?:\\s+top\\s+of)?|take\\s+over\\s+from)\\b[^.!?;@\\n]{0,50}(?:(?:the\\s+)?${artifact}\\s+(?:from|of|by)\\s+(?:${earlierRef})\\b|(?:${earlierRef})(?:'s)?\\s+${artifact}\\b|what\\s+(?:${earlierRef}|they)\\s+(?:built|wrote|created|produced|made|did|changed|submitted|finished|delivered)\\b|(?:their|its|it's)\\s+${artifact}\\b)`,
+      "i",
+    );
+    if (downstreamReviewRe.test(clause)) return true;
+
+    const submitsToYouRe = new RegExp(
+      `(?:${earlierRef})(?:\\s+knight)?\\s+(?:(?:will|would|should|can|is\\s+going\\s+to)\\s+)?(?:submit|pass|hand(?:\\s+it)?\\s+off|send)\\s+(?:it|this|the\\s+\\w+|their\\s+\\w+|its\\s+\\w+|it's\\s+\\w+|your\\s+\\w+)\\s+to\\s+you\\b`,
+      "i",
+    );
+    if (submitsToYouRe.test(clause)) return true;
+  }
+
+  return false;
+}

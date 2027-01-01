@@ -71,8 +71,37 @@ export function taskRoster(
   }
   return ids;
 }
-export function teamBrief(raw: string, clean: string, bot: Bot, team: readonly Bot[]) {
+export function teamBrief(
+  raw: string,
+  clean: string,
+  bot: Bot,
+  team: readonly Bot[],
+  ordered = false,
+) {
   if (team.length === 1) return clean;
+  if (ordered) {
+    const roster = team
+      .map((b, i) => `${i + 1}. @${b.slug} — ${b.name} (${b.purpose})`)
+      .join("\n");
+    const index = team.findIndex((b) => b.id === bot.id);
+    const next = index >= 0 ? team[index + 1] : undefined;
+    if (next) {
+      return [
+        `Ordered relay (step ${index + 1} of ${team.length}). Your identity is @${bot.slug}.`,
+        roster,
+        `Knights run one after another in mention order. Complete only your step from the brief; do not claim another Knight's work. KingsCode automatically passes your finished report to @${next.slug} — do not wake peers.`,
+        "Original brief",
+        raw,
+      ].join("\n\n");
+    }
+    return [
+      `Ordered relay (final step, ${team.length} of ${team.length}). Your identity is @${bot.slug}.`,
+      roster,
+      "Knights ran in mention order before you and their finished reports are attached below. Complete your step from the brief. If the brief asks you to send corrections or follow-up work back to an earlier Knight, use bot_message_peer with wake=true and include the workspace and exact file paths; otherwise report the final result to the owner without waking peers.",
+      "Original brief",
+      raw,
+    ].join("\n\n");
+  }
   const roster = team
     .map(
       (b, i) => (i === 0 ? "Lead " : "") + "@" + b.slug + " — " + b.name + " (" + b.purpose + ")",

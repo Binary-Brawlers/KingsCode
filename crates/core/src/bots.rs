@@ -1484,6 +1484,27 @@ impl CoreStore {
             .await
             .map_err(|err| db_err("knight_checkpoints", err))
     }
+
+    /// Reads the active run's saved checkpoint JSON for `thread_id`, if any.
+    ///
+    /// # Errors
+    /// `Database` when the row cannot be read.
+    pub async fn knight_checkpoint_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<String>, CoreError> {
+        sqlx::query_scalar(
+            "SELECT checkpoint FROM bot_runs WHERE thread_id = ? \
+             AND status IN (?, ?) AND checkpoint IS NOT NULL \
+             ORDER BY started_at_ms DESC, rowid DESC LIMIT 1",
+        )
+        .bind(thread_id)
+        .bind(bot_run_status_str(BotRunStatus::Queued))
+        .bind(bot_run_status_str(BotRunStatus::Running))
+        .fetch_optional(self.db().reader())
+        .await
+        .map_err(|err| db_err("knight_checkpoint_for_thread", err))
+    }
     /// # Errors
     /// Returns a database error if the checkpoint cannot be removed.
     pub async fn clear_knight_checkpoint(&self, id: &str) -> Result<(), CoreError> {

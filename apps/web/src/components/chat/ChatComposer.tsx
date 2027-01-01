@@ -240,8 +240,14 @@ import { useBotDirectory } from "../bots/BotDirectory";
 import { useBotModelChoices } from "../bots/BotModelPicker";
 import { taskModelSelection } from "../bots/botModel.logic";
 import { BotQuickModelButton } from "../bots/BotQuickModelButton";
+import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
+import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
 import { runBotNow, runKnightOrder } from "../bots/useBots";
-import { extractPromptModelOverrides, extractSummonedBots } from "./composerBotMentions";
+import {
+  extractPromptModelOverrides,
+  extractSummonedBots,
+  inferOrderedSummon,
+} from "./composerBotMentions";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -1186,7 +1192,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ReadonlyMap<string, ModelSelection | null>
   >(() => new Map());
   /** Drafts whose agents are being summoned; the ref also stops a second send in the same tick. */
-  const [orderedKey, setOrderedKey] = useState<string | null>(null);
+  const [manualOrderedChoice, setManualOrderedChoice] = useState<{
+    readonly key: string;
+    readonly ordered: boolean;
+  } | null>(null);
   const [manage, setManage] = useState<ManageRequest | null>(null);
   const [creation, setCreation] = useState<ChatKnightDraft | null>(null);
   const summoningDraftsRef = useRef(new Set<string>());
@@ -1214,11 +1223,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : `${composerDraftTargetKey}:${rawSummonedBots.map((bot) => bot.id).join(",")}`;
   const summonedBots =
     summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
-  // Dismissing or picking a model is about one message, so both end when its handles are gone.
+  // Dismissing, picking a model, or toggling order is about one message, so all end when its handles are gone.
   if (canSummonAgents && summonKey.length === 0) {
     if (dismissedSummonKey !== null) setDismissedSummonKey(null);
     if (manualSummonOverrides.size > 0) setManualSummonOverrides(new Map());
+    if (manualOrderedChoice !== null) setManualOrderedChoice(null);
   }
+  const promptInferredOrdered =
+    summonedBots.length > 1 && inferOrderedSummon(prompt, summonedBots);
+  const orderedSelection: {
+    readonly ordered: boolean;
+    readonly source: "manual" | "prompt" | null;
+  } =
+    summonedBots.length <= 1
+      ? { ordered: false, source: null }
+      : manualOrderedChoice?.key === summonKey
+        ? { ordered: manualOrderedChoice.ordered, source: "manual" }
+        : promptInferredOrdered
+          ? { ordered: true, source: "prompt" }
+          : { ordered: false, source: null };
   const promptModelOverrides =
     summonedBots.length > 0
       ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
@@ -1284,6 +1307,75 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  const lastWarmedTargetRef = useRef<string | null>(null);
+  const warmSelection = taskModelSelection(selectedModelSelection);
+  const warmAgentId = warmSelection.agentId;
+  const warmModel = warmSelection.model ?? "";
+  const hasPromptText = prompt.trim().length > 0;
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- fire-and-forget pre-warm RPC to the local daemon when opening or focusing the active composer
+  useEffect(() => {
+    if (
+      backgroundThread ||
+      hiddenThread ||
+      !canOperateThread ||
+      !isKingsCodeDaemonActive() ||
+      (botEnvironmentId !== null && environmentId !== botEnvironmentId) ||
+      phase === "running" ||
+      phase === "connecting" ||
+      isPreparingWorktree ||
+      !warmAgentId
+    ) {
+      return;
+    }
+    let key: string;
+    let method: "thread.warm" | "agent.warm";
+    let params: Record<string, string>;
+    if (routeKind === "server" && activeThreadId) {
+      key = `thread:${activeThreadId}:${warmAgentId}:${warmModel}`;
+      method = "thread.warm";
+      params = {
+        threadId: activeThreadId,
+        agentId: warmAgentId,
+        ...(warmModel.length > 0 ? { model: warmModel } : {}),
+      };
+    } else if (routeKind === "draft" && (isComposerFocused || hasPromptText)) {
+      key = `agent:${warmAgentId}:${activeProjectId ?? ""}`;
+      method = "agent.warm";
+      params = {
+        agentId: warmAgentId,
+        ...(activeProjectId ? { projectId: activeProjectId } : {}),
+      };
+    } else {
+      return;
+    }
+    if (lastWarmedTargetRef.current === key) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastWarmedTargetRef.current = key;
+      void getKingsCodeDaemonClient()
+        .request(method, params)
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeProjectId,
+    activeThreadId,
+    backgroundThread,
+    botEnvironmentId,
+    canOperateThread,
+    environmentId,
+    hasPromptText,
+    hiddenThread,
+    isComposerFocused,
+    isPreparingWorktree,
+    phase,
+    routeKind,
+    warmAgentId,
+    warmModel,
+  ]);
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -2711,17 +2803,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         setSummoningDraft(submittedTargetKey);
         const openWindow = prepareKnightWindow(showCompanion);
         const references = taskFiles(composerFiles.map((f) => f.file));
-        const ordered = orderedKey === summonKey && summoned.length > 1;
+        const freshSummonKey = `${submittedTargetKey}:${summoned.map((bot) => bot.id).join(",")}`;
+        const ordered =
+          summoned.length > 1 &&
+          (manualOrderedChoice?.key === freshSummonKey
+            ? manualOrderedChoice.ordered
+            : inferOrderedSummon(rawPrompt, summoned));
         const step = async (bot: (typeof summoned)[number]) => {
           const chosen = chosenByBot.get(bot.id) ?? null;
           return {
             id: bot.id,
-            prompt:
-              teamBrief(plain, taskPrompt, bot, summoned) +
-              (ordered
-                ? "\nWork in mention order. Complete only your step. KingsCode handles the next handoff. Do not wake peers."
-                : "") +
-              (await references),
+            prompt: teamBrief(plain, taskPrompt, bot, summoned, ordered) + (await references),
             ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
             ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
             ...(subject ? { subject } : {}),
@@ -2737,7 +2829,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }),
             );
         void startedRuns.then((results) => {
-          if (ordered) setOrderedKey(null);
           summoningDraftsRef.current.delete(submittedTargetKey);
           setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
           const started = summoned.filter(
@@ -2767,7 +2858,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ? ""
                 : `${failed.map((bot) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
             settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
-            if (failed.length === 0) clearFiles();
+            if (failed.length === 0) {
+              clearFiles();
+              setManualOrderedChoice((current) =>
+                current?.key === freshSummonKey ? null : current,
+              );
+            }
             if (failed.length > 0) {
               setManualSummonOverrides(
                 new Map(failed.map((bot) => [bot.id, chosenByBot.get(bot.id) ?? null])),
@@ -4350,16 +4446,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {summonedBots.length > 1 && (
                       <label
                         className="flex items-center gap-1"
-                        title={gt(
-                          "Pass each finished report to the next Knight, even after leaving this chat.",
-                        )}
+                        title={
+                          orderedSelection.source === "prompt"
+                            ? gt(
+                                "Auto-selected from your prompt. Pass each finished report to the next Knight, even after leaving this chat.",
+                              )
+                            : gt(
+                                "Pass each finished report to the next Knight, even after leaving this chat.",
+                              )
+                        }
                       >
                         <input
                           type="checkbox"
-                          checked={orderedKey === summonKey}
-                          onChange={(e) => setOrderedKey(e.target.checked ? summonKey : null)}
+                          checked={orderedSelection.ordered}
+                          onChange={(e) =>
+                            setManualOrderedChoice({
+                              key: summonKey,
+                              ordered: e.target.checked,
+                            })
+                          }
                         />
                         {gt("In order")}
+                        {orderedSelection.source === "prompt" && (
+                          <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] leading-none text-primary">
+                            {gt("Auto")}
+                          </span>
+                        )}
                       </label>
                     )}
                     {summonedBots.map((bot) => {
