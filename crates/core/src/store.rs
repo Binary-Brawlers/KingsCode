@@ -5912,6 +5912,22 @@ impl CoreStore {
         Ok(id)
     }
 
+    pub async fn assign_process_thread(
+        &self,
+        process_id: &str,
+        thread_id: &str,
+    ) -> Result<(), CoreError> {
+        if let Err(err) = sqlx::query("UPDATE processes SET thread_id = ? WHERE id = ?")
+            .bind(thread_id)
+            .bind(process_id)
+            .execute(self.db.writer())
+            .await
+        {
+            return Err(db_err("assign_process_thread", err));
+        }
+        Ok(())
+    }
+
     pub async fn unregister_process(&self, process_id: &str) -> Result<(), CoreError> {
         if let Err(err) = sqlx::query("DELETE FROM processes WHERE id = ?")
             .bind(process_id)

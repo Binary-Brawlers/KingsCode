@@ -1520,3 +1520,37 @@ async fn codex_live_mcp_tool_approval() {
     );
     assert!(server_dir.path().join("marker").exists(), "{events:#?}");
 }
+
+#[tokio::test]
+async fn codex_warm_agent_and_warm_thread_complete_without_spurious_exits() {
+    let fx = setup().await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    fx.manager.warm_agent(AGENT_ID, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fx.manager.warm_thread(&fx.thread_id, None, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let before = ok_or_panic(fx.store.subscribe_thread(&fx.thread_id, 0).await, "before");
+    assert!(
+        before.initial.events.is_empty(),
+        "warming must not emit timeline events: {:?}",
+        before.initial.events
+    );
+
+    fx.send("hello warmed codex").await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, DurableEvent::SessionExited { .. })),
+        "unexpected SessionExited during warmed codex turn: {events:#?}"
+    );
+    assert!(matches!(events.last(), Some(DurableEvent::TurnCompleted { .. })));
+
+    fx.manager.shutdown_all().await;
+}

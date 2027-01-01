@@ -8518,20 +8518,22 @@ export function createKingsCodeRpcSessionLayer(
           >(),
         };
         /** Reads skills for the enabled agents, globally or for a project folder. */
-        const refreshSkills = (cwd?: string) =>
-          runDaemonRpc<AgentListSkillsResult>("agent.list_skills", {
-            agentIds: selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
-              .filter((agent) => agent.enabled)
-              .map((agent) => agent.id),
+        const refreshSkills = (cwd?: string) => {
+          const requestedIds = selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
+            .filter((agent) => agent.enabled)
+            .map((agent) => agent.id);
+          return runDaemonRpc<AgentListSkillsResult>("agent.list_skills", {
+            agentIds: requestedIds,
             ...(cwd ? { cwd } : {}),
           }).pipe(
             Effect.map(({ agents }) => {
               const byAgent = new Map(agents.map((entry) => [entry.agentId, entry.skills]));
               const hasSkills = agents.some((entry) => entry.skills.length > 0);
               if (cwd) {
-                const had = skillCatalog.workspaces.has(cwd);
+                for (const agentId of requestedIds) {
+                  if (!byAgent.has(agentId)) byAgent.set(agentId, []);
+                }
                 skillCatalog.workspaces.delete(cwd);
-                if (!hasSkills) return had;
                 skillCatalog.workspaces.set(cwd, { checkedAt: Date.now(), byAgent });
                 // Keep the newest few folders.
                 while (skillCatalog.workspaces.size > 16) {
@@ -8552,6 +8554,7 @@ export function createKingsCodeRpcSessionLayer(
               ),
             ),
           );
+        };
         /** Every known skill's file, by name, for the agent the message goes to. */
         const skillPathsFor = (agentId: string | null): ReadonlyMap<string, string> => {
           const paths = new Map<string, string>();
@@ -12614,7 +12617,38 @@ export function createKingsCodeRpcSessionLayer(
                 Effect.map(() => ({ serverTime: isoFromMs(Date.now()) })),
               );
             case WS_METHODS.serverRefreshProviders: {
-              const { cwd } = (payload ?? {}) as { readonly cwd?: string };
+              const { cwd, instanceId, modelCatalogOnly } = (payload ?? {}) as {
+                readonly cwd?: string;
+                readonly instanceId?: string;
+                readonly modelCatalogOnly?: boolean;
+              };
+              const targetAgentIds = () => {
+                const enabled = enabledAgentIds();
+                if (instanceId === undefined) return enabled;
+                const requested = agentIdForInstanceId(instanceId);
+                return enabled.includes(requested) ? [requested] : enabled;
+              };
+              // Per-folder (`cwd`) checks only rescan workspace skills; they must not re-run
+              // `system.env_health` or spawn every provider binary.
+              if (cwd !== undefined) {
+                return refreshSkills(cwd).pipe(
+                  Effect.map(() => {
+                    publishServerConfig();
+                    return { providers: latestServerConfig.providers };
+                  }),
+                );
+              }
+              if (modelCatalogOnly === true) {
+                return Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
+                  concurrency: "unbounded",
+                  discard: true,
+                }).pipe(
+                  Effect.map(() => {
+                    publishServerConfig();
+                    return { providers: latestServerConfig.providers };
+                  }),
+                );
+              }
               return Effect.all([
                 refreshEnvHealth,
                 runDaemonRpc<SystemSettingsGetResult>("system.settings_get").pipe(
@@ -12624,19 +12658,15 @@ export function createKingsCodeRpcSessionLayer(
                   settingsLock.withPermits(1),
                 ),
               ]).pipe(
-                Effect.tap(() => {
-                  // The composer repeats its per-folder (`cwd`) check on its own, and each
-                  // forced probe starts every agent, so only other refreshes force one.
-                  return cwd === undefined
-                    ? Effect.forEach(enabledAgentIds(), (agentId) => probeAgent(agentId, true), {
-                        concurrency: "unbounded",
-                        discard: true,
-                      }).pipe(
-                        Effect.andThen(refreshManagedVersions(true)),
-                        Effect.andThen(() => refreshSkills()),
-                      )
-                    : refreshSkills(cwd);
-                }),
+                Effect.tap(() =>
+                  Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
+                    concurrency: "unbounded",
+                    discard: true,
+                  }).pipe(
+                    Effect.andThen(refreshManagedVersions(true)),
+                    Effect.andThen(() => refreshSkills()),
+                  ),
+                ),
                 Effect.map(() => {
                   publishServerConfig();
                   return { providers: latestServerConfig.providers };

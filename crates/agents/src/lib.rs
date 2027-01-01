@@ -24,8 +24,9 @@ pub mod skills;
 pub mod subq;
 pub mod text_generation;
 mod tool_images;
-mod tool_output;
+pub mod tool_output;
 pub mod usage_limit;
+pub(crate) mod warm_pool;
 pub mod workspace_reservation;
 
 use std::future::Future;

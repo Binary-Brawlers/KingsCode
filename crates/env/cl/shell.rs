@@ -1,14 +1,18 @@
 //! Login-shell environment capture, sanitization, and fallback PATH management.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::collections::hash_map::DefaultHasher;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use kingscode_protocol::{AcpAgentConfig, ProviderKind};
+use parking_lot::Mutex;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tracing::debug;
@@ -329,6 +333,31 @@ fn resolve_agent_command_in_env_for_platform<'a>(
     std::borrow::Cow::Borrowed(command)
 }
 
+const MAX_COMMAND_CACHE_ENTRIES: usize = 256;
+const MAX_CMD_SHIM_BYTES: u64 = 4_096;
+
+fn command_path_cache() -> &'static Mutex<HashMap<(String, u64), PathBuf>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, u64), PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Clears cached `PATH` command lookups.
+pub fn clear_command_resolution_cache() {
+    command_path_cache().lock().clear();
+}
+
+fn env_lookup_fingerprint(env_map: &BTreeMap<String, String>, is_windows: bool) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    is_windows.hash(&mut hasher);
+    env_map.get("PATH").hash(&mut hasher);
+    let pathext = env_map
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATHEXT"))
+        .map(|(_, val)| val.as_str());
+    pathext.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Platform-parameterized command resolution so Windows `PATHEXT` rules can be unit-tested
 /// on any host OS.
 fn resolve_command_in_env_for_platform(
@@ -349,10 +378,30 @@ fn resolve_command_in_env_for_platform(
     let Some(path_val) = env_map.get("PATH") else {
         return None;
     };
+    let fingerprint = env_lookup_fingerprint(env_map, is_windows);
+    let cache_key = (trimmed.to_string(), fingerprint);
+    let cached = command_path_cache().lock().get(&cache_key).cloned();
+    if let Some(cached_path) = cached {
+        let still_valid = if is_windows {
+            is_regular_file(&cached_path)
+        } else {
+            is_executable_file(&cached_path)
+        };
+        if still_valid {
+            return Some(cached_path);
+        }
+        command_path_cache().lock().remove(&cache_key);
+    }
+
     for dir in env::split_paths(path_val) {
         if let Some(found) =
             first_executable_candidate_for_platform(&dir.join(trimmed), env_map, is_windows)
         {
+            let mut cache = command_path_cache().lock();
+            if cache.len() >= MAX_COMMAND_CACHE_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(cache_key, found.clone());
             return Some(found);
         }
     }
@@ -493,6 +542,197 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+fn parse_cmd_tokens(input: &str) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.peek().copied() {
+        if ch.is_whitespace() {
+            let _ = chars.next();
+            continue;
+        }
+        if ch == '"' {
+            let _ = chars.next();
+            let mut token = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == '"' {
+                    closed = true;
+                    break;
+                }
+                token.push(next);
+            }
+            if !closed {
+                return None;
+            }
+            tokens.push(token);
+        } else {
+            let mut token = String::new();
+            while let Some(next) = chars.peek().copied() {
+                if next.is_whitespace() {
+                    break;
+                }
+                let _ = chars.next();
+                token.push(next);
+            }
+            tokens.push(token);
+        }
+    }
+    Some(tokens)
+}
+
+fn is_safe_shim_set_var(trimmed_line: &str) -> bool {
+    let Some(rest) = trimmed_line.get(4..) else {
+        return true;
+    };
+    let rest = rest.trim_start();
+    let rest = match rest.strip_prefix('"') {
+        Some(inner) => inner,
+        None => rest,
+    };
+    let Some((name, _)) = rest.split_once('=') else {
+        return false;
+    };
+    let name = name.trim();
+    name.eq_ignore_ascii_case("dp0")
+        || name.eq_ignore_ascii_case("_prog")
+        || name.eq_ignore_ascii_case("PATHEXT")
+        || name.eq_ignore_ascii_case("NODE_PATH")
+}
+
+fn strip_dp0_prefix(token: &str) -> Option<&str> {
+    let lower = token.to_ascii_lowercase();
+    for prefix in ["%dp0%\\", "%dp0%/", "%~dp0\\", "%~dp0/", "%~dp0"] {
+        if lower.starts_with(prefix) {
+            return token.get(prefix.len()..);
+        }
+    }
+    None
+}
+
+fn is_node_shim_program(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    lower == "%_prog%"
+        || lower == "%dp0%\\node.exe"
+        || lower == "%dp0%/node.exe"
+        || lower == "%~dp0\\node.exe"
+        || lower == "%~dp0/node.exe"
+        || lower == "%~dp0node.exe"
+}
+
+fn is_js_entrypoint(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".cjs")
+}
+
+/// Safely unwraps standard npm/pnpm `.cmd`/`.bat` shims into `(node_exe, args)` so Windows
+/// can invoke Node directly instead of going through `cmd.exe`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unwrap_windows_npm_cmd_shim(
+    shim_path: &Path,
+    env_map: &BTreeMap<String, String>,
+) -> Option<(PathBuf, Vec<String>)> {
+    let ext_ok = shim_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(is_batch_windows_extension_no_dot);
+    if !ext_ok {
+        return None;
+    }
+    let meta = match fs::metadata(shim_path) {
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    if !meta.is_file() || meta.len() > MAX_CMD_SHIM_BYTES {
+        return None;
+    }
+    let content = match fs::read_to_string(shim_path) {
+        Ok(content) => content,
+        Err(_) => return None,
+    };
+    let Some(shim_dir) = shim_path.parent() else {
+        return None;
+    };
+
+    let mut invocation: Option<(Vec<String>, String)> = None;
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let upper = trimmed.to_ascii_uppercase();
+        if upper.starts_with("SET ") && !is_safe_shim_set_var(trimmed) {
+            return None;
+        }
+        // npm emits `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\..." %*`
+        let candidate = match trimmed.rsplit('&').next() {
+            Some(part) => part.trim(),
+            None => trimmed,
+        };
+        if !candidate.ends_with("%*") {
+            continue;
+        }
+        let without_args = candidate.trim_end_matches("%*").trim();
+        let Some(tokens) = parse_cmd_tokens(without_args) else {
+            return None;
+        };
+        let Some(first) = tokens.first() else {
+            continue;
+        };
+        if !is_node_shim_program(first) {
+            continue;
+        }
+        let Some(rest) = tokens.get(1..) else {
+            continue;
+        };
+        let Some((script_token, flag_tokens)) = rest.split_last() else {
+            continue;
+        };
+        let mut flags = Vec::with_capacity(flag_tokens.len());
+        for flag in flag_tokens {
+            if !flag.starts_with('-') || flag.contains('%') {
+                return None;
+            }
+            flags.push(flag.clone());
+        }
+        let Some(rel_script) = strip_dp0_prefix(script_token) else {
+            return None;
+        };
+        if rel_script.is_empty() || rel_script.contains('%') || !is_js_entrypoint(rel_script) {
+            return None;
+        }
+        let mut script_path = shim_dir.to_path_buf();
+        for part in rel_script.split(['\\', '/']) {
+            if !part.is_empty() {
+                script_path.push(part);
+            }
+        }
+        if !is_regular_file(&script_path) {
+            return None;
+        }
+        invocation = Some((flags, script_path.to_string_lossy().into_owned()));
+    }
+
+    let Some((flags, script_arg)) = invocation else {
+        return None;
+    };
+    let local_node = shim_dir.join("node.exe");
+    let node_exe = if is_regular_file(&local_node) {
+        local_node
+    } else {
+        let Some(node) = resolve_command_in_env_for_platform("node", env_map, true) else {
+            return None;
+        };
+        node
+    };
+    let mut args = flags;
+    args.push(script_arg);
+    Some((node_exe, args))
+}
+
+fn is_batch_windows_extension_no_dot(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
+}
+
 /// Builds a `tokio::process::Command` for an already-resolved executable path,
 /// setting `CREATE_NO_WINDOW` on Windows to avoid spawning visible console windows.
 pub fn tokio_command_for_program(program: &Path) -> Command {
@@ -503,9 +743,19 @@ pub fn tokio_command_for_program(program: &Path) -> Command {
 
 /// Resolves `command` via `resolve_command_in_env` (falling back to the raw `command`
 /// if not found so spawn error reporting stays accurate) and configures Windows
-/// `CREATE_NO_WINDOW`.
+/// `CREATE_NO_WINDOW`. On Windows, standard npm/pnpm `.cmd`/`.bat` shims are unwrapped
+/// to invoke `node.exe` directly without going through `cmd.exe`.
 pub fn resolved_tokio_command(command: &str, env_map: &BTreeMap<String, String>) -> Command {
-    let program = match resolve_command_in_env(command, env_map) {
+    let resolved_opt = resolve_command_in_env(command, env_map);
+    #[cfg(windows)]
+    if let Some(ref resolved_path) = resolved_opt
+        && let Some((node_exe, shim_args)) = unwrap_windows_npm_cmd_shim(resolved_path, env_map)
+    {
+        let mut cmd = tokio_command_for_program(&node_exe);
+        cmd.args(shim_args);
+        return cmd;
+    }
+    let program = match resolved_opt {
         Some(path) => path,
         None => PathBuf::from(command),
     };
@@ -691,13 +941,14 @@ pub async fn capture_login_env(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::env;
     use std::fs;
     use std::path::Path;
 
     use super::{
-        extract_sentinel_env, normalize_windows_env, parse_nul_env,
-        resolve_agent_command_in_env_for_platform, resolve_command_in_env_for_platform,
-        sanitize_env,
+        clear_command_resolution_cache, extract_sentinel_env, normalize_windows_env,
+        parse_nul_env, resolve_agent_command_in_env_for_platform,
+        resolve_command_in_env_for_platform, sanitize_env, unwrap_windows_npm_cmd_shim,
     };
 
     #[test]
@@ -1043,5 +1294,122 @@ mod tests {
             resolve_agent_command_in_env_for_platform("/custom/bin/codex", &only_acp_env, true),
             "/custom/bin/codex"
         );
+    }
+
+    #[test]
+    fn path_resolution_cache_recovers_after_binary_moves() {
+        clear_command_resolution_cache();
+        let temp = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("failed to create tempdir: {err}"),
+        };
+        let first_dir = temp.path().join("first");
+        let second_dir = temp.path().join("second");
+        for dir in [&first_dir, &second_dir] {
+            if let Err(err) = fs::create_dir_all(dir) {
+                panic!("failed to create dir: {err}");
+            }
+        }
+        let first_bin = first_dir.join("cacheprobe.exe");
+        let second_bin = second_dir.join("cacheprobe.exe");
+        if let Err(err) = fs::write(&first_bin, "MZ") {
+            panic!("failed to write first binary: {err}");
+        }
+        let joined = match env::join_paths([&first_dir, &second_dir]) {
+            Ok(path) => path,
+            Err(err) => panic!("failed to join paths: {err}"),
+        };
+        let mut env_map = BTreeMap::new();
+        env_map.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+
+        assert_eq!(
+            resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
+            Some(first_bin.clone())
+        );
+        // Repeat hits cache cleanly.
+        assert_eq!(
+            resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
+            Some(first_bin.clone())
+        );
+
+        // Removing the cached file and adding it to a later PATH dir invalidates and recovers.
+        if let Err(err) = fs::remove_file(&first_bin) {
+            panic!("failed to remove first binary: {err}");
+        }
+        if let Err(err) = fs::write(&second_bin, "MZ") {
+            panic!("failed to write second binary: {err}");
+        }
+        assert_eq!(
+            resolve_command_in_env_for_platform("cacheprobe", &env_map, true),
+            Some(second_bin)
+        );
+    }
+
+    #[test]
+    fn unwrap_windows_npm_cmd_shim_handles_standard_flags_and_rejects_custom_scripts() {
+        let temp = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("failed to create tempdir: {err}"),
+        };
+        let dir = temp.path();
+        let node_exe = dir.join("node.exe");
+        let script = dir.join("node_modules").join("pkg").join("cli.js");
+        if let Some(parent) = script.parent()
+            && let Err(err) = fs::create_dir_all(parent)
+        {
+            panic!("failed to create script dir: {err}");
+        }
+        if let Err(err) = fs::write(&node_exe, "MZ") {
+            panic!("failed to write node.exe: {err}");
+        }
+        if let Err(err) = fs::write(&script, "console.log('ok');\n") {
+            panic!("failed to write cli.js: {err}");
+        }
+        let env_map = BTreeMap::new();
+
+        // Standard npm shim.
+        let npm_shim = dir.join("tool.cmd");
+        let npm_body = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\pkg\\cli.js\" %*\r\n";
+        if let Err(err) = fs::write(&npm_shim, npm_body) {
+            panic!("failed to write npm shim: {err}");
+        }
+        assert_eq!(
+            unwrap_windows_npm_cmd_shim(&npm_shim, &env_map),
+            Some((node_exe.clone(), vec![script.to_string_lossy().into_owned()]))
+        );
+
+        // pnpm-style shim with leading static node flags.
+        let pnpm_shim = dir.join("pnpm-tool.cmd");
+        let pnpm_body = "@SETLOCAL\r\n\"%~dp0\\node.exe\" --no-warnings --max-old-space-size=4096 \"%~dp0\\node_modules\\pkg\\cli.js\" %*\r\n";
+        if let Err(err) = fs::write(&pnpm_shim, pnpm_body) {
+            panic!("failed to write pnpm shim: {err}");
+        }
+        assert_eq!(
+            unwrap_windows_npm_cmd_shim(&pnpm_shim, &env_map),
+            Some((
+                node_exe.clone(),
+                vec![
+                    "--no-warnings".to_string(),
+                    "--max-old-space-size=4096".to_string(),
+                    script.to_string_lossy().into_owned(),
+                ]
+            ))
+        );
+
+        // Custom batch script setting arbitrary env var is rejected.
+        let custom_shim = dir.join("custom.cmd");
+        let custom_body = "@ECHO off\r\nSET FOO=bar\r\n\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\pkg\\cli.js\" %*\r\n";
+        if let Err(err) = fs::write(&custom_shim, custom_body) {
+            panic!("failed to write custom shim: {err}");
+        }
+        assert_eq!(unwrap_windows_npm_cmd_shim(&custom_shim, &env_map), None);
+
+        // Shim targeting a missing script is rejected.
+        let missing_shim = dir.join("missing.cmd");
+        let missing_body = "\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\pkg\\nope.js\" %*\r\n";
+        if let Err(err) = fs::write(&missing_shim, missing_body) {
+            panic!("failed to write missing shim: {err}");
+        }
+        assert_eq!(unwrap_windows_npm_cmd_shim(&missing_shim, &env_map), None);
     }
 }

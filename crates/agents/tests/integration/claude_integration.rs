@@ -1221,6 +1221,124 @@ async fn claude_turn_runs_checkpoint_hooks_before_reporting_the_end() {
     fx.manager.shutdown_all().await;
 }
 
+struct DelayedHook {
+    delay: Duration,
+    calls: Mutex<Vec<String>>,
+}
+
+impl TurnCheckpointHook for DelayedHook {
+    fn before_turn(
+        &self,
+        _thread_id: String,
+        turn_id: String,
+        _cwd: PathBuf,
+    ) -> CheckpointFuture<PreCheckpointOutcome> {
+        let delay = self.delay;
+        self.calls.lock().push(format!("pre-start:{turn_id}"));
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            Some(PreCheckpointOutcome {
+                head_sha: None,
+                pre_commit_sha: Some(PRE_SHA.to_string()),
+                pre_index_sha: None,
+                pre_ref: Some(format!("refs/kingscode/checkpoints/t/{turn_id}/pre")),
+                status: "captured".to_string(),
+                warning: None,
+            })
+        })
+    }
+
+    fn after_turn(
+        &self,
+        _thread_id: String,
+        turn_id: String,
+        _cwd: PathBuf,
+        pre_commit_sha: Option<String>,
+    ) -> CheckpointFuture<PostCheckpointOutcome> {
+        self.calls.lock().push(format!(
+            "post:{turn_id}:{}",
+            pre_commit_sha.is_some_and(|sha| sha == PRE_SHA)
+        ));
+        Box::pin(async move {
+            Some(PostCheckpointOutcome {
+                post_commit_sha: Some(POST_SHA.to_string()),
+                post_ref: None,
+                files: Vec::new(),
+                status: "captured".to_string(),
+                warning: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn claude_delayed_pre_checkpoint_completes_before_turn_finishes_and_interrupts_cleanly() {
+    let hook = Arc::new(DelayedHook {
+        delay: Duration::from_millis(200),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fx = setup(Some(hook.clone())).await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    fx.send("checkpointed").await;
+    let items = collect_until(&mut sub.live_rx, is_turn_end).await;
+    let events = durable_events(&items);
+    let stages: Vec<&str> = events
+        .iter()
+        .filter_map(|ev| match ev {
+            DurableEvent::CheckpointCaptured { stage, .. } => Some(stage.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stages, ["pre", "post"]);
+    let thread = ok_or_panic(fx.store.get_thread(&fx.thread_id).await, "get_thread");
+    let Some(turn_id) = thread.latest_turn_id else {
+        panic!("no turn");
+    };
+    let turn = match ok_or_panic(fx.store.get_turn(&turn_id).await, "get_turn") {
+        Some(turn) => turn,
+        None => panic!("turn missing"),
+    };
+    assert_eq!(turn.pre_turn_commit_sha.as_deref(), Some(PRE_SHA));
+    assert_eq!(
+        hook.calls.lock().clone(),
+        vec![
+            format!("pre-start:{turn_id}"),
+            format!("post:{turn_id}:true")
+        ]
+    );
+    fx.manager.shutdown_all().await;
+
+    // Now verify interrupting while a slow pre-turn checkpoint is still pending ends promptly.
+    let slow_hook = Arc::new(DelayedHook {
+        delay: Duration::from_secs(5),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fx2 = setup(Some(slow_hook)).await;
+    let mut sub2 = ok_or_panic(
+        fx2.store.subscribe_thread(&fx2.thread_id, 0).await,
+        "subscribe 2",
+    );
+    fx2.send("checkpointed").await;
+    let started = tokio::time::Instant::now();
+    ok_or_panic(fx2.manager.interrupt_turn(&fx2.thread_id).await, "interrupt");
+    let items2 = collect_until(&mut sub2.live_rx, is_turn_end).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "interrupt waited for slow pre-turn checkpoint: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        durable_events(&items2)
+            .iter()
+            .any(|ev| matches!(ev, DurableEvent::TurnInterrupted { .. }))
+    );
+    fx2.manager.shutdown_all().await;
+}
+
 /// Points the manager at a shell wrapper that records the CLI arguments and its own pid
 /// (kept by `exec`) before running `fake-claude-cli`. Returns `(args file, pid file)`.
 #[cfg(unix)]
@@ -2006,6 +2124,71 @@ async fn claude_interrupt_cancels_pending_network_retry_immediately() {
             ProviderRetryStatus::Interrupted
         ]
     );
+
+    fx.manager.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn claude_model_only_switch_uses_live_set_model_and_warm_thread_reuses_process() {
+    let fx = setup(None).await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    // Pre-warming spawns Claude without creating a turn or timeline events.
+    fx.manager
+        .warm_thread(&fx.thread_id, Some("opus".to_string()), None)
+        .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let replay_before = ok_or_panic(fx.store.subscribe_thread(&fx.thread_id, 0).await, "replay");
+    assert!(
+        replay_before.initial.events.is_empty(),
+        "warm_thread must not emit timeline events: {:?}",
+        replay_before.initial.events
+    );
+    let warmed_pid = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let procs = ok_or_panic(fx.store.list_processes().await, "list_processes");
+            if let Some(proc) = procs.iter().find(|p| p.thread_id.as_deref() == Some(&fx.thread_id)) {
+                break proc.leader_pid;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!("warmed Claude process was not registered");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    };
+
+    // First real turn claims the warmed process (same PID).
+    let first_report = fx
+        .report_args(&mut sub.live_rx, Some("opus"), Vec::new())
+        .await;
+    assert_eq!(first_report.get("pid"), Some(&json!(warmed_pid)));
+    assert_eq!(first_report.get("model"), Some(&json!("opus")));
+
+    // Model-only switch sends control_request `set_model` on the SAME CLI process (same PID).
+    let second_report = fx
+        .report_args(&mut sub.live_rx, Some("sonnet"), Vec::new())
+        .await;
+    assert_eq!(second_report.get("pid"), Some(&json!(warmed_pid)));
+    assert_eq!(second_report.get("model"), Some(&json!("sonnet")));
+
+    // Changing effort requires a launch flag, so it respawns cleanly.
+    let third_report = fx
+        .report_args(
+            &mut sub.live_rx,
+            Some("sonnet"),
+            vec![AgentConfigValue {
+                config_id: "effort".to_string(),
+                value: "high".to_string(),
+            }],
+        )
+        .await;
+    assert_eq!(third_report.get("model"), Some(&json!("sonnet")));
+    assert_eq!(third_report.get("effort"), Some(&json!("high")));
+    assert_ne!(third_report.get("pid"), Some(&json!(warmed_pid)));
 
     fx.manager.shutdown_all().await;
 }

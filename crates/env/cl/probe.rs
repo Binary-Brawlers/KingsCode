@@ -239,7 +239,27 @@ async fn probe_tool_with_timeout(
             error: Some(format!("'{command}' was not found on PATH")),
         };
     };
+    probe_resolved_path_with_timeout(
+        name,
+        command,
+        resolved_path,
+        version_args,
+        env_map,
+        check_git_min,
+        timeout,
+    )
+    .await
+}
 
+async fn probe_resolved_path_with_timeout(
+    name: &str,
+    command: &str,
+    resolved_path: PathBuf,
+    version_args: &[&str],
+    env_map: &BTreeMap<String, String>,
+    check_git_min: bool,
+    timeout: Duration,
+) -> ToolProbeStatus {
     let path_str = resolved_path.to_string_lossy().into_owned();
     let mut cmd = tokio_command_for_program(&resolved_path);
     cmd.args(version_args)
@@ -405,6 +425,29 @@ pub async fn probe_environment(
     .await
 }
 
+fn canonical_probe_key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+fn clone_probe_for(template: &ToolProbeStatus, name: &str, command: &str) -> ToolProbeStatus {
+    ToolProbeStatus {
+        name: name.to_string(),
+        command: command.to_string(),
+        found: template.found,
+        path: template.path.clone(),
+        version: template.version.clone(),
+        meets_minimum: template.meets_minimum,
+        error: template.error.clone(),
+    }
+}
+
 async fn probe_environment_with_timeout(
     login_shell: &str,
     env_map: &BTreeMap<String, String>,
@@ -414,7 +457,26 @@ async fn probe_environment_with_timeout(
     timeout: Duration,
 ) -> EnvHealth {
     let mut probed_slots: Vec<Option<ToolProbeStatus>> = vec![None; acp_agents.len()];
-    let mut join_set: tokio::task::JoinSet<(usize, ToolProbeStatus)> = tokio::task::JoinSet::new();
+    // Map each unique resolved executable path to one probe task so duplicate entries
+    // (such as built-in `claude` plus `claude-code` or extra Claude accounts) spawn once.
+    let mut unique_targets: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut key_to_target: BTreeMap<String, usize> = BTreeMap::new();
+    let mut agent_target_idx: Vec<Option<usize>> = vec![None; acp_agents.len()];
+
+    let mut register_target = |name: &str, command: &str, path: PathBuf| -> usize {
+        let key = canonical_probe_key(&path);
+        if let Some(&existing) = key_to_target.get(&key) {
+            return existing;
+        }
+        let target_idx = unique_targets.len();
+        unique_targets.push((name.to_string(), command.to_string(), path));
+        key_to_target.insert(key, target_idx);
+        target_idx
+    };
+
+    let claude_resolved = resolve_command_in_env("claude", env_map);
+    let claude_target_idx = claude_resolved
+        .map(|path| register_target("Claude Code", "claude", path));
 
     for (idx, agent) in acp_agents.iter().enumerate() {
         if !agent.enabled {
@@ -449,39 +511,88 @@ async fn probe_environment_with_timeout(
             }
             continue;
         }
-        let display_name = agent.display_name.clone();
-        let command = agent.command.clone();
+        let effective_command = resolve_agent_command_in_env(&agent.command, env_map).into_owned();
+        let Some(resolved_path) = resolve_command_in_env(&effective_command, env_map) else {
+            if let Some(slot) = probed_slots.get_mut(idx) {
+                *slot = Some(ToolProbeStatus {
+                    name: agent.display_name.clone(),
+                    command: agent.command.clone(),
+                    found: false,
+                    path: None,
+                    version: None,
+                    meets_minimum: false,
+                    error: Some(format!("'{effective_command}' was not found on PATH")),
+                });
+            }
+            continue;
+        };
+        let target_idx = register_target(&agent.display_name, &effective_command, resolved_path);
+        if let Some(slot) = agent_target_idx.get_mut(idx) {
+            *slot = Some(target_idx);
+        }
+    }
+
+    let mut join_set: tokio::task::JoinSet<(usize, ToolProbeStatus)> = tokio::task::JoinSet::new();
+    for (target_idx, (display_name, effective_command, resolved_path)) in
+        unique_targets.into_iter().enumerate()
+    {
         let env_cloned = env_map.clone();
         join_set.spawn(async move {
-            let effective_command =
-                resolve_agent_command_in_env(&command, &env_cloned).into_owned();
-            let mut status = probe_tool_with_timeout(
+            let status = probe_resolved_path_with_timeout(
                 &display_name,
                 &effective_command,
+                resolved_path,
                 &["--version"],
                 &env_cloned,
                 false,
                 timeout,
             )
             .await;
-            status.command = command;
-            (idx, status)
+            (target_idx, status)
         });
     }
 
-    let (git, mut claude, gh, node) = tokio::join!(
+    let (git, gh, node) = tokio::join!(
         probe_tool_with_timeout("Git", "git", &["--version"], env_map, true, timeout),
-        probe_tool_with_timeout(
-            "Claude Code",
-            "claude",
-            &["--version"],
-            env_map,
-            false,
-            timeout
-        ),
         probe_tool_with_timeout("GitHub CLI", "gh", &["--version"], env_map, false, timeout),
         probe_tool_with_timeout("Node.js", "node", &["--version"], env_map, false, timeout),
     );
+
+    let mut target_results: BTreeMap<usize, ToolProbeStatus> = BTreeMap::new();
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok((target_idx, status)) => {
+                target_results.insert(target_idx, status);
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "ACP agent probe task failed");
+            }
+        }
+    }
+
+    let mut claude = match claude_target_idx {
+        Some(target_idx) => match target_results.get(&target_idx) {
+            Some(status) => clone_probe_for(status, "Claude Code", "claude"),
+            None => ToolProbeStatus {
+                name: "Claude Code".to_string(),
+                command: "claude".to_string(),
+                found: false,
+                path: None,
+                version: None,
+                meets_minimum: false,
+                error: Some("Probe task failed unexpectedly".to_string()),
+            },
+        },
+        None => ToolProbeStatus {
+            name: "Claude Code".to_string(),
+            command: "claude".to_string(),
+            found: false,
+            path: None,
+            version: None,
+            meets_minimum: false,
+            error: Some("'claude' was not found on PATH".to_string()),
+        },
+    };
 
     if claude.found && claude.error.is_none() {
         let version_str = match claude.version.as_deref() {
@@ -502,16 +613,12 @@ async fn probe_environment_with_timeout(
         }
     }
 
-    while let Some(joined) = join_set.join_next().await {
-        match joined {
-            Ok((idx, status)) => {
-                if let Some(slot) = probed_slots.get_mut(idx) {
-                    *slot = Some(status);
-                }
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "ACP agent probe task failed");
-            }
+    for (idx, agent) in acp_agents.iter().enumerate() {
+        if let Some(Some(target_idx)) = agent_target_idx.get(idx)
+            && let Some(status) = target_results.get(target_idx)
+            && let Some(slot) = probed_slots.get_mut(idx)
+        {
+            *slot = Some(clone_probe_for(status, &agent.display_name, &agent.command));
         }
     }
 
@@ -1141,5 +1248,100 @@ mod tests {
         );
         assert_eq!(codex.version.as_deref(), Some("codex-cli 0.177.1"));
         assert_eq!(codex.error, None);
+    }
+
+    #[tokio::test]
+    async fn deduplicates_version_probes_for_shared_claude_binary() {
+        let temp = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("failed to create tempdir: {err}"),
+        };
+        let bin_dir = temp.path().join("bin");
+        if let Err(err) = fs::create_dir_all(&bin_dir) {
+            panic!("failed to create bin dir: {err}");
+        }
+        let counter_path = temp.path().join("invocations.log");
+        #[cfg(windows)]
+        {
+            let claude_cmd = bin_dir.join("claude.cmd");
+            let script = format!(
+                "@echo off\r\necho x>>\"{}\"\r\necho 2.1.358 (Claude Code)\r\n",
+                counter_path.display()
+            );
+            if let Err(err) = fs::write(&claude_cmd, script) {
+                panic!("write claude.cmd: {err}");
+            }
+        }
+        #[cfg(unix)]
+        {
+            let claude_sh = bin_dir.join("claude");
+            let script = format!(
+                "#!/bin/sh\necho x >> '{}'\necho '2.1.358 (Claude Code)'\n",
+                counter_path.display()
+            );
+            write_test_script(&claude_sh, &script);
+        }
+
+        let mut env_map = BTreeMap::new();
+        env_map.insert("PATH".to_string(), bin_dir.to_string_lossy().into_owned());
+        #[cfg(windows)]
+        {
+            if let Ok(comspec) = std::env::var("COMSPEC") {
+                env_map.insert("COMSPEC".to_string(), comspec);
+            }
+            if let Ok(system_root) = std::env::var("SystemRoot") {
+                env_map.insert("SystemRoot".to_string(), system_root);
+            }
+        }
+
+        let agents = vec![
+            AcpAgentConfig {
+                id: "claude-code".to_string(),
+                display_name: "Claude Code".to_string(),
+                command: "claude".to_string(),
+                args: Vec::new(),
+                default_model: Some("default".to_string()),
+                enabled: true,
+                provider: ProviderKind::ClaudeCode,
+                env: Vec::new(),
+            },
+            AcpAgentConfig {
+                id: "claude-work".to_string(),
+                display_name: "Claude Work".to_string(),
+                command: "claude".to_string(),
+                args: Vec::new(),
+                default_model: Some("default".to_string()),
+                enabled: true,
+                provider: ProviderKind::ClaudeCode,
+                env: Vec::new(),
+            },
+        ];
+
+        let health = probe_environment_with_timeout(
+            "shell",
+            &env_map,
+            &agents,
+            false,
+            None,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        assert!(health.claude.found);
+        assert_eq!(health.claude.version.as_deref(), Some("2.1.358 (Claude Code)"));
+        assert_eq!(health.acp_agents.len(), 2);
+        for slot in &health.acp_agents {
+            assert!(slot.found);
+            assert_eq!(slot.version.as_deref(), Some("2.1.358 (Claude Code)"));
+        }
+        let log = match fs::read_to_string(&counter_path) {
+            Ok(text) => text,
+            Err(err) => panic!("read counter file: {err}"),
+        };
+        assert_eq!(
+            log.lines().count(),
+            1,
+            "shared claude binary should only be spawned once, got: {log:?}"
+        );
     }
 }

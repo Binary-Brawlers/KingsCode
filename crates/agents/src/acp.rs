@@ -62,6 +62,21 @@ pub(crate) const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 const MAX_PLAN_FILE_BYTES: u64 = 1024 * 1024;
 const PLAN_MODE_FALLBACK_INSTRUCTION: &str = "Plan mode is active. Analyze the task, inspect relevant files read-only, and present a step-by-step plan without editing files or running destructive or mutating commands.";
 
+/// Pre-turn checkpoint SHA: already captured, or still running alongside agent startup.
+pub enum PreCheckpoint {
+    Ready(Option<String>),
+    Pending(oneshot::Receiver<Option<String>>),
+}
+
+impl PreCheckpoint {
+    pub(crate) fn split(self) -> (Option<String>, Option<oneshot::Receiver<Option<String>>>) {
+        match self {
+            Self::Ready(sha) => (sha, None),
+            Self::Pending(rx) => (None, Some(rx)),
+        }
+    }
+}
+
 /// Commands dispatched to a thread's single Session Actor (ACP or native Claude Code).
 pub enum SessionCommand {
     SendPrompt {
@@ -72,7 +87,7 @@ pub enum SessionCommand {
         config_values: Vec<AgentConfigValue>,
         interaction_mode: InteractionMode,
         /// Pre-turn checkpoint commit, passed back to the post-turn checkpoint hook.
-        pre_commit_sha: Option<String>,
+        pre_checkpoint: PreCheckpoint,
     },
     /// Extra user input for the running turn. Only actors that report mid-turn input support
     /// (native Claude Code) act on it; ACP actors reject it. `reply` gets `true` only once the
@@ -110,6 +125,8 @@ pub enum SessionCommand {
     ReportIdleState {
         reply: oneshot::Sender<SessionIdleState>,
     },
+    /// Speculatively spawns the agent process and runs its handshake without starting a turn.
+    Warm,
 }
 
 /// What a Session Actor reports for idle eviction.
@@ -575,7 +592,8 @@ pub(crate) struct RunningProcess {
     child: Child,
     pgid: i64,
     pub(crate) leader_pid: u32,
-    process_row_id: String,
+    process_row_id: Option<String>,
+    register_task: Option<tokio::task::JoinHandle<String>>,
     pub(crate) stdin_tx: Option<mpsc::Sender<String>>,
     pub(crate) stdout_rx: mpsc::Receiver<Result<String, String>>,
     pub(crate) stderr_tail: Arc<Mutex<String>>,
@@ -593,6 +611,55 @@ pub(crate) struct RunningProcess {
 }
 
 impl RunningProcess {
+    pub(crate) fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    async fn resolve_process_row_id(&mut self) -> String {
+        if let Some(ref id) = self.process_row_id {
+            return id.clone();
+        }
+        let id = match self.register_task.take() {
+            Some(task) => match task.await {
+                Ok(id) => id,
+                Err(_) => String::new(),
+            },
+            None => String::new(),
+        };
+        self.process_row_id = Some(id.clone());
+        id
+    }
+
+    pub(crate) fn bind_thread(&mut self, store: &CoreStore, thread_id: &str) {
+        let tid = thread_id.to_string();
+        let store = store.clone();
+        if let Some(ref id) = self.process_row_id {
+            if !id.is_empty() {
+                let row_id = id.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = store.assign_process_thread(&row_id, &tid).await {
+                        warn!(error = %err, "failed to bind standby process row to thread");
+                    }
+                });
+            }
+            return;
+        }
+        if let Some(task) = self.register_task.take() {
+            self.register_task = Some(tokio::spawn(async move {
+                let row_id = match task.await {
+                    Ok(id) => id,
+                    Err(_) => String::new(),
+                };
+                if !row_id.is_empty()
+                    && let Err(err) = store.assign_process_thread(&row_id, &tid).await
+                {
+                    warn!(error = %err, "failed to bind standby process row to thread");
+                }
+                row_id
+            }));
+        }
+    }
+
     /// Closes stdin, waits for a clean exit, then escalates signals. Returns the exit code.
     pub(crate) async fn terminate(&mut self, store: &CoreStore) -> Option<i32> {
         // Close stdin so clean agents exit on EOF before escalating signals.
@@ -600,7 +667,10 @@ impl RunningProcess {
 
         match tokio::time::timeout(SHUTDOWN_GRACE, self.child.wait()).await {
             Ok(Ok(status)) => {
-                let _ = store.unregister_process(&self.process_row_id).await;
+                let row_id = self.resolve_process_row_id().await;
+                if !row_id.is_empty() {
+                    let _ = store.unregister_process(&row_id).await;
+                }
                 status.code()
             }
             _ => self.force_kill(store).await,
@@ -610,12 +680,13 @@ impl RunningProcess {
     /// Runs the signal escalation ladder right away, without waiting for a clean exit.
     pub(crate) async fn force_kill(&mut self, store: &CoreStore) -> Option<i32> {
         self.stdin_tx = None;
+        let row_id = self.resolve_process_row_id().await;
         escalate_and_reap(
             &mut self.child,
             self.pgid,
             self.leader_pid,
             store,
-            &self.process_row_id,
+            &row_id,
         )
         .await
     }
@@ -867,22 +938,26 @@ pub(crate) async fn spawn_acp_process(
     };
     let pgid = i64::from(leader_pid);
     let leader_start_time = capture_leader_start_time_async(leader_pid).await;
-    let process_row_id = match store
-        .register_process(
-            thread_id,
-            "agent",
-            pgid,
-            i64::from(leader_pid),
-            leader_start_time,
-        )
-        .await
-    {
-        Ok(id) => id,
-        Err(err) => {
-            warn!(error = %err, "failed to register agent process in SQLite");
-            String::new()
+    let register_store = store.clone();
+    let register_thread_id = thread_id.map(str::to_string);
+    let register_task = tokio::spawn(async move {
+        match register_store
+            .register_process(
+                register_thread_id.as_deref(),
+                "agent",
+                pgid,
+                i64::from(leader_pid),
+                leader_start_time,
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => {
+                warn!(error = %err, "failed to register agent process in SQLite");
+                String::new()
+            }
         }
-    };
+    });
 
     let (stdin_tx, mut stdin_rx) = mpsc::channel::<String>(256);
     if let Some(mut stdin) = child.stdin.take() {
@@ -952,7 +1027,8 @@ pub(crate) async fn spawn_acp_process(
         child,
         pgid,
         leader_pid,
-        process_row_id,
+        process_row_id: None,
+        register_task: Some(register_task),
         stdin_tx: Some(stdin_tx),
         stdout_rx,
         stderr_tail,
@@ -995,7 +1071,8 @@ pub enum TurnOutcome {
 pub type TurnEndedHook = Arc<dyn Fn(String, String, TurnOutcome) + Send + Sync>;
 
 /// Spawns a non-blocking ACP Session Actor for a thread.
-pub fn spawn_acp_session_actor(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_acp_session_actor(
     config: AcpLaunchConfig,
     store: CoreStore,
     active_turns: Arc<AtomicUsize>,
@@ -1003,6 +1080,7 @@ pub fn spawn_acp_session_actor(
     turn_ended_hook: Option<TurnEndedHook>,
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
 ) -> mpsc::Sender<SessionCommand> {
     let (cmd_tx, cmd_rx) = mpsc::channel::<SessionCommand>(64);
     tokio::spawn(async move {
@@ -1015,7 +1093,9 @@ pub fn spawn_acp_session_actor(
             turn_ended_hook,
             checkpoint_hook,
             mcp_provider,
+            warm_pool,
             process: None,
+            warming: false,
             acp_session_id: None,
             supports_load: false,
             supports_resume: false,
@@ -1028,6 +1108,7 @@ pub fn spawn_acp_session_actor(
             pending_user_inputs: HashMap::new(),
             active_turn: None,
             queued_prompt: None,
+            pending_pre_checkpoint: None,
             pending_retry: None,
             interrupt_deadline: None,
             desired_model,
@@ -1068,7 +1149,10 @@ struct AcpActor {
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's MCP server, when the agent can reach it.
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
     process: Option<RunningProcess>,
+    /// True while a speculative `SessionCommand::Warm` spawn is active with no turn yet.
+    warming: bool,
     acp_session_id: Option<String>,
     supports_load: bool,
     supports_resume: bool,
@@ -1082,6 +1166,7 @@ struct AcpActor {
     pending_user_inputs: HashMap<String, PendingUserInputEntry>,
     active_turn: Option<ActiveTurnState>,
     queued_prompt: Option<QueuedPrompt>,
+    pending_pre_checkpoint: Option<oneshot::Receiver<Option<String>>>,
     pending_retry: Option<PendingAcpRetry>,
     interrupt_deadline: Option<Instant>,
     /// The thread's chosen model, kept across process respawns so a fresh ACP process
@@ -1510,6 +1595,16 @@ impl AcpActor {
     ) {
         self.pending_retry = None;
         self.queued_prompt = None;
+        self.pending_pre_checkpoint = None;
+        if self.active_turn.is_none() && self.warming {
+            debug!(
+                thread_id = %self.config.thread_id,
+                error = %message,
+                "ACP warm-up failed"
+            );
+            self.warming = false;
+            return;
+        }
         if let Some(mut turn) = self.active_turn.take() {
             turn.pending_inline_network_error = None;
             self.resolve_active_retry(&mut turn, ProviderRetryStatus::Failed)
@@ -1557,6 +1652,7 @@ impl AcpActor {
     async fn interrupt_active_turn(&mut self, reason: &str) {
         self.pending_retry = None;
         self.queued_prompt = None;
+        self.pending_pre_checkpoint = None;
         if let Some(mut turn) = self.active_turn.take() {
             self.flush_pending_inline_warning_as_text(&mut turn).await;
             self.resolve_active_retry(&mut turn, ProviderRetryStatus::Interrupted)
@@ -1652,8 +1748,52 @@ impl AcpActor {
         }
     }
 
+    async fn launch_or_claim_process(&mut self, launch_model: Option<&str>) -> Result<(), String> {
+        let spawn_env =
+            env_with_codex_acp_model(&self.config.command, &self.config.env, launch_model);
+        if let Some(pool) = self.warm_pool.clone() {
+            let key = crate::warm_pool::WarmKey::acp(
+                &self.config.command,
+                &self.config.args,
+                &spawn_env,
+            );
+            if let Some(mut warm) = pool.take_acp(&key).await {
+                warm.process.bind_thread(&self.store, &self.config.thread_id);
+                self.process = Some(warm.process);
+                self.supports_load = warm.supports_load;
+                self.supports_resume = warm.supports_resume;
+                self.supports_mcp_http = warm.supports_mcp_http;
+                self.supports_image_prompts = warm.supports_image_prompts;
+                self.open_session().await;
+                return Ok(());
+            }
+        }
+        let proc_state = spawn_acp_process(
+            &self.config.command,
+            &self.config.args,
+            &self.config.cwd,
+            &spawn_env,
+            Some(&self.config.thread_id),
+            &self.store,
+        )
+        .await;
+        match proc_state {
+            Ok(proc_state) => {
+                self.process = Some(proc_state);
+                self.send_request(
+                    "initialize",
+                    initialize_params(),
+                    OutgoingRpcKind::Initialize,
+                )
+                .await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     async fn start_or_send_prompt(&mut self, prompt: QueuedPrompt) {
         self.pending_retry = None;
+        self.warming = false;
         self.increment_active_turns();
         self.active_turn = Some(ActiveTurnState::new(
             prompt.turn_id.clone(),
@@ -1676,38 +1816,11 @@ impl AcpActor {
             .as_ref()
             .and_then(|queued| queued.requested_model.as_deref())
         {
-            Some(model) => Some(model),
-            None => self.desired_model.as_deref(),
+            Some(model) => Some(model.to_string()),
+            None => self.desired_model.clone(),
         };
-        let spawn_env =
-            env_with_codex_acp_model(&self.config.command, &self.config.env, launch_model);
-
-        match spawn_acp_process(
-            &self.config.command,
-            &self.config.args,
-            &self.config.cwd,
-            &spawn_env,
-            Some(&self.config.thread_id),
-            &self.store,
-        )
-        .await
-        {
-            Ok(proc_state) => {
-                self.process = Some(proc_state);
-                if let Err(err) = self
-                    .send_request(
-                        "initialize",
-                        initialize_params(),
-                        OutgoingRpcKind::Initialize,
-                    )
-                    .await
-                {
-                    self.fail_active_turn(err, false).await;
-                }
-            }
-            Err(err) => {
-                self.fail_active_turn(err, false).await;
-            }
+        if let Err(err) = self.launch_or_claim_process(launch_model.as_deref()).await {
+            self.fail_active_turn(err, false).await;
         }
     }
 
@@ -1925,6 +2038,14 @@ impl AcpActor {
                     }
                 }
             }
+        }
+
+        if self.pending_pre_checkpoint.is_some() {
+            // Wait until the pre-turn checkpoint completes before sending the prompt, so
+            // file edits never race ahead of the snapshot. Handshake and setting changes above
+            // already ran in parallel with it.
+            self.queued_prompt = Some(prompt);
+            return;
         }
 
         let mut path_only_attachments = Vec::with_capacity(prompt.attachments.len());
@@ -3383,7 +3504,7 @@ impl AcpActor {
                 model,
                 config_values,
                 interaction_mode,
-                pre_commit_sha,
+                pre_checkpoint,
             } => {
                 // Turns only name a model when it changes, so every prompt that spawns a fresh
                 // process (initial start, resume after eviction, or crash respawn) carries the
@@ -3402,6 +3523,8 @@ impl AcpActor {
                     .map(RequestedSetting::Model)
                     .chain(config_values.iter().cloned().map(RequestedSetting::Config))
                     .collect();
+                let (pre_commit_sha, pending_pre_checkpoint) = pre_checkpoint.split();
+                self.pending_pre_checkpoint = pending_pre_checkpoint;
                 self.start_or_send_prompt(QueuedPrompt {
                     turn_id,
                     pre_commit_sha,
@@ -3529,7 +3652,11 @@ impl AcpActor {
                 self.cancel_all_pending_permissions().await;
                 self.cancel_all_pending_user_inputs().await;
                 let was_waiting_retry = self.pending_retry.take().is_some();
-                if !was_waiting_retry && let Some(ref session_id) = self.acp_session_id {
+                let was_waiting_checkpoint = self.pending_pre_checkpoint.take().is_some();
+                if !was_waiting_retry
+                    && !was_waiting_checkpoint
+                    && let Some(ref session_id) = self.acp_session_id
+                {
                     let _ = self
                         .send_json(&json!({
                             "jsonrpc": "2.0",
@@ -3539,10 +3666,11 @@ impl AcpActor {
                         .await;
                 }
                 if was_waiting_retry
+                    || was_waiting_checkpoint
                     || (self.acp_session_id.is_some() && self.queued_prompt.is_some())
                 {
-                    // Either waiting on a network retry timer or on a setting change, so no
-                    // prompt is running on the agent to answer `session/cancel`.
+                    // Waiting on a network retry timer, pre-turn checkpoint, or setting change,
+                    // so no prompt is running on the agent to answer `session/cancel`.
                     self.interrupt_active_turn("cancelled").await;
                 } else if self.active_turn.is_some() {
                     self.interrupt_deadline = Some(Instant::now() + self.config.interrupt_grace);
@@ -3562,6 +3690,22 @@ impl AcpActor {
                 None
             }
             SessionCommand::Shutdown { reply } => Some(reply),
+            SessionCommand::Warm => {
+                if self.process.is_none() && self.active_turn.is_none() {
+                    self.warming = true;
+                    let launch_model = self.desired_model.clone();
+                    if let Err(err) = self.launch_or_claim_process(launch_model.as_deref()).await {
+                        debug!(
+                            thread_id = %self.config.thread_id,
+                            error = %err,
+                            "ACP warm-up failed"
+                        );
+                        self.warming = false;
+                        self.shutdown_process(false).await;
+                    }
+                }
+                None
+            }
             SessionCommand::ReportIdleState { reply } => {
                 let _ = reply.send(SessionIdleState {
                     busy: self.active_turn.is_some()
@@ -3596,6 +3740,7 @@ impl AcpActor {
     async fn shutdown_process(&mut self, cancel_running: bool) {
         if cancel_running {
             self.pending_retry = None;
+            self.pending_pre_checkpoint = None;
             self.cancel_all_pending_permissions().await;
             self.cancel_all_pending_user_inputs().await;
             if let Some(ref session_id) = self.acp_session_id {
@@ -3618,6 +3763,8 @@ impl AcpActor {
         };
 
         let exit_code = proc_state.terminate(&self.store).await;
+        let emit_exit = !(self.warming && self.active_turn.is_none());
+        self.warming = false;
 
         self.acp_session_id = None;
         self.outgoing_requests.clear();
@@ -3630,21 +3777,24 @@ impl AcpActor {
         }
         // Any tool calls this process left running can never finish once it exits.
         self.close_open_tool_calls().await;
-        self.append_event(
-            None,
-            DurableEvent::SessionExited {
-                thread_id: self.config.thread_id.clone(),
-                code: exit_code,
-                stderr_tail,
-            },
-        )
-        .await;
+        if emit_exit {
+            self.append_event(
+                None,
+                DurableEvent::SessionExited {
+                    thread_id: self.config.thread_id.clone(),
+                    code: exit_code,
+                    stderr_tail,
+                },
+            )
+            .await;
+        }
     }
 
     async fn run(mut self, mut cmd_rx: mpsc::Receiver<SessionCommand>) {
         loop {
             let sleep_until = self.interrupt_deadline;
             let pending_retry_deadline = self.pending_retry.as_ref().map(|retry| retry.deadline);
+            let has_pending_pre_checkpoint = self.pending_pre_checkpoint.is_some();
             let has_process = self.process.is_some();
             let held_tool_updates_due_at = self
                 .active_turn
@@ -3741,6 +3891,23 @@ impl AcpActor {
                     }
                 }, if pending_retry_deadline.is_some() => {
                     self.execute_pending_retry().await;
+                }
+                pre_res = async {
+                    match self.pending_pre_checkpoint.as_mut() {
+                        Some(rx) => rx.await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_pending_pre_checkpoint => {
+                    self.pending_pre_checkpoint = None;
+                    if let Ok(sha) = pre_res
+                        && let Some(turn) = self.active_turn.as_mut()
+                    {
+                        turn.pre_commit_sha = sha.clone();
+                        if let Some(prompt) = self.queued_prompt.as_mut() {
+                            prompt.pre_commit_sha = sha;
+                        }
+                    }
+                    self.send_queued_prompt().await;
                 }
                 _ = async {
                     match held_tool_updates_due_at {
