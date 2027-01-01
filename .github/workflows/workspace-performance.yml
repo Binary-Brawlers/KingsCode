@@ -1,0 +1,49 @@
+name: Workspace performance
+
+# Start this by hand. Shared runners cannot give stable frame times, so only the
+# sidebar drag layout count can fail the run. The other numbers are for reading.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Number of profile runs to take the median of
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: Browser profile (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Test the performance scripts
+        run: node --test scripts/workspace-performance.test.mjs
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @kingscode/web exec playwright install --with-deps chromium
+
+      - name: Profile workspace interactions
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: node scripts/workspace-performance.mjs web --runs "$RUNS" --out "$RUNNER_TEMP/workspace-performance.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-performance
+          path: ${{ runner.temp }}/workspace-performance.json
