@@ -24,7 +24,8 @@ import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextM
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
-import { getDocumentActivity, subscribeDocumentReturn } from "../../lib/documentActivity";
+import { subscribeBackgroundRefresh } from "../../lib/backgroundRefresh";
+import { getDocumentActivity } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
@@ -196,12 +197,7 @@ function useHostResources(environmentId: EnvironmentId | null, poll: boolean) {
       wasCollapsed.current = false;
       refreshIfVisible();
     }
-    const timer = window.setInterval(refreshIfVisible, RESOURCE_METER_POLL_MS);
-    const stopWatchingReturn = subscribeDocumentReturn(refreshIfVisible);
-    return () => {
-      window.clearInterval(timer);
-      stopWatchingReturn();
-    };
+    return subscribeBackgroundRefresh(refreshIfVisible, RESOURCE_METER_POLL_MS);
   }, [isSidebarVisible, poll]);
   return query;
 }

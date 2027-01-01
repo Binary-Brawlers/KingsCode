@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { type PanelAnimationDurationMs } from "@kingscode/contracts/settings";
 
+import { usePreferStillGraphics } from "./lib/performancePolicy";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useClientSettings } from "./hooks/useSettings";
 
@@ -36,7 +37,8 @@ export function usePanelAnimationSettings(): {
   const durationMs = useClientSettings((settings) => settings.panelAnimationDurationMs);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const suppressed = useContext(PanelAnimationSuppressionContext);
-  return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
+  const still = usePreferStillGraphics();
+  return { active: durationMs > 0 && !still && !prefersReducedMotion && !suppressed, durationMs };
 }
 
 export function usePanelPresence<T>(

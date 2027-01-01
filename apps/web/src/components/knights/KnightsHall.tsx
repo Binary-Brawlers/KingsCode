@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } 
 
 import { useBotDirectory } from "../bots/BotDirectory";
 import { botStatusLine, EMPTY_BOT_SUMMARY } from "../bots/botStatus.logic";
-import { useKingsBotMotion } from "../bots/kingsBotSettings";
+import { useEffectiveBotMotion } from "../bots/kingsBotSettings";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { KnightScene as SoloKnight } from "./KnightScene";
@@ -103,7 +103,7 @@ export function KnightsTable({
     [everyone, only, roster],
   );
   const localSeen = useRef(new Set<string>());
-  const [motion] = useKingsBotMotion();
+  const motion = useEffectiveBotMotion();
   const systemStill = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [live, setLive] = useState<ReadonlyMap<string, KnightLive>>(() => new Map());
 
