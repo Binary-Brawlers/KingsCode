@@ -1,3 +1,4 @@
+import { releaseWorkspaceMemory } from "../../lib/performancePolicy";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const workerInstances: Array<{ readonly destroy: ReturnType<typeof vi.fn> }> = [];
@@ -94,6 +95,21 @@ describe("pdfDocument shared worker lifecycle", () => {
     await reopened.destroy();
     vi.advanceTimersByTime(PDF_WORKER_IDLE_TTL_MS);
     expect(worker.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases only idle workers on a memory request and cancels the pending teardown", async () => {
+    const first = openPdf(new ArrayBuffer(8));
+    releaseWorkspaceMemory();
+    expect(workerInstances[0]!.destroy).not.toHaveBeenCalled();
+    await first.destroy();
+    releaseWorkspaceMemory();
+    expect(workerInstances[0]!.destroy).toHaveBeenCalledTimes(1);
+
+    const second = openPdf(new ArrayBuffer(8));
+    vi.advanceTimersByTime(PDF_WORKER_IDLE_TTL_MS);
+    expect(workerInstances[0]!.destroy).toHaveBeenCalledTimes(1);
+    expect(workerInstances[1]!.destroy).not.toHaveBeenCalled();
+    await second.destroy();
   });
 
   it("releases the worker lease if getDocument throws synchronously", () => {

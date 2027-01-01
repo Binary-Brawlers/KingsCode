@@ -265,7 +265,13 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
         ? { done: false as const }
         : complete(progress.layoutJson);
     },
-    paint: async (index: number, scale: number, ratio: number, signal: AbortSignal) => {
+    paint: async (
+      index: number,
+      scale: number,
+      ratio: number,
+      signal: AbortSignal,
+      memoryConstrained: boolean,
+    ) => {
       // A page that scrolled away before its paint began, or while it rasterized, needs no bitmap.
       if (signal.aborted) return undefined;
 
@@ -304,7 +310,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
       const vectors = images.vectors(pictureSizes(paintable, ratio * scale));
 
-      images.trim();
+      images.trim(memoryConstrained);
 
       if (signal.aborted) return undefined;
 

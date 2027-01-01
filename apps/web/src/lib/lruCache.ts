@@ -8,9 +8,13 @@ export class LRUCache<T> {
   private totalSize = 0;
 
   constructor(
-    private readonly maxEntries: number,
-    private readonly maxMemoryBytes: number,
+    private maxEntries: number,
+    private maxMemoryBytes: number,
   ) {}
+
+  peek(key: string): T | null {
+    return this.cache.get(key)?.value ?? null;
+  }
 
   get(key: string): T | null {
     const entry = this.cache.get(key);
@@ -23,19 +27,23 @@ export class LRUCache<T> {
   }
 
   set(key: string, value: T, approximateSize: number): void {
-    if (approximateSize > this.maxMemoryBytes) {
-      return;
-    }
-
     const existing = this.cache.get(key);
     if (existing) {
       this.totalSize -= existing.approximateSize;
       this.cache.delete(key);
     }
 
-    this.evictIfNeeded(approximateSize);
+    // An oversized replacement invalidates its old value without displacing other keys.
+    if (this.maxEntries < 1 || approximateSize > this.maxMemoryBytes) return;
+    this.evictIfNeeded(approximateSize, 1);
     this.cache.set(key, { value, approximateSize });
     this.totalSize += approximateSize;
+  }
+
+  setLimits(bytes: number, entries = this.maxEntries): void {
+    this.maxEntries = entries;
+    this.maxMemoryBytes = bytes;
+    this.evictIfNeeded(0, 0);
   }
 
   clear(): void {
@@ -48,9 +56,10 @@ export class LRUCache<T> {
     this.cache.set(key, entry);
   }
 
-  private evictIfNeeded(incomingSize: number): void {
+  private evictIfNeeded(incomingSize: number, incomingEntries: number): void {
     while (
-      (this.cache.size >= this.maxEntries || this.totalSize + incomingSize > this.maxMemoryBytes) &&
+      (this.cache.size + incomingEntries > this.maxEntries ||
+        this.totalSize + incomingSize > this.maxMemoryBytes) &&
       this.cache.size > 0
     ) {
       const oldestKey = this.cache.keys().next().value;

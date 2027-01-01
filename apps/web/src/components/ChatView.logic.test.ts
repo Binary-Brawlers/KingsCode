@@ -1,3 +1,4 @@
+import { releaseWorkspaceMemory, updateMemoryPressure } from "../lib/performancePolicy";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
@@ -71,7 +72,7 @@ import {
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
-  timelineHasEphemeralPreviewUrls,
+  timelineCacheBytes,
   createLocalDispatchSnapshot,
   deriveCommittedServerUserMessageIds,
   deriveComposerSendState,
@@ -562,6 +563,21 @@ describe("resolveThreadSwitchTimeline", () => {
     expect(peekRememberedThreadTimeline<string[]>("env-1:thread-5")).toEqual(["e5"]);
   });
 
+  it("releases every hidden drawer at zero budget and leaves only the active drawer", () => {
+    const input = {
+      currentThreadIds: ["hidden", "active", "closed"],
+      openThreadIds: ["active", "hidden"],
+      activeThreadId: "active",
+      maxHiddenThreadCount: 0,
+    };
+    expect(reconcileMountedTerminalThreadIds({ ...input, activeThreadTerminalOpen: true })).toEqual(
+      ["active"],
+    );
+    expect(
+      reconcileMountedTerminalThreadIds({ ...input, activeThreadTerminalOpen: false }),
+    ).toEqual([]);
+  });
+
   it("caps hidden mounted terminal drawers at MAX_HIDDEN_MOUNTED_TERMINAL_THREADS (2)", () => {
     expect(MAX_HIDDEN_MOUNTED_TERMINAL_THREADS).toBe(2);
     expect(
@@ -585,9 +601,38 @@ describe("resolveThreadSwitchTimeline", () => {
     ).toEqual([]);
   });
 
+  it("releases existing timelines on pressure and retains a smaller working set until recovery", () => {
+    rememberReadyThreadTimeline(held);
+    try {
+      updateMemoryPressure(5, 100);
+      expect(peekRememberedThreadTimeline(held.threadKey)).toBeNull();
+      for (const threadKey of ["first", "second", "third"]) {
+        rememberReadyThreadTimeline({ threadKey, entries: [threadKey] });
+      }
+      expect(peekRememberedThreadTimeline("first")).toBeNull();
+      expect(peekRememberedThreadTimeline("second")).toEqual(["second"]);
+      expect(peekRememberedThreadTimeline("third")).toEqual(["third"]);
+    } finally {
+      updateMemoryPressure(50, 100);
+    }
+    rememberReadyThreadTimeline(held);
+    expect(peekRememberedThreadTimeline("second")).toEqual(["second"]);
+  });
+
+  it("drops stale oversized replacements and releases cached copies without mutating the entries", () => {
+    rememberReadyThreadTimeline(held);
+    rememberReadyThreadTimeline({ threadKey: "other", entries: ["x"] });
+    rememberReadyThreadTimeline(held, 32 * 1024 * 1024);
+    expect(peekRememberedThreadTimeline(held.threadKey)).toBeNull();
+    expect(peekRememberedThreadTimeline("other")).toEqual(["x"]);
+    releaseWorkspaceMemory();
+    expect(peekRememberedThreadTimeline("other")).toBeNull();
+    expect(held.entries).toEqual(["a1", "a2"]);
+  });
+
   it("does not remember a timeline that still has handoff blob previews", () => {
     expect(
-      timelineHasEphemeralPreviewUrls([
+      timelineCacheBytes([
         {
           kind: "message",
           message: {
@@ -611,9 +656,9 @@ describe("resolveThreadSwitchTimeline", () => {
           },
         },
       ]),
-    ).toBe(true);
+    ).toBe(Infinity);
     expect(
-      timelineHasEphemeralPreviewUrls([
+      timelineCacheBytes([
         {
           kind: "message",
           message: {
@@ -637,7 +682,7 @@ describe("resolveThreadSwitchTimeline", () => {
           },
         },
       ]),
-    ).toBe(false);
+    ).toBeLessThan(Infinity);
   });
 });
 

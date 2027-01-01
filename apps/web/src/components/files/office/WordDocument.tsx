@@ -3,6 +3,7 @@
 import { msg } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
+import { getPerformancePolicy } from "~/lib/performancePolicy";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
@@ -51,7 +52,12 @@ export default function WordDocument(props: {
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
+        {
+          index,
+          scale,
+          ratio: window.devicePixelRatio || 1,
+          memoryConstrained: getPerformancePolicy().memoryConstrained,
+        },
         { key: `paint:${index}`, signal },
       );
       void engine

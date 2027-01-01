@@ -18,6 +18,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  getPerformancePolicy,
+  subscribeMemoryRelease,
+  subscribePerformancePolicy,
+} from "../lib/performancePolicy";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 
@@ -34,7 +39,12 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
 );
-const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+const environmentThreads = createEnvironmentThreadStateAtoms(
+  connectionAtomRuntime,
+  () => getPerformancePolicy().maxTimelines,
+);
+subscribePerformancePolicy(environmentThreads.trimIdleSnapshots);
+subscribeMemoryRelease(environmentThreads.clearIdleSnapshots);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,

@@ -1,3 +1,4 @@
+import { startWorkspacePerformance } from "./lib/workspacePerformance";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -304,6 +305,7 @@ export function startAppServices(): AppRouter {
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
   startBrowserSessionLossGuard(router);
+  startWorkspacePerformance(router);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);

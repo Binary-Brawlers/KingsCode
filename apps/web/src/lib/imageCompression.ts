@@ -1,3 +1,4 @@
+import { getPerformancePolicy, subscribeMemoryRelease } from "./performancePolicy";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
@@ -195,12 +196,27 @@ function canRecompress(): boolean {
 
 let imageWorker: Worker | null = null;
 let imageWorkerUnavailable = false;
+let imageWorkerIdleTimer: ReturnType<typeof setTimeout> | undefined;
 let nextImageWorkerId = 0;
 const pendingImageWorkerTasks = new Map<number, (response: ImageWorkerResponse | null) => void>();
+
+function releaseIdleImageWorker() {
+  if (!imageWorker || pendingImageWorkerTasks.size > 0) return;
+  clearTimeout(imageWorkerIdleTimer);
+  imageWorker.terminate();
+  imageWorker = null;
+}
+subscribeMemoryRelease(releaseIdleImageWorker);
 
 function settleImageWorkerTask(id: number, response: ImageWorkerResponse | null) {
   pendingImageWorkerTasks.get(id)?.(response);
   pendingImageWorkerTasks.delete(id);
+  if (pendingImageWorkerTasks.size === 0 && imageWorker) {
+    imageWorkerIdleTimer = setTimeout(
+      releaseIdleImageWorker,
+      getPerformancePolicy().memoryConstrained ? 0 : 30_000,
+    );
+  }
 }
 
 function startImageWorker(): Worker | null {
@@ -213,12 +229,14 @@ function startImageWorker(): Worker | null {
     imageWorkerUnavailable = true;
     return null;
   }
-  imageWorker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
+  const worker = imageWorker;
+  worker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
     settleImageWorkerTask(event.data.id, event.data),
   );
-  imageWorker.addEventListener("error", () => {
+  worker.addEventListener("error", () => {
+    if (imageWorker !== worker) return;
     imageWorkerUnavailable = true;
-    imageWorker?.terminate();
+    worker.terminate();
     imageWorker = null;
     for (const id of pendingImageWorkerTasks.keys()) settleImageWorkerTask(id, null);
   });
@@ -236,10 +254,15 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
   const worker = startImageWorker();
   if (!worker) return null;
+  clearTimeout(imageWorkerIdleTimer);
   const id = nextImageWorkerId++;
   const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
     pendingImageWorkerTasks.set(id, resolve);
-    worker.postMessage({ id, task }, transfer);
+    try {
+      worker.postMessage({ id, task }, transfer);
+    } catch {
+      settleImageWorkerTask(id, null);
+    }
   });
   return response && "value" in response
     ? { value: response.value as ImageWorkerResults[Task["kind"]] }
