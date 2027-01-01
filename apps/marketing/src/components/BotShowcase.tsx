@@ -256,6 +256,9 @@ export function BotShowcase() {
 
   return (
     <>
+      <div className="hero-peek" aria-hidden="true">
+        <span className="companion-peek" data-gesture="PeekFromBottom" />
+      </div>
       <section className="block-section bots" id="bots">
         <div className="wrap court" data-render-status={renderStatus}>
           {/* The companion bot docks inside the headline, between the words. */}

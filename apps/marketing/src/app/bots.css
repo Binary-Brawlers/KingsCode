@@ -115,6 +115,40 @@
 .bot-companion:has(canvas[data-ready="false"]) {
   visibility: hidden;
 }
+/* The signed rig's 54-frame peek, nine frames per row at 20 fps.
+   Hold the landing until the live canvas can take over with Wave. */
+.hero-peek { display: none; }
+@media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
+  html[data-bot-peek] .hero-peek {
+    --peek-size: min(262px, 19.8vw);
+    --landing: min(69vh, 620px);
+    --floor: calc(100vh - var(--landing));
+    display: block;
+    position: fixed;
+    z-index: 6;
+    pointer-events: none;
+    top: var(--landing);
+    left: 91.5%;
+    width: var(--peek-size);
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%) rotate(-4deg);
+    animation: companion-enter 2.7s both;
+  }
+}
+.companion-peek {
+  position: absolute;
+  inset: 0;
+  background: url("/kingsbot-peek.webp") 100% 100% / 900% 600% no-repeat;
+  animation: peek-columns 450ms steps(9) 6, peek-rows 2.7s steps(6);
+}
+@keyframes peek-columns {
+  from { background-position-x: 0; }
+  to { background-position-x: 112.5%; }
+}
+@keyframes peek-rows {
+  from { background-position-y: 0; }
+  to { background-position-y: 120%; }
+}
 /* Translate in screen pixels independently of the scroll controller's scale.
    Keep the bottom of the Rive artboard at the edge during its own peek. */
 @media (prefers-reduced-motion: no-preference) {
@@ -203,10 +237,12 @@
 }
 .bot-companion[data-docked="false"] a:focus-visible .companion-hint {
   visibility: visible;
+  pointer-events: auto;
 }
 @media (hover: hover) {
   .bot-companion[data-docked="false"] a:hover .companion-hint {
     visibility: visible;
+    pointer-events: auto;
   }
 }
 @keyframes companion-float {
@@ -391,6 +427,10 @@
 .bot-host {
   position: absolute;
   inset: 0;
+}
+.bot-host canvas[data-ready="true"] {
+  pointer-events: auto;
+  touch-action: pan-y pinch-zoom;
 }
 
 .street-copy, .street-day {
