@@ -78,6 +78,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageBudget } from "./UsageBudget";
+import { UsageExportButton } from "./UsageExportButton";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -910,26 +911,33 @@ function UsageOverview({
           <h2 className="text-sm font-medium text-foreground">
             <T>Breakdown</T>
           </h2>
-          <ToggleGroup
-            aria-label={gt("Usage breakdown")}
-            variant="segmented"
-            value={[breakdown]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
-            }}
-          >
-            {(
-              [
-                { value: "model", label: gt("Model") },
-                { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
-              ] as const
-            ).map((option) => (
-              <Toggle key={option.value} value={option.value}>
-                {option.label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
+          <div className="flex items-center gap-2">
+            <UsageExportButton
+              rows={merged.modelPeriods}
+              shownWindow={shownWindow}
+              loading={loadingPartial}
+            />
+            <ToggleGroup
+              aria-label={gt("Usage breakdown")}
+              variant="segmented"
+              value={[breakdown]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "model" || value === "time") setBreakdown(value);
+              }}
+            >
+              {(
+                [
+                  { value: "model", label: gt("Model") },
+                  { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
+                ] as const
+              ).map((option) => (
+                <Toggle key={option.value} value={option.value}>
+                  {option.label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </div>
         </div>
 
         {breakdown === "model" ? (
