@@ -376,8 +376,8 @@ it("guards a displaced row under the pointer but accepts a retry or deliberate r
   expect(fire(scrolledIn, "pointerdown", 55)).toBe(true);
 });
 
-// Run explicitly with production React. Report timing instead of making CI
-// depend on the host's refresh rate, GPU or concurrent load.
+// Run explicitly with production React. Only the drag's layout count can fail: timings are
+// reported, since they depend on the host's refresh rate, GPU and concurrent load.
 it.runIf(import.meta.env.PROD)(
   "profiles workspace interactions",
   async () => {
@@ -421,12 +421,20 @@ it.runIf(import.meta.env.PROD)(
 
     const session = cdp();
     await session.send("Performance.enable");
-    const layouts = async () =>
-      (await session.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount")!
-        .value;
+    const counters = async () => {
+      const { metrics } = await session.send("Performance.getMetrics");
+      return (name: string) => metrics.find((metric) => metric.name === name)!.value;
+    };
+    const retainedMemory = async () => {
+      await session.send("HeapProfiler.collectGarbage");
+      const read = await counters();
+      return { heapMB: read("JSHeapUsedSize") / 1024 ** 2, nodes: read("Nodes") };
+    };
+    // scripts/workspace-performance.mjs reads these from the WORKSPACE_PERFORMANCE line.
+    const report: Record<string, number> = {};
     const sample = async (action: string, work: () => Promise<void>) => {
       await wait(120);
-      const before = await layouts();
+      const before = await counters();
       const times: number[] = [];
       let id = 0;
       const tick = (time: number) => {
@@ -441,26 +449,40 @@ it.runIf(import.meta.env.PROD)(
       } finally {
         cancelAnimationFrame(id);
       }
+      const after = await counters();
       const gaps = times.slice(1).map((t, i) => t - times[i]!);
-      console.info(action, {
+      const change = (name: string) => after(name) - before(name);
+      const percent = (name: string) =>
+        Math.round((1000 * change(name)) / change("Timestamp")) / 10;
+      const result = {
         frames: gaps.length,
         over22ms: gaps.filter((t) => t > 22).length,
+        over50ms: gaps.filter((t) => t > 50).length,
         worstMs: Math.round(Math.max(...gaps)),
         fps: Math.round((1000 * gaps.length) / (times.at(-1)! - times[0]!)),
-        layouts: (await layouts()) - before,
-      });
+        layouts: change("LayoutCount"),
+        styleRecalcs: change("RecalcStyleCount"),
+        scriptPercent: percent("ScriptDuration"),
+        taskPercent: percent("TaskDuration"),
+      };
+      console.info(action, result);
+      for (const [name, value] of Object.entries(result)) report[`${action}.${name}`] = value;
+      return result;
     };
+    const memoryBefore = await retainedMemory();
     await sample("Idle", () => wait(1500));
     const rail = host.querySelector<HTMLElement>('[data-slot="sidebar-rail"]')!;
     const fire = dragPointer(rail);
     const start = rail.getBoundingClientRect().x + rail.offsetWidth / 2;
     fire("pointerdown", start);
-    await sample("Resize", async () => {
+    const resize = await sample("Resize", async () => {
       for (let i = 0; i < 50; i++) {
         fire("pointermove", start + 16 * Math.min(i, 50 - i));
         await frame();
       }
     });
+    // Without a live drag, a layout count of zero would mean nothing.
+    expect(document.querySelector('[data-slot="sidebar-resize-guide"]')).not.toBeNull();
     fire("pointercancel", start);
     const trigger = host.querySelector<HTMLElement>('[data-sidebar="trigger"]')!;
     await sample("Toggle", async () => {
@@ -521,7 +543,19 @@ it.runIf(import.meta.env.PROD)(
       }
     });
     console.info("Thread navigation to answer DOM (ms)", switches);
+    const [firstSwitch, ...laterSwitches] = switches;
+    report["Switch.firstMs"] = firstSwitch!;
+    report["Switch.laterMedianMs"] = laterSwitches.toSorted((a, b) => a - b)[2]!;
+    const memoryAfter = await retainedMemory();
+    report["Memory.heapStartMB"] = memoryBefore.heapMB;
+    report["Memory.heapEndMB"] = memoryAfter.heapMB;
+    report["Memory.heapGrowthMB"] = memoryAfter.heapMB - memoryBefore.heapMB;
+    report["Memory.nodeGrowth"] = memoryAfter.nodes - memoryBefore.nodes;
+    console.info(`WORKSPACE_PERFORMANCE ${JSON.stringify(report)}`);
     await session.send("Performance.disable");
+    // One layout is normal. Resizing the chat on every move took 77 or more for these 50 moves,
+    // so the margin allows an unrelated update without hiding that regression.
+    expect(resize.layouts).toBeLessThanOrEqual(5);
   },
   60_000,
 );
